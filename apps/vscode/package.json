@@ -1,5 +1,6 @@
 {
   "name": "jetanvil",
+  "license": "MIT",
   "displayName": "JetAnvil",
   "description": "Deploy TensorRT over SSH. Monitor YOLOv8 detections on images, video, USB and CSI cameras, and RTSP streams.",
   "version": "0.2.16",
@@ -17,7 +18,7 @@
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && vitest run",
-    "vsix": "npm run build && vsce package --no-dependencies --skip-license --allow-missing-repository --out ../../dist/ && node checksum.mjs"
+    "vsix": "npm run build && vsce package --no-dependencies --allow-missing-repository --out ../../dist/ && node checksum.mjs"
   },
   "devDependencies": {
     "@jetanvil/controller": "0.1.0",
@@ -51,6 +52,7 @@
   "files": [
     "dist/**",
     "resources/jetanvil.svg",
+    "LICENSE",
     "README.md"
   ],
   "contributes": {

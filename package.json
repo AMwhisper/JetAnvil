@@ -1,5 +1,6 @@
 {
   "name": "jetanvil",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "workspaces": ["packages/*", "apps/*"],

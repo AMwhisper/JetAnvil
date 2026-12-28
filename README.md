@@ -1,17 +1,65 @@
 # JetAnvil
 
-JetAnvil 用可追溯的数据帮助开发者选择 Jetson 软件栈和部署依赖。当前里程碑为 **P2.16 · Live Camera & RTSP Streaming**。[VS Code 扩展](apps/vscode)和命令行示例共用 [TypeScript Core](packages/core/src/index.ts)，结合 [jetanvil.yaml](examples/yolov8-tensorrt/jetanvil.yaml)、[JetPack 6.2.1 增强快照](data/snapshots/registry-v2-jetpack-6.2.1.json)和设备清单，解释软件包选择、任务依赖及增量构建决策。扩展通过 [Controller](packages/controller/src/index.ts) 和 [Runner](python/runner/runner.py) 只读探测本机或 SSH 主机，比较项目中的各环境，按需准备远程工作区、同步产物，在设备上调用 `trtexec` 构建 TensorRT FP16 Engine 并跨环境复用。开发和发布环境都支持检查兼容性、部署应用、对图片、视频文件、USB 或 CSI 摄像头和 RTSP 实时流进行推理。英文界面实时显示检测框、类别、置信度和端到端 FPS，并从 SSH 主机采集 GPU 负载、内存用量和温度。也可以在独立临时目录演练任务，查看实时日志。
+**简体中文** · [English](README.en.md) · [MIT 许可证](LICENSE)
+
+**JetAnvil 是面向 NVIDIA Jetson 系列设备的开源远程开发平台。** 在 Ubuntu 工作站上，你可以用 VS Code 检查设备环境，了解哪些依赖可以复用、哪些需要补齐，再决定是否向设备写入文件。
+
+**当前版本为 P2.16（VS Code 扩展 0.2.16）。** 普通软件工程可以直接声明运行依赖，无需 AI 模型。AI 应用目前支持在 Orin Nano 8GB 上从 YOLOv8 ONNX 构建 TensorRT FP16 Engine、部署应用并验证推理结果。
+
+[普通软件工程](#普通软件工程无需模型) · [VS Code 快速体验](#在-vs-code-里离线试用) · [开发路线](#开发路线) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
+
+## 当前可以做什么
+
+| 目标 | P2.16 已支持 |
+| --- | --- |
+| 了解设备环境 | 只读探测本机或 SSH 主机，核对 JetPack、L4T、已安装的软件包和运行库文件 |
+| 规划依赖 | 在 `jetanvil.yaml` 中声明所需能力，按环境计算最小增量依赖并解释选择原因 |
+| 预览任务 | 查看任务依赖、构建指纹和跳过原因。可在本机用示例数据演练 |
+| 远程部署示例应用 | 按 SHA-256 同步变更文件，调用 `trtexec` 构建 Engine，在发布环境复用并校验 |
+| 观察推理过程 | 使用图片、视频、USB 或 CSI 摄像头及 RTSP 流，查看检测结果、实时日志、FPS 与主机读数 |
+
+以 VS Code 内置的 **Release packages installed** 场景为例，模拟设备已安装 39 个发布依赖。开发环境需要新增 6 个包，发布环境新增 0 个。**求解只生成计划，JetAnvil 当前不会自动安装或更新系统软件包。**
+
+## 普通软件工程无需模型
+
+假设你在开发一个使用 CUDA 运行库的命令行工具。只需声明目标平台和运行所需的能力。完整示例见 [examples/cuda-tool/jetanvil.yaml](examples/cuda-tool/jetanvil.yaml)。
+
+```yaml
+version: 1
+project:
+  name: cuda-tool
+target:
+  hardware: jetson-orin-nano-series
+  jetpack: "6.2.1"
+  l4t: "36.4.4"
+capabilities:
+  run: [cuda.runtime]
+```
+
+在仓库根目录使用 Node.js 24 或 26 执行以下命令。首次安装开发依赖需要网络或本地缓存，之后可以离线运行，无需 Jetson。
+
+```sh
+npm ci
+npm run plan -- --project examples/cuda-tool/jetanvil.yaml --task prepare
+npm run demo -- --project examples/cuda-tool/jetanvil.yaml --why cuda-cudart-12-6
+```
+
+`npm run plan` 会列出 `configure` 和 `prepare` 两步。使用自带的 JetPack 6.2.1 快照和空包清单时，计划新增 36 个包。`--why` 可以追溯其中一个包的选择依据。
+
+> `run:cuda.runtime` → `provider:nvidia:cudart` → `cuda-cudart-12-6=12.6.68-1`
+
+仅声明能力的工程目前支持配置检查和依赖准备预览。通用应用的构建、部署和调试见[开发路线](#开发路线)。
 
 ## 在 VS Code 里离线试用
 
-Ubuntu 桌面版 VS Code 1.150 及以上的 1.x 版本可通过 **Extensions → … → Install from VSIX…** 选择 `jetanvil-0.2.16.vsix`，也可在仓库根目录运行下列命令安装已构建的文件。
+在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。已有 VSIX 时，使用 **Extensions → … → Install from VSIX…** 选择安装包，或使用下面的校验和安装命令。若从源码构建，先在仓库根目录用 Node.js 24 或 26 运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
 
 ```sh
 (cd dist && sha256sum -c jetanvil-0.2.16.vsix.sha256)
 code --install-extension ./dist/jetanvil-0.2.16.vsix
 ```
 
-从源码构建时，在仓库根目录使用 Node 24 或 26 依次运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
+安装后，打开命令面板执行 **JetAnvil: Open YOLOv8 Example**，即可在当前窗口查看计划。想先体验完整的模拟部署与实时预览，可以使用下方的独立演示窗口。
 
 ### 在工作站体验实时流
 
@@ -24,6 +72,9 @@ code --install-extension ./dist/jetanvil-0.2.16.vsix
 ![英文实时流监视器显示测试图、模拟检测、帧率与主机读数](docs/vscode/images/live-stream.png)
 
 若想试用视频文件，运行 `npm run vscode:video`，或选择 **Tasks: Run Task → JetAnvil: Local video demo**。看到预览后点击 **Run video → Verify result**。两种演示都支持 `--release` 和 `--check`。详见[本机视频演示](docs/vscode/video.md#本机演示)。
+
+<details>
+<summary>在 VS Code 中手动连接、同步、构建和部署</summary>
 
 ### 远程设备与工作区
 
@@ -60,6 +111,32 @@ code --install-extension ./dist/jetanvil-0.2.16.vsix
 ### 本地演练
 
 选择 **Change input → Release packages installed**，从任务下拉框选择 **Run + Verify**，检查计划后点击 **Run rehearsal**。打开 **Execution** 查看进度和实时日志。演练使用模拟产物，无需 Python 或 Jetson 真机。探测或导入清单本身不会触发安装、编译或推理。详见 [P2.8 演练和执行边界](docs/vscode/execution.md)。
+
+</details>
+
+## 开发路线
+
+P2.17 正在设计 `jetanvil.yaml` v2，让 Python 数据采集服务、C++ 工具、ROS 2 工作区和 AI 应用共用一套工程配置。P2.18 计划支持多文件部署，将程序、脚本、配置和可选的模型一起同步到用户指定的目录。
+
+以下是后续规划，尚未在 0.2.16 中提供。
+
+| 方向 | 计划支持 |
+| --- | --- |
+| 通用工程 | Project Schema v2、Python 和 C/C++ 工程、ROS 2 工作区分析、多文件清单与目录同步 |
+| 包管理 | 识别系统包、Python 包和外部运行库，预览冲突与变更，用户确认后安装或更新 |
+| 远程开发与调试 | 在 VS Code 中打开远程终端、浏览远程文件、附加调试器，按需访问远程桌面或 Web 应用 |
+| 部署与运维 | 在同一设备上区分多个工程、环境和运行实例，支持自定义目录、后台服务、版本切换与回滚 |
+| 独立设备监控 | 在没有推理任务时查看 CPU、GPU、频率、内存、温度和功耗，按设备能力展示 |
+| AI 工具 | 扩展模型格式和运行时，保留可选的模型检查、推理验证与结果可视化 |
+
+## 架构
+
+[VS Code 扩展](apps/vscode)与命令行示例共用 [TypeScript Core](packages/core/src/index.ts)，对同一份配置、设备清单和 Registry 快照生成一致的依赖解释和任务计划。
+
+- [Python Registry](python/registry) 整理软件包、版本和文件证据，生成可离线核验的[快照](data/snapshots/registry-v2-jetpack-6.2.1.json)。
+- [Core](packages/core/src/index.ts) 展开环境配置，将所需能力（Capability）匹配到具体实现（Provider），求解依赖并预览任务。
+- [Controller](packages/controller/src/index.ts) 管理连接、文件传输、任务调度和日志。
+- [Runner](python/runner/runner.py) 在目标端按需启动，探测设备、管理工作区并执行明确请求的操作。
 
 ## 试跑 YOLOv8 ONNX 示例
 
@@ -160,6 +237,8 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 
 ## 阅读顺序
 
+[VS Code 扩展使用指南（英文）](apps/vscode/README.md)覆盖安装版的主要操作。各阶段文档记录了当时的实现，安装时以本页的版本号为准。
+
 | 入口 | 内容 |
 | --- | --- |
 | [工作区与模块边界](docs/decisions/0001-boundaries.md) | Registry、Core、Controller、Runner 的分工和后续 MVP |
@@ -188,3 +267,9 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 [基线目录](data/baseline/registry-0.1) 保存 ZIP 中原始的 registry.json、registry.py 和 README.md。根目录的 registry.json、registry.py 也保留原字节。旧采集器默认会覆盖当前目录的 registry.json，请勿在基线目录运行它。需要重新采集时请按[原说明](data/baseline/registry-0.1/README.md)通过 `--out` 另存新文件。
 
 原型和 P2.2 的 APT 数据只覆盖 r36.4 common 的部分包。P2.3 收录 4 份经签名元数据核验的索引子集。候选覆盖和离线模拟都不能证明真机可以安装和运行。
+
+## 许可证
+
+JetAnvil 的原创代码和文档采用 [MIT 许可证](LICENSE)。Copyright © 2026 AMwhisper and JetAnvil contributors.
+
+第三方软件、厂商资料和示例素材保留各自的许可条款。示例照片由 Rachel Michetti 拍摄，经 [scikit-image](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.coffee) 以 CC0 提供。示例短片由该照片制作。VSIX 内的 `dist/THIRD_PARTY_NOTICES.txt` 收录了打包依赖和素材的许可说明。

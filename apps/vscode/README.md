@@ -1,6 +1,8 @@
 # JetAnvil for VS Code
 
-Inspect Jetson over SSH or on the workspace host, compare package changes, sync verified artifacts and monitor YOLOv8 inference on images, videos and live camera streams on a TensorRT FP16 deployment. JetAnvil bundles a JetPack 6.2.1 registry snapshot, Debian package facts, and a YOLOv8 ONNX example for Orin Nano 8GB with TensorRT FP16. Desktop VS Code 1.150 or later provides the runtime for planning and rehearsal.
+JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
+
+Version 0.2.16 supports remote builds and deployment for the YOLOv8 ONNX and TensorRT FP16 workflow. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
 
 ## Connect to a remote device
 
@@ -100,3 +102,7 @@ Open a folder containing jetanvil.yaml. If it contains multiple projects, use **
 For a device-specific preview, import a device inventory. Reopen the input selector to add artifact digests, success receipts or Debian package facts for that environment. Imported snapshots stay in memory. Import them again after changing the project or its YAML.
 
 Extension ID · `jetanvil.jetanvil`
+
+## License
+
+JetAnvil is distributed under the MIT License. The VSIX includes the license and `dist/THIRD_PARTY_NOTICES.txt` for bundled dependencies and sample media.

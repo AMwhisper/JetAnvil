@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=../../contracts/project/v1.schema.json
+version: 1
+project:
+  name: cuda-tool
+target:
+  hardware: jetson-orin-nano-series
+  jetpack: "6.2.1"
+  l4t: "36.4.4"
+capabilities:
+  run: [cuda.runtime]
