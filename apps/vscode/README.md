@@ -1,6 +1,6 @@
 # JetAnvil for VS Code
 
-Inspect Jetson over SSH or on the workspace host, compare package changes, sync verified artifacts and monitor YOLOv8 image and video inference on a TensorRT FP16 deployment. JetAnvil bundles a JetPack 6.2.1 registry snapshot, Debian package facts, and a YOLOv8 ONNX example for Orin Nano 8GB with TensorRT FP16. Desktop VS Code 1.150 or later provides the runtime for planning and rehearsal.
+Inspect Jetson over SSH or on the workspace host, compare package changes, sync verified artifacts and monitor YOLOv8 inference on images, videos and live camera streams on a TensorRT FP16 deployment. JetAnvil bundles a JetPack 6.2.1 registry snapshot, Debian package facts, and a YOLOv8 ONNX example for Orin Nano 8GB with TensorRT FP16. Desktop VS Code 1.150 or later provides the runtime for planning and rehearsal.
 
 ## Connect to a remote device
 
@@ -38,10 +38,19 @@ After an engine build, reuse or digest check, open **Device → Remote deploymen
 
 1. **Check compatibility** binds the result to one application, engine and target. A native check **executes the uploaded application** to load the engine. Confirm the host, environment and both digests. Use only trusted files. The application runs with your SSH account permissions.
 2. **Deploy application** copies and verifies both files before activating the pair. **Reuse engine** selects the parent application too. To deploy a separate release pair, sync the application and external engine, then select **Verify digest** first.
-3. Select an input. **Run inference** processes an image or a synthetic frame. For video, choose **Run video**. Follow the live log, use **Cancel** to stop, or select **Open Output**. Each run has an ID, detection count, latency and SHA-256 of the result record.
+3. Select an input. **Run inference** processes an image or a synthetic frame. For a video file, choose **Run video**. For a live source, choose **Start stream**. Follow the live log, use **Cancel** to stop, or select **Open Output**. Each run has an ID, detection count, latency and SHA-256 of the result record.
 4. **Verify result** reads the active files and latest remote record again. **Result verified** confirms integrity and agreement with the run. This is a functional check. It cannot measure model accuracy or production throughput.
 
-The bundled example uses static YOLOv8 input [1, 3, 640, 640]. Native execution requires a Linux ARM64 ELF application implementing JetAnvil's application protocol (v1 for checks and synthetic frames, v2 for images, v3 for video), verified runtime providers and an executable workspace filesystem. See `examples/yolov8-tensorrt/native/main.cpp` and `docs/vscode/deployment.md` in the source repository. Reconnects, refreshed observations, artifact changes and environment switches clear the candidate. Select and check the pair again before running.
+The bundled example uses static YOLOv8 input [1, 3, 640, 640]. Native execution requires a Linux ARM64 ELF application implementing JetAnvil's application protocol (v1 for checks and synthetic frames, v2 for images, v3 for video and live capture), verified runtime providers and an executable workspace filesystem. See `examples/yolov8-tensorrt/native/main.cpp` and `docs/vscode/deployment.md` in the source repository. Reconnects, refreshed observations, artifact changes and environment switches clear the candidate. Select and check the pair again before running.
+
+## Monitor a live camera or RTSP stream
+
+1. After deployment, select **Sample stream** to generate a moving FFmpeg test pattern on the SSH host. With **Camera or RTSP**, select **USB camera** (V4L2 device number), **CSI camera** (Jetson Argus sensor ID), or **RTSP stream** (for example, `rtsp://camera.local:8554/live`). The SSH host needs `/usr/bin/ffmpeg` for USB, RTSP and the test pattern. CSI needs `/usr/bin/gst-launch-1.0` and Jetson Argus plugins.
+2. Use **Target FPS → Change** before starting to set an upper limit of 1–30 FPS. Choose **Start stream**. Confirm the SSH host and source before opening a camera, even in simulation. The camera link uses unencrypted RTSP over TCP. Use a trusted network and a URL without secrets, credentials, queries or fragments. The decoder on the host can expose its arguments to other processes.
+3. Preview frames return to this window over SSH. Slow processing skips older frames. **Frame age on host** excludes SSH delivery. **End-to-end FPS** measures results arriving at the extension. Capture retries up to three times after signal loss. A lost SSH session requires manual reconnection. Simulated detections and latency are scripted even with a real camera.
+4. After the first frame, choose **Stop & save** to finish the current frame, then **Verify result** to recheck the receipt without opening the source again. The receipt contains a summary and digests. It stores no URL or recording. **Cancel & discard** ends capture without a completed result. Save before the 30-minute timeout. At 100,000 frames the controller finishes automatically.
+
+For a local Ubuntu demo without hardware, run `npm run vscode:live` from a built checkout. See `docs/vscode/live.md` for the prerequisites and both environments.
 
 ## Run a video and monitor the SSH host
 

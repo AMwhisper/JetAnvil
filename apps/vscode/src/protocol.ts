@@ -8,6 +8,7 @@ import type {
   EngineResult,
   DeploymentRequest,
   DeploymentResult,
+  CaptureSource,
   VideoFrame,
   VideoResult,
   TransferProgress,
@@ -46,14 +47,26 @@ export type ImageView = {
 };
 export type MediaAction = "choose" | "sample" | "clear";
 export type VideoPoint = { fps: number | null; latencyMs: number; telemetry: VideoFrame["telemetry"] };
+export type LiveAction = MediaAction | "fps" | "stop";
+export type LiveView = {
+  kind: CaptureSource["kind"];
+  label: string;
+  fps: number;
+  dropped: number;
+  reconnects: number;
+  ageMs: number | null;
+  stopping: boolean;
+  reconnecting: boolean;
+};
 export type VideoView = {
+  live?: LiveView;
   name: string;
   sha256: string;
   sourceFps: number | null;
   durationMs: number | null;
   frameCount: number | null;
   preview: ImageView;
-  frame?: VideoFrame;
+  frame?: Omit<VideoFrame, "live">;
   timeMs: number;
   fps: number | null;
   history: VideoPoint[];
@@ -203,6 +216,7 @@ export type ViewMessage =
   | { type: "engineTask"; operation: EngineOperation }
   | { type: "deploymentTask"; operation: DeploymentOperation }
   | { type: "imageInput"; action: MediaAction }
+  | { type: "liveInput"; action: LiveAction }
   | { type: "videoInput"; action: MediaAction }
   | { type: "source" }
   | { type: "scenario"; scenario: Scenario }

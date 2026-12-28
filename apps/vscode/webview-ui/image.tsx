@@ -97,6 +97,7 @@ type PickerProps = {
 
 export function MediaInput({ host, image, video, busy, send }: PickerProps) {
   const media = video?.preview ?? image;
+  const live = video?.live;
   return (
     <div className="media-input">
       <div className="row">
@@ -112,15 +113,27 @@ export function MediaInput({ host, image, video, busy, send }: PickerProps) {
               </>
             )}
           </svg>
-          <strong>{video?.name ?? image?.name ?? "Synthetic frame"}</strong>
-          {media && (
+          <strong>{live?.label ?? video?.name ?? image?.name ?? "Synthetic frame"}</strong>
+          {media && !live && (
             <span className="muted">
               {media.width} × {media.height} px
               {video?.sourceFps != null && " · " + Number(video.sourceFps.toFixed(2)) + " FPS source"}
             </span>
           )}
+          {media && (
+            <button
+              className="link"
+              disabled={busy}
+              title="Return to a synthetic frame"
+              onClick={() =>
+                send({ type: live ? "liveInput" : video ? "videoInput" : "imageInput", action: "clear" })
+              }
+            >
+              Clear
+            </button>
+          )}
         </div>
-        <div className="controls media-actions">
+        <div className="media-actions">
           <button
             className="secondary"
             disabled={busy}
@@ -150,19 +163,30 @@ export function MediaInput({ host, image, video, busy, send }: PickerProps) {
           >
             Sample video
           </button>
-          {media && (
-            <button
-              className="link"
-              disabled={busy}
-              title="Return to a synthetic frame"
-              onClick={() => send({ type: video ? "videoInput" : "imageInput", action: "clear" })}
-            >
-              Clear
-            </button>
-          )}
+          <button
+            className="secondary"
+            disabled={busy}
+            title="Choose a USB camera, CSI camera or RTSP stream on the SSH host"
+            onClick={() => send({ type: "liveInput", action: "choose" })}
+          >
+            Camera or RTSP
+          </button>
+          <button
+            className="link"
+            disabled={busy}
+            title="Use a generated test pattern on the SSH host"
+            onClick={() => send({ type: "liveInput", action: "sample" })}
+          >
+            Sample stream
+          </button>
         </div>
       </div>
-      {video ? (
+      {live ? (
+        <div className="muted">
+          Start stream opens the {live.kind === "sample" ? "test pattern" : "source"} on <code>{host}</code>.
+          Preview frames return to VS Code over SSH.
+        </div>
+      ) : video ? (
         <div className="muted">
           Run video sends 640 × 640 RGB frames and the source digest to <code>{host}</code>. Audio stays
           local.

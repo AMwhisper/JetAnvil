@@ -1,8 +1,8 @@
 {
   "name": "jetanvil",
   "displayName": "JetAnvil",
-  "description": "Build and deploy TensorRT applications over SSH, run YOLOv8 on images and video, and monitor live detections and Jetson telemetry.",
-  "version": "0.2.15",
+  "description": "Deploy TensorRT over SSH. Monitor YOLOv8 detections on images, video, USB and CSI cameras, and RTSP streams.",
+  "version": "0.2.16",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -349,6 +349,41 @@
         "title": "Clear Inference Video",
         "icon": "$(clear-all)",
         "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.hasVideo"
+      },
+      {
+        "command": "jetanvil.chooseLiveSource",
+        "category": "JetAnvil",
+        "title": "Choose Live Source",
+        "icon": "$(broadcast)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.checkCompatibility"
+      },
+      {
+        "command": "jetanvil.useSampleStream",
+        "category": "JetAnvil",
+        "title": "Use Test Stream",
+        "icon": "$(play-circle)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.checkCompatibility"
+      },
+      {
+        "command": "jetanvil.setStreamFps",
+        "category": "JetAnvil",
+        "title": "Set Stream FPS",
+        "icon": "$(dashboard)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.hasLive"
+      },
+      {
+        "command": "jetanvil.clearLiveSource",
+        "category": "JetAnvil",
+        "title": "Clear Live Source",
+        "icon": "$(clear-all)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.hasLive"
+      },
+      {
+        "command": "jetanvil.stopStream",
+        "category": "JetAnvil",
+        "title": "Stop and Save Stream",
+        "icon": "$(debug-stop)",
+        "enablement": "isWorkspaceTrusted && jetanvil.canStopStream"
       }
     ],
     "viewsContainers": {

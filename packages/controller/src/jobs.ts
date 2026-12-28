@@ -3,7 +3,11 @@ import { setTimeout as delay } from "node:timers/promises";
 export type JobLog = { sequence: number; stream: "system" | "stdout" | "stderr"; text: string };
 export type JobKind = "engine" | "deployment" | "video";
 export type JobMethod =
-  `${JobKind}.${"start" | "poll" | "cancel"}` | "deployment.frame" | "video.frame" | "video.finish";
+  | `${JobKind}.${"start" | "poll" | "cancel"}`
+  | "deployment.frame"
+  | "video.frame"
+  | "video.finish"
+  | "video.next";
 export const jobMethods: JobMethod[] = [
   "engine.start",
   "engine.poll",
@@ -17,6 +21,7 @@ export const jobMethods: JobMethod[] = [
   "video.poll",
   "video.finish",
   "video.cancel",
+  "video.next",
 ];
 type Stage = { upload: (signal: AbortSignal) => Promise<void>; abort: () => Promise<void> };
 export type Job<Input extends object, Result extends object> = {

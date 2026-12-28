@@ -54,7 +54,8 @@ VIDEO_FRAME = "video.frame"
 VIDEO_POLL = "video.poll"
 VIDEO_FINISH = "video.finish"
 VIDEO_CANCEL = "video.cancel"
-VIDEO_METHODS = (VIDEO_START, VIDEO_FRAME, VIDEO_POLL, VIDEO_FINISH, VIDEO_CANCEL)
+VIDEO_NEXT = "video.next"
+VIDEO_METHODS = (VIDEO_START, VIDEO_FRAME, VIDEO_POLL, VIDEO_FINISH, VIDEO_CANCEL, VIDEO_NEXT)
 METHODS = [DISCOVER, INSPECT]
 if BUNDLE is not None:
     METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS, *ENGINE_METHODS, *DEPLOY_METHODS, DEPLOY_FRAME,
@@ -997,6 +998,8 @@ class RemoteJob:
             status, details = "canceled", {}
         except TimeoutError:
             status, details = "failed", {"error": self.category.capitalize() + " job timed out."}
+        except CaptureFailure as error:
+            status, details = "failed", {"error": str(error)}
         except subprocess.CalledProcessError as error:
             code = error.returncode
             reason = f"exited with status {code}" if code > 0 else f"was terminated by signal {-code}"
@@ -1667,6 +1670,190 @@ class VideoProcess:
             raise subprocess.CalledProcessError(self.child.returncode, "video")
 
 
+LIVE_BYTES = 640 * 360 * 3
+LIVE_BORDER = bytes([114]) * (640 * 140 * 3)
+LIVE_STALL = 8
+LIVE_RETRIES = (0.25, 0.5, 1.0)
+FFMPEG = "/usr/bin/ffmpeg"
+GSTREAMER = "/usr/bin/gst-launch-1.0"
+
+
+class CaptureFailure(Exception):
+    """Only fixed diagnostics belong here. Decoder output may contain private URLs."""
+
+
+def valid_rtsp(url):
+    if not isinstance(url, str) or len(url) > 1024:
+        return False
+    match = re.fullmatch(r"rtsp://([A-Za-z0-9.-]{1,253})(?::([1-9][0-9]{0,4}))?(/[A-Za-z0-9_./~-]*)?", url)
+    if not match or (match[2] and int(match[2]) > 65535):
+        return False
+    labels = match[1].split(".")
+    if re.fullmatch(r"[0-9.]+", match[1]):
+        return len(labels) == 4 and all(re.fullmatch(r"0|[1-9][0-9]{0,2}", v) and int(v) < 256 for v in labels)
+    return all(1 <= len(label) <= 63 and label[0] != "-" and label[-1] != "-" for label in labels)
+
+
+def require_capture(source):
+    if (not isinstance(source, dict) or source.get("kind") not in ("usb", "csi", "rtsp", "sample")
+            or type(source.get("fps")) is not int or not 1 <= source["fps"] <= 30):
+        raise CaptureFailure("Choose a supported live source and a frame rate from 1 to 30.")
+    kind = source["kind"]
+    fields = {"kind", "fps"}
+    if kind == "rtsp":
+        fields.add("url")
+        if not valid_rtsp(source.get("url")):
+            raise CaptureFailure("Use rtsp://host[:port]/path without credentials, query parameters or fragments.")
+    elif kind != "sample":
+        fields.add("device")
+        if type(source.get("device")) is not int or not 0 <= source["device"] <= 63:
+            raise CaptureFailure("Camera device must be an integer from 0 to 63.")
+    if source.keys() != fields:
+        raise CaptureFailure("Unexpected live capture settings.")
+    binary = GSTREAMER if kind == "csi" else FFMPEG
+    try:
+        info = os.stat(binary, follow_symlinks=False)
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022 or not os.access(binary, os.X_OK)
+                or (info.st_uid != 0 and os.access(binary, os.W_OK))):
+            raise OSError
+    except OSError:
+        raise CaptureFailure(f"Install a trusted system executable at {binary} on the target.") from None
+
+
+def capture_command(source, fd):
+    kind = source["kind"]
+    if kind == "csi":
+        return [GSTREAMER, "-q", "nvarguscamerasrc", f"sensor-id={source['device']}", "!",
+                "video/x-raw(memory:NVMM)", "!", "nvvidconv", "!", "video/x-raw,width=640,height=360,format=BGRx",
+                "!", "videoconvert", "!", "video/x-raw,format=RGB", "!", "fdsink", f"fd={fd}", "sync=false"]
+    args = [FFMPEG, "-nostdin", "-loglevel", "error", "-filter_threads", "1", "-threads", "1"]
+    if kind == "sample":
+        args += ["-re", "-f", "lavfi", "-i", f"testsrc2=size=640x360:rate={source['fps']}"]
+    elif kind == "usb":
+        args += ["-f", "v4l2", "-i", f"/dev/video{source['device']}"]
+    else:
+        args += ["-f", "rtsp", "-rtsp_transport", "tcp", "-allowed_media_types", "video",
+                 "-analyzeduration", "500000", "-probesize", "1048576", "-i", source["url"]]
+    scale = "scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:(ow-iw)/2:(oh-ih)/2:color=0x727272"
+    return args + ["-map", "0:v:0", "-an", "-sn", "-dn", "-vf", scale, "-vsync", "0",
+                   "-pix_fmt", "rgb24", "-threads", "1", "-f", "rawvideo", f"pipe:{fd}"]
+
+
+@contextmanager
+def capture_pipe(source):
+    # A dedicated pipe keeps GStreamer and driver diagnostics out of the RGB stream.
+    reader, writer = os.pipe()
+    try:
+        with subprocess.Popen(capture_command(source, writer), stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(writer,),
+                              cwd="/", env={"LC_ALL": "C"}, start_new_session=True) as child:
+            os.close(writer)
+            writer = None
+            try:
+                yield reader
+            finally:
+                if child.poll() is None:
+                    with suppress(ProcessLookupError):
+                        os.killpg(child.pid, signal.SIGTERM)
+                    try:
+                        child.wait(timeout=0.4)
+                    except subprocess.TimeoutExpired:
+                        with suppress(ProcessLookupError):
+                            os.killpg(child.pid, signal.SIGKILL)
+    finally:
+        os.close(reader)
+        if writer is not None:
+            os.close(writer)
+
+
+class LiveCapture:
+    """Continuously drain the camera into one replaceable slot, independent of inference."""
+
+    def __init__(self, job, source):
+        self.job, self.source = job, source
+        self.halt = threading.Event()
+        self.latest = self.failure = None
+        self.dropped = self.reconnects = 0
+        self.earliest = 0.0
+        self.reader = threading.Thread(target=self.run, name="jetanvil-capture")
+        self.reader.start()
+        job.stack.callback(self.close)
+
+    def close(self):
+        self.halt.set()
+        self.reader.join()
+
+    def drain(self, fd):
+        with selectors.DefaultSelector() as selector:
+            selector.register(fd, selectors.EVENT_READ)
+            first = True
+            data = bytearray()
+            deadline = time.monotonic() + LIVE_STALL
+            while not self.halt.is_set():
+                if time.monotonic() >= deadline:
+                    raise TimeoutError
+                if not selector.select(timeout=0.05):
+                    continue
+                part = os.read(fd, min(65536, LIVE_BYTES - len(data)))
+                if not part:
+                    raise EOFError
+                data.extend(part)
+                if len(data) == LIVE_BYTES:
+                    now = time.monotonic()
+                    with self.job.condition:
+                        if first:
+                            self.job.log("system", "Live capture resumed." if self.reconnects else "Live capture ready.")
+                            first = False
+                        if self.latest is not None:
+                            self.dropped += 1
+                        self.latest = (now, data)
+                        self.job.condition.notify_all()
+                    deadline = now + LIVE_STALL
+                    data = bytearray()
+
+    def run(self):
+        try:
+            while not self.halt.is_set():
+                try:
+                    with capture_pipe(self.source) as fd:
+                        self.drain(fd)
+                    return
+                except (OSError, EOFError):
+                    if self.halt.is_set():
+                        return
+                    with self.job.condition:
+                        if self.latest is not None:
+                            self.dropped += 1
+                            self.latest = None
+                        if self.reconnects >= len(LIVE_RETRIES):
+                            break
+                        delay = LIVE_RETRIES[self.reconnects]
+                        self.reconnects += 1
+                        self.job.log("system", f"Live capture reconnecting ({self.reconnects}/{len(LIVE_RETRIES)}) "
+                                               "after signal loss.")
+                    if self.halt.wait(delay):
+                        return
+        finally:
+            if not self.halt.is_set():
+                advice = {"sample": "Check FFmpeg and its testsrc2 filter.",
+                          "usb": "Check the USB device number, permissions and V4L2 support.",
+                          "csi": "Check the CSI sensor ID and NVIDIA Argus service.",
+                          "rtsp": "Check the RTSP stream, network connectivity and TCP support."}
+                self.failure = "Live capture stopped. " + advice[self.source["kind"]]
+
+    def take(self):
+        # Called under the job condition, only after the host requests another frame.
+        now = time.monotonic()
+        if self.latest is None or now < self.earliest:
+            return None
+        (captured, data), self.latest = self.latest, None
+        self.earliest = now + 1 / self.source["fps"]
+        pixels = LIVE_BORDER + data + LIVE_BORDER
+        frame = Frame(hashlib.sha256(pixels).hexdigest())
+        frame.data, frame.captured = pixels, captured
+        return frame
+
+
 class VideoJob(DeploymentJob):
     """Only a delivered ready/frame event grants permission to send the next frame."""
     category = "video"
@@ -1675,10 +1862,17 @@ class VideoJob(DeploymentJob):
         self.end = time.monotonic() + 1800
         self.count = 0
         self.event = self.buffer = None
+        self.capture = None
+        self.requested = False
         self.accepting = self.finishing = False
         self.last_activity = time.monotonic()
         super().preflight()
         self.deadline = min(self.end, time.monotonic() + 300)
+
+    def checkpoint(self):
+        super().checkpoint()
+        if self.capture and self.capture.failure:
+            raise CaptureFailure(self.capture.failure)
 
     def prepare_result(self, active):
         previous = self.read(VIDEO)
@@ -1717,6 +1911,15 @@ class VideoJob(DeploymentJob):
                 return {"finishing": True}
             if self.count >= MAX_VIDEO_FRAMES:
                 raise OverflowError
+            if method == VIDEO_NEXT:
+                if not self.capture or params.keys() != {"jobId"}:
+                    raise ValueError
+                self.accepting = False
+                self.requested = True
+                self.condition.notify_all()
+                return {"requested": True}
+            if self.capture:
+                raise ValueError
             if (params.keys() != {"jobId", "index", "imageSha256", "offset", "data"}
                     or type(params["index"]) is not int or params["index"] != self.count + 1
                     or type(params["offset"]) is not int or not 0 <= params["offset"] < FRAME_SIZE
@@ -1732,22 +1935,30 @@ class VideoJob(DeploymentJob):
 
     def next_frame(self, process, event):
         self.deadline = self.end
-        with self.condition:
-            self.event = event
-            self.last_activity = time.monotonic()
-            self.condition.notify()
         while True:
             self.checkpoint()
             if process:
                 process.pump()
             with self.condition:
+                if event and (self.count or not self.capture or self.capture.latest is not None):
+                    self.event, event = event, None
+                    self.last_activity = time.monotonic()
+                    self.condition.notify_all()
                 if time.monotonic() - self.last_activity > 60:
                     raise TimeoutError
+                if self.requested:
+                    self.buffer = self.capture.take()
+                    self.requested = self.buffer is None
                 if self.finishing or (self.buffer is not None and len(self.buffer.data) == FRAME_SIZE):
                     self.deadline = min(self.end, time.monotonic() + 300)
                     frame, self.buffer = self.buffer, None
                     return frame
-                self.condition.wait(timeout=0.05)
+                # A fresh camera frame may be waiting just before the FPS limit.
+                # Wake at the next delivery time even if the source is slower.
+                wait = 0.05
+                if self.requested and self.capture.latest is not None:
+                    wait = min(wait, max(0, self.capture.earliest - time.monotonic()))
+                self.condition.wait(timeout=wait)
 
     def stream(self, app, engine):
         process = None
@@ -1755,6 +1966,8 @@ class VideoJob(DeploymentJob):
             process = VideoProcess(self, app, engine)
         else:
             self.log("system", "Simulation only. Moving cup and spoon boxes are synthetic. Sensors report this host.")
+        if "capture" in self.params:
+            self.capture = LiveCapture(self, self.params["capture"])
         event = {"status": "ready"}
         detections, duration = 0, 0.0
         transcript = hashlib.sha256()
@@ -1770,11 +1983,20 @@ class VideoJob(DeploymentJob):
                          dict(classId=44, score=0.78, x1=382 - dx, y1=164, x2=498 - dx, y2=468)]
             observation = {"index": self.count, "imageSha256": frame.digest, "latencyMs": latency,
                            "boxes": boxes, "telemetry": telemetry()}
+            if self.capture:
+                observation["live"] = dict(dropped=self.capture.dropped, reconnects=self.capture.reconnects,
+                                           ageMs=int((time.monotonic() - frame.captured) * 1000))
             transcript.update(canonical(observation) + b"\n")
+            if self.capture:
+                rgb = memoryview(frame.data)[len(LIVE_BORDER):-len(LIVE_BORDER)]
+                observation["live"]["rgb"] = base64.b64encode(rgb).decode("ascii")
+                del rgb
             duration += latency
             detections += len(boxes)
             event = {"status": "frame", "frame": observation}
             del frame
+        if self.capture:
+            self.capture.close()
         if process:
             process.finish()
         summary = dict(frames=self.count, detections=detections, meanLatencyMs=duration / self.count)
@@ -1848,12 +2070,16 @@ class Session:
                     or "imageSha256" in params or not isinstance(params.get("videoSha256"), str)
                     or not SHA256.fullmatch(params["videoSha256"])):
                 raise ValueError
-            deployment_params(DEPLOY_START, {k: v for k, v in params.items() if k != "videoSha256"})
+            if "capture" in params:
+                if params["operation"] != "run":
+                    raise ValueError
+                require_capture(params["capture"])
+            deployment_params(DEPLOY_START, {k: v for k, v in params.items() if k not in ("videoSha256", "capture")})
             self.job = VideoJob(params)
             return {"jobId": self.job.job_id}
         if not isinstance(self.job, VideoJob) or params.get("jobId") != self.job.job_id:
             raise ValueError
-        if method in (VIDEO_FRAME, VIDEO_FINISH):
+        if method in (VIDEO_FRAME, VIDEO_FINISH, VIDEO_NEXT):
             return self.job.receive(method, params)
         if params.keys() != {"jobId"}:
             raise ValueError
@@ -1914,7 +2140,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.15",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.16",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
@@ -1922,6 +2148,8 @@ class Session:
             self.frame = None
             try:
                 return packet(rid, result=self.video(method, params))
+            except CaptureFailure as error:
+                return self.error(rid, -32012, str(error))
             except OverflowError:
                 return self.error(rid, -32012, "Video exceeds the limit of 100000 frames.")
             except ToolUnavailable:

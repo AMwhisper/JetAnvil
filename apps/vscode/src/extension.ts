@@ -12,6 +12,7 @@ import { parseProject, ProjectConfigError, taskNames, type TaskName } from "@jet
 import { isDeviceId, isScenario, isSelection, isTask } from "./bridge.ts";
 import { ArtifactSelection, pickedSource, transferBytes } from "./artifacts.ts";
 import { DiscoveryService } from "./discovery.ts";
+import { pickCapture, pickStreamFps } from "./camera.ts";
 import { loadVideo } from "./video.ts";
 import { loadImage } from "./image.ts";
 import { EngineSession } from "./engine.ts";
@@ -27,6 +28,7 @@ import type {
   EngineOperation,
   DeploymentOperation,
   MediaAction,
+  LiveAction,
   Tab,
   ViewMessage,
   ViewState,
@@ -70,7 +72,19 @@ class Workspace {
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.views = new NativeViews(context);
-    this.panel = new WorkspacePanel(context.extensionUri, (m) => void this.safe(() => this.receive(m)));
+    this.panel = new WorkspacePanel(
+      context.extensionUri,
+      (m) => void this.safe(() => this.receive(m)),
+      () => {
+        const deployment = this.current?.ssh?.deployment;
+        if (
+          deployment?.video?.live &&
+          deployment.job?.operation === "run" &&
+          deployment.job.status === "running"
+        )
+          this.cancelProbe();
+      },
+    );
     this.client = new PreviewClient(context.asAbsolutePath("dist"));
     this.devices = new DiscoveryService(context.asAbsolutePath("dist"));
     this.remote = new RemoteSession(context.asAbsolutePath("dist"), () => {
@@ -120,6 +134,7 @@ class Workspace {
             this.probe &&
             ![
               "cancelProbe",
+              "stopStream",
               "showLogs",
               "device",
               "plan",
@@ -159,6 +174,11 @@ class Workspace {
     register("chooseVideo", () => this.mediaInput("video", "choose"));
     register("useSampleVideo", () => this.mediaInput("video", "sample"));
     register("clearVideo", () => this.mediaInput("video", "clear"));
+    register("chooseLiveSource", () => this.liveInput("choose"));
+    register("useSampleStream", () => this.liveInput("sample"));
+    register("clearLiveSource", () => this.liveInput("clear"));
+    register("setStreamFps", () => this.liveInput("fps"));
+    register("stopStream", () => this.liveInput("stop"));
     register("runInference", () => this.deploymentTask("run"));
     register("verifyResult", () => this.deploymentTask("verify"));
     register("openExample", () => this.load(example, true));
@@ -254,6 +274,8 @@ class Workspace {
     this.setRemoteCommands([], []);
     void commands.executeCommand("setContext", "jetanvil.hasImage", false);
     void commands.executeCommand("setContext", "jetanvil.hasVideo", false);
+    void commands.executeCommand("setContext", "jetanvil.hasLive", false);
+    void commands.executeCommand("setContext", "jetanvil.canStopStream", false);
     this.views.update(undefined);
     this.setControls(false, false);
     this.diagnostics.clear();
@@ -335,7 +357,19 @@ class Workspace {
     if (updateTree) {
       this.setRemoteCommands(ssh.engine?.actions ?? [], ssh.deployment?.actions ?? []);
       void commands.executeCommand("setContext", "jetanvil.hasImage", !!ssh.deployment?.image);
-      void commands.executeCommand("setContext", "jetanvil.hasVideo", !!ssh.deployment?.video);
+      const video = ssh.deployment?.video;
+      const job = ssh.deployment?.job;
+      void commands.executeCommand("setContext", "jetanvil.hasVideo", !!video && !video.live);
+      void commands.executeCommand("setContext", "jetanvil.hasLive", !!video?.live);
+      void commands.executeCommand(
+        "setContext",
+        "jetanvil.canStopStream",
+        !!video?.live &&
+          !video.live.stopping &&
+          !!video.frame &&
+          job?.operation === "run" &&
+          job.status === "running",
+      );
       void commands.executeCommand("setContext", "jetanvil.sshConnected", ssh.connected);
       void commands.executeCommand("setContext", "jetanvil.artifactReady", !!ssh.artifacts);
       void commands.executeCommand(
@@ -664,11 +698,45 @@ class Workspace {
     return { state, file, client, root, ssh };
   }
 
+  private async liveInput(action: LiveAction) {
+    const session = this.engines.deployment;
+    if (action === "stop") {
+      if (!this.current || this.probe?.kind !== "deployment" || !session.stopLive()) return;
+      this.publish(this.current);
+      return true;
+    }
+    const context = this.remoteTaskContext();
+    const deployment = context?.state.ssh?.deployment;
+    if (!context || !context.ssh.host || !deployment?.actions.includes("check") || this.choosingMedia) return;
+    const live = deployment.video?.live;
+    if ((action === "clear" || action === "fps") && !live) return;
+    this.choosingMedia = true;
+    try {
+      const fps = live?.fps ?? 10;
+      const selected = action === "choose" ? await pickCapture(context.ssh.host, fps) : undefined;
+      const limit = action === "fps" ? await pickStreamFps(fps) : undefined;
+      if ((action === "choose" && !selected) || (action === "fps" && (!limit || limit === fps))) return;
+      if (this.revision !== context.state.revision || this.remoteTaskContext()?.client !== context.client)
+        return;
+      if (limit) session.changeFps(limit);
+      else session.selectLive(action === "sample" ? { kind: "sample", fps } : selected);
+      this.panel.show();
+      this.publish({ ...this.current!, tab: "device", revision: ++this.revision });
+      return this.current?.ssh?.deployment?.video?.sha256;
+    } finally {
+      this.choosingMedia = false;
+    }
+  }
+
   private async mediaInput(kind: "image" | "video", action: MediaAction) {
     const context = this.remoteTaskContext();
     if (!context || this.choosingMedia || !context.state.ssh?.deployment?.actions.includes("check")) return;
     const { state, client } = context;
-    if (action === "clear" && !context.state.ssh.deployment[kind]) return;
+    if (
+      action === "clear" &&
+      (!context.state.ssh.deployment[kind] || context.state.ssh.deployment.video?.live)
+    )
+      return;
     const video = kind === "video";
     this.choosingMedia = true;
     const current = () =>
@@ -735,18 +803,23 @@ class Workspace {
     const native = engine.mode === "native";
     const image = operation === "run" ? work.image : undefined;
     const video = operation === "run" ? work.video : undefined;
+    const live = video?.view.live;
     const media = video ?? image;
     if ((native && (operation === "check" || operation === "run")) || (media && !media.sample)) {
-      const action = !native
-        ? "Send and Simulate"
-        : operation === "check"
-          ? "Check Compatibility"
-          : "Run Inference";
+      const action = live
+        ? "Start Stream"
+        : !native
+          ? "Send and Simulate"
+          : operation === "check"
+            ? "Check Compatibility"
+            : "Run Inference";
       const app = work.candidate.work.local.sources.find((f) => f.role === "application")!;
       const confirmation = await window.showWarningMessage(
         native
           ? "Execute " + app.path + " on " + ssh.host + "?"
-          : "Send this " + (video ? "video" : "image") + " to " + ssh.host + " for simulation?",
+          : live
+            ? "Start " + live.label + " on " + ssh.host + " for simulation?"
+            : "Send this " + (video ? "video" : "image") + " to " + ssh.host + " for simulation?",
         {
           modal: true,
           detail:
@@ -755,12 +828,23 @@ class Workspace {
               : video
                 ? "Simulation uses sample detections on the SSH host."
                 : "The SSH host will receive the image pixels. Simulation uses fixed sample detections.") +
-            (video
-              ? "\n\nSend every decoded frame as 640 × 640 RGB pixels from " +
-                video.view.name +
-                ". Audio and the original file stay on the workspace host.\nVideo SHA-256: " +
-                video.view.sha256
-              : "") +
+            (live
+              ? "\n\nOpen " +
+                live.label +
+                " on " +
+                ssh.host +
+                " at up to " +
+                live.fps +
+                " FPS. Live previews return to this window over SSH. The source may reconnect automatically." +
+                (live.kind === "rtsp"
+                  ? " The camera link uses unencrypted RTSP. Use only a trusted network."
+                  : "")
+              : video
+                ? "\n\nSend every decoded frame as 640 × 640 RGB pixels from " +
+                  video.view.name +
+                  ". Audio and the original file stay on the workspace host.\nVideo SHA-256: " +
+                  video.view.sha256
+                : "") +
             (image
               ? "\n\nSend 640 × 640 RGB pixels from " +
                 image.view.name +
@@ -1135,6 +1219,7 @@ class Workspace {
 
   private receive(m: ViewMessage): unknown {
     if (this.current?.revision !== this.revision) return;
+    if (m.type === "liveInput") return this.liveInput(m.action);
     if (this.probe && !["tab", "cancelProbe", "showLogs"].includes(m.type)) return;
     switch (m.type) {
       case "sshConnect":

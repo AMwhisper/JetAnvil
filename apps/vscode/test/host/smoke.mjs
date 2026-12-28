@@ -54,6 +54,7 @@ const temp = mkdtempSync(join(tmpdir(), "jetanvil-host-"));
 // profile exercises Restricted Mode without exposing the host inventory.
 const video = process.argv.includes("--video");
 const check = video && process.argv.includes("--check");
+const live = video && process.argv.includes("--live");
 const release = video && process.argv.includes("--release");
 const restricted = !video && process.env.JETANVIL_TEST_RESTRICTED === "1";
 const sshConfig = process.env.JETANVIL_SSH_TEST_CONFIG;
@@ -104,7 +105,7 @@ function prepareVideo() {
     main: "./video-demo.cjs",
     activationEvents: ["onStartupFinished"],
   });
-  save(dir("driver/expected.json"), { version, sshConfig, check, release });
+  save(dir("driver/expected.json"), { version, sshConfig, check, release, live });
 }
 
 try {
@@ -123,7 +124,7 @@ try {
     "workbench.startupEditor": "none",
     "workbench.enableExperiments": false,
     ...(video
-      ? { "window.title": "JetAnvil · Local video demo" }
+      ? { "window.title": live ? "JetAnvil · Local live stream" : "JetAnvil · Local video demo" }
       : { "security.workspace.trust.startupPrompt": "never" }),
     "chat.disableAIFeatures": true,
     "window.restoreWindows": "none",
@@ -186,7 +187,8 @@ try {
         console.log(
           "JetAnvil ready · " +
             (release ? "orin-nano-release" : "orin-nano-dev") +
-            " · Device → Remote deployment → Run video",
+            " · Device → Remote deployment → " +
+            (live ? "Start stream" : "Run video"),
         );
         clearInterval(monitor);
       } else if (existsSync(report)) {
@@ -205,7 +207,13 @@ try {
     if (error) throw new Error(error);
     if (status !== 0) throw new Error("VS Code host exited with status " + status);
     console.log(
-      "JetAnvil " + version + (video ? " · video demo check passed" : " · isolated VSIX smoke test passed"),
+      "JetAnvil " +
+        version +
+        (live
+          ? " · live stream check passed"
+          : video
+            ? " · video demo check passed"
+            : " · isolated VSIX smoke test passed"),
       checks,
     );
   } else if (!interactive || !existsSync(ready) || status !== 0) {

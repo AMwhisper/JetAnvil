@@ -27,3 +27,4 @@ export {
   type VideoFrame,
   type VideoTelemetry,
 } from "./video.ts";
+export { validateCaptureSource, type CaptureSource } from "./capture.ts";

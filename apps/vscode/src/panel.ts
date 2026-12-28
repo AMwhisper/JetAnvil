@@ -12,6 +12,7 @@ export class WorkspacePanel {
   constructor(
     private readonly extension: vscode.Uri,
     private readonly receive: (message: ViewMessage) => void,
+    private readonly closed: () => void,
   ) {}
 
   get isReady() {
@@ -51,6 +52,7 @@ export class WorkspacePanel {
         this.flush = undefined;
         this.panel = undefined;
         this.ready = false;
+        this.closed();
       }
     });
     const nonce = randomBytes(18).toString("base64");

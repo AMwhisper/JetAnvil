@@ -3,6 +3,7 @@ import { deployFingerprint } from "@jetanvil/core";
 import {
   executeDeployment,
   executeVideo,
+  type CaptureSource,
   type DeploymentRequest,
   type DeploymentResult,
   type EngineLog,
@@ -13,6 +14,7 @@ import { recheckInputs, type EngineWork } from "./artifacts.ts";
 import type { DeploymentOperation, DeploymentView, VideoView, ImageView, ViewState } from "./protocol.ts";
 import { workspaceParams } from "./remote.ts";
 import { videoFrames, type VideoInput } from "./video.ts";
+import { liveInput, liveFrame, type LiveInput } from "./live.ts";
 import type { ImageInput } from "./image.ts";
 
 type SSH = NonNullable<ViewState["ssh"]>;
@@ -36,7 +38,8 @@ export class DeploymentSession {
   private runResult?: DeploymentResult;
   private image?: ImageInput;
 
-  private video?: VideoInput;
+  private video?: VideoInput | LiveInput;
+  private finish?: AbortController;
   private videoView?: VideoView;
 
   selectImage(image?: ImageInput) {
@@ -47,7 +50,31 @@ export class DeploymentSession {
     this.selectInput(undefined, video);
   }
 
-  private selectInput(image?: ImageInput, video?: VideoInput) {
+  selectLive(source?: CaptureSource) {
+    this.selectInput(undefined, source && liveInput(source));
+  }
+
+  changeFps(fps: number) {
+    if (this.video && "capture" in this.video && this.video.capture.fps !== fps)
+      this.selectLive({ ...this.video.capture, fps });
+  }
+
+  stopLive() {
+    const view = this.videoView;
+    if (
+      !this.finish ||
+      this.finish.signal.aborted ||
+      !view?.live ||
+      !view.frame ||
+      this.job?.status !== "running"
+    )
+      return false;
+    this.videoView = { ...view, live: { ...view.live, stopping: true } };
+    this.finish.abort();
+    return true;
+  }
+
+  private selectInput(image?: ImageInput, video?: VideoInput | LiveInput) {
     if (!this.candidate || this.job?.status === "running") return;
     this.image = image;
     this.video = video;
@@ -185,6 +212,9 @@ export class DeploymentSession {
       if (this.job !== job) return;
       const onLog = (line: EngineLog) => {
         if (this.job !== job) return;
+        const view = this.videoView;
+        if (view?.live && line.stream === "system" && line.text.startsWith("Live capture reconnecting"))
+          this.videoView = { ...view, live: { ...view.live, reconnecting: true } };
         if (job.logs.length >= 200) {
           job.logs.shift();
           job.dropped++;
@@ -197,23 +227,31 @@ export class DeploymentSession {
         const previous = this.videoView?.result;
         let pending: ImageView | undefined;
         const timestamps: number[] = [];
-        // Closing an async generator alone cannot interrupt a pending codec read or pacing timer.
+        const started = performance.now();
         const decoder = new AbortController();
+        const live = operation === "run" && "capture" in video ? video.capture : undefined;
+        const finish = live ? new AbortController() : undefined;
+        this.finish = finish;
         const frames =
-          operation === "run"
+          operation === "run" && "path" in video
             ? videoFrames(video, AbortSignal.any([signal, decoder.signal]), (preview) => {
                 pending = preview;
               })
             : undefined;
         const result = await executeVideo(
           client,
-          { ...request, operation, videoSha256: video.view.sha256 },
+          { ...request, operation, videoSha256: video.view.sha256, ...(live && { capture: live }) },
           frames,
           signal,
-          (frame) => {
+          async (event) => {
             if (this.job !== job) return;
-            if (!pending || pending.sha256 !== frame.imageSha256)
+            const rendered = live ? await liveFrame(video.view, event) : { frame: event, preview: pending };
+            if (this.job !== job) return;
+            signal.throwIfAborted();
+            const { frame, preview } = rendered;
+            if (!preview || preview.sha256 !== frame.imageSha256)
               throw new Error("Frame and preview do not match.");
+            pending = undefined;
             const now = performance.now();
             timestamps.push(now);
             if (timestamps.length > 10) timestamps.shift();
@@ -221,23 +259,38 @@ export class DeploymentSession {
             const fps = elapsed > 0 ? ((timestamps.length - 1) * 1000) / elapsed : null;
             const { latencyMs, telemetry } = frame;
             const history = [...(this.videoView?.history ?? []).slice(-39), { fps, latencyMs, telemetry }];
+            const stream =
+              "live" in rendered ? { ...rendered.live, stopping: !!finish?.signal.aborted } : undefined;
             this.videoView = {
               ...video.view,
-              preview: pending,
+              preview,
               frame,
               fps,
               history,
-              timeMs: video.view.sourceFps ? ((frame.index - 1) * 1000) / video.view.sourceFps : 0,
+              live: stream,
+              timeMs: live
+                ? now - started
+                : video.view.sourceFps
+                  ? ((frame.index - 1) * 1000) / video.view.sourceFps
+                  : 0,
             };
-            pending = undefined;
-            publish(undefined, true);
+            publish(undefined, !live || frame.index !== 1);
           },
           onLog,
-        ).finally(() => decoder.abort());
+          finish?.signal,
+        ).finally(() => {
+          decoder.abort();
+          if (this.finish === finish) this.finish = undefined;
+        });
         if (this.job !== job) return;
         if (operation === "verify" && !isDeepStrictEqual({ ...previous, operation }, result))
           throw new Error("Stored video results differ from the completed run.");
-        this.videoView = { ...this.videoView!, result };
+        const current = this.videoView!;
+        this.videoView = {
+          ...current,
+          result,
+          live: current.live && { ...current.live, stopping: false, reconnecting: false },
+        };
         this.completed.push(operation);
         job.status = "succeeded";
         return result;
@@ -255,6 +308,7 @@ export class DeploymentSession {
       if (this.job !== job) return;
       job.status = error instanceof Error && error.name === "AbortError" ? "canceled" : "failed";
       job.error = error instanceof Error ? error.message : "Remote deployment failed.";
+      if (this.videoView?.live) this.videoView = this.video?.view;
       if (job.status === "failed") {
         this.completed = [];
         this.runResult = undefined;

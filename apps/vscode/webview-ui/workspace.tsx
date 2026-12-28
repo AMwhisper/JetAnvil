@@ -317,7 +317,7 @@ export function Workspace({ state, send }: Props) {
     lastVideo.current = video;
     if (!video || state.tab !== "device") return;
     const steps = document.querySelector(".deployment-steps");
-    const frame = document.querySelector(".video-monitor .detection-frame");
+    const frame = document.querySelector(".video-monitor :is(.detection-frame, .live-placeholder)");
     if (!steps || !frame) return;
     if (
       steps.getBoundingClientRect().top < -1 ||

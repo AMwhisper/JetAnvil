@@ -131,6 +131,11 @@ def serve(connection, host_key, client_key, remote, resources, trace):
                         if method == "video.start":
                             transcript = hashlib.sha256()
                             video_event("start", params["operation"], params["videoSha256"])
+                            if "capture" in params:
+                                sample = params["capture"] == {"kind": "sample", "fps": 10}
+                                video_event("capture", "sample" if sample else "unexpected")
+                            if b'"url"' in raw or b"rtsp://" in raw.lower():
+                                video_event("unexpected endpoint")
                         if method == "video.frame":
                             block = base64.b64decode(params["data"], validate=True)
                             if params["offset"] == 0:
@@ -138,7 +143,7 @@ def serve(connection, host_key, client_key, remote, resources, trace):
                             frame.update(block)
                             video_event("chunk", params["index"], params["offset"], len(block),
                                         params["imageSha256"], frame.hexdigest())
-                        if method in ("video.finish", "video.cancel"):
+                        if method in ("video.next", "video.finish", "video.cancel"):
                             video_event(method.split(".")[1])
                         if method == "deployment.frame" and "data" in params:
                             block = base64.b64decode(params["data"], validate=True)
@@ -161,6 +166,16 @@ def serve(connection, host_key, client_key, remote, resources, trace):
                             event = json.loads(result).get("result", {})
                             if event.get("status") == "frame":
                                 observation = event["frame"]
+                                if "live" in observation:
+                                    # Only the wire preview is omitted from the transcript.
+                                    # Independently recover the padded inference digest.
+                                    live = observation["live"]
+                                    pixels = base64.b64decode(live.pop("rgb"), validate=True)
+                                    pad = bytes([114]) * (640 * 140 * 3)
+                                    actual = hashlib.sha256(pad + pixels + pad).hexdigest()
+                                    video_event("live", len(pixels), actual, live["dropped"],
+                                                live["reconnects"], live["ageMs"])
+                                    del pixels
                                 transcript.update(json.dumps(observation, sort_keys=True,
                                                              separators=(",", ":")).encode() + b"\n")
                                 video_event("frame", observation["index"], observation["imageSha256"],
@@ -233,15 +248,16 @@ def main():
     parser = argparse.ArgumentParser(description="Run JetAnvil in an isolated local SSH fixture.",
                                      allow_abbrev=False)
     parser.add_argument("--video", action="store_true", help="launch the offline video demo from the VSIX")
+    parser.add_argument("--live", action="store_true", help="use a real-time test pattern instead of a file")
     parser.add_argument("--release", action="store_true", help="use the release environment with --video")
     parser.add_argument("--check", action="store_true", help="automatically check the video demo and exit")
     args = parser.parse_args()
-    if not args.video and (args.release or args.check):
-        parser.error("--release and --check require --video")
+    if not args.video and (args.release or args.check or args.live):
+        parser.error("--release, --live and --check require --video")
     if args.video:
         resources = video_bundle()
-        if not all(shutil.which(tool) for tool in ("ffmpeg", "ffprobe")):
-            sys.exit("The video demo needs ffmpeg and ffprobe on PATH. Install Ubuntu's ffmpeg package.")
+        if not all(os.access(tool, os.X_OK) for tool in ("/usr/bin/ffmpeg", "/usr/bin/ffprobe")):
+            sys.exit("The video demo needs ffmpeg and ffprobe in /usr/bin. Install Ubuntu's ffmpeg package.")
         if not shutil.which("node"):
             sys.exit("The video demo needs Node.js on PATH. Install Node.js 24 or 26.")
         signal.signal(signal.SIGTERM, interrupted)

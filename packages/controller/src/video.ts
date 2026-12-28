@@ -1,5 +1,12 @@
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  decodeLive,
+  validateCaptureSource,
+  type CaptureSource,
+  type Counters,
+  type LiveFrame,
+} from "./capture.ts";
+import {
   deploymentJob,
   detection,
   snapshotRGB,
@@ -17,6 +24,8 @@ export type VideoRequest = Pick<
 > & {
   operation: "run" | "verify";
   videoSha256: string;
+  /** Live runs use a random 32-byte stream ID for videoSha256. Verification never reopens a source. */
+  capture?: CaptureSource;
 };
 
 export type VideoTelemetry = {
@@ -33,6 +42,7 @@ export type VideoFrame = {
   latencyMs: number;
   boxes: DetectionBox[];
   telemetry: VideoTelemetry;
+  live?: LiveFrame;
 };
 
 export type VideoResult = Pick<VideoRequest, "operation" | "fingerprint" | "engineSha256" | "videoSha256"> & {
@@ -52,12 +62,15 @@ export function executeVideo(
   signal: AbortSignal,
   onFrame?: (frame: VideoFrame) => void,
   onLog?: (log: EngineLog) => void,
+  finish?: AbortSignal,
 ): Promise<VideoResult> {
-  return client.executeVideo(request, frames, signal, onFrame, onLog);
+  return client.executeVideo(request, frames, signal, onFrame, onLog, finish);
 }
 
 const maxFrames = 100000;
 const maxLatencyMs = 300000;
+// Never pass an echoed RTSP address into diagnostics or the UI.
+const redact = (text: string) => (/rtsp:\/\//i.test(text) ? "RTSP source details withheld." : text);
 type Totals = { frames: number; detections: number; latencyMs: number };
 
 function parameters(input: VideoRequest, frames: AsyncIterable<Uint8Array> | undefined): VideoRequest {
@@ -71,15 +84,20 @@ function parameters(input: VideoRequest, frames: AsyncIterable<Uint8Array> | und
       "runId",
       "resultSha256",
       "videoSha256",
+      "capture",
     ]) ||
     !digest(input.videoSha256) ||
     (input.operation !== "run" && input.operation !== "verify") ||
-    (input.operation === "run" ? typeof frames?.[Symbol.asyncIterator] !== "function" : frames !== undefined)
+    ("capture" in input && input.operation !== "run") ||
+    (input.operation === "run" && !("capture" in input)
+      ? typeof frames?.[Symbol.asyncIterator] !== "function"
+      : frames !== undefined)
   )
     throw new Error("Video run requires a frame source and video verify accepts only the receipt.");
-  const { videoSha256, ...deployment } = input;
+  const { videoSha256, capture, ...deployment } = input;
   const bound = deploymentJob.parameters(deployment);
-  return { ...bound, operation: input.operation, videoSha256 };
+  const request = { ...bound, operation: input.operation, videoSha256 };
+  return "capture" in input ? { ...request, capture: validateCaptureSource(capture) } : request;
 }
 
 function bounded(value: unknown, lower: number, upper: number): value is number {
@@ -110,24 +128,27 @@ function telemetry(value: unknown): VideoTelemetry {
   return { gpuPercent, memoryUsedMiB, memoryTotalMiB, temperatureC, sensor };
 }
 
-function decodeFrame(value: unknown, index: number, imageSha256: string): VideoFrame {
+function decodeFrame(value: unknown, index: number, expected: string | Counters): VideoFrame {
   if (
-    !fields(value, ["index", "imageSha256", "latencyMs", "boxes", "telemetry"]) ||
+    !fields(value, ["index", "imageSha256", "latencyMs", "boxes", "telemetry", "live"]) ||
     value.index !== index ||
-    value.imageSha256 !== imageSha256 ||
+    !digest(value.imageSha256) ||
+    (typeof expected === "string" && ("live" in value || value.imageSha256 !== expected)) ||
     !bounded(value.latencyMs, 0, maxLatencyMs) ||
     value.latencyMs === 0 ||
     !Array.isArray(value.boxes) ||
     value.boxes.length > 100
   )
     throw new Error("Unexpected video frame identity, latency or detections.");
-  return {
+  const frame: VideoFrame = {
     index,
-    imageSha256,
+    imageSha256: value.imageSha256,
     latencyMs: value.latencyMs,
     boxes: value.boxes.map((box) => detection(box, 1)),
     telemetry: telemetry(value.telemetry),
   };
+  if (typeof expected !== "string") frame.live = decodeLive(value.live, frame.imageSha256, expected);
+  return frame;
 }
 
 function decodeResult(value: unknown, request: VideoRequest, totals: Totals): VideoResult {
@@ -187,19 +208,16 @@ function decodeResult(value: unknown, request: VideoRequest, totals: Totals): Vi
   };
 }
 
-// The producer can block on a decoder pipe. Do not leave a remote application
-// waiting indefinitely when the source stalls, the user stops or SSH closes.
-async function nextFrame(iterator: AsyncIterator<Uint8Array>, signal: AbortSignal) {
+// Neither a stalled decoder nor an asynchronous preview encoder should keep
+// the remote application open after cancellation or a disconnect.
+async function frameStep<T>(step: () => T, signal: AbortSignal) {
   signal.throwIfAborted();
   const stop = Promise.withResolvers<never>();
   const abort = () => stop.reject(signal.reason);
-  const timer = setTimeout(
-    () => stop.reject(new Error("Timed out waiting for a decoded video frame.")),
-    60000,
-  );
+  const timer = setTimeout(() => stop.reject(new Error("Timed out processing a video frame.")), 60000);
   signal.addEventListener("abort", abort, { once: true });
   try {
-    return await Promise.race([iterator.next(), stop.promise]);
+    return await Promise.race([Promise.resolve().then(step), stop.promise]);
   } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", abort);
@@ -222,6 +240,7 @@ export async function streamVideo(
   stop: AbortSignal,
   onFrame?: (frame: VideoFrame) => void,
   onLog?: (log: EngineLog) => void,
+  finish?: AbortSignal,
 ): Promise<VideoResult> {
   stop.throwIfAborted();
   const request = parameters(input, frames);
@@ -246,13 +265,16 @@ export async function streamVideo(
     active = jobId;
     const totals: Totals = { frames: 0, detections: 0, latencyMs: 0 };
     let nextLog = 1;
-    let awaiting: string | undefined;
+    let awaiting: string | Counters | undefined;
+    const counters = { dropped: 0, reconnects: 0 };
     let finishing = request.operation === "verify";
     for (;;) {
       signal.throwIfAborted();
       const before = performance.now();
       const event = await rpc("video.poll", { jobId }, (value) => {
         const update = jobUpdate(value, jobId, nextLog, "video");
+        if (update.error) update.error = redact(update.error);
+        for (const line of update.logs) line.text = redact(line.text);
         if (
           (update.status === "ready" && (finishing || awaiting || totals.frames)) ||
           (update.status === "frame" && (!awaiting || finishing)) ||
@@ -282,26 +304,42 @@ export async function streamVideo(
         totals.detections += event.frame.boxes.length;
         totals.latencyMs += event.frame.latencyMs;
         awaiting = undefined;
-        onFrame?.(event.frame);
+        const { live } = event.frame;
+        if (live) {
+          counters.dropped = live.dropped;
+          counters.reconnects = live.reconnects;
+        }
+        if (onFrame) await frameStep(() => onFrame(event.frame!), signal);
+        signal.throwIfAborted();
       }
-      // Pull exactly once after ready or the preceding frame result. Only
-      // one RGB snapshot and constant-size counters survive across a poll.
-      const next = await nextFrame(iterator!, signal);
-      signal.throwIfAborted();
-      if (next.done) {
+      // A graceful stop drains the outstanding frame before publishing its
+      // receipt. Cancellation bypasses finish and discards the whole job.
+      if (request.capture && (!totals.frames || (!finish?.aborted && totals.frames < maxFrames))) {
+        await rpc("video.next", { jobId }, (value) => {
+          if (!fields(value, ["requested"]) || value.requested !== true)
+            throw new Error("Invalid live frame acknowledgement.");
+        });
+        awaiting = counters;
+        continue;
+      }
+      if (iterator) {
+        const next = await frameStep(() => iterator.next(), signal);
+        signal.throwIfAborted();
+        if (!next.done) {
+          if (totals.frames >= maxFrames) throw new Error("Video exceeds 100,000 frames.");
+          const frame = snapshotRGB(next.value);
+          awaiting = frame.imageSha256;
+          await uploadRGB(rpc, signal, frame, { jobId, index: totals.frames + 1 });
+          continue;
+        }
         sourceDone = true;
         if (!totals.frames) throw new Error("The video did not yield any frames.");
-        await rpc("video.finish", { jobId }, (value) => {
-          if (!fields(value, ["finishing"]) || value.finishing !== true)
-            throw new Error("Invalid video finish acknowledgement.");
-        });
-        finishing = true;
-      } else {
-        if (totals.frames >= maxFrames) throw new Error("Video exceeds 100,000 frames.");
-        const frame = snapshotRGB(next.value);
-        awaiting = frame.imageSha256;
-        await uploadRGB(rpc, signal, frame, { jobId, index: totals.frames + 1 });
       }
+      await rpc("video.finish", { jobId }, (value) => {
+        if (!fields(value, ["finishing"]) || value.finishing !== true)
+          throw new Error("Invalid video finish acknowledgement.");
+      });
+      finishing = true;
     }
   } finally {
     clearTimeout(timeout);

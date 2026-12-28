@@ -1162,3 +1162,155 @@ it("separates live frame metrics from the full video receipt and requires a matc
   expect(stale).not.toContain(videoResult.resultSha256);
   expect(stale).not.toContain("Video result verified");
 });
+
+const stream: NonNullable<VideoView["live"]> = {
+  kind: "sample",
+  label: "Live test pattern",
+  fps: 10,
+  ageMs: 93,
+  dropped: 6,
+  reconnects: 2,
+  reconnecting: false,
+  stopping: false,
+};
+
+const pendingStream: Partial<VideoView> = {
+  live: { ...stream, ageMs: null, dropped: 0, reconnects: 0 },
+  preview: { ...image, sha256: "", preview: "" },
+  frame: undefined,
+  fps: null,
+  history: [],
+};
+
+it("offers camera and test-pattern sources and reveals a stream without loading an empty preview", () => {
+  const entry = render(withDeployment());
+  expect(entry).toContain("Camera or RTSP");
+  expect(entry).toContain("Sample stream");
+  expect(entry).not.toContain("Start stream");
+  const chosen = render(withVideo(pendingStream, { job: undefined }));
+  for (const text of [
+    "Live test pattern",
+    "Start stream",
+    "Stream ID",
+    "Preview frames return to VS Code over SSH.",
+    "Ready to stream",
+    "Change target FPS",
+    "30 minutes or 100,000 frames",
+  ])
+    expect(chosen).toContain(text);
+  for (const text of [
+    "Video SHA-256",
+    "Source time",
+    "Run video",
+    "Stop &amp; save",
+    "detection-frame",
+    "0 × 0",
+    "Audio stays local",
+  ])
+    expect(chosen).not.toContain(text);
+  const waiting = render(withVideo(pendingStream));
+  expect(waiting).toContain("Waiting for frames…");
+  expect(waiting).toMatch(/disabled=""[^>]*>Stop &amp; save/);
+  expect(waiting).toContain("Cancel &amp; discard");
+  expect(waiting).not.toContain("Change target FPS");
+});
+
+it("separates live host and transport measurements from simulated detections", () => {
+  const active = render(withVideo({ live: stream }));
+  for (const text of [
+    "Live stream monitor",
+    "Test pattern",
+    "Simulated detection",
+    "Start stream · Running",
+    "Frame 16",
+    "End-to-end FPS",
+    "Target FPS</dt><dd>10",
+    "Frames skipped</dt><dd>6",
+    "Frame age on host</dt><dd>93 ms",
+    "Reconnects</dt><dd>2",
+    "Demo latency",
+    "SSH host telemetry",
+    "cup 94%",
+    "Stop &amp; save",
+    "Cancel &amp; discard",
+  ])
+    expect(active).toContain(text);
+  for (const label of ["Camera or RTSP", "Sample stream", "Clear"])
+    expect(active).toMatch(new RegExp('disabled=""[^>]*>' + label));
+  expect(active).not.toMatch(/disabled=""[^>]*>Stop &amp; save/);
+  expect(active).not.toContain('aria-label="Video progress"');
+  expect(active).not.toContain("Source time");
+  const stopping = render(withVideo({ live: { ...stream, stopping: true } }));
+  expect(stopping).toContain("Saving…");
+  expect(stopping).toMatch(/disabled=""[^>]*>Stop &amp; save/);
+  expect(stopping).not.toContain("Stream result verified");
+});
+
+it("uses device labels without rendering a source URL or credential fields", () => {
+  for (const [kind, title] of [
+    ["usb", "USB camera"],
+    ["csi", "CSI camera"],
+    ["rtsp", "RTSP stream"],
+  ] as const) {
+    const page = render(
+      withVideo(
+        { live: { ...stream, kind, label: title }, name: "rtsp://private.invalid/source" },
+        { mode: "native" },
+      ),
+    );
+    expect(page).toContain(title);
+    expect(page).toContain("Native inference");
+    expect(page).toContain("Inference latency");
+    for (const text of ["Simulated detection", "Demo latency", "private.invalid", 'type="password"'])
+      expect(page).not.toContain(text);
+  }
+});
+
+it("hides the last live frame, detections and telemetry during reconnect, after cancel and on mismatched pixels", () => {
+  const retry = render(withVideo({ live: { ...stream, reconnecting: true } }));
+  expect(retry).toContain("Reconnecting…");
+  expect(retry).toContain("The previous frame is hidden.");
+  const canceled = render(
+    withVideo(
+      { live: stream },
+      {
+        job: { operation: "run", status: "canceled", logs: [], dropped: 0 },
+      },
+    ),
+  );
+  expect(canceled).toContain("Stream ended");
+  const mismatch = render(withVideo({ live: stream, preview: { ...image, sha256: "1".repeat(64) } }));
+  expect(mismatch).toContain("Waiting for a matching frame preview.");
+  for (const page of [retry, canceled, mismatch]) {
+    for (const stale of [image.preview, "object-outline", "cup 94%", "SSH host telemetry", ">Live<"])
+      expect(page).not.toContain(stale);
+  }
+});
+
+it("requires separate verification of the saved stream result and rejects another stream's receipt", () => {
+  for (const operation of ["run", "verify"] as const) {
+    const page = render(
+      withVideo(
+        { live: stream, result: { ...videoResult, operation } },
+        {
+          actions: ["check", "deploy", "run", "verify"],
+          completed: ["check", "deploy", "run"],
+          job: { operation, status: "succeeded", logs: [], dropped: 0 },
+        },
+      ),
+    );
+    expect(page).toContain(operation === "run" ? "Awaiting verification" : "Stream result verified");
+    expect(page).toContain(videoResult.resultSha256);
+    expect(page).not.toContain("Stop &amp; save");
+    expect(page).not.toContain("Cancel &amp; discard");
+  }
+  const stale = render(
+    withVideo(
+      { live: stream, result: { ...videoResult, videoSha256: "0".repeat(64) } },
+      { job: { operation: "verify", status: "succeeded", logs: [], dropped: 0 } },
+    ),
+  );
+  expect(stale).toContain("Start the stream again.");
+  expect(stale).not.toContain("Stream result verified");
+  expect(stale).not.toContain(videoResult.resultSha256);
+});

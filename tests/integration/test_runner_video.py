@@ -181,7 +181,14 @@ int main(int argc, char **argv) {
         size_t n = fread(data, 1, sizeof(data), stdin);
         if (!n && feof(stdin)) break;
         if (n != sizeof(data)) return 13;
-        for(int j=0; j<sizeof(data); ++j) if(data[j] != (j%256)) return 14;
+        for(int j=0; j<sizeof(data); ++j) {
+            int expected = j%256;
+            if (mode == 'a') {
+                int row = j/(640*3);
+                expected = (row < 140 || row >= 500) ? 114 : ((j - 140*640*3)%256);
+            }
+            if (data[j] != expected) return 14;
+        }
         fprintf(stderr, "received frame %d\n",i);
         if (mode == 'l') for (int j=0; j<40000; j++) putchar('X');
         printf("{\"version\":3,\"operation\":\"video\",\"index\":%u,\"latencyMs\":%u,\"boxes\":[]}\n",

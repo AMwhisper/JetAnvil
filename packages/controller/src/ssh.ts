@@ -428,9 +428,18 @@ export class SSHConnection {
     signal: AbortSignal,
     onFrame?: (frame: VideoFrame) => void,
     onLog?: (log: JobLog) => void,
+    finish?: AbortSignal,
   ) {
     return this.#exclusive("video", (rpc) =>
-      streamVideo(rpc, input, frames, AbortSignal.any([signal, this.#disconnected.signal]), onFrame, onLog),
+      streamVideo(
+        rpc,
+        input,
+        frames,
+        AbortSignal.any([signal, this.#disconnected.signal]),
+        onFrame,
+        onLog,
+        finish,
+      ),
     );
   }
 

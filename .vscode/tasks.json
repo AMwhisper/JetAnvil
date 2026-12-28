@@ -2,6 +2,13 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "JetAnvil: Local live stream",
+      "type": "process",
+      "command": "/usr/bin/python3",
+      "args": ["-I", "-B", "apps/vscode/test/host/loopback.py", "--video", "--live"],
+      "problemMatcher": []
+    },
+    {
       "label": "JetAnvil: Local video demo",
       "type": "process",
       "command": "/usr/bin/python3",

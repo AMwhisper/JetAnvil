@@ -1,23 +1,29 @@
 # JetAnvil
 
-JetAnvil 用可追溯的数据帮助开发者选择 Jetson 软件栈和部署依赖。当前里程碑为 **P2.15 · Video Inference & Real-time Monitoring**。[VS Code 扩展](apps/vscode)和命令行示例共用 [TypeScript Core](packages/core/src/index.ts)，结合 [jetanvil.yaml](examples/yolov8-tensorrt/jetanvil.yaml)、[JetPack 6.2.1 增强快照](data/snapshots/registry-v2-jetpack-6.2.1.json)和设备清单，解释软件包选择、任务依赖及增量构建决策。扩展通过 [Controller](packages/controller/src/index.ts) 和 [Runner](python/runner/runner.py) 只读探测本机或 SSH 主机，比较项目中的各环境，按需准备远程工作区、同步产物，在设备上调用 `trtexec` 构建 TensorRT FP16 Engine 并跨环境复用。开发和发布环境都支持检查兼容性、部署应用、对图片或视频逐帧推理。英文界面实时显示检测框、类别、置信度和端到端 FPS，并从 SSH 主机采集 GPU 负载、内存用量和温度。也可以在独立临时目录演练任务，查看实时日志。
+JetAnvil 用可追溯的数据帮助开发者选择 Jetson 软件栈和部署依赖。当前里程碑为 **P2.16 · Live Camera & RTSP Streaming**。[VS Code 扩展](apps/vscode)和命令行示例共用 [TypeScript Core](packages/core/src/index.ts)，结合 [jetanvil.yaml](examples/yolov8-tensorrt/jetanvil.yaml)、[JetPack 6.2.1 增强快照](data/snapshots/registry-v2-jetpack-6.2.1.json)和设备清单，解释软件包选择、任务依赖及增量构建决策。扩展通过 [Controller](packages/controller/src/index.ts) 和 [Runner](python/runner/runner.py) 只读探测本机或 SSH 主机，比较项目中的各环境，按需准备远程工作区、同步产物，在设备上调用 `trtexec` 构建 TensorRT FP16 Engine 并跨环境复用。开发和发布环境都支持检查兼容性、部署应用、对图片、视频文件、USB 或 CSI 摄像头和 RTSP 实时流进行推理。英文界面实时显示检测框、类别、置信度和端到端 FPS，并从 SSH 主机采集 GPU 负载、内存用量和温度。也可以在独立临时目录演练任务，查看实时日志。
 
 ## 在 VS Code 里离线试用
 
-Ubuntu 桌面版 VS Code 1.150 及以上的 1.x 版本可通过 **Extensions → … → Install from VSIX…** 选择 `jetanvil-0.2.15.vsix`，也可在仓库根目录运行下列命令安装已构建的文件。
+Ubuntu 桌面版 VS Code 1.150 及以上的 1.x 版本可通过 **Extensions → … → Install from VSIX…** 选择 `jetanvil-0.2.16.vsix`，也可在仓库根目录运行下列命令安装已构建的文件。
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.15.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.15.vsix
+(cd dist && sha256sum -c jetanvil-0.2.16.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.16.vsix
 ```
 
 从源码构建时，在仓库根目录使用 Node 24 或 26 依次运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
 
-### 在工作站试用视频
+### 在工作站体验实时流
 
-没有开发板时，准备好上述 VSIX 及同名 SHA-256 文件，在仓库根目录运行 `npm run vscode:video`，或选择 **Tasks: Run Task → JetAnvil: Local video demo**。需要系统 Python 3.10+、`python3-paramiko`、OpenSSH 客户端和 `ffmpeg`。演示使用独立的 VS Code 窗口和临时回环 SSH 端点，自动准备内置示例。看到预览后点击 **Run video → Verify result**。关闭演示窗口会清理临时工作区。
+准备好上述 VSIX 和同名 SHA-256 文件，确保已安装系统 Python 3.10+、`python3-paramiko`、OpenSSH 客户端和 `ffmpeg`。在仓库根目录运行 `npm run vscode:live`，或选择 **Tasks: Run Task → JetAnvil: Local live stream**。独立的 VS Code 窗口会通过临时回环 SSH 连接准备内置示例，无需开发板或摄像头。
 
-使用 `npm run vscode:video -- --release` 可体验发布环境的 Engine 复用。使用 `npm run vscode:video -- --check` 可自动播放并验证两个环境。详见[本机演示](docs/vscode/video.md#本机演示)。
+1. 点击 **Start stream**。测试图在本机实时生成，检测框与推理耗时为模拟值。查看端到端 FPS、跳帧、重连次数和主机实测指标。
+2. 看到画面后点击 **Stop & save → Verify result** 验证本次运行。**Cancel & discard** 可直接取消。关闭演示窗口会清理临时工作区。
+3. 使用 `npm run vscode:live -- --release` 体验发布环境的 Engine 复用，或用 `npm run vscode:live -- --check` 自动验证两个环境。接入实际设备请看[实时流指南](docs/vscode/live.md)。
+
+![英文实时流监视器显示测试图、模拟检测、帧率与主机读数](docs/vscode/images/live-stream.png)
+
+若想试用视频文件，运行 `npm run vscode:video`，或选择 **Tasks: Run Task → JetAnvil: Local video demo**。看到预览后点击 **Run video → Verify result**。两种演示都支持 `--release` 和 `--check`。详见[本机视频演示](docs/vscode/video.md#本机演示)。
 
 ### 远程设备与工作区
 
@@ -26,12 +32,12 @@ code --install-extension ./dist/jetanvil-0.2.15.vsix
 3. 在 **Environment match** 切换环境，查看 **Inspect dependencies**。核对主机和环境后，按需点击 **Prepare workspace**。此操作会向远端写入当前环境的生效配置，即使选择了模拟样本。准备工作区时只写配置和清单。
 4. 在 **Artifact sync** 中核对文件，点击 **Preview changes**。确认变更后点击 **Sync artifacts**。开发环境同步 ONNX 和应用。再次预览会重新计算摘要，未变化的文件跳过传输。
 5. 在 **orin-nano-dev → Remote engine** 点击 **Simulate build**。真实 Jetson 上请打开自己的项目，确认依赖齐全，再点 **Build FP16 engine**。观察日志并展开 **Engine details**，再次构建可验证 **Cache hit**。
-6. 在 **Remote deployment** 依次选择 **Check compatibility → Deploy application**。点击 **Sample video** 预览咖啡短片或用 **Choose video** 选择视频文件，然后点击 **Run video**。查看连续画面和监控曲线，拖动 **Minimum confidence** 筛选检测框。播放结束后点击 **Verify result**。
+6. 在 **Remote deployment** 依次选择 **Check compatibility → Deploy application**。选择 **Camera or RTSP** 配置目标主机上的设备，或用 **Sample stream** 生成测试图。点击 **Start stream**，查看连续画面和监控曲线，拖动 **Minimum confidence** 筛选检测框。点击 **Stop & save → Verify result**。
 7. 保持连接，切换到 **orin-nano-release**，准备该环境的工作区后点击 **Reuse engine**。无需上传本地 Engine。若使用自己的预编译 Engine，可另行同步应用与 Engine，再点击 **Verify digest**。在发布环境重复第 6 步。详见[远程构建与复用指南](docs/vscode/engine.md)和[部署与推理指南](docs/vscode/deployment.md)。
 
 内置示例搭配模拟设备使用标为 **Demo files** 的占位文件。自己的项目可用 **Choose file** 指定实际产物。即使选择了模拟设备，点击同步仍会将所列文件写到已连接的 SSH 主机。传输不会安装软件或执行推理。详见[文件同步与验收指南](docs/vscode/artifacts.md)。
 
-视频输入需要 Linux 扩展宿主上的 `ffmpeg` 和 `ffprobe`。样例共 17 帧，模拟检测框随画面移动，推理耗时为示例值。主机监控使用实际读数，无法采集的指标显示 **Unavailable**。详见[视频推理与实时监控指南](docs/vscode/video.md)。
+视频文件可用 **Sample video** 预览咖啡短片，或用 **Choose video** 选择文件，然后点击 **Run video**。文件解码需要 Linux 扩展宿主上的 `ffmpeg` 和 `ffprobe`。样例共 17 帧，模拟检测框随画面移动，推理耗时为示例值。主机监控使用实际读数，无法采集的指标显示 **Unavailable**。详见[视频推理与实时监控指南](docs/vscode/video.md)。
 
 ![英文视频监视器显示移动的示例框、端到端 FPS 和 Ubuntu 主机实测指标](docs/vscode/images/video-monitor.png)
 
@@ -173,6 +179,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 | [P2.13 部署与推理](docs/vscode/deployment.md) · [Deployment 任务](packages/controller/src/deployment.ts) | 兼容性检查、应用与 Engine 成对部署、单帧推理、结果校验 |
 | [P2.14 图片推理与可视化](docs/vscode/images.md) · [原生程序](examples/yolov8-tensorrt/native/main.cpp) | 图片预览与传输、交互检测框、类别与置信度、延迟和估算 FPS |
 | [P2.15 视频推理与实时监控](docs/vscode/video.md) · [视频样例](examples/yolov8-tensorrt/videos/coffee-pan.mp4) | 连续帧、实时检测画面、端到端 FPS、主机 GPU、内存和温度 |
+| [P2.16 摄像头与 RTSP 实时流](docs/vscode/live.md) | 目标主机采集、最新帧预览、限帧、重连和运行记录校验 |
 | [共享样本](fixtures/registry/README.md) | 原始数据摘录、虚构验证记录、反例 |
 | [Python 迁移程序](python/registry/src/jetanvil_registry/migration) · [TypeScript contracts](packages/contracts) | 从原始字节生成和校验，跨语言复算快照身份 |
 

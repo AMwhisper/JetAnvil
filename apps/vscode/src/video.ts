@@ -183,7 +183,7 @@ function pngChunk(type: string, data: Buffer) {
   out.writeUInt32BE(crc32(out.subarray(4, -4)), out.length - 4);
   return out;
 }
-async function preview(rgb: Buffer, width: number, height: number) {
+export async function encodePreview(rgb: Buffer, width: number, height: number) {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width);
   header.writeUInt32BE(height, 4);
@@ -256,7 +256,7 @@ async function* decode(
         name,
         ...geometry,
         sha256: createHash("sha256").update(pixels).digest("hex"),
-        preview: await preview(rgb, w, h),
+        preview: await encodePreview(rgb, w, h),
       };
       yield { image, pixels };
     }

@@ -107,26 +107,65 @@ async function prepareVideo(api, environment, engine) {
       "Unexpected " + task + " result.",
     );
   }
-  const selected = await command(api, "useSampleVideo");
+  const selected = await command(api, expected.live ? "useSampleStream" : "useSampleVideo");
   for (let i = 0; i < 150 && !api.isPanelReady(); i++) await delay(100);
   ensure(api.isPanelReady(), "JetAnvil Workspace did not finish loading.");
   const { deployment } = sample(api, environment);
   const clip = deployment.video;
-  ensure(
-    selected === videoSha &&
-      clip?.sha256 === videoSha &&
-      clip.frameCount === 17 &&
+  const ready = expected.live
+    ? clip?.live?.kind === "sample" && clip.live.fps === 10 && !clip.frame && /^[0-9a-f]{64}$/.test(selected)
+    : selected === videoSha &&
+      clip?.frameCount === 17 &&
       clip.sourceFps === 6 &&
       clip.preview.width === 640 &&
-      clip.preview.height === 426 &&
+      clip.preview.height === 426;
+  ensure(
+    ready &&
+      clip.sha256 === selected &&
       deployment.actions.includes("run") &&
       api.getState().tab === "device",
-    "The bundled 17-frame video is not ready on the Device tab.",
+    "The simulated deployment did not prepare the selected input.",
   );
-  checks.push(environment + " · installed panel, simulated deployment and bundled 17-frame video ready");
+  checks.push(
+    environment + " · " + (expected.live ? "Live test pattern" : "Bundled 17-frame video") + " ready",
+  );
 }
 
-async function runVideo(api, environment, verify) {
+async function checkStream(api, environment) {
+  const before = sample(api, environment).deployment;
+  const running = command(api, "runInference");
+  const stop = async () => {
+    for (let i = 0; i < 200; i++) {
+      await delay(75);
+      const { video, job } = sample(api, environment).deployment;
+      if (job?.status === "failed") throw new Error(job.error);
+      if (video.frame?.index >= 5 && video.fps > 0 && video.live?.ageMs != null) {
+        await command(api, "stopStream");
+        return;
+      }
+    }
+    throw new Error("Timed out waiting for five live frames.");
+  };
+  const [result] = await Promise.all([running, stop()]);
+  ensure(
+    result.frames >= 5 &&
+      result.detections === 2 * result.frames &&
+      result.mode === "simulation" &&
+      result.videoSha256 === before.video.sha256 &&
+      result.engineSha256 === before.engineSha256,
+    "Unexpected live results.",
+  );
+  const receipt = await command(api, "verifyResult");
+  ensure(
+    receipt.operation === "verify" &&
+      receipt.runId === result.runId &&
+      receipt.resultSha256 === result.resultSha256,
+    "Live stream receipt verification failed.",
+  );
+  checks.push(environment + " · stopped and verified " + result.frames + " live frames");
+}
+
+async function checkVideo(api, environment) {
   const { deployment } = sample(api, environment);
   ensure(
     deployment?.mode === "simulation" &&
@@ -150,7 +189,6 @@ async function runVideo(api, environment, verify) {
       clip.frame.imageSha256 === clip.preview.sha256,
     "Unexpected simulated video result in " + environment + ".",
   );
-  if (!verify) return;
   const receipt = await command(api, "verifyResult");
   const final = sample(api, environment).deployment;
   ensure(
@@ -195,23 +233,29 @@ async function launch() {
     await prepareVideo(api, environment, engine);
     if (environment === environments[0])
       fs.writeFileSync(join(__dirname, "ready.json"), JSON.stringify({ environment }));
-    if (expected.check) await runVideo(api, environment, true);
-    else {
-      const revision = api.getState().revision;
-      void vscode.window
-        .showInformationMessage(
-          "JetAnvil · " +
-            environment +
-            " is ready. Run the sample video with simulated detections and live host readings.",
-          "Run video",
-        )
-        .then((choice) => {
-          if (choice === "Run video" && api.getState()?.revision === revision)
-            void runVideo(api, environment, false).catch((error) =>
-              vscode.window.showErrorMessage(error.message),
-            );
-        });
+    if (expected.check) {
+      if (expected.live) await checkStream(api, environment);
+      else await checkVideo(api, environment);
+      continue;
     }
+    const revision = api.getState().revision;
+    const label = expected.live ? "Start stream" : "Run video";
+    void vscode.window
+      .showInformationMessage(
+        "JetAnvil · " + environment + " is ready. Detections are simulated. Host readings are live.",
+        label,
+      )
+      .then((choice) => {
+        if (choice !== label || api.getState()?.revision !== revision) return;
+        isolated();
+        const deployment = sample(api, environment).deployment;
+        if (
+          deployment?.mode === "simulation" &&
+          (expected.live ? deployment.video?.live?.kind === "sample" : deployment.video?.sha256 === videoSha)
+        )
+          return vscode.commands.executeCommand("jetanvil.runInference");
+      })
+      .then(undefined, (error) => vscode.window.showErrorMessage(error.message));
   }
 }
 

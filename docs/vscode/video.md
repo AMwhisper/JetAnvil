@@ -15,17 +15,17 @@
 ```sh
 /usr/bin/ffmpeg -version | head -1
 /usr/bin/ffprobe -version | head -1
-(cd dist && sha256sum -c jetanvil-0.2.15.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.15.vsix
+(cd dist && sha256sum -c jetanvil-0.2.16.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.16.vsix
 ```
 
 - **Sample video** 使用随扩展打包的 [coffee-pan.mp4](../../examples/yolov8-tensorrt/videos/coffee-pan.mp4)。这段无声 H.264 短片由 Rachel Michetti 的 [CC0 咖啡照片](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.coffee)平移裁剪得到。画面为 640 × 426，6 FPS，共 17 帧。
-- **Choose video** 选择 MP4、M4V、MOV、MKV、WebM 或 AVI 本地普通文件。实际编码需由宿主 FFmpeg 支持。大小上限 2 GiB，单帧最多 16,777,216 像素，最多 100,000 帧，视频时长和任务总耗时各限 30 分钟。任务包括 SSH 传输，建议先用短片。当前仅支持文件输入。
+- **Choose video** 选择 MP4、M4V、MOV、MKV、WebM 或 AVI 本地普通文件。实际编码需由宿主 FFmpeg 支持。大小上限 2 GiB，单帧最多 16,777,216 像素，最多 100,000 帧，视频时长和任务总耗时各限 30 分钟。任务包括 SSH 传输，建议先用短片。要从 SSH 主机采集摄像头或 RTSP，请参阅[实时流指南](live.md)。
 - 选择后仅在本机计算源文件 SHA-256、读取视频信息和预览首帧。原始视频、路径、音频和字幕留在扩展宿主。**Run video** 会向指定主机发送源文件摘要及每帧的实际画面。自选视频即使模拟也要确认。**Clear** 回到全黑测试帧。切换媒体会清空上次运行结果，保留有效的兼容性检查和部署。
 
 ## 本机演示
 
-无需配置真实设备。准备仓库根目录下的 `dist/jetanvil-0.2.15.vsix` 和 `.vsix.sha256` 校验文件。在安装了系统 Python、`python3-paramiko`、OpenSSH 客户端、FFmpeg、Node 和桌面 VS Code 的 Ubuntu 机器上，任选一条命令。
+无需配置真实设备。准备仓库根目录下的 `dist/jetanvil-0.2.16.vsix` 和 `.vsix.sha256` 校验文件。在安装了系统 Python、`python3-paramiko`、OpenSSH 客户端、FFmpeg、Node 和桌面 VS Code 的 Ubuntu 机器上，任选一条命令。
 
 ```sh
 npm run vscode:video

@@ -227,6 +227,15 @@ function targetRows(state: ViewState) {
             job?.error ?? deployment.hint,
           ),
         );
+        const live = deployment.video?.live;
+        if (
+          live &&
+          job?.operation === "run" &&
+          job.status === "running" &&
+          deployment.video?.frame &&
+          !live.stopping
+        )
+          rows.push(item("stopStream", "Stop and Save Stream", "debug-stop", "", "stopStream"));
         if (!state.discovery?.busy) {
           if (actions.includes("check")) {
             rows.push(
@@ -245,19 +254,36 @@ function targetRows(state: ViewState) {
                 "chooseVideo",
                 "Choose Inference Video",
                 "device-camera-video",
-                deployment.video?.name ?? "",
+                live ? "" : (deployment.video?.name ?? ""),
                 "chooseVideo",
               ),
             );
             rows.push(
               item("useSampleVideo", "Use Sample Video", "preview", "coffee-pan.mp4", "useSampleVideo"),
             );
-            if (deployment.video) rows.push(item("clearVideo", "Clear Video", "clear-all", "", "clearVideo"));
+            if (deployment.video && !live)
+              rows.push(item("clearVideo", "Clear Video", "clear-all", "", "clearVideo"));
+            rows.push(
+              item(
+                "chooseLiveSource",
+                "Choose Live Source",
+                "broadcast",
+                live?.label ?? "",
+                "chooseLiveSource",
+              ),
+            );
+            rows.push(item("useSampleStream", "Use Test Stream", "play-circle", "", "useSampleStream"));
+            if (live) {
+              rows.push(
+                item("setStreamFps", "Set Stream FPS", "dashboard", live.fps + " FPS", "setStreamFps"),
+              );
+              rows.push(item("clearLiveSource", "Clear Live Source", "clear-all", "", "clearLiveSource"));
+            }
           }
           for (const [op, id, label, icon] of [
             ["check", "checkCompatibility", "Check Compatibility", "verified"],
             ["deploy", "deployApplication", "Deploy Application", "cloud-upload"],
-            ["run", "runInference", "Run Inference", "play"],
+            ["run", "runInference", live ? "Start Stream" : "Run Inference", "play"],
             ["verify", "verifyResult", "Verify Result", "checklist"],
           ] as const) {
             if (actions.includes(op))

@@ -1,8 +1,10 @@
 import { session, setup, stub } from "./ssh-peer.ts";
 import { build, engineWorkspace, hash } from "./workspace.ts";
 import { expect, it, vi } from "vitest";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   executeVideo,
+  validateCaptureSource,
   executeDeployment,
   executeEngine,
   type VideoRequest,
@@ -29,6 +31,7 @@ const verify: VideoRequest = {
   runId: "c".repeat(32),
   resultSha256: "d".repeat(64),
 };
+const live: VideoRequest = { ...run, capture: { kind: "sample", fps: 10 } };
 
 const started =
   session +
@@ -36,7 +39,7 @@ const started =
 import hashlib,base64
 assert request["method"]=="video.start"
 p=request["params"]
-assert set(p)=={"operation","engine","engineSha256","engineSize","fingerprint","videoSha256"} | ({"runId","resultSha256"} if p["operation"]=="verify" else set())
+assert set(p)=={"operation","engine","engineSha256","engineSize","fingerprint","videoSha256"} | ({"runId","resultSha256"} if p["operation"]=="verify" else set()) | ({"capture"} if "capture" in p else set())
 job={"jobId":"b"*32}
 send(job,2)
 def receive(method):
@@ -139,6 +142,13 @@ sys.stdin.read()`,
       executeVideo(connection, { ...run, ...bad } as VideoRequest, source(), signal),
     ).rejects.toThrow();
   await expect(executeVideo(connection, run, undefined, signal)).rejects.toThrow();
+  await expect(executeVideo(connection, live, source(), signal)).rejects.toThrow();
+  await expect(
+    executeVideo(connection, { ...verify, capture: live.capture }, undefined, signal),
+  ).rejects.toThrow();
+  await expect(
+    executeVideo(connection, { ...run, capture: { kind: "usb", device: -1, fps: 1 } }, undefined, signal),
+  ).rejects.toThrow();
   await expect(executeVideo(connection, verify, source(), signal)).rejects.toThrow();
   await expect(executeVideo(connection, run, source(), AbortSignal.abort())).rejects.toMatchObject({
     name: "AbortError",
@@ -162,6 +172,7 @@ it.each([
   'frame["latencyMs"]=0',
   'frame["index"]=2',
   'frame["imageSha256"]="b"*64',
+  'frame["live"]=None',
 ])("rejects malformed or stale frame evidence (%s)", async (mutation) => {
   const { connection } = setup(uploaded + mutation + '\npoll("frame",frame=frame)\nsys.stdin.read()');
   await connection.connect();
@@ -294,7 +305,7 @@ it.each(["abort", "disconnect"] as const)("releases a stalled source on %s", asy
   expect(stub).toHaveBeenCalledOnce();
 });
 
-it("uses the bundled video Runner for multiple frames and verifies the same receipt without resending", async () => {
+async function deployedVideo() {
   const { connection, request, release, existing } = await engineWorkspace();
   const engine = { ...request, ...release, operation: "verify" as const, files: await existing() };
   const chosen = await executeEngine(connection, engine, signal);
@@ -307,6 +318,11 @@ it("uses the bundled video Runner for multiple frames and verifies the same rece
   await executeDeployment(connection, { ...target, operation: "check" }, signal);
   await executeDeployment(connection, { ...target, operation: "deploy" }, signal);
   const req: VideoRequest = { ...target, operation: "run", videoSha256: run.videoSha256 };
+  return { connection, req };
+}
+
+it("uses the bundled video Runner for multiple frames and verifies the same receipt without resending", async () => {
+  const { connection, req } = await deployedVideo();
   const seen: VideoFrame[] = [];
   async function* decode() {
     for (let i = 0; i < 3; i++) {
@@ -334,6 +350,262 @@ it("uses the bundled video Runner for multiple frames and verifies the same rece
   const abort = new AbortController();
   await expect(
     executeVideo(connection, req, source(), abort.signal, () => abort.abort()),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  expect(connection.connected).toBe(true);
+  expect(stub).toHaveBeenCalledOnce();
+}, 12000);
+
+it("accepts only bounded capture devices, rates and credential-free, unambiguous RTSP URLs", () => {
+  const rtsp = (url: string) => ({ kind: "rtsp", fps: 10, url });
+  for (const source of [
+    { kind: "usb", device: 0, fps: 1 },
+    { kind: "csi", device: 63, fps: 30 },
+    live.capture,
+    rtsp("rtsp://192.168.1.200:65535/cam/~A-b_1.1"),
+    rtsp("rtsp://cam-4.box"),
+    rtsp("rtsp://a/" + "a".repeat(1015)),
+  ])
+    expect(validateCaptureSource(source)).toEqual(source);
+  for (const bad of [
+    null,
+    {},
+    { kind: "sample", fps: 0 },
+    { kind: "sample", fps: 31 },
+    { kind: "sample", fps: 1.5 },
+    { kind: "sample", fps: true },
+    { kind: "sample", fps: 1, device: 0 },
+    { kind: "usb", fps: 1, device: 64 },
+    { kind: "csi", fps: 1, device: "0" },
+    { kind: "csi", fps: 1, device: 1.1 },
+    { kind: "unknown", fps: 1 },
+    { ...rtsp("rtsp://cam"), device: 0 },
+    { ...rtsp("rtsp://cam"), secret: "private" },
+    ...[
+      "rtsp://a/" + "a".repeat(1016),
+      "file:///video",
+      "rtsp://private:token@cam/1",
+      "rtsp://cam/a?private",
+      "rtsp://cam/a#private",
+      "rtsp://cam/a%20b",
+      "rtsp://cam:0",
+      "rtsp://cam:65536",
+      "rtsp://cam:080",
+      "rtsp://cam.-a",
+      "rtsp://cam..a",
+      "rtsp://cam.",
+      "rtsp://999.1.1.1",
+      "rtsp://01.2.3.4",
+      "rtsp://cam\n",
+      "rtsp://cam/å",
+      "rtsp://[::1]/a",
+      "rtsp://cam/;cmd",
+    ].map(rtsp),
+  ]) {
+    const validate = () => validateCaptureSource(bad);
+    expect(validate).toThrow(/Invalid capture source/);
+    expect(validate).not.toThrow(/private|rtsp:\/\//);
+  }
+});
+
+const requested =
+  ready +
+  `
+assert p["capture"]=={"kind":"sample","fps":10}
+send({"requested":True},receive("next"))
+raw=b"x"*(640*360*3)
+pad=b"r"*(640*140*3)
+live={"rgb":base64.b64encode(raw).decode("ascii"),"dropped":2,"reconnects":1,"ageMs":33}
+telemetry={"gpuPercent":0,"memoryUsedMiB":42,"memoryTotalMiB":8192,"temperatureC":None,"sensor":None}
+frame={"index":1,"imageSha256":hashlib.sha256(pad+raw+pad).hexdigest(),"latencyMs":3,"telemetry":telemetry,"boxes":[],"live":live}
+`;
+
+it("rejects an ambiguous video.next acknowledgement without pulling another frame", async () => {
+  const { connection } = setup(ready + 'send({"requested":1},receive("next"))\nsys.stdin.read()');
+  await connection.connect();
+  await expect(executeVideo(connection, live, undefined, signal)).rejects.toThrow(/acknowledgement/);
+  expect(connection.connected).toBe(false);
+});
+
+it("allows immediate cancellation during a reconnect while a graceful stop is pending", async () => {
+  const { connection } = setup(
+    requested +
+      `
+poll("running",logs=[{"sequence":2,"stream":"system","text":"Live capture reconnecting"}])
+send({"canceled":True},receive("cancel"))
+sys.stdin.read()`,
+  );
+  await connection.connect();
+  const stop = new AbortController();
+  const task = executeVideo(
+    connection,
+    live,
+    undefined,
+    stop.signal,
+    undefined,
+    (log) => {
+      if (log.sequence === 2) stop.abort();
+    },
+    AbortSignal.abort(),
+  );
+  await expect(task).rejects.toMatchObject({ name: "AbortError" });
+  expect(connection.connected).toBe(true);
+});
+
+it("waits for an asynchronous preview before finishing the in-flight live frame", async () => {
+  const { connection } = setup(
+    requested +
+      `
+poll("running")
+poll("frame",frame=frame)
+send({"finishing":True},receive("finish"))
+result["detections"]=0
+` +
+      end,
+  );
+  await connection.connect();
+  const finish = new AbortController();
+  const result = await executeVideo(
+    connection,
+    live,
+    undefined,
+    signal,
+    async (frame) => {
+      expect(frame.telemetry.memoryUsedMiB).toBe(42);
+      expect(frame.live).toMatchObject({ dropped: 2, reconnects: 1, ageMs: 33 });
+      expect(Buffer.from(frame.live!.pixels).equals(Buffer.alloc(640 * 360 * 3, 120))).toBe(true);
+      await delay(15);
+      finish.abort();
+    },
+    undefined,
+    finish.signal,
+  );
+  expect(result.frames).toBe(1);
+  expect(result).not.toHaveProperty("capture");
+});
+
+it.each([
+  'del frame["live"]',
+  'frame["imageSha256"]=hashlib.sha256(raw).hexdigest()',
+  'live["rgb"]="smaller"',
+  'live["rgb"]="!"+live["rgb"][1:]',
+  'live["ageMs"]=-1',
+  'live["reconnects"]=0.1',
+  'live["dropped"]=9007199254740992',
+  'live["device"]=0',
+])("rejects invalid capture evidence before rendering (%s)", async (mutation) => {
+  const { connection } = setup(requested + mutation + '\npoll("frame",frame=frame)\nsys.stdin.read()');
+  await connection.connect();
+  const seen = vi.fn();
+  await expect(executeVideo(connection, live, undefined, signal, seen)).rejects.toThrow(/live|Live/);
+  expect(seen).not.toHaveBeenCalled();
+  expect(connection.connected).toBe(false);
+});
+
+it.each(["dropped", "reconnects"])("rejects decreasing cumulative %s across frames", async (field) => {
+  const { connection } = setup(
+    requested +
+      `
+poll("frame",frame=frame)
+send({"requested":True},receive("next"))
+live["${field}"]=0
+poll("frame",frame={**frame,"index":2})
+sys.stdin.read()`,
+  );
+  await connection.connect();
+  const seen = vi.fn((frame: VideoFrame) => {
+    frame.live!.dropped = 0;
+    frame.live!.reconnects = 0;
+  });
+  await expect(executeVideo(connection, live, undefined, signal, seen)).rejects.toThrow(/capture counters/);
+  expect(seen).toHaveBeenCalledOnce();
+});
+
+it("cancels a live job even while an asynchronous preview is blocked", async () => {
+  const { connection } = setup(
+    requested +
+      `
+poll("frame",frame=frame)
+send({"canceled":True},receive("cancel"))
+assert read()["method"]=="device.inspect"
+send({"deviceId":"local"},7)
+sys.stdin.read()`,
+  );
+  await connection.connect();
+  const stop = new AbortController();
+  const task = executeVideo(
+    connection,
+    live,
+    undefined,
+    stop.signal,
+    async () => {
+      stop.abort();
+      await new Promise(() => {});
+    },
+    undefined,
+    AbortSignal.abort(),
+  );
+  await expect(task).rejects.toMatchObject({ name: "AbortError" });
+  expect(await connection.inspect("local")).toEqual({ deviceId: "local" });
+});
+
+it("does not expose RTSP URLs echoed in failure events or logs", async () => {
+  const { connection } = setup(
+    started +
+      `
+url=p["capture"]["url"]
+poll("failed",error="Failed "+url,logs=[{"sequence":1,"stream":"stderr","text":"Opening "+url}])
+sys.stdin.read()`,
+  );
+  await connection.connect();
+  const logs: EngineLog[] = [];
+  const input: VideoRequest = {
+    ...run,
+    capture: { kind: "rtsp", url: "rtsp://private.example/internal", fps: 1 },
+  };
+  const task = executeVideo(connection, input, undefined, signal, undefined, (log) => logs.push(log));
+  await expect(task).rejects.toThrow(/RTSP/);
+  await expect(task).rejects.not.toThrow(/private/);
+  expect(JSON.stringify(logs)).not.toContain("private");
+});
+
+it("streams real Runner sample previews, stops, verifies without capture and cancels cleanly", async () => {
+  const { connection, req } = await deployedVideo();
+  const capture: VideoRequest = { ...req, capture: live.capture, videoSha256: hash("stream-id") };
+  const finish = new AbortController();
+  const seen: number[] = [];
+  const result = await executeVideo(
+    connection,
+    capture,
+    undefined,
+    signal,
+    (frame) => {
+      seen.push(frame.index);
+      expect(frame.live!.pixels.byteLength).toBe(640 * 360 * 3);
+      expect(frame.live!.ageMs).toBeGreaterThanOrEqual(0);
+      expect(frame.live!.reconnects).toBe(0);
+      if (frame.index === 3) finish.abort();
+    },
+    undefined,
+    finish.signal,
+  );
+  expect(seen).toEqual([1, 2, 3]);
+  expect(result.frames).toBe(3);
+  const receipt: VideoRequest = {
+    ...req,
+    operation: "verify",
+    videoSha256: capture.videoSha256,
+    resultSha256: result.resultSha256,
+    runId: result.runId,
+  };
+  expect(await executeVideo(connection, receipt, undefined, signal)).toEqual({
+    ...result,
+    operation: "verify",
+  });
+  const stop = new AbortController();
+  await expect(
+    executeVideo(connection, { ...capture, videoSha256: hash("another-id") }, undefined, stop.signal, () =>
+      stop.abort(),
+    ),
   ).rejects.toMatchObject({ name: "AbortError" });
   expect(connection.connected).toBe(true);
   expect(stub).toHaveBeenCalledOnce();

@@ -53,7 +53,7 @@ function Inputs({ deployment, environment }: Pick<Props, "deployment" | "environ
               </Field>
             )}
             {video ? (
-              <Field label="Video SHA-256">
+              <Field label={video.live ? "Stream ID" : "Video SHA-256"}>
                 <code className="digest">{video.sha256}</code>
               </Field>
             ) : (
@@ -123,7 +123,7 @@ function InferenceResult({ result, image }: { result: DeploymentResult; image?: 
 
 export function RemoteDeployment({ deployment, host, environment, busy, send }: Props) {
   const { actions, completed, hint, mode, job, image, video } = deployment;
-  const stepNames = video ? { ...labels, run: "Run video" } : labels;
+  const stepNames = video ? { ...labels, run: video.live ? "Start stream" : "Run video" } : labels;
   const simulated = mode === "simulation";
   const running = job?.status === "running";
   const summary = job?.result?.summary;
@@ -240,7 +240,7 @@ export function RemoteDeployment({ deployment, host, environment, busy, send }: 
         {stale && (
           <div role="alert" className="warning deployment-error">
             The previous result does not match this input.{" "}
-            {video ? "Run video again." : "Run inference again."}
+            {video?.live ? "Start the stream again." : video ? "Run video again." : "Run inference again."}
           </div>
         )}
         {video ? (
@@ -249,6 +249,8 @@ export function RemoteDeployment({ deployment, host, environment, busy, send }: 
               key={video.sha256}
               video={video}
               host={host}
+              busy={busy || running}
+              canRun={actions.includes("run")}
               job={job}
               simulated={simulated}
               send={send}

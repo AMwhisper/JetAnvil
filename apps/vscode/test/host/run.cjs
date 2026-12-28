@@ -369,7 +369,9 @@ async function testedEngine(api, commandName, operation) {
 const deploymentCommands = ["checkCompatibility", "deployApplication", "runInference", "verifyResult"];
 const imageCommands = ["useSampleImage", "chooseImage", "clearImage"];
 const videoCommands = ["useSampleVideo", "chooseVideo", "clearVideo"];
+const liveCommands = ["chooseLiveSource", "useSampleStream", "setStreamFps", "stopStream", "clearLiveSource"];
 const videoSha = "58cdf5d28bbc9a31f24ad1df17328b5335a018d0f126e19803f33d96b40e2e78";
+const videoWire = () => readFileSync(join(dirname(expected.loopbackHome), "video-wire"), "utf8");
 
 function checkVideoWire(text, first, last) {
   const events = text.trim().split("\n");
@@ -405,10 +407,155 @@ function checkVideoWire(text, first, last) {
   return transcript;
 }
 
+function checkLiveWire(text, video) {
+  const events = text.trim().split("\n");
+  assert.equal(events.shift(), "start run " + video.sha256);
+  assert.equal(events.shift(), "capture sample");
+  const hashes = new Set();
+  let transcript;
+  for (let index = 1; index <= video.frame.index; index++) {
+    assert.equal(events.shift(), "next");
+    const [kind, size, padded, dropped, reconnects, age] = events.shift().split(" ");
+    assert.equal(kind, "live");
+    assert.equal(Number(size), 640 * 360 * 3);
+    const [event, id, observed, digest] = events.shift().split(" ");
+    assert.equal(event, "frame");
+    assert.equal(Number(id), index);
+    assert.equal(observed, padded);
+    hashes.add(observed);
+    transcript = digest;
+    if (index === video.frame.index) {
+      assert.equal(observed, video.frame.imageSha256);
+      assert.deepEqual(
+        [Number(dropped), Number(reconnects), Number(age)],
+        [video.live.dropped, video.live.reconnects, video.live.ageMs],
+      );
+    }
+  }
+  assert(hashes.size > 1, "The live test pattern did not change");
+  assert.deepEqual(events, ["finish"]);
+  return transcript;
+}
+
+async function testLiveInference(api, folder) {
+  const env = api.getState().environment;
+  const view = () => api.getState().ssh.deployment;
+  const record = join(folder, "video.json");
+  const fingerprint = view().fingerprint;
+  const initial = videoWire();
+  const forged = { kind: "rtsp", url: "rtsp://ignored:0/private", fps: 100, videoSha256: "forged" };
+  const previous = await command("useSampleStream");
+  const selected = await command("useSampleStream", forged);
+  assert.match(previous, /^[0-9a-f]{64}$/);
+  assert.match(selected, /^[0-9a-f]{64}$/);
+  assert.notEqual(selected, previous);
+  const first = view().video;
+  assert.equal(first.sha256, selected);
+  assert.deepEqual([first.live.kind, first.live.label, first.live.fps], ["sample", "Live test pattern", 10]);
+  assert.deepEqual([first.preview.width, first.preview.height, first.preview.top], [640, 360, 140]);
+  assert.equal(first.frame, undefined);
+  assert.equal(view().image, undefined);
+  assert.equal(await command("stopStream"), undefined);
+  assert.equal(await command("verifyResult"), undefined);
+  assert.equal(videoWire(), initial);
+
+  const checkPrivacy = (video) => {
+    assert.equal(video.preview.preview, "");
+    assert.equal(video.preview.sha256, video.frame.imageSha256);
+    assert(!("live" in video.frame), "Public frame exposes wire capture fields");
+    assert(
+      !/"(pixels|rgb|capture|url)":|rtsp:\/\/|data:image/.test(JSON.stringify(video)),
+      "Public live preview contains private data",
+    );
+  };
+  const stream = async (cancel) => {
+    const pending = command("runInference", { capture: forged });
+    try {
+      const current = await waitFor(
+        () => {
+          const { job, video } = view();
+          if (job?.status === "failed") throw new Error(job.error);
+          return job?.status === "running" && video.frame?.index >= (cancel ? 1 : 2) && video;
+        },
+        "live capture frames",
+        15,
+      );
+      checkPrivacy(current);
+      assert.equal(current.result, undefined);
+      assert.equal(await command("clearLiveSource"), undefined);
+      assert.equal(await command("useSampleStream", forged), undefined);
+      assert.equal(await command(cancel ? "cancelProbe" : "stopStream"), true);
+      return await pending;
+    } finally {
+      if (view().job?.status === "running") await command("cancelProbe");
+    }
+  };
+  if (env === dev) {
+    assert.equal(await stream(true), undefined);
+    assert.equal(view().job.status, "canceled");
+    assert.equal(view().video.frame, undefined);
+    assert.equal(view().video.result, undefined);
+    assert.equal(await command("verifyResult"), undefined);
+    assert.equal(JSON.parse(readFileSync(record, "utf8")).summary, undefined);
+    assert(videoWire().slice(initial.length).endsWith("cancel\n"));
+    assert(api.getState().ssh.connected);
+    checks.push("Live capture canceled mid-stream · no published result, SSH connection preserved");
+  }
+
+  const before = videoWire();
+  const result = await stream(false);
+  assert(result, JSON.stringify(view().job));
+  const final = view().video;
+  checkPrivacy(final);
+  assert.equal(result.operation, "run");
+  assert.equal(result.mode, "simulation");
+  assert.equal(result.videoSha256, selected);
+  assert.equal(result.fingerprint, fingerprint);
+  assert(result.frames >= 2 && result.frames === final.frame.index);
+  assert.equal(result.detections, 2 * result.frames);
+  assert.equal(result.meanLatencyMs, 1.5);
+  assert.deepEqual(final.result, result);
+  assert.equal(final.live.stopping, false);
+  assert.equal(final.live.reconnecting, false);
+  assert.equal(final.live.reconnects, 0);
+  assert(Number.isInteger(final.live.dropped) && final.live.dropped >= 0);
+  assert(Number.isInteger(final.live.ageMs) && final.live.ageMs >= 0);
+  assert(final.fps > 0 && Number.isFinite(final.fps));
+  assert.deepEqual(final.history.at(-1).telemetry, final.frame.telemetry);
+  const sent = videoWire();
+  const transcript = checkLiveWire(sent.slice(before.length), final);
+  const bytes = readFileSync(record);
+  assert.equal(digest(bytes), result.resultSha256);
+  const saved = JSON.parse(bytes);
+  assert.equal(saved.videoSha256, selected);
+  assert.equal(saved.runId, result.runId);
+  assert.equal(saved.transcriptSha256, transcript);
+  assert.deepEqual(saved.summary, {
+    frames: result.frames,
+    detections: result.detections,
+    meanLatencyMs: 1.5,
+  });
+  assert(!/rtsp:|"(capture|pixels|rgb|url|preview)":/.test(bytes.toString()));
+  const verified = await command("verifyResult", { capture: forged });
+  assert.deepEqual(verified, { ...result, operation: "verify" });
+  assert.deepEqual(view().video.result, verified);
+  assert.equal(videoWire().slice(sent.length), "start verify " + selected + "\n");
+  assert.deepEqual(readFileSync(record), bytes);
+  await command("clearLiveSource");
+  assert.equal(view().video, undefined);
+  assert.deepEqual(view().completed, ["check", "deploy"]);
+  assert.equal(await command("verifyResult"), undefined);
+  checks.push(
+    env +
+      " · live FFmpeg test pattern, " +
+      result.frames +
+      " frames, padded RGB hashes, graceful stop and receipt verification without reopening capture",
+  );
+}
+
 async function testVideoInference(api, folder) {
   const env = api.getState().environment;
   const view = () => api.getState().ssh.deployment;
-  const videoWire = () => readFileSync(join(dirname(expected.loopbackHome), "video-wire"), "utf8");
   const initial = videoWire();
   const record = join(folder, "video.json");
   const fingerprint = view().fingerprint;
@@ -709,7 +856,10 @@ async function testDeployment(api, source) {
     checks.push("Modified inference summary rejected, prior success cleared");
   } else {
     await testImageInference(api, source, latest);
-    if (ssh.artifacts.sample) await testVideoInference(api, folder);
+    if (ssh.artifacts.sample) {
+      await testLiveInference(api, folder);
+      await testVideoInference(api, folder);
+    }
     assert.equal(wire(), before);
   }
 }
@@ -896,6 +1046,7 @@ async function inspectSSH(api) {
       ...deploymentCommands,
       ...imageCommands,
       ...videoCommands,
+      ...liveCommands,
     ])
       assert.equal(await command(action), undefined);
     assert.equal(await command("artifactPreview"), undefined);
@@ -933,6 +1084,7 @@ async function inspectSSH(api) {
       ...deploymentCommands,
       ...imageCommands,
       ...videoCommands,
+      ...liveCommands,
     ])
       assert.equal(await command(action), undefined);
     assert.equal(await command("artifactPreview"), undefined);
