@@ -4,16 +4,17 @@
 
 **JetAnvil 是面向 NVIDIA Jetson 系列设备的开源远程开发平台。** 在 Ubuntu 工作站上，你可以用 VS Code 检查设备环境，了解哪些依赖可以复用、哪些需要补齐，再决定是否向设备写入文件。
 
-**P2.17 · Project & Workspace Foundation（VS Code 扩展 0.2.17）** 引入 `jetanvil.yaml` v2 和多工程工作区。在同一个窗口里检查 Python、ROS 2 和 CMake 工程，切换开发与发布组合，核对共享接口、文件清单和依赖冲突。现有 v1 工程仍可使用原有流程，包括在 Orin Nano 8GB 上从 YOLOv8 ONNX 构建 TensorRT FP16 Engine、部署应用和验证推理。
+**P2.18 · Multi-file Project Deployment（VS Code 扩展 0.2.18）** 支持在同一台设备上独立发布多个工程。打开 `jetanvil.yaml` v2 工程或多工程工作区，选择工程与环境，通过 SSH 预览差异，把程序、脚本、配置和可选模型一起发布到指定目录。已有 v1 工程仍可使用原有流程，包括在 Orin Nano 8GB 上从 YOLOv8 ONNX 构建 TensorRT FP16 Engine、部署应用和验证推理。
 
 [多工程快速体验](#在本机检查两个工程) · [普通软件工程](#普通软件工程无需模型) · [VS Code 离线安装](#在-vs-code-里离线试用) · [开发路线](#开发路线) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
 
 ## 当前可以做什么
 
-| 目标 | P2.17 已支持 |
+| 目标 | P2.18 已支持 |
 | --- | --- |
 | 导入已有工程 | 静态检查源码和清单，预览 v2 配置，确认后创建新文件。已有 v1 文件保持原样 |
 | 检查多工程工作区 | 按 Profile 选择各工程的环境，检查 UUID、接口绑定、目标约束和文件筛选结果 |
+| 发布工程文件 | 给每个工程和环境指定独立目录，按 SHA-256 比较文件，只传输需要更新的内容。校验后切换该目录下的 `current` |
 | 分析依赖冲突 | 比较选中工程的 Python 数值版本约束，查看隔离建议。CLI 可对 Registry 能完整求解的原生 ARM64 Debian 依赖生成和校验锁文件 |
 | 了解设备环境 | 只读探测本机或 SSH 主机，核对 JetPack、L4T、已安装的软件包和运行库文件 |
 | 规划依赖 | 在 `jetanvil.yaml` 中声明所需能力，按环境计算最小增量依赖并解释选择原因 |
@@ -36,7 +37,7 @@ npm run --silent inspect -- --discover examples/workspace/dashboard
 
 [示例工作区](examples/workspace/jetanvil.workspace.yaml)包含 [Python 仪表盘](examples/workspace/dashboard/jetanvil.yaml)和 [ROS 2 接口工程](examples/workspace/metrics/jetanvil.yaml)。默认 `development` 组合会选中仪表盘的 2 个文件和接口工程的 3 个文件。切换到 `release` 后，仪表盘改用 `orin-nano-release`，接口工程仍用 `default`。最后一条命令显示导入预览，保留原配置。
 
-在 JSON 中查看 `bindings` 和 `dependencies`。`dashboard.metric` 的 `resolved` 表示已匹配 `metrics.metric`。两个工程对 `packaging` 的版本要求互斥，`Isolated` 表示可分别管理。当前只预览方案，不创建虚拟环境、不安装依赖，也不执行通用工程的远程部署或回滚。详见[工作区与文件筛选](docs/core/workspace.md)和[依赖锁定与隔离](docs/core/lock.md)。
+在 JSON 中查看 `bindings` 和 `dependencies`。`dashboard.metric` 的 `resolved` 表示已匹配 `metrics.metric`。两个工程对 `packaging` 的版本要求互斥，`Isolated` 表示可分别管理。上述命令只在本机检查，不创建虚拟环境、不安装依赖，也不上传文件。详见[工作区与文件筛选](docs/core/workspace.md)和[依赖锁定与隔离](docs/core/lock.md)。
 
 ## 普通软件工程无需模型
 
@@ -66,15 +67,15 @@ npm run demo -- --project examples/cuda-tool/jetanvil.yaml --why cuda-cudart-12-
 
 > `run:cuda.runtime` → `provider:nvidia:cudart` → `cuda-cudart-12-6=12.6.68-1`
 
-仅声明能力的工程目前支持配置检查和依赖准备预览。通用应用的构建、部署和调试见[开发路线](#开发路线)。
+仅声明能力的工程可检查配置和预览依赖。若要发布应用，请在 v2 工程中配置文件选择规则，按[多文件部署指南](docs/vscode/projects.md)操作。通用应用的构建、启动和调试见[开发路线](#开发路线)。
 
 ## 在 VS Code 里离线试用
 
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。已有 VSIX 时，使用 **Extensions → … → Install from VSIX…** 选择安装包，或使用下面的校验和安装命令。若从源码构建，先在仓库根目录用 Node.js 24 或 26 运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.17.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.17.vsix
+(cd dist && sha256sum -c jetanvil-0.2.18.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.18.vsix
 ```
 
 安装后，可以在当前受信任的 VS Code 窗口中完成多工程预览。
@@ -83,7 +84,24 @@ code --install-extension ./dist/jetanvil-0.2.17.vsix
 2. 执行 **JetAnvil: Switch Workspace Project** 切换成员，在 **File preview** 检查文件，在 **Interface bindings** 核对接口。用 **JetAnvil: Switch Workspace Profile** 切换到 `release`。打开 `dashboard` 后可看到冻结模式的缺锁提示。示例工程仍有未求解的依赖，不能生成完整锁文件。
 3. 要导入自己的目录，执行 **JetAnvil: Import Existing Projects**。逐一审阅候选配置后，只有点击 **Create File** 才会创建新文件。v1 迁移仅显示预览。
 
-要体验原有的部署流程，执行 **JetAnvil: Open YOLOv8 Example** 查看任务计划。下方的独立演示窗口可用于完整模拟部署与实时预览。
+### 将两个工程发布到同一台 SSH 主机
+
+这一步需要可访问的 Linux SSH 主机和已核验的主机密钥。**确认部署会实际写入所选主机。** 扩展不安装依赖、不构建或启动 v2 工程。
+
+1. 回到 `development`，选择 `dashboard`，在 **Project deployment** 点击 **Connect via SSH**。核对 SSH 账号、主机和发布路径。
+2. 默认 `managed` 模式使用 `~/.jetanvil/projects/<工程 UUID>/<环境>`，可用 `deployment.directory` 指定其下的相对子目录。选择 **Change directory** 或 **JetAnvil: Set Project Deployment Directory** 可在当前会话中为这个工程和环境临时指定专属目录。清空输入即可恢复 YAML 设置。
+3. 点击 **Preview changes** 或执行 **JetAnvil: Preview Project Deployment**。展开文件列表，核对要上传、可复用和新版本将不再包含的路径。点击 **Deploy Files** 或执行 **JetAnvil: Deploy Project Files**，核对提示并确认。校验通过后在目标目录的 `current` 下访问文件。
+4. 保持连接，切换到 `metrics`，使用另一个专属目录，单独预览并确认。再次预览 `dashboard`，文件未变时应显示 **Up to date**。更新其中一个工程不会切换另一个工程的版本。
+
+要将自定义目录写入 v2 配置，可在单环境根节点或指定的环境下添加以下字段。`direct` 模式要求填写专属目录，可用相对于 SSH 用户主目录的路径或绝对路径。不同工程或环境请使用不同目录。
+
+```yaml
+deployment:
+  mode: direct
+  directory: apps/dashboard-dev
+```
+
+该示例将文件发布到 `~/apps/dashboard-dev/current`。详见[多文件部署指南](docs/vscode/projects.md)。要体验原有的 v1 部署流程，执行 **JetAnvil: Open YOLOv8 Example** 查看任务计划。下方的独立演示窗口可用于完整模拟部署与实时预览。
 
 ### 在工作站体验实时流
 
@@ -140,14 +158,12 @@ code --install-extension ./dist/jetanvil-0.2.17.vsix
 
 ## 开发路线
 
-P2.18 计划将文件预览扩展到多文件传输，支持把程序、脚本、配置和可选模型一起同步到用户指定的目录。
-
 | 方向 | 后续计划 |
 | --- | --- |
-| 通用工程 | 根据已确认的文件清单传输和部署，扩展构建与运行适配器 |
+| 通用工程 | 扩展构建与运行适配器，验证已发布的应用 |
 | 包管理 | 扩大软件源覆盖，创建隔离环境，在确认后安装或更新软件包 |
 | 远程开发与调试 | 在 VS Code 中打开远程终端、浏览远程文件、附加调试器，按需访问远程桌面或 Web 应用 |
-| 部署与运维 | 在同一设备上区分多个工程、环境和运行实例，支持自定义目录、后台服务、版本切换与回滚 |
+| 部署与运维 | 在同一设备上管理运行实例和后台服务，支持版本回滚 |
 | 独立设备监控 | 在没有推理任务时查看 CPU、GPU、频率、内存、温度和功耗，按设备能力展示 |
 | AI 工具 | 扩展模型格式和运行时，保留可选的模型检查、推理验证与结果可视化 |
 
@@ -284,6 +300,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 | [P2.16 摄像头与 RTSP 实时流](docs/vscode/live.md) | 目标主机采集、最新帧预览、限帧、重连和运行记录校验 |
 | [P2.17 工程与工作区](docs/core/workspace.md) · [离线检查入口](examples/workspace/inspect.ts) | 导入预览、v1 兼容、文件筛选、Profile、设备槽位与共享接口 |
 | [P2.17 锁文件与隔离](docs/core/lock.md) | 依赖冲突、环境指纹、锁文件生成与校验、更新和回滚预览 |
+| [P2.18 多文件工程部署](docs/vscode/projects.md) | SSH 增量同步、自定义目录和按工程与环境独立发布 |
 | [共享样本](fixtures/registry/README.md) | 原始数据摘录、虚构验证记录、反例 |
 | [Python 迁移程序](python/registry/src/jetanvil_registry/migration) · [TypeScript contracts](packages/contracts) | 从原始字节生成和校验，跨语言复算快照身份 |
 

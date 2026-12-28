@@ -1,0 +1,371 @@
+import { prelude, session, setup } from "./ssh-peer.ts";
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { ProjectTransport, type ProjectTarget, type ProjectProgress } from "../src/index.ts";
+
+const projectId = "2b990ff4-f2c5-44da-82be-b4e451cf039f";
+const secondId = "3bd091d2-ab4c-43b3-a3af-ba5a513cce31";
+const target: ProjectTarget = {
+  projectId,
+  environment: "dev",
+  directory: ".jetanvil/projects/" + projectId + "/dev",
+};
+const sources = [
+  { source: "input", path: "运行 files/app.py" },
+  { source: "empty", path: "lib/__init__.py" },
+  { source: "data", path: "a.cfg" },
+];
+const signal = new AbortController().signal;
+async function fixture(script?: string) {
+  const { connection, dir } = setup(script);
+  const root = join(dir, "local");
+  mkdirSync(root);
+  writeFileSync(join(root, "input"), Buffer.alloc(262145, 7), { mode: 0o700 });
+  writeFileSync(join(root, "empty"), "");
+  writeFileSync(join(root, "data"), "abc");
+  await connection.connect();
+  return { connection, dir, root, transport: new ProjectTransport(connection, root) };
+}
+
+const request =
+  session +
+  String.raw`
+assert request["method"]=="project.status"
+manifest=request["params"]
+assert set(manifest)=={"projectId","environment","directory","files"}
+assert [f["path"] for f in manifest["files"]]==["a.cfg","lib/__init__.py","运行 files/app.py"]
+assert all(set(f)=={"path","size","sha256","executable"} for f in manifest["files"])
+base={"directory":manifest["directory"],"current":False,"previous":"b"*64,"needed":[2],"removed":["old.txt"]}
+`;
+const begin =
+  request +
+  String.raw`
+send(base,2)
+start=read()
+assert start["method"]=="project.begin" and start["params"]==manifest
+`;
+const chunk =
+  begin +
+  String.raw`
+send({**base,"token":"a"*32},3)
+first=read()
+assert first["method"]=="project.chunk"
+assert first["params"]["index"]==2 and first["params"]["offset"]==0
+`;
+
+it("pins a preview to its source mapping, SSH connection, target and exact reviewed file list", async () => {
+  const peers = await Promise.all([
+    fixture(request + "send(base,2)\nsys.stdin.read()"),
+    fixture(session + "sys.stdin.read()"),
+  ]);
+  const [{ root, transport }, other] = peers;
+  const plan = await transport.preview(target, sources, signal);
+  await expect(other.transport.sync(target, sources, plan, signal)).rejects.toThrow(/Preview/);
+  await expect(transport.sync(target, sources, structuredClone(plan), signal)).rejects.toThrow(/Preview/);
+  await expect(transport.sync({ ...target, directory: "public" }, sources, plan, signal)).rejects.toThrow(
+    /Preview/,
+  );
+  await expect(transport.sync(target, sources.slice(1), plan, signal)).rejects.toThrow(/Preview/);
+  plan.needed.push(1);
+  await expect(transport.sync(target, sources, plan, signal)).rejects.toThrow(/Preview/);
+  plan.needed.pop();
+  chmodSync(join(root, "input"), 0o600);
+  await expect(transport.sync(target, sources, plan, signal)).rejects.toThrow(/Local project files changed/);
+});
+
+it("checks approval against the locked remote state and aborts before uploading to a stale release", async () => {
+  const { transport, connection } = await fixture(
+    begin +
+      String.raw`
+send({**base,"previous":"e"*64,"token":"a"*32},3)
+assert read()["method"]=="project.abort"
+send({"aborted":True},4)
+assert read()["method"]=="device.inspect"
+send({"deviceId":"local"},5)
+sys.stdin.read()
+`,
+  );
+  const plan = await transport.preview(target, sources, signal);
+  await expect(transport.sync(target, sources, plan, signal)).rejects.toThrow(/Remote project changed/);
+  await expect(connection.inspect("local")).resolves.toEqual({ deviceId: "local" });
+});
+
+it.each([
+  request + 'send({**base,"directory":"unapproved"},2)',
+  request + 'send({**base,"previous":None},2)',
+  request + 'send({**base,"untracked":False},2)',
+  request + 'send({**base,"untracked":1},2)',
+  request + 'send({**base,"previous":None,"needed":[0,1,2],"removed":[],"untracked":True},2)',
+  request + 'send({**base,"current":True,"needed":[],"removed":[],"untracked":True},2)',
+  request + 'send({**base,"needed":[0,0]},2)',
+  request + 'send({**base,"needed":[2,1]},2)',
+  request + 'send({**base,"needed":[3]},2)',
+  request + 'send({**base,"removed":["a.cfg"]},2)',
+  request + 'send({**base,"removed":["../secret"]},2)',
+  request + 'send({**base,"current":True},2)',
+  request + 'send({**base,"token":"a"*32},2)',
+  begin + "send(base,3)",
+  chunk + 'send({"index":1,"offset":262144},4)',
+  chunk + 'send({"index":2,"offset":1},4)',
+  chunk +
+    String.raw`
+send({"index":2,"offset":262144},4)
+assert read()["method"]=="project.chunk"
+send({"index":2,"offset":262145},5)
+assert read()["method"]=="project.commit"
+send({**base,"needed":[],"removed":[],"current":True},6)
+`,
+])("rejects a forged project reply and closes the connection %#", async (script) => {
+  const { transport, connection } = await fixture(script + "\nsys.stdin.read()");
+  const run = transport
+    .preview(target, sources, signal)
+    .then((plan) => transport.sync(target, sources, plan, signal));
+  await expect(run).rejects.toThrow();
+  expect(connection.connected).toBe(false);
+});
+
+it("permits a v1-only Runner for legacy work but never sends project manifests", async () => {
+  const { transport, connection } = await fixture(
+    prelude +
+      String.raw`
+hello["capabilities"].remove("project.commit")
+send(hello)
+assert read()["method"]=="device.inspect"
+send({"deviceId":"local"},2)
+sys.stdin.read()
+`,
+  );
+  await expect(transport.preview(target, sources, signal)).rejects.toThrow(/lacks/);
+  expect(await connection.inspect("local")).toEqual({ deviceId: "local" });
+});
+
+it("rejects invalid or ambiguous paths before any project RPC", async () => {
+  const { transport, connection, root } = await fixture(
+    session +
+      String.raw`
+assert request["method"]=="device.inspect"
+send({"deviceId":"local"},2)
+sys.stdin.read()
+`,
+  );
+  for (const directory of [
+    "",
+    ".",
+    "..",
+    "~/files",
+    "/etc/files",
+    "/root",
+    "/tmp",
+    "//x",
+    "test/../a",
+    ".ssh/app",
+    ".jetanvil/projects/" + secondId + "/dev",
+  ]) {
+    await expect(transport.preview({ ...target, directory }, sources, signal)).rejects.toThrow();
+  }
+  await expect(transport.preview({ ...target, projectId: "invalid" }, sources, signal)).rejects.toThrow();
+  await expect(transport.preview(target, [], signal)).rejects.toThrow();
+  await expect(transport.preview(target, [sources[0]!, sources[0]!], signal)).rejects.toThrow(/Duplicate/);
+  await expect(
+    transport.preview(target, [...sources, { source: "data", path: "a.cfg/file" }], signal),
+  ).rejects.toThrow(/shadow/);
+  for (const path of [
+    "",
+    "../x",
+    "abc/.",
+    ".git/config",
+    "a//b",
+    "/tmp/app",
+    "b\\c",
+    "C:/a",
+    "a\nb",
+    "a".repeat(256),
+  ]) {
+    await expect(transport.preview(target, [{ source: "data", path }], signal)).rejects.toThrow();
+    await expect(transport.preview(target, [{ source: path, path: "app" }], signal)).rejects.toThrow();
+  }
+  symlinkSync("data", join(root, "alias"));
+  linkSync(join(root, "data"), join(root, "hard"));
+  for (const source of ["alias", "hard"])
+    await expect(transport.preview(target, [{ source, path: "app" }], signal)).rejects.toThrow();
+  expect(await connection.inspect("local")).toEqual({ deviceId: "local" });
+});
+
+it("deploys a real Runner tree, changes only one file, removes old paths and isolates two identities", async () => {
+  const { transport, dir, root } = await fixture();
+  const current = join(dir, target.directory, "current");
+  const first = await transport.preview(target, sources, signal);
+  expect(first.needed).toEqual([0, 1, 2]);
+  expect(first.files.map((file) => file.path)).toEqual(["a.cfg", "lib/__init__.py", "运行 files/app.py"]);
+  expect(first.previous).toBeNull();
+  expect(existsSync(current)).toBe(false);
+  const progress: ProjectProgress[] = [];
+  const deployed = await transport.sync(target, sources, first, signal, (event) => progress.push(event));
+  expect(deployed.uploaded).toEqual([0, 1, 2]);
+  expect(
+    progress.filter((e) => e.phase === "upload" && e.path.endsWith("app.py")).map((e) => e.bytes),
+  ).toEqual([262144, 262145]);
+  expect(readFileSync(join(current, "运行 files/app.py"))).toEqual(readFileSync(join(root, "input")));
+  expect(statSync(join(current, "运行 files/app.py")).mode & 0o100).toBe(0o100);
+  expect(statSync(join(current, "lib/__init__.py")).size).toBe(0);
+  const unchanged = await transport.preview(target, sources, signal);
+  expect(unchanged.current).toBe(true);
+  expect((await transport.sync(target, sources, unchanged, signal)).uploaded).toEqual([]);
+  const other = { ...target, projectId: secondId, directory: "work/other project" };
+  const separate = await transport.preview(other, sources, signal);
+  await transport.sync(other, sources, separate, signal);
+  await expect(
+    transport.preview({ ...other, directory: target.directory }, sources, signal),
+  ).rejects.toThrow();
+  await expect(transport.preview({ ...target, directory: other.directory }, sources, signal)).rejects.toThrow(
+    /ownership/,
+  );
+  writeFileSync(join(root, "data"), "xyz");
+  const next = [sources[0]!, sources[2]!];
+  const preview = await transport.preview(target, next, signal);
+  expect(preview.needed).toEqual([0]);
+  expect(preview.removed).toEqual(["lib/__init__.py"]);
+  const updated = await transport.sync(target, next, preview, signal);
+  expect(updated.uploaded).toEqual([0]);
+  expect(updated.previous).not.toBe(deployed.previous);
+  expect(readFileSync(join(current, "a.cfg"), "utf8")).toBe("xyz");
+  expect(existsSync(join(current, "lib/__init__.py"))).toBe(false);
+  expect(readFileSync(join(dir, other.directory, "current/a.cfg"), "utf8")).toBe("abc");
+  expect(existsSync(join(dir, other.directory, "current/lib/__init__.py"))).toBe(true);
+});
+
+it.each(["cancel", "mutate"])(
+  "cleans up a staged project after %s without changing the active release",
+  async (action) => {
+    const { transport, dir, root, connection } = await fixture();
+    const first = await transport.preview(target, sources, signal);
+    const active = await transport.sync(target, sources, first, signal);
+    writeFileSync(join(root, "input"), Buffer.alloc(262145, 9));
+    const next = await transport.preview(target, sources, signal);
+    const control = new AbortController();
+    const sync = transport.sync(target, sources, next, control.signal, (event) => {
+      if (event.phase !== "upload") return;
+      if (action === "cancel") control.abort();
+      else writeFileSync(join(root, "data"), "changed during upload");
+    });
+    await expect(sync).rejects.toThrow(action === "cancel" ? /abort/i : /changed/);
+    expect(connection.connected).toBe(true);
+    expect((await transport.preview(target, sources, signal)).previous).toBe(active.previous);
+    expect(readFileSync(join(dir, target.directory, "current/a.cfg"), "utf8")).toBe("abc");
+  },
+);
+
+it("keeps unrelated device calls off the channel during a project transaction", async () => {
+  const { connection, transport } = await fixture(request + "send(base,2)\nsys.stdin.read()");
+  const pending = transport.preview(target, sources, signal);
+  await expect(connection.inspect("local")).rejects.toThrow(/job is in progress/);
+  await expect(transport.preview(target, sources, signal)).rejects.toThrow(/in progress/);
+  expect((await pending).needed).toEqual([2]);
+});
+
+it("counts encoded manifest bytes and entries before sending a preview", async () => {
+  const { transport, connection } = await fixture(
+    session +
+      String.raw`
+assert request["method"]=="device.inspect"
+send({"deviceId":"local"},2)
+sys.stdin.read()
+`,
+  );
+  const mapped = Array.from({ length: 2001 }, (_, i) => ({ source: "empty", path: String(i) }));
+  await expect(transport.preview(target, mapped, signal)).rejects.toThrow(/2,000/);
+  const prefix = ("层".repeat(80) + "/").repeat(4);
+  const longPaths = mapped.slice(0, 500).map(({ source, path }) => ({ source, path: prefix + path }));
+  await expect(transport.preview(target, longPaths, signal)).rejects.toThrow(/480 KiB/);
+  expect(await connection.inspect("local")).toEqual({ deviceId: "local" });
+});
+
+it("rechecks remote content under the lock, repairs a corrupt file and publishes omission-only changes", async () => {
+  const { transport, dir } = await fixture();
+  const direct = { ...target, directory: join(dir, "absolute destination") };
+  const initial = await transport.preview(direct, sources, signal);
+  await transport.sync(direct, sources, initial, signal);
+  const unchanged = await transport.preview(direct, sources, signal);
+  const file = join(direct.directory, "current/a.cfg");
+  writeFileSync(file, "bad");
+  await expect(transport.sync(direct, sources, unchanged, signal)).rejects.toThrow(/Remote project changed/);
+  expect(readFileSync(file, "utf8")).toBe("bad");
+  const repair = await transport.preview(direct, sources, signal);
+  expect(repair.needed).toEqual([0]);
+  await transport.sync(direct, sources, repair, signal);
+  expect(readFileSync(file, "utf8")).toBe("abc");
+  const remaining = sources.slice(0, 2);
+  const omit = await transport.preview(direct, remaining, signal);
+  expect(omit).toMatchObject({ current: false, needed: [], removed: ["a.cfg"] });
+  const verified = await transport.sync(direct, remaining, omit, signal);
+  expect(verified.uploaded).toEqual([]);
+  expect(existsSync(file)).toBe(false);
+});
+
+it("flags untracked paths in the approved preview and clears the flag after publication", async () => {
+  const { transport, dir } = await fixture();
+  const initial = await transport.preview(target, sources, signal);
+  const old = await transport.sync(target, sources, initial, signal);
+  const current = join(dir, target.directory, "current", "untracked");
+  writeFileSync(current, "running process log");
+  const plan = await transport.preview(target, sources, signal);
+  expect(plan).toMatchObject({ untracked: true, needed: [], removed: [] });
+  const result = await transport.sync(target, sources, plan, signal);
+  expect(result).toMatchObject({ current: true, uploaded: [] });
+  expect(result).not.toHaveProperty("untracked");
+  expect(existsSync(current)).toBe(false);
+  const retained = join(dir, target.directory, "releases", old.previous!, "files", "untracked");
+  expect(readFileSync(retained, "utf8")).toBe("running process log");
+});
+
+it("aborts when untracked paths appear after a deployment preview", async () => {
+  const { transport, connection } = await fixture(
+    begin +
+      String.raw`
+send({**base,"untracked":True,"token":"a"*32},3)
+assert read()["method"]=="project.abort"
+send({"aborted":True},4)
+assert read()["method"]=="device.inspect"
+send({"deviceId":"local"},5)
+sys.stdin.read()
+`,
+  );
+  const plan = await transport.preview(target, sources, signal);
+  await expect(transport.sync(target, sources, plan, signal)).rejects.toThrow(/Remote project changed/);
+  await expect(connection.inspect("local")).resolves.toEqual({ deviceId: "local" });
+});
+
+it("requires a fresh preview on an uncertain project.commit storage failure", async () => {
+  const { transport } = await fixture(
+    request +
+      String.raw`
+delta={**base,"needed":[]}
+send(delta,2)
+assert read()["method"]=="project.begin"
+send({**delta,"token":"a"*32},3)
+assert read()["method"]=="project.commit"
+print(json.dumps({"jsonrpc":"2.0","id":4,"error":{"code":-32014,"message":"private path"}}))
+assert read()["method"]=="project.abort"
+send({"aborted":True},5)
+assert read()["method"]=="project.status"
+send({**delta,"previous":"c"*64,"current":True,"removed":[]},6)
+sys.stdin.read()
+`,
+  );
+  const plan = await transport.preview(target, sources, signal);
+  const sync = transport.sync(target, sources, plan, signal);
+  await expect(sync).rejects.toThrow(/active release is uncertain.*preview again/);
+  await expect(sync).rejects.not.toThrow(/private path/);
+  await expect(transport.sync(target, sources, plan, signal)).rejects.toThrow(/Preview/);
+  expect((await transport.preview(target, sources, signal)).current).toBe(true);
+});

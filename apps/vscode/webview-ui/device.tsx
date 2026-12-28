@@ -18,6 +18,7 @@ const operations = {
   inspect: "Inspecting device…",
   connect: "Connecting via SSH…",
   workspace: "Checking remote workspace…",
+  project: "Checking project files…",
   artifacts: "Processing artifacts…",
   engine: "Processing remote engine…",
   deployment: "Processing remote deployment…",

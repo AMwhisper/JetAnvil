@@ -2,8 +2,8 @@
   "name": "jetanvil",
   "license": "MIT",
   "displayName": "JetAnvil",
-  "description": "Inspect Python, ROS 2 and CMake projects, compare Jetson dependencies and preview multi-project workspaces. Deploy the TensorRT example over SSH.",
-  "version": "0.2.17",
+  "description": "Deploy multi-file projects over SSH, inspect Jetson dependencies and manage independent project releases in one workspace.",
+  "version": "0.2.18",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -416,6 +416,27 @@
         "title": "Switch Workspace Profile",
         "icon": "$(layers)",
         "enablement": "!jetanvil.busy && isWorkspaceTrusted"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.projectDirectory",
+        "title": "Set Project Deployment Directory",
+        "icon": "$(folder-opened)",
+        "enablement": "!jetanvil.busy && isWorkspaceTrusted && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.projectPreview",
+        "title": "Preview Project Deployment",
+        "icon": "$(diff)",
+        "enablement": "!jetanvil.busy && isWorkspaceTrusted && jetanvil.projectV2 && jetanvil.sshConnected"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.projectDeploy",
+        "title": "Deploy Project Files",
+        "icon": "$(cloud-upload)",
+        "enablement": "!jetanvil.busy && isWorkspaceTrusted && jetanvil.projectV2 && jetanvil.projectReady"
       }
     ],
     "viewsContainers": {

@@ -107,6 +107,7 @@ export type Discovery = {
     | "connect"
     | "workspace"
     | "artifacts"
+    | "project"
     | "engine"
     | "deployment"
     | "image"
@@ -153,7 +154,25 @@ export type PreviewRequest = {
 };
 export type PreviewReply = { id: number; result: Preview } | { id: number; error: string };
 
+export type ProjectDeliveryView = {
+  directory: string;
+  mode: "managed" | "direct";
+  override: boolean;
+  blocked?: string;
+  error?: string;
+  progress?: { phase: "hash" | "upload" | "verify"; path: string; bytes: number; total: number };
+  plan?: {
+    current: boolean;
+    files: { path: string; size: number; sha256: string; executable: boolean }[];
+    needed: number[];
+    removed: string[];
+    untracked?: true;
+    uploaded?: number[];
+    previous: string | null;
+  };
+};
 export type FoundationView = {
+  delivery?: ProjectDeliveryView;
   projectId: string;
   workspace?: string;
   profile?: string;
@@ -232,6 +251,7 @@ export type ViewMessage =
   | { type: "sshConnect" }
   | { type: "sshReconnect" }
   | { type: "sshDisconnect" }
+  | { type: "projectDirectory" | "projectPreview" | "projectDeploy" }
   | { type: "workspaceStatus" }
   | { type: "workspacePrepare" }
   | { type: "artifactSelect"; role: ArtifactRole }

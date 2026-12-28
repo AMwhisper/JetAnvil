@@ -45,6 +45,7 @@ it("treats a colcon workspace as one project and omits internal package dependen
     "src/reader/package.xml",
     "<package><name>reader</name><depend>types</depend><exec_depend>rclpy</exec_depend><export><build_type>ament_python</build_type></export></package>",
   );
+  await file("settings.yaml", "enabled: true");
   await file("src/reader/reader.py", "from types.msg import Level");
   await file(
     "src/types/package.xml",
@@ -56,6 +57,7 @@ it("treats a colcon workspace as one project and omits internal package dependen
   const report = await discoverProject(root);
   expect(report.packages.map((p) => p.name)).toEqual(["reader", "types"]);
   const draft = draftProject(report, id);
+  expect((await previewFiles(root, draft.files)).selected).toEqual(report.files.selected);
   expect(draft.adapters?.ros2).toEqual({ mode: "workspace", sourceDirectory: "src" });
   expect(draft.dependencies?.run).toEqual([{ kind: "ros2", name: "rclpy" }]);
   expect(draft.interfaces?.requires).toBeUndefined();

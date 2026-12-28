@@ -163,12 +163,12 @@ export function draftProject(report: DiscoveryReport, id: string): SingleProject
     adapters.ros2 = workspace
       ? { mode: "workspace", sourceDirectory: "src" }
       : { mode: report.packages.length ? "workspace" : "client" };
-  const include: [string, ...string[]] = workspace ? ["src/**"] : ["**/*"];
   const project: SingleProjectV2 = {
     version: 2,
     project: { name: report.name, id },
     adapters,
-    files: { groups: { source: { include } } },
+    // Colcon builds src/, but projects can also ship scripts and configuration at the root.
+    files: { groups: { source: { include: ["**/*"] } } },
   };
   const dependencies: Dependencies = {};
   const localPackages = new Set(report.packages.map((p) => p.name));

@@ -131,7 +131,7 @@ function projectRows(state: ViewState) {
 function taskRows({ available, requested, preview, execution, project, environment, foundation }: ViewState) {
   if (foundation)
     return [
-      item("preview", "Review Project", "open-preview", "Preview only", "plan"),
+      item("preview", "Review Project", "open-preview", "Project v2", "plan"),
       item(
         "files",
         "File Selection",
@@ -139,6 +139,37 @@ function taskRows({ available, requested, preview, execution, project, environme
         foundation.files ? foundation.files.count + " selected" : "Requires trust",
         "plan",
       ),
+      ...(foundation.delivery
+        ? [
+            item(
+              "directory",
+              "Deployment Directory",
+              "folder-opened",
+              foundation.delivery.mode,
+              "projectDirectory",
+              [],
+              foundation.delivery.directory,
+            ),
+            item(
+              "projectPreview",
+              "Preview Changes",
+              "diff",
+              foundation.delivery.plan?.current ? "Up to date" : "",
+              "projectPreview",
+            ),
+            ...(foundation.delivery.plan && !foundation.delivery.plan.current
+              ? [
+                  item(
+                    "projectDeploy",
+                    "Deploy Files",
+                    "cloud-upload",
+                    foundation.delivery.plan.needed.length + " uploads",
+                    "projectDeploy",
+                  ),
+                ]
+              : []),
+          ]
+        : []),
       item("deps", "Dependency Review", "list-tree", String(foundation.dependencies.length), "dependencies"),
     ];
   const active =
@@ -172,6 +203,13 @@ function targetRows(state: ViewState) {
   const f = state.foundation;
   if (f)
     return [
+      ...(f.delivery && state.ssh
+        ? [
+            state.ssh.connected
+              ? item("connection", state.ssh.host ?? "SSH", "remote", "Disconnect", "sshDisconnect")
+              : item("connection", "Connect via SSH", "remote", state.ssh.host ?? "", "sshConnect"),
+          ]
+        : []),
       item("slot", f.device ?? "Unbound", "device-desktop", "Logical target", "plan"),
       ...f.isolation.map((name, i) => item("policy:" + i, name, "shield", "", "configuration")),
     ];
@@ -502,6 +540,7 @@ export class NativeViews {
           discover: "Discovering devices",
           connect: "Connecting via SSH",
           workspace: "Remote workspace",
+          project: "Project deployment",
           artifacts: "Checking artifacts",
           engine: "Remote engine task",
           deployment: "Remote deployment task",
@@ -518,7 +557,9 @@ export class NativeViews {
         ? "jetanvil.switchProfile"
         : "jetanvil.selectEnvironment";
       this.#status.text =
-        "$(project) JetAnvil · " + (state.foundation.profile ?? state.environment) + " · Preview";
+        "$(project) JetAnvil · " +
+        (state.foundation.profile ?? state.environment) +
+        (state.foundation.delivery?.plan?.current ? " · Verified" : " · Project");
       this.#status.tooltip = state.foundation.profile
         ? "Switch workspace profile"
         : "Switch project environment";

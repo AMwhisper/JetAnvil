@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { FoundationView, ViewMessage, ViewState } from "../src/protocol.ts";
+import type { FoundationView, ProjectDeliveryView, ViewMessage, ViewState } from "../src/protocol.ts";
 import { Chevron, fileSize } from "./ui.tsx";
 
 type Files = NonNullable<FoundationView["files"]>;
@@ -104,6 +104,244 @@ function Status({ value }: { value: string }) {
   return <span className={"badge " + tone}>{text}</span>;
 }
 
+type DeliveryPlan = NonNullable<ProjectDeliveryView["plan"]>;
+
+function FileDelta({ label, files }: { label: string; files: DeliveryPlan["files"] }) {
+  const size = files.reduce((total, file) => total + file.size, 0);
+  return (
+    <details className="project-delta">
+      <summary>
+        <Chevron />
+        {label} · {files.length}
+        <span className="muted">{fileSize(size)}</span>
+      </summary>
+      <ul className="foundation-files" aria-label={label}>
+        {files.map(({ path, executable, size, sha256 }) => (
+          <li key={path}>
+            <details>
+              <summary title="Show SHA-256">
+                <Chevron />
+                <code>{path}</code>
+              </summary>
+              <span className="muted">SHA-256 </span>
+              <code className="digest">{sha256}</code>
+            </details>
+            <span className="muted">{executable && "Executable"}</span>
+            <span>{fileSize(size)}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function Changes({ plan }: { plan: DeliveryPlan }) {
+  const { current, needed, uploaded, files, removed } = plan;
+  const transfer = new Set(current ? uploaded : needed);
+  return (
+    <>
+      {transfer.size > 0 && (
+        <FileDelta
+          label={current ? "Uploaded" : "To upload"}
+          files={files.filter((_, index) => transfer.has(index))}
+        />
+      )}
+      {transfer.size < files.length && (
+        <FileDelta
+          label={current ? (uploaded ? "Reused" : "Verified") : "To reuse"}
+          files={files.filter((_, index) => !transfer.has(index))}
+        />
+      )}
+      {plan.untracked && (
+        <div role="alert" className="warning">
+          Untracked files on the host will stay in the previous release. The new release contains only the
+          listed files.
+        </div>
+      )}
+      {removed.length > 0 && (
+        <details className="project-delta">
+          <summary className="warning">
+            <Chevron />
+            {current ? "Removed from this release" : "Omit from next release"} · {removed.length}
+          </summary>
+          <ul className="foundation-files" aria-label="Removed paths">
+            {removed.map((path) => (
+              <li key={path}>
+                <code>{path}</code>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  );
+}
+
+const phases = { hash: "Hashing", upload: "Uploading", verify: "Verifying" };
+
+function ProjectDelivery({
+  state,
+  delivery,
+  send,
+}: {
+  state: ViewState;
+  delivery: ProjectDeliveryView;
+  send: Send;
+}) {
+  const { ssh, discovery, dirty, project, environment } = state;
+  if (!discovery?.allowed || !ssh) return null;
+  const { directory, mode, override, progress } = delivery;
+  const { host } = ssh;
+  const connected = ssh.connected && !!host;
+  const { busy } = discovery;
+  const blocked = delivery.blocked ?? (dirty ? "Save jetanvil.yaml before previewing changes." : undefined);
+  const error = delivery.error ?? ssh.error ?? discovery.error;
+  const plan = connected && !error && !blocked && !busy ? delivery.plan : undefined;
+  const active = busy === "project" || busy === "connect";
+  const target = directory.startsWith("/") ? directory : "~/" + directory;
+  return (
+    <section aria-labelledby="project-delivery-title">
+      <div className="row device-section">
+        <h2 id="project-delivery-title">Project deployment</h2>
+        <span className="muted">
+          {state.foundation?.alias && state.foundation.alias !== project && state.foundation.alias + " · "}
+          {project} · {environment}
+        </span>
+      </div>
+      <div className="box project-delivery">
+        <div className="row project-route">
+          <div className="controls">
+            <strong>SSH</strong>
+            {host && <code>{host}</code>}
+            <span className={connected ? "status succeeded" : "status muted"}>
+              {connected ? "Connected" : "Disconnected"}
+            </span>
+          </div>
+          <div className="controls">
+            {connected ? (
+              <button className="secondary" disabled={!!busy} onClick={() => send({ type: "sshDisconnect" })}>
+                Disconnect
+              </button>
+            ) : (
+              <>
+                {host && (
+                  <button className="link" disabled={!!busy} onClick={() => send({ type: "sshReconnect" })}>
+                    Reconnect
+                  </button>
+                )}
+                <button className="primary" disabled={!!busy} onClick={() => send({ type: "sshConnect" })}>
+                  Connect via SSH
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+        <div className="row project-route">
+          <div>
+            <div className="muted">
+              Release path · {directory ? (mode === "managed" ? "Managed" : "Direct") : "Unavailable"}
+              {directory && override && " · Local override"}
+            </div>
+            {directory && <code>{target}/current</code>}
+            {plan?.previous && (
+              <details className="project-identity">
+                <summary className="muted">
+                  <Chevron /> Active release
+                </summary>
+                <code>{plan.previous}</code>
+              </details>
+            )}
+          </div>
+          <button className="link" disabled={!!busy} onClick={() => send({ type: "projectDirectory" })}>
+            Change directory
+          </button>
+        </div>
+        {plan && <Changes plan={plan} />}
+        <div className="artifact-actions">
+          {error && (
+            <div className="blocked" role="alert">
+              {error}
+            </div>
+          )}
+          {blocked && (
+            <div className="warning" role="status">
+              {blocked}
+            </div>
+          )}
+          <div className="row">
+            {active ? (
+              <>
+                {busy === "project" && progress ? (
+                  <div className="artifact-progress">
+                    <div className="row" role="status">
+                      <span>
+                        {phases[progress.phase]} <code>{progress.path}</code>
+                      </span>
+                      <span>
+                        {fileSize(progress.bytes)} / {fileSize(progress.total)}
+                      </span>
+                    </div>
+                    <progress
+                      aria-label={phases[progress.phase] + " " + progress.path}
+                      value={progress.bytes}
+                      max={progress.total || 1}
+                    />
+                  </div>
+                ) : (
+                  <span className="status running" role="status">
+                    {busy === "connect" ? "Connecting…" : "Checking project files…"}
+                  </span>
+                )}
+                <button className="stop" onClick={() => send({ type: "cancelProbe" })}>
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <>
+                {!blocked && (
+                  <div role="status">
+                    {plan?.current ? (
+                      <span className="status succeeded">
+                        {plan.uploaded ? "Files deployed" : "Up to date"} · {plan.files.length} verified
+                      </span>
+                    ) : plan ? (
+                      <strong>Review changes before confirming deployment.</strong>
+                    ) : (
+                      <span className="muted">
+                        Preview compares paths and SHA-256 hashes without uploading files.
+                      </span>
+                    )}
+                  </div>
+                )}
+                {connected && (
+                  <div className="controls">
+                    <button
+                      className={plan ? "secondary" : "primary"}
+                      disabled={!!busy || !!blocked}
+                      onClick={() => send({ type: "projectPreview" })}
+                    >
+                      Preview changes
+                    </button>
+                    {plan && !plan.current && (
+                      <button className="primary" onClick={() => send({ type: "projectDeploy" })}>
+                        Deploy Files
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+      <div className="scope">
+        JetAnvil publishes files for this project and environment only. It does not install packages or start
+        services.
+      </div>
+    </section>
+  );
+}
+
 function Dependencies({ view }: { view: FoundationView }) {
   return (
     <>
@@ -171,6 +409,7 @@ function Dependencies({ view }: { view: FoundationView }) {
 
 export function Foundation({ state, view, send }: { state: ViewState; view: FoundationView; send: Send }) {
   const { loading, dirty, error, issues, project, environment, environments } = state;
+  const disabled = loading || !!state.discovery?.busy;
   return (
     <main className="foundation">
       <header>
@@ -182,7 +421,7 @@ export function Foundation({ state, view, send }: { state: ViewState; view: Foun
                 Profile
                 <select
                   aria-label="Workspace profile"
-                  disabled={loading}
+                  disabled={disabled}
                   value={view.profile ?? ""}
                   onChange={(event) => send({ type: "profile", name: event.currentTarget.value })}
                 >
@@ -199,13 +438,13 @@ export function Foundation({ state, view, send }: { state: ViewState; view: Foun
           <div className="controls">
             <button
               className="secondary"
-              disabled={loading}
+              disabled={disabled}
               onClick={() => send({ type: "openYaml", revision: state.revision })}
             >
               Open YAML
             </button>
             <button
-              disabled={loading}
+              disabled={disabled}
               aria-label="Refresh preview"
               title="Refresh preview"
               onClick={() => send({ type: "refresh" })}
@@ -216,10 +455,12 @@ export function Foundation({ state, view, send }: { state: ViewState; view: Foun
             </button>
           </div>
         </div>
-        {view.workspace && <MemberPicker view={view} disabled={loading} send={send} />}
+        {view.workspace && <MemberPicker view={view} disabled={disabled} send={send} />}
         <div className="row heading">
           <h1>{project || "Project preview"}</h1>
-          <span className="badge planned">Read-only preview</span>
+          {(!view.delivery || !state.discovery?.allowed) && (
+            <span className="badge planned">Read-only preview</span>
+          )}
           {dirty && <span className="warning">Unsaved changes</span>}
           {environment && (
             <div className="task-actions">
@@ -227,7 +468,7 @@ export function Foundation({ state, view, send }: { state: ViewState; view: Foun
                 <label>
                   Environment
                   <select
-                    disabled={loading}
+                    disabled={disabled}
                     aria-label="Environment"
                     value={environment}
                     onChange={(event) => send({ type: "environment", name: event.currentTarget.value })}
@@ -283,6 +524,7 @@ export function Foundation({ state, view, send }: { state: ViewState; view: Foun
           )}
           {!error && (
             <>
+              {view.delivery && <ProjectDelivery state={state} delivery={view.delivery} send={send} />}
               <Dependencies view={view} />
               {view.files && <FilePreview key={state.revision} files={view.files} />}
             </>

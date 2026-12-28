@@ -58,20 +58,34 @@ const check = video && process.argv.includes("--check");
 const live = video && process.argv.includes("--live");
 const release = video && process.argv.includes("--release");
 const restricted = !video && process.env.JETANVIL_TEST_RESTRICTED === "1";
+const projects = process.env.JETANVIL_PROJECT_TEST;
 const sshConfig = process.env.JETANVIL_SSH_TEST_CONFIG;
 const dir = (name) => join(temp, name);
-function prepareSmoke() {
+async function prepareSmoke() {
   mkdirSync(dir("workspace"));
-  cpSync(join(root, "examples/workspace"), dir("lab"), {
-    recursive: true,
-    filter: (source) => !source.endsWith(".ts"),
-  });
-  copyFileSync(join(example, "jetanvil.yaml"), dir("workspace/jetanvil.yaml"));
-  if (sshConfig && !restricted) {
-    // Exercise staging on a project which cannot inherit the example's
-    // compatibility assumption. The built-in example is verified separately.
-    const file = dir("workspace/jetanvil.yaml");
-    writeFileSync(file, readFileSync(file, "utf8").replace("opset: 17", "opset: 16"));
+  let counts;
+  if (projects) {
+    if (!sshConfig || restricted) throw Error("Use the trusted SSH loopback fixture.");
+    const { prepareProjects } = await import("./projects.mjs");
+    const roots = JSON.parse(projects);
+    counts = await prepareProjects(
+      dir("workspace"),
+      process.env.JETANVIL_LOOPBACK_HOME,
+      roots.length ? roots : ["dashboard", "metrics"].map((name) => join(root, "examples/workspace", name)),
+    );
+    copyFileSync(new URL("./projects.cjs", import.meta.url), dir("driver/projects.cjs"));
+  } else {
+    cpSync(join(root, "examples/workspace"), dir("lab"), {
+      recursive: true,
+      filter: (source) => !source.endsWith(".ts"),
+    });
+    copyFileSync(join(example, "jetanvil.yaml"), dir("workspace/jetanvil.yaml"));
+    if (sshConfig && !restricted) {
+      // Exercise staging on a project which cannot inherit the example's
+      // compatibility assumption. The built-in example is verified separately.
+      const file = dir("workspace/jetanvil.yaml");
+      writeFileSync(file, readFileSync(file, "utf8").replace("opset: 17", "opset: 16"));
+    }
   }
   copyFileSync(new URL("./run.cjs", import.meta.url), dir("driver/run.cjs"));
   save(dir("driver/package.json"), {
@@ -85,6 +99,7 @@ function prepareSmoke() {
   save(dir("driver/expected.json"), {
     version,
     restricted,
+    counts,
     ssh: !!sshConfig,
     loopbackHome: process.env.JETANVIL_LOOPBACK_HOME,
     after: plans("after-release"),
@@ -118,7 +133,7 @@ try {
     mkdirSync(dir(folder), { recursive: true });
   }
   if (video) prepareVideo();
-  else prepareSmoke();
+  else await prepareSmoke();
   save(dir("profile/User/settings.json"), {
     ...(sshConfig && { "jetanvil.ssh.configFile": sshConfig, "jetanvil.ssh.defaultHost": "ja-loopback" }),
     "extensions.autoCheckUpdates": false,
@@ -156,7 +171,7 @@ try {
     "--disable-telemetry",
     "--disable-updates",
   ];
-  const options = { cwd: temp, env, stdio: "inherit", timeout: 120_000 };
+  const options = { cwd: temp, env, stdio: "inherit", timeout: projects ? 360_000 : 120_000 };
   const install = spawnSync(binary, [...profile, "--install-extension", vsix], options);
   if (install.error) throw install.error;
   if (install.status !== 0) throw new Error("Local VSIX installation failed");

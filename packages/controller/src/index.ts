@@ -28,3 +28,11 @@ export {
   type VideoTelemetry,
 } from "./video.ts";
 export { validateCaptureSource, type CaptureSource } from "./capture.ts";
+export {
+  ProjectTransport,
+  type ProjectTarget,
+  type ProjectSource,
+  type ProjectFile,
+  type ProjectProgress,
+  type ProjectPlan,
+} from "./project.ts";

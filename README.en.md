@@ -4,16 +4,17 @@
 
 **JetAnvil is an open-source remote development platform for NVIDIA Jetson.** From an Ubuntu workstation, use VS Code to inspect a device, see which dependencies it can reuse and review what would change before writing files to it.
 
-**P2.17 · Project & Workspace Foundation (VS Code extension 0.2.17)** introduces `jetanvil.yaml` v2 and multi-project workspaces. Inspect Python, ROS 2 and CMake projects in one window. Switch profiles and review shared interfaces, file selections and dependency conflicts. Existing v1 projects retain their workflows, including building TensorRT FP16 engines from YOLOv8 ONNX on Orin Nano 8GB, deploying the application and verifying inference results.
+**P2.18 · Multi-file Project Deployment (VS Code extension 0.2.18)** lets you deploy projects independently on the same device. Open a `jetanvil.yaml` v2 project or a multi-project workspace, select a project and environment, and preview changes over SSH. Publish programs, scripts, configuration files and optional models together in a directory you choose. Existing v1 projects retain their workflows, including building TensorRT FP16 engines from YOLOv8 ONNX on Orin Nano 8GB, deploying the application and verifying inference results.
 
 [Multi-project quick start](#inspect-two-projects-locally) · [General software projects](#plan-a-project-without-an-ai-model) · [Offline VS Code installation](#try-the-vs-code-extension-offline) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
 
 ## What works today
 
-| Goal | Available in P2.17 |
+| Goal | Available in P2.18 |
 | --- | --- |
 | Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
 | Check a workspace | Select project environments by profile and verify UUIDs, interface bindings, target constraints and file selections |
+| Publish project files | Give each project and environment a dedicated directory, compare files by SHA-256 and upload only changed content. After verification, switch that directory’s `current` link |
 | Assess dependency conflicts | Compare numeric Python version constraints and review isolation suggestions. The CLI can create and verify locks for native ARM64 Debian dependencies that the Registry resolver can fully resolve |
 | Inspect a device | Read JetPack, L4T, installed packages and runtime library evidence on the workspace host or over SSH |
 | Plan dependencies | Declare capabilities in `jetanvil.yaml`, resolve the smallest set of additions for each environment and explain the selections |
@@ -36,7 +37,7 @@ npm run --silent inspect -- --discover examples/workspace/dashboard
 
 The [sample workspace](examples/workspace/jetanvil.workspace.yaml) combines a [Python dashboard](examples/workspace/dashboard/jetanvil.yaml) and a [ROS 2 interface project](examples/workspace/metrics/jetanvil.yaml). The default `development` profile selects two files for the dashboard and three for the interface project. Switching to `release` selects `orin-nano-release` for the dashboard and keeps `default` for the interface project. The last command previews the import and leaves existing files intact.
 
-Check `bindings` and `dependencies` in the JSON output. The `resolved` status connects `dashboard.metric` to `metrics.metric`. The projects require disjoint versions of `packaging`. The `Isolated` status means they can use separate environments. This preview does not create virtual environments, install packages, deploy general projects or roll back releases. See [workspace and file selection](docs/core/workspace.md) and [dependency locking and isolation](docs/core/lock.md).
+Check `bindings` and `dependencies` in the JSON output. The `resolved` status connects `dashboard.metric` to `metrics.metric`. The projects require disjoint versions of `packaging`. The `Isolated` status means they can use separate environments. These local checks do not create virtual environments, install packages or upload files. See [workspace and file selection](docs/core/workspace.md) and [dependency locking and isolation](docs/core/lock.md).
 
 ## Plan a project without an AI model
 
@@ -66,15 +67,15 @@ The plan lists two steps, `configure` and `prepare`. With the bundled JetPack 6.
 
 > `run:cuda.runtime` → `provider:nvidia:cudart` → `cuda-cudart-12-6=12.6.68-1`
 
-Projects that declare only capabilities currently support configuration checks and dependency planning. See the [roadmap](#roadmap) for general application builds, deployment and debugging. The example CLI prints Chinese summaries and also supports `--json`.
+Projects that declare only capabilities support configuration checks and dependency planning. To publish an application, configure file selection in a v2 project and follow the [multi-file deployment guide](docs/vscode/projects.md). See the [roadmap](#roadmap) for general application builds, startup and debugging. The example CLI prints Chinese summaries and also supports `--json`.
 
 ## Try the VS Code extension offline
 
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. To build from source, use Node.js 24 or 26 and run `npm ci` and `npm run vsix` from the repository root. Git does not include the generated `dist/` directory. If you already have the VSIX, use **Extensions → … → Install from VSIX…** or verify and install it from the command line.
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.17.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.17.vsix
+(cd dist && sha256sum -c jetanvil-0.2.18.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.18.vsix
 ```
 
 After installation, try a multi-project preview in your current trusted VS Code window.
@@ -83,7 +84,24 @@ After installation, try a multi-project preview in your current trusted VS Code 
 2. Run **JetAnvil: Switch Workspace Project** and examine **File preview** and **Interface bindings**. Use **JetAnvil: Switch Workspace Profile** to choose `release`. Open `dashboard` to see the frozen release environment flag its missing lock. Unresolved dependencies prevent this sample from generating a complete lock.
 3. For your own folders, choose **JetAnvil: Import Existing Projects**. Review each proposal and select **Create File** to write a new configuration. Upgrades from v1 are preview-only.
 
-For the earlier deployment workflow, run **JetAnvil: Open YOLOv8 Example** to review the task plan. The isolated demo below opens a separate window for a simulated deployment and live preview.
+### Publish two projects to the same SSH host
+
+This step requires a reachable Linux SSH host and a verified host key. **Confirming a deployment writes files to the selected host.** The extension does not install dependencies, build or launch v2 projects.
+
+1. Return to `development`, select `dashboard`, then choose **Connect via SSH** under **Project deployment**. Check the account, host and release path.
+2. The default `managed` mode uses `~/.jetanvil/projects/<project UUID>/<environment>` with an optional relative subdirectory from `deployment.directory`. Use **Change directory** or **JetAnvil: Set Project Deployment Directory** to override the destination for this project and environment during the current session. Clear the input to restore the YAML setting.
+3. Select **Preview changes** or run **JetAnvil: Preview Project Deployment**. Expand the file lists to check what will be uploaded, reused or omitted from the new release. Select **Deploy Files** or run **JetAnvil: Deploy Project Files**. Review the prompt and confirm. After verification, find the files under `current` in the destination directory.
+4. Stay connected, switch to `metrics` and use a separate directory. Preview and confirm independently. Preview `dashboard` again to see **Up to date** if nothing changed. Updating one project leaves the other project’s release in place.
+
+To save a custom location in a v2 project, add the following fields at the root of a single-environment project or under a specific environment. The `direct` mode requires a dedicated directory, either relative to the SSH account’s home or absolute. Use a different directory for each project and environment.
+
+```yaml
+deployment:
+  mode: direct
+  directory: apps/dashboard-dev
+```
+
+This example publishes files under `~/apps/dashboard-dev/current`. See the [multi-file deployment guide](docs/vscode/projects.md). For the v1 workflow, run **JetAnvil: Open YOLOv8 Example** to review the task plan. The isolated demo below opens a separate window for a simulated deployment and live preview.
 
 ### Try a live stream on the workstation
 
@@ -140,14 +158,12 @@ Select **Change input → Release packages installed** and choose **Run + Verify
 
 ## Roadmap
 
-P2.18 is planned to extend file previews to multi-file transfers, so you can sync programs, scripts, configuration files and optional models together to a directory of your choice.
-
 | Area | Planned work |
 | --- | --- |
-| General projects | Transfer and deploy approved file selections and extend build and runtime adapters |
+| General projects | Extend build and runtime adapters and verify published applications |
 | Package management | Expand package source coverage, create isolated environments and apply approved installs and upgrades |
 | Remote development and debugging | Open a remote terminal in VS Code, browse remote files, attach a debugger and access remote desktops or web applications |
-| Deployment and operations | Distinguish projects, environments and running instances on one device, choose installation paths, manage services and roll back releases |
+| Deployment and operations | Manage running instances and background services on one device and roll back releases |
 | Independent monitoring | Track CPU and GPU activity, clock rates, memory, temperature and power without an inference job, where the device supports them |
 | AI tools | Support more model formats and runtimes, with optional model inspection, inference checks and result viewers |
 
@@ -292,6 +308,7 @@ Start with the [VS Code user guide](apps/vscode/README.md) in English. Most desi
 | [P2.16 camera and RTSP streams](docs/vscode/live.md) | Capture on the target, latest-frame preview, rate limits, reconnection and run verification |
 | [P2.17 projects and workspaces](docs/core/workspace.md) · [Offline inspection CLI](examples/workspace/inspect.ts) | Import previews, v1 compatibility, file selection, profiles, device slots and shared interfaces |
 | [P2.17 locks and isolation](docs/core/lock.md) | Conflicts, environment fingerprints, lock creation and verification, update and rollback previews |
+| [P2.18 multi-file project deployment](docs/vscode/projects.md) | Incremental SSH sync, custom directories and independent releases for each project and environment |
 | [Shared fixtures](fixtures/registry/README.md) | Original excerpts, synthetic records and negative cases |
 | [Python migration](python/registry/src/jetanvil_registry/migration) · [TypeScript contracts](packages/contracts) | Generation and validation from source bytes, cross-language snapshot identity checks |
 

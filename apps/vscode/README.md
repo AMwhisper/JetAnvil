@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-Version 0.2.17 adds Project v2 and multi-project workspace previews. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
+Version 0.2.18 adds incremental deployment over SSH for Project v2. Each project and environment has an independent release directory. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
 
 ## Preview a multi-project workspace
 
@@ -15,9 +15,25 @@ Version 0.2.17 adds Project v2 and multi-project workspace previews. Existing v1
 
 Run **JetAnvil: Import Existing Projects** and select one or more project roots. The extension inspects source files and manifests without running project scripts. Python and ROS 2 metadata inspection uses the host's `/usr/bin/python3` 3.10 or later. Review warnings and dependency evidence in **Output → JetAnvil** and inspect the proposed YAML in a read-only editor.
 
-Choose **Create File** for each file you want to save. For multiple projects, choose a directory for the workspace manifest and review it separately. Canceling a later prompt keeps any files you have already approved. Existing v2 files are reused. Existing v1 files get an upgrade preview only. Preserve the original v1 file for deployments.
+Choose **Create File** for each file you want to save. For multiple projects, choose a directory for the workspace manifest and review it separately. Canceling a later prompt keeps any files you have already approved. Existing v2 files are reused. Existing v1 files get an upgrade preview only. Preserve the original v1 file to keep using its inference workflow.
 
-Project v2 previews do not connect to a device, install packages, create virtual environments, transfer files or run tasks. The remaining sections describe the existing v1 example workflow.
+## Deploy Project v2 files over SSH
+
+1. In the sample workspace, select the `development` profile and `dashboard`. Save your changes and review **File preview**. Under **Project deployment**, choose **Connect via SSH** and enter a verified OpenSSH host or alias. The Linux extension host needs `/usr/bin/ssh`. The Linux target needs a verified host key, key-based login and `/usr/bin/python3` 3.10 or later.
+2. Check the host and release path. Choose **Change directory** or run **JetAnvil: Set Project Deployment Directory** for a temporary override. The override applies to this project and environment in the current session. Clear the input to restore the project setting.
+3. Choose **Preview changes** or **JetAnvil: Preview Project Deployment** to compare paths, sizes and hashes without uploading file contents. Review the paths to upload, reuse or omit from the next release. Expand a file to see its SHA-256.
+4. Choose **Deploy Files** or **JetAnvil: Deploy Project Files** and confirm the destination. **This writes files to the connected host.** JetAnvil uploads changed files, verifies the release and switches the `current` link in this directory. It does not install packages, create virtual environments or run project code.
+5. Stay connected, switch to `metrics` and repeat in its own directory. Return to `dashboard` and select **Preview changes** again to verify that its deployment remains **Up to date**.
+
+The default `managed` mode uses `~/.jetanvil/projects/<project UUID>/<environment>` plus an optional relative `deployment.directory`. To save a custom root in `jetanvil.yaml`, use `direct` mode with a dedicated directory. Choose an absolute path or a path relative to the SSH account’s home. Give each project and environment a separate directory.
+
+```yaml
+deployment:
+  mode: direct
+  directory: apps/dashboard-dev
+```
+
+This example publishes to `~/apps/dashboard-dev/current`. See the [multi-file deployment guide](https://github.com/AMwhisper/JetAnvil/blob/main/docs/vscode/projects.md) for details. The remaining sections describe the v1 example workflow.
 
 ## Connect to a remote device
 

@@ -1,0 +1,337 @@
+import { checkDeploymentDirectory } from "@jetanvil/core";
+import { isDeepStrictEqual } from "node:util";
+import { fields, digest, id } from "./jobs.ts";
+import {
+  checkInputs,
+  stream,
+  verifyProjectRoot,
+  type LocalInput,
+  type LocalSource,
+  type LocalProgress,
+} from "./local-input.ts";
+import type { SSHConnection } from "./ssh.ts";
+
+export type ProjectTarget = { projectId: string; environment: string; directory: string };
+/** Only the destination path is sent to the Runner. */
+export type ProjectSource = { source: string; path: string };
+export type ProjectProgress = {
+  phase: "hash" | "upload" | "verify";
+  path: string;
+  bytes: number;
+  total: number;
+};
+export type ProjectFile = { path: string; size: number; sha256: string; executable: boolean };
+type Status = {
+  current: boolean;
+  previous: string | null;
+  needed: number[];
+  removed: string[];
+  untracked?: true;
+};
+export type ProjectPlan = ProjectTarget & Status & { files: ProjectFile[]; uploaded?: number[] };
+
+export const projectMethods = [
+  "project.status",
+  "project.begin",
+  "project.chunk",
+  "project.commit",
+  "project.abort",
+] as const;
+export type ProjectMethod = (typeof projectMethods)[number];
+type Progress = (event: ProjectProgress) => void;
+export type ProjectOperation = {
+  root: string;
+  target: ProjectTarget;
+  sources: ProjectSource[];
+  signal: AbortSignal;
+  onProgress?: Progress;
+  approved?: ProjectPlan;
+};
+export type ProjectRequest = <T>(
+  method: ProjectMethod,
+  params: object,
+  decode: (value: unknown) => T,
+  signal?: AbortSignal,
+) => Promise<T>;
+
+// A preview belongs to one connection and one local selection. A copy from
+// persisted UI state, a previous connection or another clone cannot authorize a write.
+const previews = new WeakMap<
+  ProjectPlan,
+  {
+    client: SSHConnection;
+    root: string;
+    sources: LocalSource<string>[];
+    snapshot: ProjectPlan;
+  }
+>();
+
+function parts(path: string) {
+  if (
+    typeof path !== "string" ||
+    !path ||
+    path.trim() !== path ||
+    !path.isWellFormed() ||
+    [...path].length > 1024 ||
+    /[:\\\x00-\x1f\x7f]/.test(path)
+  )
+    throw new Error("Invalid project path.");
+  const components = path.split("/");
+  if (
+    components.length > 64 ||
+    components.some((p) => !p || p === ".." || p === "." || Buffer.byteLength(p) > 255)
+  )
+    throw new Error("Invalid project path components.");
+  return components;
+}
+
+function filePath(path: string) {
+  if (parts(path).some((p) => [".git", ".ssh", ".jetanvil"].includes(p.toLowerCase())))
+    throw new Error("Protected project path.");
+  return path;
+}
+
+function destination({ projectId, environment, directory }: ProjectTarget): ProjectTarget {
+  if (
+    typeof projectId !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(projectId) ||
+    typeof environment !== "string" ||
+    !/^[a-z][a-z0-9_-]{0,63}$/.test(environment) ||
+    ["constructor", "prototype"].includes(environment) ||
+    typeof directory !== "string"
+  )
+    throw new Error("Invalid project identity or deployment directory.");
+  checkDeploymentDirectory(directory, { projectId, environment });
+  return { projectId, environment, directory };
+}
+
+function selected(sources: ProjectSource[]): LocalSource<string>[] {
+  if (!Array.isArray(sources) || !sources.length || sources.length > 2000)
+    throw new Error("Select between 1 and 2,000 project files.");
+  // A locale-sensitive sort would assign different upload indices on different machines.
+  const ordered = sources
+    .map(({ source, path }) => ({ path: filePath(source), role: filePath(path) }))
+    .sort((a, b) => (a.role < b.role ? -1 : a.role > b.role ? 1 : 0));
+  const seen = new Set<string>();
+  for (const { role: path } of ordered) {
+    for (const index of path.matchAll(/\//g)) {
+      if (seen.has(path.slice(0, index.index))) throw new Error("A project file would shadow a directory.");
+    }
+    if (seen.has(path)) throw new Error("Duplicate project destination.");
+    seen.add(path);
+  }
+  return ordered;
+}
+
+function status(
+  method: "project.status" | "project.begin" | "project.commit",
+  target: ProjectTarget,
+  files: ProjectFile[],
+  value: unknown,
+): Status & { token?: string } {
+  const invalid = () => new Error("Unexpected SSH Runner project manifest response.");
+  if (!fields(value, ["directory", "current", "previous", "needed", "removed", "untracked", "token"]))
+    throw invalid();
+  const { directory, current, previous, needed, removed, untracked, token } = value;
+  const starts = method === "project.begin" && !current;
+  if (
+    directory !== target.directory ||
+    typeof current !== "boolean" ||
+    (previous !== null && !digest(previous)) ||
+    !Array.isArray(needed) ||
+    needed.length > files.length ||
+    !Array.isArray(removed) ||
+    removed.length + files.length - needed.length > 2000 ||
+    (current && (previous === null || needed.length || removed.length)) ||
+    (previous === null && (needed.length !== files.length || removed.length)) ||
+    ("untracked" in value && (untracked !== true || current || previous === null)) ||
+    (method === "project.commit" && !current) ||
+    (starts ? !id(token) : "token" in value)
+  )
+    throw invalid();
+  const paths = new Set(files.map((f) => f.path));
+  if (
+    needed.some(
+      (n, i) => !Number.isSafeInteger(n) || n < 0 || n >= files.length || (i && n <= needed[i - 1]),
+    ) ||
+    removed.some(
+      (path, i) => typeof path !== "string" || paths.has(filePath(path)) || (i && path <= removed[i - 1]),
+    )
+  )
+    throw invalid();
+  return {
+    current,
+    previous,
+    needed,
+    removed,
+    ...(untracked === true ? { untracked } : {}),
+    ...(starts && id(token) ? { token } : {}),
+  };
+}
+
+/** Called with exclusive access to the SSH channel for the entire operation. */
+export async function transferProject(
+  client: SSHConnection,
+  rpc: ProjectRequest,
+  operation: ProjectOperation,
+): Promise<ProjectPlan> {
+  const { root, signal, onProgress, approved } = operation;
+  signal.throwIfAborted();
+  verifyProjectRoot(root);
+  const target = destination(operation.target);
+  const sources = selected(operation.sources);
+  const saved = approved && previews.get(approved);
+  if (approved) {
+    if (
+      !saved ||
+      saved.root !== root ||
+      saved.client !== client ||
+      !isDeepStrictEqual(saved.snapshot, approved) ||
+      !isDeepStrictEqual(saved.sources, sources) ||
+      !isDeepStrictEqual(destination(saved.snapshot), target)
+    )
+      throw new Error("Preview this project and destination again before deploying.");
+    previews.delete(approved);
+  }
+
+  const inputs: LocalInput<string>[] = [];
+  const files: ProjectFile[] = [];
+  const report: LocalProgress<string> = ({ role, phase, bytes, total }) =>
+    onProgress?.({ path: role, phase, bytes, total });
+  for (const source of sources) {
+    const input = await stream(root, source, signal, report, undefined, true);
+    inputs.push(input);
+    const { role: path, size, sha256 } = input.file;
+    files.push({ path, size, sha256, executable: !!(input.stat.mode & 0o111n) });
+    if (!size) report({ role: path, phase: "hash", bytes: 0, total: 0 });
+  }
+  if (saved && !isDeepStrictEqual(files, saved.snapshot.files))
+    throw new Error("Local project files changed. Preview again before deploying.");
+  const request = { ...target, files };
+  if (Buffer.byteLength(JSON.stringify(request)) > 480 * 1024)
+    throw new Error("Project manifest exceeds 480 KiB. Select fewer files.");
+  const verify = (done: boolean) => {
+    for (const { path, size } of files)
+      onProgress?.({ phase: "verify", path, bytes: done ? size : 0, total: size });
+  };
+  verify(false);
+  await checkInputs(root, inputs, signal);
+  if (!saved) {
+    const result = await rpc(
+      "project.status",
+      request,
+      (v) => status("project.status", target, files, v),
+      signal,
+    );
+    verify(true);
+    await checkInputs(root, inputs, signal);
+    signal.throwIfAborted();
+    const plan = { ...request, ...result };
+    previews.set(plan, { client, root, sources, snapshot: structuredClone(plan) });
+    return plan;
+  }
+
+  const { token, ...begin } = await rpc(
+    "project.begin",
+    request,
+    (v) => status("project.begin", target, files, v),
+    signal,
+  );
+  const uploaded: number[] = [];
+  try {
+    const { current, previous, needed, removed, untracked } = saved.snapshot;
+    if (
+      !isDeepStrictEqual(begin, { current, previous, needed, removed, ...(untracked ? { untracked } : {}) })
+    )
+      throw new Error("Remote project changed. Preview the deployment again.");
+    if (!token) {
+      verify(true);
+      await checkInputs(root, inputs, signal);
+      signal.throwIfAborted();
+      return { ...request, ...begin, uploaded };
+    }
+    for (const index of begin.needed) {
+      const expected = inputs[index]!;
+      await stream(
+        root,
+        expected.source,
+        signal,
+        report,
+        {
+          expected,
+          send: (offset, chunk) =>
+            rpc(
+              "project.chunk",
+              { token, index, offset, data: chunk.toString("base64") },
+              (v) => {
+                if (
+                  !fields(v, ["index", "offset"]) ||
+                  v.index !== index ||
+                  v.offset !== offset + chunk.length
+                )
+                  throw new Error("Unexpected SSH Runner project chunk acknowledgement.");
+              },
+              signal,
+            ),
+        },
+        true,
+      );
+      if (!expected.file.size) report({ role: expected.file.role, phase: "upload", bytes: 0, total: 0 });
+      uploaded.push(index);
+    }
+    verify(false);
+    await checkInputs(root, inputs, signal);
+    const result = await rpc(
+      "project.commit",
+      { token },
+      (v) => {
+        const active = status("project.commit", target, files, v);
+        if (active.previous === previous) throw new Error("SSH Runner returned the old project release.");
+        return active;
+      },
+      signal,
+    );
+    verify(true);
+    return { ...request, ...result, uploaded };
+  } catch (error) {
+    // A canceled local read can still cancel its staging directory. If an RPC
+    // is interrupted the connection closes and Runner EOF cleanup takes over.
+    if (token && client.connected) {
+      await rpc("project.abort", { token }, (v) => {
+        if (!fields(v, ["aborted"]) || v.aborted !== true)
+          throw new Error("SSH Runner did not confirm project cleanup.");
+      }).catch(() => client.close());
+    }
+    throw error;
+  }
+}
+
+export class ProjectTransport {
+  readonly #client: SSHConnection;
+  readonly #root: string;
+  constructor(client: SSHConnection, root: string) {
+    verifyProjectRoot(root);
+    this.#client = client;
+    this.#root = root;
+  }
+  preview(target: ProjectTarget, sources: ProjectSource[], signal: AbortSignal, onProgress?: Progress) {
+    return this.#client.transferProject({ root: this.#root, target, sources, signal, onProgress });
+  }
+  sync(
+    target: ProjectTarget,
+    sources: ProjectSource[],
+    plan: ProjectPlan,
+    signal: AbortSignal,
+    onProgress?: Progress,
+  ) {
+    if (!plan) return Promise.reject(new Error("Preview this project before deploying."));
+    return this.#client.transferProject({
+      root: this.#root,
+      target,
+      sources,
+      approved: plan,
+      signal,
+      onProgress,
+    });
+  }
+}

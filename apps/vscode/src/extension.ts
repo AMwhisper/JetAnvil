@@ -33,6 +33,7 @@ import {
   type Selection,
 } from "./foundation.ts";
 import { PreviewClient } from "./client.ts";
+import { ProjectDelivery, directoryError, deliverySummary } from "./project-delivery.ts";
 import { example, findProjects, markIssue, pickProject, pickSource, same, textFile } from "./files.ts";
 import { executionHint, initialView, Inputs } from "./model.ts";
 import { WorkspacePanel } from "./panel.ts";
@@ -65,6 +66,9 @@ class Workspace {
   private uri?: vscode.Uri;
   private selection?: Selection;
   private readonly approvedRoots = new Set<string>();
+  private readonly directories = new Map<string, string>();
+  private delivery?: ProjectDelivery;
+  private confirming = false;
   private readonly wizard: ImportWizard;
   private yaml?: string;
   private inputs = new Inputs();
@@ -198,6 +202,9 @@ class Workspace {
     register("sshConnect", () => this.connect(false));
     register("sshReconnect", () => this.connect(true));
     register("sshDisconnect", () => this.disconnect());
+    register("projectDirectory", () => this.chooseDirectory());
+    register("projectPreview", () => this.publishFiles(false));
+    register("projectDeploy", () => this.publishFiles(true));
     register("workspaceStatus", () => this.workspaceAction(false));
     register("workspacePrepare", () => this.workspaceAction(true));
     register("artifactPreview", () => this.transfer(false));
@@ -288,7 +295,7 @@ class Workspace {
   }
 
   private async openGroup(selection: Selection, open = true) {
-    if (this.controller.activeId || !workspace.isTrusted) return;
+    if (this.probe || this.controller.activeId || !workspace.isTrusted) return;
     const stamp = this.revision;
     const catalog = await loadCatalog(selection, this.approvedRoots);
     if (stamp !== this.revision) return;
@@ -357,6 +364,8 @@ class Workspace {
     void commands.executeCommand("setContext", "jetanvil.hasLive", false);
     void commands.executeCommand("setContext", "jetanvil.canStopStream", false);
     this.views.update(undefined);
+    void commands.executeCommand("setContext", "jetanvil.projectV2", false);
+    void commands.executeCommand("setContext", "jetanvil.projectReady", false);
     this.setControls(false, false);
     this.diagnostics.clear();
     await closed;
@@ -366,7 +375,9 @@ class Workspace {
     if (this.controller.activeId) return;
     const demo = same(file, example);
     this.invalidate();
-    if (this.uri && !same(this.uri, file)) void this.remote.close();
+    // Members of one workspace can share the authenticated session, never the approved file plan.
+    const sameGroup = selection && selection.path === this.selection?.path;
+    if (this.uri && !same(this.uri, file) && !sameGroup) void this.remote.close();
     this.remote.resetWorkspace();
     this.engines.reset();
     this.diagnostics.clear();
@@ -385,6 +396,7 @@ class Workspace {
 
   private invalidate() {
     clearTimeout(this.timer);
+    this.delivery = undefined;
     this.artifacts.clear();
     this.engines.clear();
     this.cancelProbe();
@@ -452,6 +464,12 @@ class Workspace {
           job.status === "running",
       );
       void commands.executeCommand("setContext", "jetanvil.sshConnected", ssh.connected);
+      void commands.executeCommand("setContext", "jetanvil.projectV2", !!this.delivery);
+      void commands.executeCommand(
+        "setContext",
+        "jetanvil.projectReady",
+        !!(ssh.connected && this.delivery?.pending && !state.loading && !state.dirty),
+      );
       void commands.executeCommand("setContext", "jetanvil.artifactReady", !!ssh.artifacts);
       void commands.executeCommand(
         "setContext",
@@ -525,15 +543,18 @@ class Workspace {
     } catch (error) {
       if (revision !== this.revision || this.stopped) return;
       const issue = abort.signal.aborted
-        ? kind === "artifacts"
-          ? "Transfer canceled. Preview changes again."
-          : kind === "video"
-            ? "Video selection canceled."
-            : kind === "image"
-              ? "Image selection canceled."
-              : "Device probe canceled."
+        ? kind === "project"
+          ? "Transfer interrupted. The active release may have changed. Reconnect if needed and preview again."
+          : kind === "artifacts"
+            ? "Transfer canceled. Preview changes again."
+            : kind === "video"
+              ? "Video selection canceled."
+              : kind === "image"
+                ? "Image selection canceled."
+                : "Device probe canceled."
         : message(error);
       if (kind === "connect" || kind === "workspace") this.remote.error = issue;
+      else if (kind === "project") this.delivery?.clear(issue);
       else if (kind === "artifacts") this.artifacts.result = { error: issue };
       else this.probeError = issue;
       this.output.appendLine(issue);
@@ -550,6 +571,7 @@ class Workspace {
   }
 
   private async resetConnection() {
+    this.delivery?.clear();
     this.engines.reset();
     this.candidates = [];
     this.probeError = undefined;
@@ -615,6 +637,114 @@ class Workspace {
     await this.resetConnection();
     await closed;
     return true;
+  }
+
+  private async chooseDirectory() {
+    const delivery = this.delivery;
+    if (!workspace.isTrusted || !delivery || this.probe || this.stopped) return;
+    const value = await window.showInputBox({
+      title: "JetAnvil · Set Project Deployment Directory",
+      prompt:
+        "Dedicated SSH directory for this project and environment only. Leave empty to restore YAML settings.",
+      value: this.directories.get(delivery.key) ?? "",
+      placeHolder: "apps/dashboard or /srv/jetson/dashboard",
+      validateInput: directoryError,
+    });
+    if (value === undefined || this.probe || delivery !== this.delivery || !workspace.isTrusted) return;
+    if (value) this.directories.set(delivery.key, value);
+    else this.directories.delete(delivery.key);
+    return this.refresh();
+  }
+
+  private async publishFiles(write: boolean) {
+    const state = this.current;
+    const delivery = this.delivery;
+    const client = this.remote.client;
+    const host = this.remote.label;
+    const uri = this.uri;
+    if (
+      !workspace.isTrusted ||
+      !state?.foundation ||
+      !uri ||
+      !delivery ||
+      this.stopped ||
+      this.probe ||
+      this.confirming ||
+      state.loading ||
+      state.dirty ||
+      state.revision !== this.revision
+    )
+      return;
+    if (!client || !host || delivery.view.blocked) return this.show("plan");
+    const selection = this.selection;
+    const plan = delivery.pending;
+    const tag = [state.project, state.environment, host].join(" · ");
+    if (write) {
+      if (!plan) return;
+      this.confirming = true;
+      try {
+        const option = { label: "Deploy Files", ...deliverySummary(plan, host) };
+        const answer = await window.showQuickPick([option, { label: "Cancel" }], {
+          title: "JetAnvil · Publish " + state.project + " · " + state.environment + "?",
+          placeHolder: "Switch the active release on this SSH host. Existing processes are left running.",
+        });
+        if (answer !== option) return;
+      } finally {
+        this.confirming = false;
+      }
+    }
+    if (
+      delivery !== this.delivery ||
+      client !== this.remote.client ||
+      this.revision !== state.revision ||
+      this.stopped ||
+      this.probe ||
+      !workspace.isTrusted ||
+      plan !== delivery.pending
+    )
+      return;
+    const reply = await this.deviceOperation("project", async (signal) => {
+      const unsaved = workspace.textDocuments.some(
+        (d) =>
+          d.isDirty &&
+          d.uri.scheme === "file" &&
+          (d.uri.fsPath.startsWith(delivery.root + "/") || d.uri.fsPath === selection?.path),
+      );
+      if (unsaved) throw Error("Save project files and workspace settings before publishing.");
+      // Recheck the selected member even when its manifest is outside a watched VS Code root.
+      if (selection) {
+        const catalog = await loadCatalog(selection, this.approvedRoots);
+        const member = catalog.plan.members.find((m) => m.alias === selection.alias);
+        if (
+          !member ||
+          member.project.id !== state.foundation!.projectId ||
+          member.environment.name !== state.environment ||
+          catalog.roots.get(member.alias) !== delivery.root
+        )
+          throw Error("Workspace membership changed. Reopen the workspace before publishing.");
+      }
+      signal.throwIfAborted();
+      let last = 0;
+      const result = await delivery.transfer(client, write, signal, (progress) => {
+        const now = Date.now();
+        if (now - last < 100 || signal.aborted || !this.current || delivery !== this.delivery) return;
+        last = now;
+        delivery.view.progress = progress;
+        this.publish(this.current, false);
+      });
+      if (client !== this.remote.client) throw Error("SSH session changed. Preview changes again.");
+      this.output.appendLine(
+        [
+          tag,
+          write ? "Published" : "Preview",
+          result.directory + "/current",
+          result.files.length + " files",
+          (result.uploaded ?? result.needed).length + " uploads",
+        ].join(" · "),
+      );
+      return result;
+    });
+    if (reply?.revision === this.revision) return structuredClone(reply.result);
   }
 
   private async workspaceAction(write: boolean, focus = true) {
@@ -1169,6 +1299,17 @@ class Workspace {
           (last && project.environments.has(last) ? last : project.defaultEnvironment);
         const foundation = await foundationView(file, project, env, catalog);
         if (revision !== this.revision) return;
+        if (workspace.isTrusted && file.scheme === "file") {
+          this.delivery = new ProjectDelivery(
+            file.fsPath,
+            yaml,
+            project,
+            env,
+            this.directories.get(project.id + "/" + env),
+            foundation.lock,
+          );
+          foundation.delivery = this.delivery.view;
+        }
         this.diagnostics.delete(file);
         this.publish({
           revision,
@@ -1352,12 +1493,35 @@ class Workspace {
 
   private receive(m: ViewMessage): unknown {
     if (this.current?.revision !== this.revision) return;
+    if (m.type === "liveInput" && !this.current.foundation) return this.liveInput(m.action);
+    if (this.probe && !["tab", "cancelProbe", "showLogs"].includes(m.type)) return;
     if (m.type === "member") return this.chooseMember(m.name);
     if (m.type === "profile") return this.switchProfile(m.name);
-    if (this.current.foundation && !["tab", "environment", "refresh", "openYaml"].includes(m.type)) return;
-    if (m.type === "liveInput") return this.liveInput(m.action);
-    if (this.probe && !["tab", "cancelProbe", "showLogs"].includes(m.type)) return;
+    if (
+      this.current.foundation &&
+      ![
+        "tab",
+        "environment",
+        "refresh",
+        "openYaml",
+        "projectDirectory",
+        "projectPreview",
+        "projectDeploy",
+        "sshConnect",
+        "sshReconnect",
+        "sshDisconnect",
+        "cancelProbe",
+        "showLogs",
+      ].includes(m.type)
+    )
+      return;
     switch (m.type) {
+      case "projectDirectory":
+        return this.chooseDirectory();
+      case "projectPreview":
+        return this.publishFiles(false);
+      case "projectDeploy":
+        return this.publishFiles(true);
       case "sshConnect":
         return this.connect(false);
       case "sshReconnect":

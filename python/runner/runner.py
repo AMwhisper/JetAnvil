@@ -11,6 +11,7 @@ import re
 import secrets
 import selectors
 import signal
+import shutil
 import stat
 import subprocess
 import sys
@@ -40,6 +41,12 @@ CHUNK = "artifact.chunk"
 COMMIT = "artifact.commit"
 ABORT = "artifact.abort"
 ARTIFACT_METHODS = (ART_STATUS, BEGIN, CHUNK, COMMIT, ABORT)
+PROJECT_STATUS = "project.status"
+PROJECT_BEGIN = "project.begin"
+PROJECT_CHUNK = "project.chunk"
+PROJECT_COMMIT = "project.commit"
+PROJECT_ABORT = "project.abort"
+PROJECT_METHODS = (PROJECT_STATUS, PROJECT_BEGIN, PROJECT_CHUNK, PROJECT_COMMIT, PROJECT_ABORT)
 START = "engine.start"
 POLL = "engine.poll"
 CANCEL = "engine.cancel"
@@ -59,7 +66,7 @@ VIDEO_METHODS = (VIDEO_START, VIDEO_FRAME, VIDEO_POLL, VIDEO_FINISH, VIDEO_CANCE
 METHODS = [DISCOVER, INSPECT]
 if BUNDLE is not None:
     METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS, *ENGINE_METHODS, *DEPLOY_METHODS, DEPLOY_FRAME,
-                    *VIDEO_METHODS))
+                    *VIDEO_METHODS, *PROJECT_METHODS))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -699,6 +706,422 @@ class Transfer:
             if previous != manifest:
                 atomic_write(inputs, ARTIFACTS, json.dumps(manifest).encode())
         return {"files": files, "needed": [], "current": True}
+
+
+# Project v2 deploys only regular files. No project-provided path reaches a shell.
+PROJECT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+PROJECT_ENV = re.compile(r"[a-z][a-z0-9_-]{0,63}")
+PROJECT_OWNER = ".jetanvil-project.json"
+PROJECT_SYSTEM = frozenset("bin boot dev etc lib lib32 lib64 libx32 proc root run sbin snap sys usr var".split())
+
+
+class ProjectDestinationError(Exception):
+    """Refuse unsafe roots, invalid ownership and arbitrary current links."""
+
+
+class ProjectBusy(Exception):
+    """A concurrent writer or changed destination invalidated the transfer."""
+
+
+def project_parts(path):
+    if (not isinstance(path, str) or not 1 <= len(path) <= 1024 or path != path.strip()
+            or re.search(r"[:\\\x00-\x1f\x7f]", path)):
+        raise ValueError
+    parts = path.split("/")
+    if len(parts) > 64 or any(p in ("", ".", "..") or len(p.encode()) > 255 for p in parts):
+        raise ValueError
+    return parts
+
+
+def project_files(files):
+    if not isinstance(files, list) or not 1 <= len(files) <= 2000:
+        raise ValueError
+    seen = set()
+    last = b""
+    for item in files:
+        if (not isinstance(item, dict) or item.keys() != {"path", "size", "sha256", "executable"}
+                or type(item["size"]) is not int or not 0 <= item["size"] <= MAX_ARTIFACT
+                or not isinstance(item["sha256"], str) or not SHA256.fullmatch(item["sha256"])
+                or type(item["executable"]) is not bool):
+            raise ValueError
+        parts = project_parts(item["path"])
+        # Match JavaScript's default ordering, including supplementary characters.
+        key = item["path"].encode("utf-16-be")
+        if (key <= last or any(p.lower() in (".git", ".ssh", ".jetanvil") for p in parts)
+                or any("/".join(parts[:i]) in seen for i in range(1, len(parts)))):
+            raise ValueError
+        last = key
+        seen.add(item["path"])
+
+
+def project_params(method, params):
+    if not isinstance(params, dict):
+        raise ValueError
+    if method in (PROJECT_STATUS, PROJECT_BEGIN):
+        if (params.keys() != {"projectId", "environment", "directory", "files"}
+                or not isinstance(params["projectId"], str) or not PROJECT_ID.fullmatch(params["projectId"])
+                or not isinstance(params["environment"], str) or not PROJECT_ENV.fullmatch(params["environment"])
+                or params["environment"] in ("constructor", "prototype")
+                or not isinstance(params["directory"], str) or len(params["directory"]) > 1024):
+            raise ValueError
+        project_files(params["files"])
+        return None
+    keys = {"token", "index", "offset", "data"} if method == PROJECT_CHUNK else {"token"}
+    if (params.keys() != keys or not isinstance(params["token"], str)
+            or not PROJECT_KEY.fullmatch(params["token"])):
+        raise ValueError
+    if method == PROJECT_CHUNK:
+        if (type(params["index"]) is not int or not 0 <= params["index"] < 2000
+                or type(params["offset"]) is not int or not 0 <= params["offset"] < MAX_ARTIFACT):
+            raise ValueError
+        return decoded_chunk(params["data"])
+    return None
+
+
+def project_destination(params):
+    path = params["directory"]
+    absolute = path.startswith("/")
+    parts = project_parts(path[1:] if absolute else path)
+    managed = [".jetanvil", "projects", params["projectId"], params["environment"]]
+    if absolute:
+        if len(parts) < 2 or parts[0] in PROJECT_SYSTEM:
+            raise ProjectDestinationError
+    elif parts[:4] == managed:
+        if any(p.startswith(".") for p in parts[4:]):
+            raise ProjectDestinationError
+        return parts, False
+    if parts[0].startswith("~") or any(p.startswith(".") for p in parts):
+        raise ProjectDestinationError
+    return parts, absolute
+
+
+def project_root(stack, params, create, *, recheck=False):
+    """Pin every ancestor, refusing links, writable shared parents and nested deployments."""
+    parts, absolute = project_destination(params)
+    home = os.environ.get("HOME", "")
+    if not home.startswith("/") or home == "/" or os.path.normpath(home) != home:
+        raise ProjectDestinationError
+    prefix = [] if absolute else home[1:].split("/")
+    parent = os.open("/", DIR_FLAGS)
+    stack.callback(os.close, parent)
+    # User namespaces may expose the root filesystem's owner as an unmapped UID.
+    system_uids = (0, os.fstat(parent).st_uid)
+    path = prefix + parts
+    for i, part in enumerate(path):
+        try:
+            fd = os.open(part, DIR_FLAGS, dir_fd=parent)
+        except FileNotFoundError:
+            if i < len(prefix):
+                raise ProjectDestinationError
+            if not create:
+                return None, None
+            # An independent project can create a shared ancestor at the same time.
+            # Reopen and validate the winner exactly as for a pre-existing directory.
+            with suppress(FileExistsError):
+                os.mkdir(part, 0o700, dir_fd=parent)
+            fd = os.open(part, DIR_FLAGS, dir_fd=parent)
+        stack.callback(os.close, fd)
+        info = os.fstat(fd)
+        last = i == len(path) - 1
+        sticky_tmp = i == 0 and part == "tmp" and info.st_uid in system_uids and info.st_mode & stat.S_ISVTX
+        if ((info.st_uid != os.geteuid() and info.st_uid not in system_uids)
+                or (info.st_mode & 0o022 and not sticky_tmp)
+                or ((last or i == len(prefix) - 1) and info.st_uid != os.geteuid())):
+            raise ProjectDestinationError
+        if not recheck and info.st_uid == os.geteuid():
+            # Shared ancestor locks let independent projects publish concurrently
+            # but stop one transaction from claiming a parent of another.
+            try:
+                fcntl.flock(fd, (fcntl.LOCK_EX if last and create else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ProjectBusy
+        parent = fd
+        if not last:
+            try:
+                os.stat(PROJECT_OWNER, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            raise ProjectDestinationError
+
+    identity = canonical({"version": 1, "projectId": params["projectId"], "environment": params["environment"]})
+    owner = workspace_file(parent, PROJECT_OWNER, 512)
+    if owner is None:
+        with os.scandir(parent) as entries:
+            if next(entries, None) is not None:
+                raise ProjectDestinationError
+        if not create:
+            return None, None
+        atomic_write(parent, PROJECT_OWNER, identity)
+    elif owner != identity:
+        raise ProjectDestinationError
+    releases = directory(stack, parent, "releases", create)
+    return parent, releases
+
+
+def current_project(root):
+    if root is None:
+        return None
+    try:
+        target = os.readlink("current", dir_fd=root)
+    except FileNotFoundError:
+        return None
+    match = re.fullmatch(r"releases/([0-9a-f]{64})/files", target)
+    if not match:
+        raise ProjectDestinationError
+    return match[1]
+
+
+def project_parent(stack, root, path, create=False):
+    parts = path.split("/")
+    for part in parts[:-1]:
+        root = directory(stack, root, part, create)
+        if root is None:
+            raise FileNotFoundError
+    return root, parts[-1]
+
+
+def project_mode(item):
+    return 0o700 if item["executable"] else 0o600
+
+
+def project_identity(info):
+    return info.st_dev, info.st_ino, info.st_ctime_ns
+
+
+def project_content(root, item, output=None):
+    """Return the verified inode identity. Copy without sharing writable inodes."""
+    with ExitStack() as stack:
+        try:
+            parent, name = project_parent(stack, root, item["path"])
+            fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_NOCTTY, dir_fd=parent)
+        except FileNotFoundError:
+            return None
+        stack.callback(os.close, fd)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
+            raise ValueError
+        if info.st_size != item["size"] or stat.S_IMODE(info.st_mode) != project_mode(item):
+            return None
+        digest = hashlib.sha256()
+        remaining = item["size"]
+        while remaining:
+            part = os.read(fd, min(MAX_CHUNK, remaining))
+            if not part:
+                return None
+            digest.update(part)
+            if output is not None and output.write(part) != len(part):
+                raise OSError
+            remaining -= len(part)
+        identity = project_identity(info)
+        if project_identity(os.fstat(fd)) != identity or digest.hexdigest() != item["sha256"]:
+            return None
+        return identity
+
+
+def project_tree(root, files, identities=None):
+    """Detect additions to a retained tree, or verify a complete draft before publication."""
+    expected = {}
+    for item in files:
+        node = expected
+        parts = item["path"].split("/")
+        for part in parts[:-1]:
+            node = node.setdefault(part, {})
+        node[parts[-1]] = (item["path"], project_mode(item))
+
+    def matches(folder, tree):
+        count = 0
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                count += 1
+                if entry.name not in tree:
+                    return False
+                children = tree[entry.name]
+                if isinstance(children, dict):
+                    if not entry.is_dir(follow_symlinks=False):
+                        return False
+                    with ExitStack() as stack:
+                        child = directory(stack, folder, entry.name, False)
+                        if child is None or not matches(child, children):
+                            return False
+                elif identities is not None:
+                    path, mode = children
+                    info = entry.stat(follow_symlinks=False)
+                    if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != mode
+                            or project_identity(info) != identities[path]):
+                        raise ProjectBusy
+                elif not entry.is_file(follow_symlinks=False):
+                    return False
+        # A missing entry is drift, but never an untracked addition.
+        if identities is not None and count != len(tree):
+            raise ProjectBusy
+        return True
+    return matches(root, expected)
+
+
+class ProjectTransfer:
+    """Build a separate tree per release and publish it with one relative pointer switch."""
+
+    def __init__(self, params):
+        self.params = params
+        self.files = params["files"]
+        self.token = secrets.token_hex(16)
+        self.stack = ExitStack()
+        self.output = None
+        self.published = False
+
+    def close(self):
+        if self.output is not None:
+            with suppress(OSError):
+                self.output.close()
+        self.stack.close()
+
+    def previous_files(self):
+        if self.previous is None:
+            return {}
+        if self.releases is None:
+            raise ProjectDestinationError
+        release = directory(self.stack, self.releases, self.previous, False)
+        if release is None:
+            raise ProjectDestinationError
+        raw = workspace_file(release, MANIFEST, MAX_RESPONSE)
+        if raw is None or hashlib.sha256(raw).hexdigest() != self.previous:
+            raise ProjectDestinationError
+        saved = decode(raw.decode())
+        if (not isinstance(saved, dict) or saved.get("projectId") != self.params["projectId"]
+                or saved.get("environment") != self.params["environment"]):
+            raise ProjectDestinationError
+        project_files(saved.get("files"))
+        self.source = directory(self.stack, release, "files", False)
+        if self.source is None:
+            raise ProjectDestinationError
+        return {item["path"]: item for item in saved["files"]}
+
+    def plan(self, begin):
+        try:
+            self.root, self.releases = project_root(self.stack, self.params, begin)
+            self.previous = current_project(self.root)
+            previous = self.previous_files()
+        except (OSError, ValueError) as exc:
+            if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+                raise
+            raise ProjectDestinationError from exc
+        needed, identities = [], {}
+        for index, item in enumerate(self.files):
+            path = item["path"]
+            identity = project_content(self.source, item) if previous.get(path) == item else None
+            if identity is None:
+                needed.append(index)
+            else:
+                identities[path] = identity
+        wanted = {f["path"] for f in self.files}
+        removed = [path for path in previous if path not in wanted]
+        self.previous_entries = previous.values()
+        verified = identities if not needed and not removed else None
+        self.untracked = self.previous is not None and not project_tree(self.source, self.previous_entries, verified)
+        current = not needed and not removed and not self.untracked
+        result = {"directory": self.params["directory"], "current": current,
+                  "needed": needed, "removed": removed, "previous": self.previous}
+        if self.untracked:
+            result["untracked"] = True
+        if begin and not current:
+            self.needed = set(needed)
+            self.remaining = deque(i for i in needed if self.files[i]["size"])
+            self.manifest = canonical({"version": 1, **self.params, "nonce": secrets.token_hex(16)})
+            self.release_id = hashlib.sha256(self.manifest).hexdigest()
+            os.mkdir(self.release_id, 0o700, dir_fd=self.releases)
+            self.release = directory(self.stack, self.releases, self.release_id, False)
+            self.stack.callback(self.discard)
+            self.target = directory(self.stack, self.release, "files", True)
+            result["token"] = self.token
+        return result
+
+    def discard(self):
+        # Only our randomly named, still-pinned, unpublished draft can be removed.
+        if self.published:
+            return
+        with suppress(OSError):
+            path = f"/proc/self/fd/{self.releases}/{self.release_id}"
+            if os.path.samestat(os.fstat(self.release), os.lstat(path)):
+                shutil.rmtree(path)
+
+    def new_file(self, item):
+        with ExitStack() as stack:
+            parent, name = project_parent(stack, self.target, item["path"], True)
+            fd = os.open(name, os.O_EXCL | os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=parent)
+            return os.fdopen(fd, "wb")
+
+    @staticmethod
+    def finish_file(stream, item):
+        stream.flush()
+        os.fchmod(stream.fileno(), project_mode(item))
+        os.fsync(stream.fileno())
+
+    def chunk(self, params, data):
+        index = params["index"]
+        if not self.remaining or self.remaining[0] != index:
+            raise ValueError
+        item = self.files[index]
+        if self.output is None:
+            self.output = self.new_file(item)
+        if self.output.tell() != params["offset"] or self.output.tell() + len(data) > item["size"]:
+            raise ValueError
+        if self.output.write(data) != len(data):
+            raise OSError
+        offset = self.output.tell()
+        if offset == item["size"]:
+            self.finish_file(self.output, item)
+            self.output.close()
+            self.output = None
+            self.remaining.popleft()
+        return {"index": index, "offset": offset}
+
+    def commit(self):
+        if self.remaining:
+            raise ValueError
+        for index, item in enumerate(self.files):
+            if index in self.needed and item["size"]:
+                continue
+            with self.new_file(item) as stream:
+                if index not in self.needed and not project_content(self.source, item, stream):
+                    raise ProjectBusy
+                self.finish_file(stream, item)
+        identities = {}
+        for item in self.files:
+            identity = project_content(self.target, item)
+            if identity is None:
+                raise ValueError
+            identities[item["path"]] = identity
+        atomic_write(self.release, MANIFEST, self.manifest)
+        os.fsync(self.target)
+        os.fsync(self.releases)
+        # Reopen the destination before publishing to detect parent swaps,
+        # changed ownership, a replaced draft or an out-of-band pointer edit.
+        with ExitStack() as stack:
+            root, releases = project_root(stack, self.params, False, recheck=True)
+            if (releases is None or not os.path.sameopenfile(root, self.root)
+                    or not os.path.sameopenfile(releases, self.releases)
+                    or current_project(root) != self.previous):
+                raise ProjectBusy
+            release = directory(stack, releases, self.release_id, False)
+            target = directory(stack, release, "files", False) if release is not None else None
+            if (target is None or not os.path.sameopenfile(release, self.release)
+                    or not os.path.sameopenfile(target, self.target)):
+                raise ProjectBusy
+            if self.previous and not self.untracked and not project_tree(self.source, self.previous_entries):
+                raise ProjectBusy
+            if not project_tree(target, self.files, identities):
+                raise ProjectBusy
+        pending = ".pending-" + self.token
+        os.symlink(f"releases/{self.release_id}/files", pending, dir_fd=self.root)
+        try:
+            os.replace(pending, "current", src_dir_fd=self.root, dst_dir_fd=self.root)
+            self.published = True
+        finally:
+            with suppress(FileNotFoundError):
+                os.unlink(pending, dir_fd=self.root)
+        os.fsync(self.root)
+        return {"directory": self.params["directory"], "needed": [], "removed": [],
+                "current": True, "previous": self.release_id}
 
 
 TRTEXEC = "/usr/src/tensorrt/bin/trtexec"
@@ -2114,6 +2537,25 @@ class Session:
         self.close()
         return result
 
+    def project(self, method, params, data):
+        if method in (PROJECT_STATUS, PROJECT_BEGIN):
+            if self.transfer is not None:
+                raise ProjectBusy
+            self.transfer = ProjectTransfer(params)
+            result = self.transfer.plan(method == PROJECT_BEGIN)
+            if "token" not in result:
+                self.close()
+            return result
+        if self.transfer is None and method == PROJECT_ABORT:
+            return {"aborted": True}
+        if not isinstance(self.transfer, ProjectTransfer) or self.transfer.token != params["token"]:
+            raise ProjectBusy
+        if method == PROJECT_CHUNK:
+            return self.transfer.chunk(params, data)
+        result = self.transfer.commit() if method == PROJECT_COMMIT else {"aborted": True}
+        self.close()
+        return result
+
     def error(self, rid, code, message):
         self.close()
         return packet(rid, code=code, message=message)
@@ -2140,10 +2582,12 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.16",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.18",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
+        if isinstance(self.transfer, ProjectTransfer) and method not in PROJECT_METHODS:
+            return self.error(rid, -32015, "Finish the current project transfer first.")
         if method in VIDEO_METHODS:
             self.frame = None
             try:
@@ -2193,6 +2637,19 @@ class Session:
         if self.job is not None:
             return self.error(rid, -32009 if isinstance(self.job, DeploymentJob) else -32007,
                               "Finish the current job first.")
+        if method in PROJECT_METHODS:
+            try:
+                data = project_params(method, params)
+            except (ValueError, RecursionError):
+                return self.error(rid, -32602, "Invalid project transfer parameters.")
+            try:
+                return packet(rid, result=self.project(method, params, data))
+            except ProjectDestinationError:
+                return self.error(rid, -32013, "Unsafe project destination or conflicting project identity.")
+            except ProjectBusy:
+                return self.error(rid, -32015, "The destination is busy or has changed. Preview again.")
+            except (OSError, ValueError, RecursionError):
+                return self.error(rid, -32014, "Project storage or integrity check failed.")
         if method in ARTIFACT_METHODS:
             try:
                 data = artifact_params(method, params)

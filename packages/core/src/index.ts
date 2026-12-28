@@ -44,3 +44,4 @@ export {
 } from "./isolation.ts";
 export { generateLock, parseLock, checkLock } from "./lock.ts";
 export { parseWorkspace, parseLocalSettings, selectWorkspaceProfile, resolveWorkspace } from "./workspace.ts";
+export { checkDeploymentDirectory } from "./deployment-path.ts";

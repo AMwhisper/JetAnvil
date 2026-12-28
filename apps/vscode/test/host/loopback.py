@@ -152,6 +152,10 @@ def serve(connection, host_key, client_key, remote, resources, trace):
                             frame.update(block)
                             with (remote.parent / "frames").open("a") as record:
                                 record.write(f"{params['offset']} {len(block)} {frame.hexdigest()}\n")
+                        if method == "project.chunk":
+                            size = len(base64.b64decode(params["data"], validate=True))
+                            with (remote.parent / "project-wire").open("a") as record:
+                                record.write(f"{size}\n")
                         if method == "artifact.chunk":
                             # Independent wire count. Do not record file contents or session tokens.
                             size = len(base64.b64decode(params["data"], validate=True))
@@ -195,7 +199,7 @@ def key(root, name):
 
 
 def run_driver(listener, host, client, remote, resources, env, video):
-    command = ["node", str(HERE / ("smoke.mjs" if video else "ssh-check.mjs"))]
+    command = ["node", str(HERE / ("smoke.mjs" if video or "JETANVIL_PROJECT_TEST" in env else "ssh-check.mjs"))]
     if video:
         command.extend(sys.argv[1:])
         env["TMPDIR"] = str(remote.parent)
@@ -251,7 +255,11 @@ def main():
     parser.add_argument("--live", action="store_true", help="use a real-time test pattern instead of a file")
     parser.add_argument("--release", action="store_true", help="use the release environment with --video")
     parser.add_argument("--check", action="store_true", help="automatically check the video demo and exit")
+    parser.add_argument("--projects", nargs="*", metavar="ROOT",
+                        help="test two project copies from the VSIX on the loopback host")
     args = parser.parse_args()
+    if args.projects is not None and (args.video or len(args.projects) not in (0, 2)):
+        parser.error("--projects takes zero or two project roots and cannot be used with --video")
     if not args.video and (args.release or args.check or args.live):
         parser.error("--release, --live and --check require --video")
     if args.video:
@@ -262,7 +270,7 @@ def main():
             sys.exit("The video demo needs Node.js on PATH. Install Node.js 24 or 26.")
         signal.signal(signal.SIGTERM, interrupted)
     else:
-        resources = bundle(lambda name: (APP / "dist/runner" / name).read_text(encoding="utf-8"))
+        resources = video_bundle() if args.projects is not None else bundle(lambda name: (APP / "dist/runner" / name).read_text(encoding="utf-8"))
     # The negative host-key check intentionally resets its connection.
     logging.getLogger("paramiko.transport").setLevel(logging.CRITICAL)
     with tempfile.TemporaryDirectory(prefix="jetanvil-loopback-") as folder, socket.socket() as listener:
@@ -270,7 +278,7 @@ def main():
         remote = root / "remote-home"
         remote.mkdir(mode=0o700)
         if not args.video:
-            for name in ("chunks", "frames", "video-wire"):
+            for name in ("chunks", "frames", "video-wire", "project-wire"):
                 (root / name).touch()
         host, client = key(root, "host"), key(root, "client")
         listener.bind(("127.0.0.1", 0))
@@ -292,6 +300,9 @@ Host ja-loopback ja-untrusted
     GlobalKnownHostsFile /dev/null
 """)
         env = {**os.environ, "JETANVIL_SSH_TEST_CONFIG": str(config), "JETANVIL_LOOPBACK_HOME": str(remote)}
+        env.pop("JETANVIL_PROJECT_TEST", None)
+        if args.projects is not None:
+            env["JETANVIL_PROJECT_TEST"] = json.dumps([str(Path(p).resolve(strict=True)) for p in args.projects])
         return run_driver(listener, host, client, remote, resources, env, args.video)
 
 

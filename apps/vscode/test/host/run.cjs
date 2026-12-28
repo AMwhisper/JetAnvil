@@ -1060,6 +1060,8 @@ async function inspectSSH(api) {
     assert.equal(await command("artifactPreview"), undefined);
     assert.equal(await command("artifactSync"), undefined);
     assert.equal(api.getState().ssh.connected, false);
+    for (const op of ["projectDeploy", "projectPreview", "projectDirectory"])
+      assert.equal(await command(op), undefined);
     checks.push("Restricted Mode · SSH, workspace writes, deployment and inference denied");
     return;
   }
@@ -1204,6 +1206,7 @@ async function test() {
   const registered = new Set(await vscode.commands.getCommands(true));
   for (const { command: id } of extension.packageJSON.contributes.commands) assert(registered.has(id), id);
   checks.push("installed extension commands");
+  if (expected.counts) return require("./projects.cjs")({ api, command, checks, waitFor, expected });
   await inspectWorkspace(api);
   await inspectProjectTransfers(api);
 

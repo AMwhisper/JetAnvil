@@ -13,6 +13,7 @@ import {
   type Artifact,
   type ArtifactRole,
 } from "./artifacts.ts";
+import { projectMethods, transferProject, type ProjectMethod, type ProjectOperation } from "./project.ts";
 import type { DeviceCandidate } from "./runner.ts";
 import { engineJob, type EngineRequest } from "./engine.ts";
 import { deploymentJob, type DeploymentRequest } from "./deployment.ts";
@@ -32,6 +33,7 @@ export type RemoteWorkspace = {
 type WorkspaceMethod = "workspace.status" | "workspace.prepare";
 type Method =
   | WorkspaceMethod
+  | ProjectMethod
   | "initialize"
   | "device.discover"
   | "device.inspect"
@@ -58,6 +60,10 @@ const rpcReasons: Record<number, string> = {
   [-32010]: "Unsupported native application or runtime. Check the Jetson target and application interface.",
   [-32011]: "Remote image upload rejected. Check the RGB frame and its SHA-256 digest.",
   [-32012]: "Remote video request rejected. Check the deployment, input and video run.",
+  [-32013]: "Unsafe deployment directory or ownership conflict. Choose a dedicated project directory.",
+  [-32014]:
+    "Remote project verification or storage failed. The active release is uncertain. Check permissions and free space, then preview again before retrying.",
+  [-32015]: "Remote project is busy or changed. Preview again before deploying.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
@@ -192,6 +198,7 @@ function handshake(value: unknown) {
     throw new Error(
       "SSH Runner lacks required device, workspace, artifact, engine, deployment or video methods.",
     );
+  return projectMethods.every((method) => methods.includes(method));
 }
 
 function candidates(value: unknown): DeviceCandidate[] {
@@ -292,7 +299,8 @@ export class SSHConnection {
   #active?: Pending;
   #chunks: Buffer[] = [];
   #bytes = 0;
-  #job?: JobKind;
+  #job?: JobKind | "project";
+  #projects = false;
 
   constructor(runnerDirectory: string, profile: SSHProfile, onClose?: (message: string) => void) {
     if (!isAbsolute(runnerDirectory) || runnerDirectory.includes("\0"))
@@ -322,7 +330,7 @@ export class SSHConnection {
     for (const stream of [child.stdin, child.stdout, child.stderr])
       stream.on("error", () => this.#fail(new Error(disconnectReason(this.#stderr, child.exitCode))));
     child.stdin.write(bundle);
-    await this.#request("initialize", { protocolVersion: 1 }, handshake, signal);
+    this.#projects = await this.#request("initialize", { protocolVersion: 1 }, handshake, signal);
     if (this.#error || child.exitCode !== null)
       throw this.#error ?? new Error("SSH Runner closed during initialization.");
     this.#state = "open";
@@ -414,6 +422,22 @@ export class SSHConnection {
     });
   }
 
+  async transferProject(operation: ProjectOperation) {
+    // Older v1 peers still support artifact transfers, never a project transaction.
+    if (!this.connected) throw new Error("Connect to the SSH host first.");
+    if (!this.#projects) throw new Error("SSH Runner lacks multi-file project deployment support.");
+    return this.#locked("project", () =>
+      transferProject(
+        this,
+        (method, params, decode, signal) => this.#request(method, params, decode, signal),
+        {
+          ...operation,
+          signal: AbortSignal.any([operation.signal, this.#disconnected.signal]),
+        },
+      ),
+    );
+  }
+
   executeEngine(input: EngineRequest, signal: AbortSignal, onLog?: (log: JobLog) => void) {
     return this.#exclusive("engine", (rpc) => runJob(rpc, engineJob, input, signal, onLog));
   }
@@ -444,12 +468,16 @@ export class SSHConnection {
   }
 
   async #exclusive<Result>(kind: JobKind, run: (rpc: Request) => Promise<Result>): Promise<Result> {
+    return this.#locked(kind, () => run((method, params, decode) => this.#request(method, params, decode)));
+  }
+
+  async #locked<Result>(kind: JobKind | "project", run: () => Promise<Result>): Promise<Result> {
     if (!this.connected) throw new Error("Connect to the SSH host first.");
     if (this.#job || this.#active || this.#queue.length)
       throw new Error("Another SSH operation is in progress.");
     this.#job = kind;
     try {
-      return await run((method, params, decode) => this.#request(method, params, decode));
+      return await run();
     } finally {
       this.#job = undefined;
     }
@@ -512,8 +540,15 @@ export class SSHConnection {
       () => this.#fail(new Error("SSH Runner request timed out.")),
       entry.method === "initialize"
         ? 30000
-        : // Rehashing two 8 GiB blobs on a Jetson SD card may take minutes.
-          ["artifact.status", "artifact.begin", "artifact.commit"].includes(entry.method)
+        : // Rehashing a deployment on a Jetson SD card may take minutes.
+          [
+              "artifact.status",
+              "artifact.begin",
+              "artifact.commit",
+              "project.status",
+              "project.begin",
+              "project.commit",
+            ].includes(entry.method)
           ? 15 * 60_000
           : 60_000,
     );
@@ -566,6 +601,7 @@ export class SSHConnection {
       if (
         active.method === "initialize" ||
         active.method === "artifact.abort" ||
+        active.method === "project.abort" ||
         active.method === "engine.cancel" ||
         active.method === "video.cancel" ||
         active.method === "deployment.cancel"
@@ -610,7 +646,8 @@ export class SSHConnection {
     clearTimeout(this.#forceTimer);
     let error = this.#error ?? new Error(disconnectReason(this.#stderr, code));
     if (
-      this.#job ||
+      (this.#job && this.#job !== "project") ||
+      this.#active?.method === "project.commit" ||
       this.#active?.method === "workspace.prepare" ||
       this.#active?.method === "artifact.commit"
     ) {
