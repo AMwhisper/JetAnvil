@@ -1,8 +1,8 @@
 {
   "name": "jetanvil",
   "displayName": "JetAnvil",
-  "description": "Inspect local Jetson devices, match capabilities, plan dependencies and rehearse deployments offline.",
-  "version": "0.2.9",
+  "description": "Inspect Jetson over SSH, compare dependencies and sync verified models, applications and TensorRT engines.",
+  "version": "0.2.11",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -44,7 +44,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Restricted Mode allows previews and the bundled Orin sample. Trust the workspace to inspect the local host, import files or rehearse your project."
+      "description": "Restricted Mode allows previews and the bundled sample. Trust the workspace to use SSH, inspect the host, import files or rehearse your own project."
     },
     "virtualWorkspaces": true
   },
@@ -206,9 +206,58 @@
       {
         "command": "jetanvil.cancelProbe",
         "category": "JetAnvil",
-        "title": "Cancel Device Probe",
+        "title": "Cancel Device Operation",
         "icon": "$(debug-stop)",
         "enablement": "jetanvil.probing"
+      },
+      {
+        "command": "jetanvil.sshConnect",
+        "category": "JetAnvil",
+        "title": "Connect via SSH",
+        "icon": "$(remote)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && !jetanvil.sshConnected"
+      },
+      {
+        "command": "jetanvil.sshReconnect",
+        "category": "JetAnvil",
+        "title": "Reconnect SSH",
+        "icon": "$(refresh)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && !jetanvil.sshConnected"
+      },
+      {
+        "command": "jetanvil.sshDisconnect",
+        "category": "JetAnvil",
+        "title": "Disconnect SSH",
+        "icon": "$(debug-disconnect)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected"
+      },
+      {
+        "command": "jetanvil.workspaceStatus",
+        "category": "JetAnvil",
+        "title": "Check Remote Workspace",
+        "icon": "$(folder-opened)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected"
+      },
+      {
+        "command": "jetanvil.workspacePrepare",
+        "category": "JetAnvil",
+        "title": "Prepare Remote Workspace",
+        "icon": "$(cloud-upload)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.canPrepareWorkspace"
+      },
+      {
+        "command": "jetanvil.artifactPreview",
+        "category": "JetAnvil",
+        "title": "Preview Artifact Changes",
+        "icon": "$(diff)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.artifactReady"
+      },
+      {
+        "command": "jetanvil.artifactSync",
+        "category": "JetAnvil",
+        "title": "Sync Artifacts",
+        "icon": "$(cloud-upload)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.canSync"
       }
     ],
     "viewsContainers": {
@@ -302,8 +351,35 @@
           "command": "jetanvil.cancelProbe",
           "when": "view == jetanvil.target && jetanvil.probing",
           "group": "navigation@1"
+        },
+        {
+          "command": "jetanvil.sshConnect",
+          "when": "view == jetanvil.target && isWorkspaceTrusted && !jetanvil.busy && !jetanvil.sshConnected",
+          "group": "navigation@2"
+        },
+        {
+          "command": "jetanvil.sshDisconnect",
+          "when": "view == jetanvil.target && isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected",
+          "group": "navigation@2"
         }
       ]
+    },
+    "configuration": {
+      "title": "JetAnvil",
+      "properties": {
+        "jetanvil.ssh.configFile": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Absolute path to a trusted OpenSSH configuration file on the extension host. Leave blank for the default OpenSSH configuration. Only user settings are read."
+        },
+        "jetanvil.ssh.defaultHost": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Optional OpenSSH alias or [user@]host[:port] offered for the first connection. JetAnvil never connects automatically."
+        }
+      }
     }
   }
 }

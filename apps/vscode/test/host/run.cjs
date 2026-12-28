@@ -1,7 +1,7 @@
 // VS Code loads this driver in development mode; JetAnvil must be a normal installed extension.
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
-const { readFileSync, writeFileSync } = require("node:fs");
+const { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } = require("node:fs");
 const { dirname, join } = require("node:path");
 const vscode = require("vscode");
 const expected = require("./expected.json");
@@ -223,16 +223,301 @@ async function inspectDevices(api) {
   checks.push("simulated Runner · orin-nano-release matched, 0 new, 39 reused, no build");
 }
 
+const artifactPaths = {
+  model: "models/yolov8.onnx",
+  application: "bin/yolov8-onnx",
+  engine: "engines/yolov8.engine",
+};
+const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const wire = () => readFileSync(join(dirname(expected.loopbackHome), "chunks"), "utf8");
+
+async function transferFiles(api, env, workspace) {
+  const roles = env === dev ? ["model", "application"] : ["application", "engine"];
+  const special = env === dev ? "model" : "engine";
+  const projectDir = join(dirname(__dirname), "workspace");
+  // Both the workspace and the SSH server's HOME are disposable directories.
+  assert.match(expected.loopbackHome, /\/jetanvil-loopback-[^/]+\/remote-home$/);
+  const inputs = join(expected.loopbackHome, workspace.path.slice(2), "inputs");
+  const manifest = join(inputs, "artifacts.json");
+  const readPlan = () => api.getState().ssh.artifacts;
+  let position = wire().length;
+  const projectFile = (role) => join(projectDir, artifactPaths[role]);
+  const upload = async (changed) => {
+    assert.equal(wire().length, position, "unexpected payload during a read-only operation");
+    const updated = await command("artifactSync");
+    assert(updated, readPlan()?.error ?? api.getState().ssh.error);
+    assert.equal(updated.current, true);
+    assert.deepEqual(updated.uploaded, changed);
+    const chunks = wire().slice(position);
+    const actual = {};
+    for (const line of chunks.trim().split("\n")) {
+      const [name, offset, length] = line.split(" ");
+      assert.equal(Number(offset), actual[name] ?? 0);
+      assert(Number(length) > 0 && Number(length) <= 256 * 1024);
+      actual[name] = Number(offset) + Number(length);
+    }
+    assert.deepEqual(
+      actual,
+      Object.fromEntries(changed.map((role) => [role, statSync(projectFile(role)).size])),
+    );
+    position += chunks.length;
+    const published = JSON.parse(readFileSync(manifest, "utf8"));
+    assert.deepEqual(published, {
+      version: 1,
+      projectKey: workspace.path.split("/").at(-2),
+      environment: env,
+      sha256: workspace.sha256,
+      files: updated.files,
+    });
+    for (const file of published.files) {
+      const local = readFileSync(projectFile(file.role));
+      const remote = readFileSync(join(inputs, "objects", file.sha256));
+      assert.equal(digest(remote), file.sha256);
+      assert.equal(file.size, local.length);
+      assert(remote.equals(local));
+    }
+    return updated;
+  };
+  const expectedSources = roles.map((role) => ({ role, path: artifactPaths[role] }));
+  assert.deepEqual(readPlan(), { sample: false, sources: expectedSources });
+  assert.equal(await command("artifactSync", { files: [] }), undefined);
+  const plan = await command("artifactPreview");
+  assert(plan, readPlan()?.error);
+  assert.equal(plan.current, false);
+  assert.deepEqual(plan.needed, roles);
+  assert.deepEqual(
+    plan.files,
+    roles.map((role) => {
+      const bytes = readFileSync(projectFile(role));
+      return { role, size: bytes.length, sha256: digest(bytes) };
+    }),
+  );
+  assert(!existsSync(manifest));
+  assert(!existsSync(join(inputs, "objects")));
+  await upload(roles);
+  const first = statSync(manifest, { bigint: true }).mtimeNs;
+  const repeat = await command("artifactPreview");
+  assert(repeat.current);
+  assert.deepEqual(repeat.needed, []);
+  assert.equal(await command("artifactSync"), undefined);
+  assert.equal(statSync(manifest, { bigint: true }).mtimeNs, first);
+  // Same size, different bytes. Mutating again after preview must leave
+  // the already published generation intact.
+  const file = projectFile(special);
+  const local = readFileSync(file);
+  local[local.length - 1] ^= 0xff;
+  writeFileSync(file, local);
+  assert.deepEqual((await command("artifactPreview")).needed, [special]);
+  local[3] ^= 0xff;
+  writeFileSync(file, local);
+  assert.equal(await command("artifactSync"), undefined);
+  assert.match(readPlan().error, /changed/i);
+  assert.equal(statSync(manifest, { bigint: true }).mtimeNs, first);
+  assert.deepEqual((await command("artifactPreview")).needed, [special]);
+  const updated = await upload([special]);
+  const app = updated.files.find((f) => f.role === "application");
+  const bytes = readFileSync(projectFile("application"));
+  bytes[0] ^= 0xff;
+  // Only corrupt the disposable copy of our own synthetic test file.
+  writeFileSync(join(inputs, "objects", app.sha256), bytes);
+  assert.deepEqual((await command("artifactPreview")).needed, ["application"]);
+  await upload(["application"]);
+  assert.equal((await command("artifactPreview")).current, true);
+  assert.equal(wire().length, position);
+  checks.push(
+    env +
+      " · " +
+      plan.files.reduce((v, f) => v + f.size, 0) +
+      " bytes verified, repeat 0, changed " +
+      special +
+      " only, stale plan refused, remote app corruption repaired",
+  );
+}
+
+async function inspectProjectTransfers(api) {
+  if (!expected.ssh || expected.restricted) return;
+  const project = join(dirname(__dirname), "workspace");
+  for (const [role, size] of [
+    ["model", 786469],
+    ["application", 294913],
+    ["engine", 1048579],
+  ]) {
+    const file = join(project, artifactPaths[role]);
+    mkdirSync(dirname(file), { recursive: true });
+    const bytes = Buffer.alloc(size);
+    for (let i = 0; i < size; i++) bytes[i] = (i * 37 + role.length) % 256;
+    bytes.write("JetAnvil binary fixture/" + role);
+    writeFileSync(file, bytes);
+  }
+  await command("sshReconnect");
+  await command("inspect", "orin-sample");
+  for (const env of [dev, release]) {
+    if (env !== dev) await command("selectEnvironment", env);
+    if (env === release) {
+      const state = api.getState();
+      const match = state.preview.report.environments.find((e) => e.name === env);
+      assert.equal(match.stagingOnly, true);
+      assert.equal(match.matched, false);
+      assert.equal(state.preview.device.engine, "unknown");
+      assert.equal(state.preview.plan.ok, false);
+      assert.equal(state.canExecute, false);
+      checks.push("Unverified engine · file staging allowed, deployment still blocked");
+    }
+    assert.equal(await command("artifactPreview"), undefined);
+    assert.equal(await command("artifactSync"), undefined);
+    const prepared = await command("workspacePrepare");
+    assert(prepared, api.getState().ssh.error);
+    await transferFiles(api, env, prepared);
+  }
+  await command("sshDisconnect");
+  assert.equal(api.getState().ssh.artifacts, undefined);
+  const beforeReconnect = wire();
+  await command("sshReconnect");
+  await command("inspect", "orin-sample");
+  for (const env of [release, dev]) {
+    if (env !== release) await command("selectEnvironment", env);
+    assert.equal(api.getState().ssh.artifacts.plan, undefined);
+    const recheck = await command("artifactPreview");
+    assert.equal(recheck.current, true);
+    assert.deepEqual(recheck.needed, []);
+  }
+  await command("sshDisconnect");
+  assert.equal(wire(), beforeReconnect);
+  checks.push("Remote manifests verified after reconnect · no additional payloads");
+}
+
+async function inspectSSH(api) {
+  if (expected.restricted) {
+    assert.equal(await command("sshConnect"), undefined);
+    assert.equal(await command("sshReconnect"), undefined);
+    assert.equal(await command("workspacePrepare"), undefined);
+    assert.equal(await command("artifactPreview"), undefined);
+    assert.equal(await command("artifactSync"), undefined);
+    assert.equal(api.getState().ssh.connected, false);
+    checks.push("Restricted Mode · SSH commands and workspace writes denied");
+    return;
+  }
+  if (!expected.ssh) return;
+  assert.equal(api.getState().ssh.connected, false);
+  assert.equal(api.getState().ssh.host, "ja-loopback");
+  assert.equal(await command("workspacePrepare"), undefined);
+  const devices = await command("sshReconnect");
+  assert(devices, api.getState().ssh.error ?? "No SSH devices");
+  assert.equal(api.getState().ssh.connected, true);
+  assert.deepEqual(
+    devices.map((d) => d.id),
+    ["local", "orin-sample"],
+  );
+  assert.equal(devices[0].label, "SSH host");
+  const host = await command("inspect", "local");
+  assert(host, api.getState().discovery.error);
+  let state = api.getState();
+  assert.equal(state.preview.device.source, "observed");
+  assert.equal(state.source.sshHost, "ja-loopback");
+  assert(state.preview.report.packageCount > 0);
+  if (process.arch === "x64") {
+    assert(!host.ok);
+    assert(state.preview.report.environments.every((e) => !e.matched));
+    assert.equal(await command("workspacePrepare"), undefined);
+    assert.equal(await command("artifactPreview"), undefined);
+    assert.equal(await command("artifactSync"), undefined);
+  }
+  checks.push("SSH host inspected via OpenSSH, native architecture checked, incompatible writes blocked");
+  const devPlan = await command("inspect", "orin-sample");
+  assert(devPlan?.ok, api.getState().discovery.error ?? api.getState().ssh.error);
+  assert.equal(devPlan.resolution.install.length, 6);
+  assert.equal(devPlan.resolution.reuse.length, 39);
+  assert.equal(devPlan.resolution.source, "simulated");
+  assert.equal(api.getState().source.sshHost, "ja-loopback");
+  const paths = new Set();
+  for (const env of [dev, release]) {
+    const plan = env === dev ? devPlan : await command("selectEnvironment", env);
+    assert.equal(plan.resolution.install.length, env === dev ? 6 : 0);
+    assert.equal(plan.resolution.reuse.length, 39);
+    state = api.getState();
+    assert.equal(state.ssh.workspace?.state, "missing", state.ssh.error);
+    assert.equal(state.ssh.canPrepare, true);
+    assert.equal(state.canExecute, false);
+    assert.equal(await command("execute"), undefined);
+    const prepared = await command("workspacePrepare");
+    assert(prepared, api.getState().ssh.error);
+    assert(prepared.changed);
+    assert.equal(prepared.state, "ready");
+    assert.equal(prepared.environment, env);
+    assert.match(prepared.path, /^~\/\.jetanvil\/workspaces\/[a-f0-9]{32}\//);
+    assert(prepared.path.endsWith("/" + env));
+    const config =
+      JSON.stringify(
+        { version: 1, project: state.project, environment: env, configuration: plan.configuration },
+        null,
+        2,
+      ) + "\n";
+    assert.equal(prepared.sha256, createHash("sha256").update(config).digest("hex"));
+    paths.add(prepared.path);
+    const checked = await command("workspaceStatus");
+    assert.deepEqual(checked, { ...prepared, changed: false });
+    assert.deepEqual(await command("workspacePrepare"), checked);
+    assert.equal(api.getState().ssh.artifacts.sample, true);
+    const demo = await command("artifactPreview");
+    assert(demo, api.getState().ssh.artifacts?.error);
+    const roles = env === dev ? ["model", "application"] : ["application", "engine"];
+    assert.deepEqual(demo.needed, roles);
+    assert.deepEqual(
+      demo.files.map((f) => f.sha256),
+      roles.map((role) => digest("JetAnvil simulation/" + role)),
+    );
+    assert.deepEqual((await command("artifactSync")).uploaded, roles);
+    assert.equal((await command("artifactPreview")).current, true);
+    checks.push(
+      env +
+        " SSH sample · " +
+        plan.resolution.install.length +
+        " new, 39 reused, private workspace ready and idempotent",
+    );
+  }
+  assert.equal(paths.size, 2);
+  assert.equal(await command("sshDisconnect"), true);
+  assert.equal(api.getState().ssh.connected, false);
+  assert.equal(api.getState().source.kind, "none");
+  assert.equal(api.getState().preview.report, undefined);
+  assert.equal(api.getState().ssh.workspace, undefined);
+  assert.equal(await command("workspacePrepare"), undefined);
+  await command("sshReconnect");
+  await command("inspect", "orin-sample");
+  assert.equal(api.getState().ssh.workspace?.state, "ready");
+  await command("selectEnvironment", dev);
+  assert.equal(api.getState().ssh.workspace?.state, "ready");
+  await command("simulate", "first");
+  await command("sshDisconnect");
+  assert.deepEqual(api.getState().source, { kind: "simulation", scenario: "first" });
+  assert.equal(api.getState().ssh.connected, false);
+  assert.equal(api.getState().ssh.workspace, undefined);
+  checks.push("SSH reconnect · both workspaces verified without re-upload");
+}
+
 async function test() {
   const extension = vscode.extensions.getExtension("jetanvil.jetanvil");
   assert(extension, "Installed JetAnvil missing");
   assert.equal(dirname(extension.extensionPath), join(dirname(__dirname), "extensions"));
   assert.equal(extension.packageJSON.version, expected.version);
   const api = await extension.activate();
+  const titles = {
+    "jetanvil.project": "Project and Environments",
+    "jetanvil.tasks": "Project Tasks",
+    "jetanvil.target": "Target",
+    "jetanvil.inspect": "Inspect",
+  };
+  assert.deepEqual(api.getViewTitles(), titles);
+  assert.deepEqual(
+    Object.fromEntries(extension.packageJSON.contributes.views.jetanvil.map((v) => [v.id, v.name])),
+    titles,
+  );
+  checks.push("English runtime sidebar titles and contribution names");
   const registered = new Set(await vscode.commands.getCommands(true));
   for (const { command: id } of extension.packageJSON.contributes.commands) assert(registered.has(id), id);
   checks.push("installed extension commands");
   await inspectWorkspace(api);
+  await inspectProjectTransfers(api);
 
   async function compare(scenario, env, name, ...args) {
     const plan = await command(name, ...args);
@@ -251,6 +536,8 @@ async function test() {
   await waitFor(() => api.isPanelReady(), "Webview ready handshake");
   checks.push("Webview ready");
   await inspectDevices(api);
+  await compare("after", dev, "openExample");
+  await inspectSSH(api);
   await compare("after", dev, "openExample");
   await inspectCancellation(api);
   await command("run");

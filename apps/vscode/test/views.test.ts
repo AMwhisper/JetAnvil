@@ -20,7 +20,10 @@ vi.mock("vscode", () => ({
   StatusBarAlignment: { Left: 1 },
   window: {
     createStatusBarItem: () => host.status,
-    registerTreeDataProvider: host.register,
+    createTreeView: (id: string, options: { treeDataProvider: unknown }) => {
+      host.register(id, options.treeDataProvider);
+      return { title: "Legacy title", dispose() {} };
+    },
     showQuickPick: host.choose,
   },
 }));
@@ -53,6 +56,16 @@ function setup() {
   const rows = (id: string): vscode.TreeItem[] => providers.get("jetanvil." + id).getChildren();
   return { views, rows };
 }
+
+it("replaces stale captions in all four native views at runtime", () => {
+  const { views } = setup();
+  expect(views.titles()).toEqual({
+    "jetanvil.project": "Project and Environments",
+    "jetanvil.tasks": "Project Tasks",
+    "jetanvil.target": "Target",
+    "jetanvil.inspect": "Inspect",
+  });
+});
 
 it("submits a single task per command and drops Build when switching to existing Engine", () => {
   const { views, rows } = setup();

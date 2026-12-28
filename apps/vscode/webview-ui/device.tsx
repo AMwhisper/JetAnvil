@@ -1,18 +1,30 @@
 import type { DeviceId, DeviceReport, ViewMessage, ViewState } from "../src/protocol.ts";
+import { ArtifactSync } from "./artifacts.tsx";
 import { isActive } from "./execution.tsx";
 import { bytes, Chevron, Field } from "./ui.tsx";
 
 type Props = { state: ViewState; send: (message: ViewMessage) => void };
 type Evidence = DeviceReport["capabilities"][number];
 
-export const deviceLabel = (id: DeviceId) => (id === "local" ? "Local host" : "Simulated Orin Nano");
+export function deviceLabel(id: DeviceId, host?: string) {
+  if (id === "local") return host ? "SSH host" : "Local host";
+  return host ? "Simulated Orin Nano over SSH" : "Simulated Orin Nano";
+}
+
+const operations = {
+  discover: "Discovering devices…",
+  inspect: "Inspecting device…",
+  connect: "Connecting via SSH…",
+  workspace: "Checking remote workspace…",
+  artifacts: "Processing artifacts…",
+};
 
 export function DiscoveryControl({ state, send }: Props) {
   if (state.discovery?.busy)
     return (
       <>
         <span role="status" className="status running">
-          {state.discovery.busy === "discover" ? "Discovering devices…" : "Inspecting device…"}
+          {operations[state.discovery.busy]}
         </span>
         <button className="stop" onClick={() => send({ type: "cancelProbe" })}>
           Cancel
@@ -29,7 +41,7 @@ export function DiscoveryControl({ state, send }: Props) {
         <circle cx="6.5" cy="6.5" r="4.9" />
         <path d="m10 10 4.4 4.4" />
       </svg>
-      Discover devices
+      {state.ssh?.connected ? "Discover over SSH" : "Discover devices"}
     </button>
   );
 }
@@ -62,7 +74,7 @@ function space(value?: number) {
       : bytes(value);
 }
 
-function Snapshot({ report }: { report: DeviceReport }) {
+function Snapshot({ report, host }: { report: DeviceReport; host?: string }) {
   const sample = report.deviceId === "orin-sample";
   const facts = [
     ["Platform", report.architecture + " · " + report.mode],
@@ -77,9 +89,15 @@ function Snapshot({ report }: { report: DeviceReport }) {
   return (
     <section aria-label="Device snapshot">
       <div className="row device-section">
-        <h2>{report.model || deviceLabel(report.deviceId)}</h2>
+        <h2>{report.model || deviceLabel(report.deviceId, host)}</h2>
         <span className={sample ? "badge warning" : "badge"}>
-          {sample ? "Simulated" : "Local observation"}
+          {sample
+            ? host
+              ? "Simulated over SSH"
+              : "Simulated"
+            : host
+              ? "SSH observation"
+              : "Local observation"}
         </span>
         <time className="muted" dateTime={report.capturedAt}>
           {capturedAt(report.capturedAt)}
@@ -129,7 +147,7 @@ function EnvironmentMatches({ state, send, report }: Props & { report: DeviceRep
         ) : null}
       </div>
       <div className="box">
-        {report.environments.map(({ name, matched, diagnostics, install, reuse }) => {
+        {report.environments.map(({ name, matched, stagingOnly, diagnostics, install, reuse }) => {
           const active = name === state.environment;
           return (
             <div className="device-match" key={name}>
@@ -147,8 +165,10 @@ function EnvironmentMatches({ state, send, report }: Props & { report: DeviceRep
                   <code>{name}</code> ↗
                 </button>
               )}
-              <span className={matched ? "status succeeded" : "status failed"}>
-                {matched ? "Matched" : "Blocked"}
+              <span
+                className={matched ? "status succeeded" : stagingOnly ? "status warning" : "status failed"}
+              >
+                {matched ? "Matched" : stagingOnly ? "Staging only" : "Blocked"}
               </span>
               {install !== undefined && reuse !== undefined && (
                 <div className="package-delta">
@@ -262,23 +282,159 @@ function EvidenceRows({ capabilities }: Pick<DeviceReport, "capabilities">) {
   );
 }
 
+function Connection({ state, send }: Props) {
+  const { discovery, ssh } = state;
+  if (!ssh || !discovery?.allowed) return null;
+  const { host, connected } = ssh;
+  const busy = !!discovery.busy || isActive(state.execution);
+  return (
+    <section aria-label="SSH connection">
+      <div className="row ssh-route">
+        <div className="row">
+          <svg viewBox="0 0 18 18" aria-hidden="true">
+            <rect x="1.5" y="3" width="15" height="12" rx="1.5" />
+            <path d="m5 7 2 2-2 2m4 0h3" />
+          </svg>
+          <strong>{connected ? "SSH" : "Remote connection"}</strong>
+          {host && <code>{host}</code>}
+          {connected ? (
+            <span className="status succeeded" role="status">
+              Connected
+            </span>
+          ) : host ? (
+            <span className="status muted">Disconnected</span>
+          ) : (
+            <span className="muted">Use an OpenSSH host or alias</span>
+          )}
+        </div>
+        <div className="controls">
+          {connected ? (
+            <button className="secondary" disabled={busy} onClick={() => send({ type: "sshDisconnect" })}>
+              Disconnect
+            </button>
+          ) : (
+            <>
+              {host && (
+                <button className="link" disabled={busy} onClick={() => send({ type: "sshReconnect" })}>
+                  Reconnect
+                </button>
+              )}
+              <button className="secondary" disabled={busy} onClick={() => send({ type: "sshConnect" })}>
+                Connect via SSH
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+      {ssh.error && ssh.error !== discovery.error && (
+        <div role="alert" className="notice blocked">
+          {ssh.error}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function RemoteFolder({ state, send }: Props) {
+  const { ssh, discovery, source, environment } = state;
+  if (
+    !discovery?.allowed ||
+    !ssh?.connected ||
+    !ssh.host ||
+    source.kind !== "runner" ||
+    source.sshHost !== ssh.host
+  )
+    return null;
+  const workspace = ssh.workspace?.environment === environment ? ssh.workspace : undefined;
+  const busy = !!discovery.busy || isActive(state.execution);
+  const ready = workspace?.state === "ready";
+  const stale = workspace?.state === "stale";
+  const match = state.preview?.report?.environments.find((entry) => entry.name === environment);
+  const canStage = match?.matched || match?.stagingOnly;
+  const canPrepare = !state.dirty && ssh.canPrepare && canStage && workspace && !ready;
+  return (
+    <>
+      <section aria-labelledby="remote-workspace">
+        <div className="row device-section">
+          <h2 id="remote-workspace">Remote workspace</h2>
+          <button className="link" disabled={busy} onClick={() => send({ type: "workspaceStatus" })}>
+            Check status
+          </button>
+        </div>
+        <div className="box ssh-folder">
+          <div className="row">
+            <div className="row" role="status">
+              <span className={ready ? "status succeeded" : stale ? "status warning" : "status muted"}>
+                {ready ? "Ready" : stale ? "Out of date" : workspace ? "Not prepared" : "Not checked"}
+              </span>
+              <code>{environment}</code>
+            </div>
+            {canPrepare && (
+              <button className="primary" disabled={busy} onClick={() => send({ type: "workspacePrepare" })}>
+                {stale ? "Update workspace" : "Prepare workspace"}
+              </button>
+            )}
+          </div>
+          {workspace && <code className="ssh-path">{workspace.path}</code>}
+          {workspace?.sha256 && (
+            <details>
+              <summary className="muted">
+                <Chevron />
+                Remote configuration SHA-256
+              </summary>
+              <code className="digest">{workspace.sha256}</code>
+            </details>
+          )}
+          {ssh.workspaceHint && <p className="muted">{ssh.workspaceHint}</p>}
+          {match?.stagingOnly && (
+            <p className="warning">
+              You can sync files. Deployment stays blocked until engine compatibility is verified.
+            </p>
+          )}
+          {canPrepare && (
+            <p className="muted">
+              This writes the effective environment configuration to <code>{ssh.host}</code>
+              {source.deviceId === "orin-sample" && ", even for this simulated device"}. Source files and
+              model data stay local.
+            </p>
+          )}
+        </div>
+      </section>
+      {ready && canStage && !state.dirty && ssh.artifacts && (
+        <ArtifactSync
+          artifacts={ssh.artifacts}
+          host={ssh.host}
+          simulated={source.deviceId === "orin-sample"}
+          busy={busy}
+          transferring={discovery.busy === "artifacts"}
+          send={send}
+        />
+      )}
+    </>
+  );
+}
+
 export function DeviceInspector({ state, send }: Props) {
   const { discovery, preview, source } = state;
   const busy = !!discovery?.busy || isActive(state.execution);
+  const host = state.ssh?.connected ? state.ssh.host : undefined;
   const report =
-    source.kind === "runner" && preview?.report?.deviceId === source.deviceId ? preview.report : undefined;
+    source.kind === "runner" && source.sshHost === host && preview?.report?.deviceId === source.deviceId
+      ? preview.report
+      : undefined;
   return (
     <div className="inspection">
+      <Connection state={state} send={send} />
       {discovery?.error && (
         <section role="alert" className="notice blocked">
           {discovery.error}
-          {report && <div>Showing the previous inspection for {deviceLabel(report.deviceId)}.</div>}
+          {report && <div>Showing the previous inspection for {deviceLabel(report.deviceId, host)}.</div>}
         </section>
       )}
       {discovery?.allowed === false && (
         <p className="notice">
-          Trust this workspace to inspect the local host. The simulated Orin Nano is available in Restricted
-          Mode.
+          Trust this workspace to inspect the local host or connect via SSH. The simulated Orin Nano is
+          available in Restricted Mode.
         </p>
       )}
       {discovery?.devices.length ? (
@@ -286,19 +442,21 @@ export function DeviceInspector({ state, send }: Props) {
           {discovery.devices.map(({ id, label, architecture, model }) => {
             const selected = id === report?.deviceId;
             const action = selected ? "Refresh" : "Inspect";
+            const name = host && id === "local" ? "SSH host" : label;
             return (
               <li key={id} aria-current={selected || undefined}>
                 <DeviceIcon id={id} />
                 <div>
-                  <strong>{label}</strong>
+                  <strong>{name}</strong>
                   <div className="muted">
-                    {id === "local" ? "Workspace host" : "Simulated"} · {architecture}
+                    {id === "local" ? host || "Workspace host" : host ? "Simulated over SSH" : "Simulated"} ·{" "}
+                    {architecture}
                   </div>
                   {id === "local" && model && model !== label && <div className="muted">{model}</div>}
                 </div>
                 <button
                   className={selected ? "secondary" : "link"}
-                  aria-label={action + " " + label}
+                  aria-label={action + " " + name}
                   disabled={busy || (id === "local" && !discovery.allowed)}
                   onClick={() => send({ type: "inspect", deviceId: id })}
                 >
@@ -317,7 +475,9 @@ export function DeviceInspector({ state, send }: Props) {
             <p>
               {discovery?.allowed === false
                 ? "Choose Discover devices to inspect the simulated Orin Nano."
-                : "Choose Discover devices to find the VS Code workspace host or use the simulated Orin Nano."}
+                : host
+                  ? "Choose Discover over SSH to inspect the connected host or use the simulated Orin Nano."
+                  : "Choose Discover devices to find the VS Code workspace host or use the simulated Orin Nano."}
             </p>
             <p>
               Inspection reads hardware, installed packages and provider files. It makes no system changes.
@@ -332,8 +492,9 @@ export function DeviceInspector({ state, send }: Props) {
       )}
       {report && (
         <>
-          <Snapshot report={report} />
+          <Snapshot report={report} host={host} />
           <EnvironmentMatches state={state} send={send} report={report} />
+          <RemoteFolder state={state} send={send} />
           <EvidenceRows capabilities={report.capabilities} />
         </>
       )}

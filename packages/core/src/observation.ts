@@ -41,7 +41,15 @@ export type DeviceReport = Omit<Observation, "installed" | "compatible"> & {
   nominalMemoryMiB?: number;
   packageCount: number;
   capabilities: ProviderObservation[];
-  environments: { name: string; matched: boolean; diagnostics: string[]; install?: number; reuse?: number }[];
+  environments: {
+    name: string;
+    matched: boolean;
+    /** File staging is possible, but the existing Engine is still unverified. */
+    stagingOnly?: boolean;
+    diagnostics: string[];
+    install?: number;
+    reuse?: number;
+  }[];
 };
 
 const text = (value: unknown): value is string =>
@@ -262,6 +270,30 @@ export function assessObservation(
         install: result.install.length,
         reuse: result.reuse.length,
       };
+    // Staging an Engine precedes checking it on the target. Test every other
+    // requirement, including the dependency closure, without changing the
+    // device, task plan or the compatibility gate on a runnable deployment.
+    if (
+      environment.requireExistingEngine &&
+      device.engine === "unknown" &&
+      result.diagnostics.every((d) => d.code === "engine")
+    ) {
+      const staging = resolver.resolve({ ...environment, requireExistingEngine: false }, device);
+      if (staging.ok)
+        return {
+          name,
+          matched: false,
+          stagingOnly: true,
+          diagnostics: result.diagnostics.map((d) => d.message),
+          install: staging.install.length,
+          reuse: staging.reuse.length,
+        };
+      return {
+        name,
+        matched: false,
+        diagnostics: [...result.diagnostics, ...staging.diagnostics].map((d) => d.message),
+      };
+    }
     const diagnostics = new Set<string>();
     if (architecture !== environment.target.architecture)
       diagnostics.add(

@@ -1,8 +1,28 @@
 # JetAnvil for VS Code
 
-Inspect a Jetson environment, plan a deployment and rehearse its tasks on your Ubuntu workstation. JetAnvil bundles a JetPack 6.2.1 registry snapshot, Debian package facts, and a YOLOv8 ONNX example for Orin Nano 8GB with TensorRT FP16. Desktop VS Code 1.150 or later provides the runtime for planning and rehearsal.
+Inspect Jetson over SSH or on the workspace host, compare package changes and sync verified artifacts. JetAnvil bundles a JetPack 6.2.1 registry snapshot, Debian package facts, and a YOLOv8 ONNX example for Orin Nano 8GB with TensorRT FP16. Desktop VS Code 1.150 or later provides the runtime for planning and rehearsal.
 
-## Inspect a device
+## Connect to a remote device
+
+1. Open a trusted workspace and choose **JetAnvil: Open YOLOv8 Example**. Select **Target → Connect via SSH** and enter a known OpenSSH alias or `[user@]host[:port]`. The Linux extension host needs `/usr/bin/ssh`. The target needs a Linux account with `/usr/bin/python3` 3.10 or later. The bundled Runner runs in memory during the session.
+2. Use a public key or an agent and a previously verified host key. Verify the fingerprint through a trusted channel before adding a new host to known_hosts. JetAnvil does not accept unknown keys, prompt for passwords, forward the agent or open tunnels. Use a direct connection. Optional **User** settings are `jetanvil.ssh.defaultHost` and `jetanvil.ssh.configFile` (absolute path to a trusted configuration). JetAnvil remembers the last successful endpoint in workspace state. Reconnect is manual.
+3. In **Device**, inspect **SSH host** for actual measurements or **Orin Nano 8GB sample** for **Simulated over SSH**. The sample starts with 39 release packages installed. Development needs 6 more. Release needs 0 more. Switch environments under **Environment match**, then select **Inspect dependencies**.
+4. **Check status** compares the configuration digest without uploading the configuration. **Prepare workspace** or **Update workspace** writes the effective configuration, including model path, and a manifest under `~/.jetanvil/workspaces/<project-key>/<environment>/` on the selected SSH host. This is a real write even with the sample. Preparing a workspace uploads no project files. Artifact sync is a separate action. Review the selected host, environment and configuration first.
+5. **Disconnect** ends the session. **Reconnect** and inspect again to check both workspaces. If a write is interrupted, check its status before retrying. A **Ready** workspace confirms configuration integrity only. SSH deployment, package installation and inference are outside this release.
+
+When VS Code Remote SSH already hosts the extension on the target, **Local host** inspects that machine. **Connect via SSH** starts a separate connection from the extension host.
+
+## Sync artifacts
+
+1. After **Prepare workspace**, open **Device → Artifact sync**. To try the workflow with placeholder bytes, use the built-in example and **Orin Nano 8GB sample**. **Demo files** cannot run inference. For your own files, open the project folder containing `jetanvil.yaml`. Even with a simulated device, synchronization writes the listed files to the connected SSH host.
+2. For **orin-nano-dev**, review the ONNX model from `model.path` and the application at `bin/yolov8-onnx`. For **orin-nano-release**, review the application and `engines/yolov8.engine`. **Choose file** selects a different file within the project for that environment. File choices stay in memory. Changing the project or YAML resets them.
+3. Click **Preview changes**. JetAnvil compares actual SHA-256 digests and sizes with the remote workspace. This sends metadata only. Expand **SHA-256** to inspect the expected digest. Review the destination, filenames and upload size.
+4. Click **Sync artifacts** to transfer missing or changed files. Each changed file is sent in full, in chunks up to 256 KiB. **Cancel** stops the operation. The Runner verifies all selected files before publishing `inputs/artifacts.json`. Unchanged files are reused. **Up to date** describes the last verification. Preview again after a file change, a disconnect or an interrupted transfer.
+5. **Staging only** means the target and dependencies pass but the existing engine still needs a compatibility check. A successful transfer establishes byte integrity only. It never marks an engine compatible, records a deployment or runs an uploaded application.
+
+Select nonempty regular files up to 8 GiB each, outside hidden folders and without links. Both hosts need Linux with `/proc/self/fd`. The remote filesystem must support `O_TMPFILE`. Verified objects remain under `inputs/objects/<sha256>` in each remote workspace. Old objects are retained for reuse. This release supports project-to-device file sync only.
+
+## Inspect a local device
 
 1. Choose **JetAnvil: Open YOLOv8 Example**, open **Device** and click **Discover devices**. Device inspection requires Linux with Python 3.10 or newer at `/usr/bin/python3`. A connected Jetson is optional.
 2. Choose **Inspect** on **Local host** to read the VS Code workspace host. In Remote SSH this is the remote machine. The Runner reads Linux system information, installed packages and selected Provider files. It does not scan the network or execute project code. An amd64 workstation will be blocked for the arm64 project. Restricted Mode hides the local host.
@@ -19,7 +39,7 @@ The optional `python3-apt` adapter compares local arm64 versions and virtual pac
 4. Choose **Repeat deployment** to inspect skipped work. Choose **Model changed** to see the development rebuild and the release environment's engine compatibility check.
 5. In **Inspect**, review the dependencies or jump from **Configuration Sources** to the declaration in jetanvil.yaml.
 
-Local rehearsals launch bundled processes in a temporary directory on the VS Code workspace host. They use simulated package and artifact data. The extension leaves installed packages and project files unchanged. It performs no SSH connection, TensorRT engine compilation, or model inference.
+Local rehearsals launch bundled processes in a temporary directory on the VS Code workspace host. They use simulated package and artifact data. The extension leaves installed packages and project files unchanged. Rehearsal tasks run locally and do not compile a TensorRT engine or run inference.
 
 ## Open your own project
 

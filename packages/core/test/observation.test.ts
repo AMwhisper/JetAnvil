@@ -218,3 +218,29 @@ it.each([
   expect(report.environments.every((env) => !env.matched && !!env.diagnostics.length)).toBe(true);
   expect(report.capabilities.every((c) => c.state === "unsupported")).toBe(true);
 });
+
+it("allows staging for an unknown engine only after all platform and dependency checks pass", () => {
+  const result = assess(local);
+  expect(result.report.environments[1]).toMatchObject({
+    name: release,
+    matched: false,
+    stagingOnly: true,
+    install: 0,
+    reuse: 39,
+  });
+  expect(result.device.engine).toBe("unknown");
+  expect(resolver.resolve(project.environments.get(release)!.environment, result.device).ok).toBe(false);
+  const broken = sample.installed.map((p) =>
+    p.packageName === "libnvinfer10" ? { ...p, files: [{ path: p.files![0]!.path, present: false }] } : p,
+  );
+  for (const variant of [
+    { inventory: "partial" as const },
+    { architecture: "amd64" },
+    { installed: broken },
+    { l4t: "35.4.1" },
+  ]) {
+    const releaseReport = assess({ ...local, ...variant }).report.environments[1]!;
+    expect(releaseReport.matched).toBe(false);
+    expect(releaseReport.stagingOnly).toBeUndefined();
+  }
+});

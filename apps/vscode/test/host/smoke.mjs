@@ -52,12 +52,19 @@ const temp = mkdtempSync(join(tmpdir(), "jetanvil-host-"));
 // Test only our own disposable fixture and separate user data. The second
 // profile exercises Restricted Mode without exposing the host inventory.
 const restricted = process.env.JETANVIL_TEST_RESTRICTED === "1";
+const sshConfig = process.env.JETANVIL_SSH_TEST_CONFIG;
 const dir = (name) => join(temp, name);
 try {
   for (const folder of ["workspace", "driver", "extensions", "profile/User", "home"]) {
     mkdirSync(dir(folder), { recursive: true });
   }
   copyFileSync(join(example, "jetanvil.yaml"), dir("workspace/jetanvil.yaml"));
+  if (sshConfig && !restricted) {
+    // Exercise staging on a project which cannot inherit the example's
+    // compatibility assumption. The built-in example is verified separately.
+    const file = dir("workspace/jetanvil.yaml");
+    writeFileSync(file, readFileSync(file, "utf8").replace("opset: 17", "opset: 16"));
+  }
   copyFileSync(new URL("./run.cjs", import.meta.url), dir("driver/run.cjs"));
   save(dir("driver/package.json"), {
     name: "offline-driver",
@@ -70,6 +77,8 @@ try {
   save(dir("driver/expected.json"), {
     version,
     restricted,
+    ssh: !!sshConfig,
+    loopbackHome: process.env.JETANVIL_LOOPBACK_HOME,
     after: plans("after-release"),
     combined: plans("after-release", ["run", "verify"]),
     first: plans("first"),
@@ -78,6 +87,7 @@ try {
     changed: plans("model-changed"),
   });
   save(dir("profile/User/settings.json"), {
+    ...(sshConfig && { "jetanvil.ssh.configFile": sshConfig, "jetanvil.ssh.defaultHost": "ja-loopback" }),
     "extensions.autoCheckUpdates": false,
     "extensions.autoUpdate": false,
     "extensions.ignoreRecommendations": true,

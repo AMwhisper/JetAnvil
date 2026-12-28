@@ -103,7 +103,11 @@ export function initialView(
     binding.kind === "imported"
       ? { kind: "imported", label: binding.label }
       : binding.kind === "runner"
-        ? { kind: "runner", deviceId: binding.deviceId }
+        ? {
+            kind: "runner",
+            deviceId: binding.deviceId,
+            ...(binding.sshHost ? { sshHost: binding.sshHost } : {}),
+          }
         : binding;
   const available = availableTasks(entry);
   // Changing to a release environment never silently turns a Build into a Deploy.

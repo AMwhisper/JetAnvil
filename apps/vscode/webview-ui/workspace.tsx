@@ -24,7 +24,7 @@ function sourceLabel({ source, preview }: ViewState) {
     case "simulation":
       return "Simulation";
     case "runner":
-      return deviceLabel(source.deviceId);
+      return deviceLabel(source.deviceId, source.sshHost);
     case "imported":
       return preview?.device?.source === "simulated" ? "Imported simulation" : "Imported inventory";
   }
@@ -117,7 +117,7 @@ function Header({ state, send }: Props) {
               : "badge"
           }
         >
-          {inspecting ? "Read-only" : sourceLabel(state)}
+          {inspecting ? (state.ssh?.connected ? "SSH" : "Read-only") : sourceLabel(state)}
         </span>
         {state.dirty && <span className="warning">Unsaved changes</span>}
         <div className="task-actions">
@@ -164,6 +164,11 @@ function Header({ state, send }: Props) {
         <div className="context">
           Inventory · {source.label}
           {preview?.device?.deviceId && " · " + preview.device.deviceId}
+        </div>
+      )}
+      {!inspecting && source.kind === "runner" && source.sshHost && (
+        <div className="context">
+          SSH host · <code>{source.sshHost}</code>
         </div>
       )}
       {!inspecting && !probing && (busy || state.canExecute || state.execution || state.executionHint) && (

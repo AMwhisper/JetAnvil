@@ -6,7 +6,7 @@ import { parseProject, type TaskName } from "@jetanvil/core";
 import type { Execution } from "@jetanvil/controller";
 import { initialView, Inputs } from "../src/model.ts";
 import { PreviewService } from "../src/preview.ts";
-import type { DeviceReport, Discovery, Scenario, ViewState } from "../src/protocol.ts";
+import type { ArtifactView, DeviceReport, Discovery, Scenario, ViewState } from "../src/protocol.ts";
 import { Workspace } from "../webview-ui/workspace.tsx";
 
 const resource = join(import.meta.dirname, "../dist/data");
@@ -331,4 +331,260 @@ it("offers cancellation and locks inputs while discovering or inspecting a devic
   expect(plan).not.toContain("Run rehearsal");
   expect(plan).toMatch(/<select disabled="" aria-label="Preview task"/);
   expect(plan).toMatch(/<button disabled="" aria-label="Refresh preview"/);
+});
+
+const host = "jetson-lab";
+const path = "~/.jetanvil/workspaces/00000000000000000000000000000000/" + dev;
+const remote = (deviceId: DeviceReport["deviceId"] = "orin-sample"): ViewState => ({
+  ...inspected({ deviceId }),
+  source: { kind: "runner", deviceId, sshHost: host },
+  ssh: {
+    connected: true,
+    host,
+    workspace: { environment: dev, path, state: "missing", changed: false },
+    canPrepare: true,
+  },
+});
+
+it("uses native prompts for SSH and hides host information in Restricted Mode", () => {
+  const state = inspected();
+  const before = render({ ...state, ssh: { connected: false } });
+  expect(before).toContain("Connect via SSH");
+  expect(before).not.toContain("Reconnect");
+  expect(before).not.toContain("Remote workspace");
+  expect(before).not.toContain("<input");
+  const previous = render({ ...state, ssh: { connected: false, host, error: "<script>bad()</script>" } });
+  expect(previous).toContain("Reconnect");
+  expect(previous).toContain("Disconnected");
+  expect(previous).toContain("&lt;script&gt;");
+  expect(previous).not.toContain("<script>");
+  const restricted = render({
+    ...state,
+    ssh: { connected: false, host },
+    discovery: { allowed: false, devices: [] },
+  });
+  expect(restricted).not.toContain("Connect via SSH");
+  expect(restricted).not.toContain("Reconnect");
+  expect(restricted).not.toContain(host);
+});
+
+it("identifies real SSH observations and simulated samples across tabs", () => {
+  const state = remote("local");
+  const page = render(state);
+  expect(page).toContain("SSH observation");
+  expect(page).toContain("Discover over SSH");
+  expect(page).toContain("Disconnect");
+  expect(page).toContain('aria-label="Refresh SSH host"');
+  expect(page).not.toContain("Local host");
+  expect(page).not.toContain("Local observation");
+  const sample = remote();
+  const simulated = render(sample);
+  expect(simulated).toContain("Simulated over SSH");
+  expect(simulated).toContain("even for this simulated device");
+  expect(simulated).toContain("Source files and model data stay local.");
+  expect(simulated).toContain("Prepare workspace");
+  expect(simulated).toContain("Check status");
+  expect(simulated).toContain(path);
+  expect(simulated).not.toContain("Run rehearsal");
+  for (const tab of ["plan", "dependencies", "configuration"] as const) {
+    const page = render({ ...sample, tab });
+    expect(page).toContain("Simulated Orin Nano over SSH");
+    expect(page).toContain(host);
+  }
+});
+
+it("reflects verified workspace state and prevents stale or mismatched writes", () => {
+  const state = remote();
+  const sha256 = "a".repeat(64);
+  const stale = render({
+    ...state,
+    ssh: { ...state.ssh!, workspace: { environment: dev, path, state: "stale", changed: false, sha256 } },
+  });
+  expect(stale).toContain("Out of date");
+  expect(stale).toContain("Update workspace");
+  expect(stale).toContain(sha256);
+  const ready = render({
+    ...state,
+    ssh: { ...state.ssh!, workspace: { environment: dev, path, state: "ready", changed: true, sha256 } },
+  });
+  expect(ready).toContain("Ready");
+  expect(ready).toContain(sha256);
+  expect(ready).not.toContain("Prepare workspace");
+  expect(ready).not.toContain("Update workspace");
+  for (const changed of [
+    { ...state, dirty: true },
+    { ...state, ssh: { ...state.ssh!, canPrepare: false } },
+    { ...state, ssh: { ...state.ssh!, workspace: undefined } },
+    { ...state, environment: release },
+    {
+      ...state,
+      preview: {
+        ...state.preview!,
+        report: {
+          ...state.preview!.report!,
+          environments: [{ name: dev, matched: false, diagnostics: ["Blocked"] }],
+        },
+      },
+    },
+  ])
+    expect(render(changed)).not.toContain("Prepare workspace");
+  const hidden = render({ ...state, ssh: { ...state.ssh!, host: "different-host" } });
+  expect(hidden).not.toContain(path);
+  expect(hidden).not.toContain("Environment match");
+  expect(hidden).not.toContain("Remote workspace");
+  const blocked = render({
+    ...state,
+    ssh: { ...state.ssh!, canPrepare: false, workspaceHint: "Save the project first." },
+  });
+  expect(blocked).toContain("Save the project first.");
+});
+
+it("locks SSH actions and supports cancellation while a connection or workspace operation is in flight", () => {
+  const state = remote();
+  for (const busy of ["connect", "workspace"] as const) {
+    const page = render({ ...state, discovery: { ...discovery, busy } });
+    expect(page).toContain("Cancel");
+    expect(page).toMatch(/disabled="">Disconnect/);
+    expect(page).toMatch(/disabled="">Prepare workspace/);
+    expect(page).toMatch(/disabled="">Check status/);
+    expect(page).not.toContain("Run rehearsal");
+  }
+});
+
+const devArtifacts: ArtifactView = {
+  sample: false,
+  sources: [
+    { role: "model", path: "models/yolov8.onnx" },
+    { role: "application", path: "bin/yolov8-onnx" },
+  ],
+};
+const delta: NonNullable<ArtifactView["plan"]> = {
+  current: false,
+  needed: ["model"],
+  files: [
+    { role: "model", size: 8192, sha256: "c".repeat(64) },
+    { role: "application", size: 256, sha256: "d".repeat(64) },
+  ],
+};
+
+function withArtifacts(artifacts: ArtifactView, environment = dev): ViewState {
+  const state = remote();
+  return {
+    ...state,
+    environment,
+    ssh: {
+      ...state.ssh!,
+      workspace: { environment, path: path.replace(dev, environment), state: "ready", changed: false },
+      artifacts,
+    },
+  };
+}
+
+it("shows project file pickers only for an eligible workspace and discloses writes to a simulated target", () => {
+  const state = withArtifacts(devArtifacts);
+  const page = render(state);
+  expect(page).toContain('aria-label="Choose file for ONNX model"');
+  expect(page).toContain('aria-label="Choose file for Application"');
+  expect(page).toContain("Preview changes");
+  expect(page).toContain("even for this simulated device");
+  expect(page).not.toContain("Demo files");
+  expect(page).not.toContain("Sync artifacts");
+  for (const changed of [
+    { ...state, dirty: true },
+    { ...state, environment: release },
+    { ...state, discovery: { ...discovery, allowed: false } },
+    { ...state, ssh: { ...state.ssh!, connected: false } },
+    { ...state, ssh: { ...state.ssh!, workspace: { ...state.ssh!.workspace!, state: "stale" as const } } },
+  ])
+    expect(render(changed)).not.toContain("Artifact sync");
+});
+
+it("identifies release demo files, with no file picker or implicit sync", () => {
+  const page = render(
+    withArtifacts(
+      {
+        sample: true,
+        sources: [
+          { role: "application", path: "bin/yolov8-onnx" },
+          { role: "engine", path: "engines/yolov8.engine" },
+        ],
+      },
+      release,
+    ),
+  );
+  expect(page).toContain("Demo files");
+  expect(page).toContain("cannot run inference");
+  expect(page).toContain("TensorRT engine");
+  expect(page).toContain("engines/yolov8.engine");
+  expect(page).not.toContain("ONNX model");
+  expect(page).not.toContain("Choose file");
+  expect(page).not.toContain("Sync artifacts");
+});
+
+it("reports per-file digests, deltas, manifest-only changes and the verified sync result", () => {
+  const plan = (changes: Partial<typeof delta>) =>
+    render(withArtifacts({ ...devArtifacts, plan: { ...delta, ...changes } }));
+  const preview = plan({});
+  expect(preview).toContain("8.0 KiB to upload");
+  expect(preview).toContain("256 B verified");
+  expect(preview).toContain("Sync artifacts");
+  for (const file of delta.files) expect(preview).toContain(file.sha256);
+  const manifest = plan({ needed: [] });
+  expect(manifest).toContain("Manifest update only");
+  expect(manifest).toContain("Sync artifacts");
+  const synced = plan({ current: true, needed: [], uploaded: ["model"] });
+  expect(synced).toContain("Up to date");
+  expect(synced).toContain("8.0 KiB uploaded · 256 B skipped");
+  expect(synced).not.toContain("Sync artifacts");
+  const checked = plan({ current: true, needed: [] });
+  expect(checked).not.toContain("uploaded");
+  expect(checked).not.toContain("Sync artifacts");
+});
+
+it("offers cancellation during transfers, locks file selection and never syncs a failed preview", () => {
+  for (const [phase, label] of [
+    ["hash", "Hashing"],
+    ["upload", "Uploading"],
+    ["verify", "Verifying"],
+  ] as const) {
+    const state = withArtifacts({
+      ...devArtifacts,
+      plan: delta,
+      progress: { phase, role: "model", bytes: 4096, total: 8192 },
+    });
+    const page = render({ ...state, discovery: { ...discovery, busy: "artifacts" } });
+    expect(page).toContain(label + " ONNX model");
+    expect(page).toContain("4.0 KiB / 8.0 KiB");
+    expect(page).toContain("<progress");
+    expect(page).toContain("Cancel");
+    expect(page).toMatch(/disabled="">Preview changes/);
+    expect(page).toMatch(/disabled="">Choose file/);
+    expect(page).not.toContain("Sync artifacts");
+  }
+  const failed = render(withArtifacts({ ...devArtifacts, plan: delta, error: "<script>retry</script>" }));
+  expect(failed).toContain("&lt;script&gt;retry&lt;/script&gt;");
+  expect(failed).not.toContain("Sync artifacts");
+  expect(failed).toContain("Preview changes");
+});
+
+it("permits staging files while keeping engine compatibility visibly unresolved", () => {
+  const state = withArtifacts(
+    {
+      sample: false,
+      sources: [
+        { role: "application", path: "bin/app" },
+        { role: "engine", path: "engines/model.engine" },
+      ],
+    },
+    release,
+  );
+  const report = structuredClone(state.preview!.report!);
+  Object.assign(
+    report.environments.find((e) => e.name === release)!,
+    { matched: false, stagingOnly: true, diagnostics: ["Engine not yet verified."] },
+  );
+  const page = render({ ...state, preview: { ...state.preview!, report } });
+  expect(page).toContain("Staging only");
+  expect(page).toContain("Deployment stays blocked");
+  expect(page).toContain("Preview changes");
 });

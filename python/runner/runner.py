@@ -1,19 +1,25 @@
-"""JetAnvil's read-only Linux runner. Run with /usr/bin/python3 -I -B -S runner.py."""
+"""Linux inspection, SSH workspaces and verified artifact synchronization."""
 
+import base64
+import errno
+import fcntl
 import hashlib
 import json
 import os
 import re
+import secrets
 import selectors
 import stat
 import subprocess
 import sys
 import time
+from contextlib import ExitStack, contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
-MAX_REQUEST = 64 * 1024
+BUNDLE = globals().get("__jetanvil_bundle__")
+ROOT = Path(__file__).resolve().parent if BUNDLE is None else None
+MAX_REQUEST = (64 if BUNDLE is None else 512) * 1024
 MAX_RESPONSE = 8 * 1024 * 1024
 MAX_FILE = 512 * 1024 * 1024
 NAME = re.compile(r"[a-z0-9][a-z0-9+.-]*")
@@ -22,6 +28,17 @@ FORMAT = (r"${Package}\t${Version}\t${Architecture}\t${db:Status-Status}\t"
           r"${db:Status-Eflag}\t${Multi-Arch}\t${Provides}\n")
 DISCOVER = "device.discover"
 INSPECT = "device.inspect"
+STATUS = "workspace.status"
+PREPARE = "workspace.prepare"
+ART_STATUS = "artifact.status"
+BEGIN = "artifact.begin"
+CHUNK = "artifact.chunk"
+COMMIT = "artifact.commit"
+ABORT = "artifact.abort"
+ARTIFACT_METHODS = (ART_STATUS, BEGIN, CHUNK, COMMIT, ABORT)
+METHODS = [DISCOVER, INSPECT]
+if BUNDLE is not None:
+    METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -156,10 +173,13 @@ def library_path(path: Path) -> bool:
 def catalog() -> dict[str, list[str]]:
     # This build-generated allowlist belongs to the installed extension. Neither
     # project configuration nor RPC parameters can add a file to the probe.
-    source = ROOT / "catalog.json"
-    if source.is_symlink():
-        raise ValueError("Unexpected catalog symlink")
-    rows = decode(read_text(source))
+    if BUNDLE is None:
+        source = ROOT / "catalog.json"
+        if source.is_symlink():
+            raise ValueError("Unexpected catalog symlink")
+        rows = decode(read_text(source))
+    else:
+        rows = BUNDLE["catalog"]
     if not isinstance(rows, list) or len(rows) > 128:
         raise ValueError("Invalid probe catalog")
     entries = {}
@@ -265,69 +285,493 @@ def packet(request_id, *, result=None, code=None, message=None) -> bytes:
     return (json.dumps(response, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode()
 
 
+PROJECT_KEY = re.compile(r"[a-f0-9]{32}")
+ENVIRONMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+SHA256 = re.compile(r"[a-f0-9]{64}")
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+WORK_DIRS = ("inputs", "build", "deploy", "logs")
+MANIFEST = "manifest.json"
+CONFIG = "environment.json"
+ARTIFACTS = "artifacts.json"
+ROLE_PAIRS = {"build": ["model", "application"], "existing": ["application", "engine"]}
+MAX_ARTIFACT = 8 * 1024 ** 3
+MAX_CHUNK = 256 * 1024
+
+
+def workspace_params(params, prepare: bool) -> bytes | None:
+    keys = {"projectKey": PROJECT_KEY, "environment": ENVIRONMENT, "sha256": SHA256}
+    if (not isinstance(params, dict) or params.keys() != (keys.keys() | ({"config"} if prepare else set()))
+            or any(not isinstance(params[k], str) or not pattern.fullmatch(params[k])
+                   for k, pattern in keys.items())):
+        raise ValueError
+    if not prepare:
+        return None
+    text = params["config"]
+    if not isinstance(text, str):
+        raise ValueError
+    data = text.encode("utf-8")
+    if hashlib.sha256(data).hexdigest() != params["sha256"]:
+        raise ValueError
+    checked_configuration(text, params["environment"])
+    return data
+
+
+def checked_configuration(text: str, environment: str) -> dict:
+    obj = decode(text)
+    if (not isinstance(obj, dict) or obj.keys() != {"version", "project", "environment", "configuration"}
+            or type(obj["version"]) is not int or obj["version"] != 1
+            or not isinstance(obj["project"], str) or not obj["project"].strip()
+            or obj["environment"] != environment or not isinstance(obj["configuration"], dict)):
+        raise ValueError
+    return obj["configuration"]
+
+
+def directory(stack: ExitStack, parent: int, name: str, create: bool) -> int | None:
+    """Walk one fixed component, retaining the directory descriptor for all subsequent I/O."""
+    if create:
+        try:
+            os.mkdir(name, 0o700, dir_fd=parent)
+        except FileExistsError:
+            pass
+    try:
+        fd = os.open(name, DIR_FLAGS, dir_fd=parent)
+    except FileNotFoundError:
+        if create:
+            raise
+        return None
+    stack.callback(os.close, fd)
+    info = os.fstat(fd)
+    if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise ValueError
+    return fd
+
+
+@contextmanager
+def private_file(folder: int, name: str, limit: int):
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_NOCTTY, dir_fd=folder)
+    except FileNotFoundError:
+        yield None
+        return
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > limit):
+            raise ValueError
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            yield stream
+            if os.fstat(fd).st_ctime_ns != info.st_ctime_ns:
+                raise ValueError
+    finally:
+        os.close(fd)
+
+
+def workspace_file(folder: int, name: str, limit: int) -> bytes | None:
+    with private_file(folder, name, limit) as stream:
+        if stream is None:
+            return None
+        data = stream.read(limit + 1)
+        if len(data) > limit or len(data) != os.fstat(stream.fileno()).st_size:
+            raise ValueError
+        return data
+
+
+def atomic_write(folder: int, name: str, data: bytes) -> None:
+    temporary = ".pending-" + secrets.token_hex(16)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    fd = os.open(temporary, flags, 0o600, dir_fd=folder)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            os.fchmod(fd, 0o600)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)
+        os.fsync(folder)
+    except BaseException:
+        try:
+            os.unlink(temporary, dir_fd=folder)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def open_workspace(stack: ExitStack, params: dict, data: bytes | None = None, *, exclusive=False):
+    """Return the result and descriptors for the lifetime of stack."""
+    key, environment, expected = params["projectKey"], params["environment"], params["sha256"]
+    parts = (".jetanvil", "workspaces", key)
+    identity = {"version": 1, "projectKey": key, "environment": environment}
+    result = {"path": "/".join(("~", *parts, environment)), "environment": environment,
+              "state": "missing", "changed": False}
+    prepare = data is not None
+    home = os.environ.get("HOME", "")
+    if not os.path.isabs(home) or home == "/":
+        raise ValueError
+    parent = os.open(home, DIR_FLAGS)
+    stack.callback(os.close, parent)
+    if os.fstat(parent).st_uid != os.geteuid():
+        raise ValueError
+    for part in parts:
+        parent = directory(stack, parent, part, prepare)
+        if parent is None:
+            return result, None, None
+    # Concurrent sessions must not race to adopt or replace one another's inputs.
+    lock = fcntl.LOCK_EX if prepare or exclusive else fcntl.LOCK_SH
+    fcntl.flock(parent, lock | fcntl.LOCK_NB)
+    root = directory(stack, parent, environment, False)
+    if root is None:
+        if not prepare:
+            return result, None, None
+        os.mkdir(environment, 0o700, dir_fd=parent)
+        root = directory(stack, parent, environment, False)
+        if root is None:
+            raise ValueError
+        manifest = {**identity, "sha256": expected, "pending": expected}
+        atomic_write(root, MANIFEST, json.dumps(manifest).encode())
+    else:
+        manifest = decode((workspace_file(root, MANIFEST, 1024) or b"").decode("utf-8"))
+        if (not isinstance(manifest, dict) or type(manifest.get("version")) is not int
+                or any(manifest.get(k) != v for k, v in identity.items())
+                or manifest.keys() - {"version", "projectKey", "environment", "sha256", "pending"}
+                or "sha256" not in manifest
+                or any(not isinstance(manifest[k], str) or not SHA256.fullmatch(manifest[k])
+                       for k in ("sha256", "pending") if k in manifest)):
+            raise ValueError
+    folders = {part: directory(stack, root, part, False) for part in WORK_DIRS}
+    inputs = folders["inputs"]
+    previous = workspace_file(inputs, CONFIG, MAX_REQUEST) if inputs is not None else None
+    actual = hashlib.sha256(previous).hexdigest() if previous is not None else None
+    if actual is not None:
+        result["sha256"] = actual
+    complete = (None not in folders.values() and "pending" not in manifest
+                and expected == actual == manifest["sha256"])
+    result["state"] = "ready" if complete else "stale"
+    if complete or not prepare:
+        return result, inputs, previous
+    # Accept either side of an interrupted write. Never overwrite unrelated
+    # or externally edited configuration, even if it matches a new request.
+    if actual is not None and actual not in (manifest["sha256"], manifest.get("pending")):
+        raise ValueError
+    for part, fd in folders.items():
+        if fd is None:
+            folders[part] = directory(stack, root, part, True)
+    inputs = folders["inputs"]
+    if actual != expected:
+        pending = {**identity, "sha256": actual or expected, "pending": expected}
+        if manifest != pending:
+            atomic_write(root, MANIFEST, json.dumps(pending).encode())
+        atomic_write(inputs, CONFIG, data)
+        if workspace_file(inputs, CONFIG, MAX_REQUEST) != data:
+            raise ValueError
+    final = {**identity, "sha256": expected}
+    atomic_write(root, MANIFEST, json.dumps(final).encode())
+    return {**result, "state": "ready", "sha256": expected, "changed": True}, inputs, data
+
+
+def workspace(params: dict, data: bytes | None) -> dict:
+    with ExitStack() as stack:
+        return open_workspace(stack, params, data)[0]
+
+
+def artifact_params(method: str, params: dict) -> bytes | None:
+    if not isinstance(params, dict):
+        raise ValueError
+    if method in (ART_STATUS, BEGIN):
+        workspace_params({k: v for k, v in params.items() if k != "files"}, False)
+        files = params.get("files")
+        if not isinstance(files, list) or len(files) != 2:
+            raise ValueError
+        sizes = {}
+        for item in files:
+            if (not isinstance(item, dict) or item.keys() != {"role", "size", "sha256"}
+                    or type(item["size"]) is not int or not 1 <= item["size"] <= MAX_ARTIFACT
+                    or not isinstance(item["sha256"], str) or not SHA256.fullmatch(item["sha256"])
+                    or sizes.setdefault(item["sha256"], item["size"]) != item["size"]):
+                raise ValueError
+        if [item["role"] for item in files] not in ROLE_PAIRS.values():
+            raise ValueError
+        return None
+    keys = {"token", "role", "offset", "data"} if method == CHUNK else {"token"}
+    if (params.keys() != keys or not isinstance(params["token"], str)
+            or not PROJECT_KEY.fullmatch(params["token"])):
+        raise ValueError
+    if method == CHUNK:
+        if (params["role"] not in ("model", "application", "engine")
+                or type(params["offset"]) is not int or not 0 <= params["offset"] < MAX_ARTIFACT
+                or not isinstance(params["data"], str)):
+            raise ValueError
+        data = base64.b64decode(params["data"], validate=True)
+        if not 1 <= len(data) <= MAX_CHUNK or base64.b64encode(data).decode() != params["data"]:
+            raise ValueError
+        return data
+    return None
+
+
+def artifact_workspace(stack: ExitStack, params: dict, *, create=False, exclusive=False):
+    state, inputs, config = open_workspace(stack, params, exclusive=exclusive)
+    if state["state"] != "ready":
+        raise ValueError
+    configuration = checked_configuration(config.decode("utf-8"), params["environment"])
+    inference = configuration.get("inference")
+    if (not isinstance(inference, dict) or not isinstance(inference.get("engine"), str)
+            or ROLE_PAIRS.get(inference["engine"]) != [f["role"] for f in params["files"]]):
+        raise ValueError
+    raw = workspace_file(inputs, ARTIFACTS, 4096)
+    previous = None
+    if raw is not None:
+        previous = decode(raw.decode("utf-8"))
+        if (not isinstance(previous, dict) or type(previous.get("version")) is not int
+                or previous["version"] != 1 or previous.get("projectKey") != params["projectKey"]
+                or previous.get("environment") != params["environment"]):
+            raise ValueError
+        artifact_params(ART_STATUS, {k: v for k, v in previous.items() if k != "version"})
+    objects = directory(stack, inputs, "objects", create)
+    return inputs, objects, previous
+
+
+def verified(stream, item: dict) -> bool:
+    if os.fstat(stream.fileno()).st_size != item["size"]:
+        return False
+    digest = hashlib.sha256()
+    while data := stream.read(MAX_CHUNK):
+        digest.update(data)
+        if stream.tell() > item["size"]:
+            raise ValueError
+    return stream.tell() == item["size"] and digest.hexdigest() == item["sha256"]
+
+
+def object_status(objects: int | None, item: dict, previous: dict | None) -> str:
+    """A digest-shaped name alone is insufficient evidence for replacing a file."""
+    if objects is None:
+        return "missing"
+    with private_file(objects, item["sha256"], MAX_ARTIFACT) as stream:
+        if stream is None:
+            return "missing"
+        if verified(stream, item):
+            return "verified"
+        if previous and any(f["sha256"] == item["sha256"] and f["size"] == item["size"]
+                            for f in previous["files"]):
+            return "corrupt"
+        raise ValueError
+
+
+class UnsupportedStaging(Exception):
+    """The remote filesystem cannot publish anonymous files."""
+
+
+def link_staged(objects, stream, name):
+    try:
+        os.link(f"/proc/self/fd/{stream.fileno()}", name, dst_dir_fd=objects, follow_symlinks=True)
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.EPERM, errno.EXDEV, errno.EOPNOTSUPP):
+            raise UnsupportedStaging from exc
+        raise
+
+
+class Transfer:
+    """Anonymous Linux staging files disappear on abort, EOF or process termination."""
+
+    def __init__(self, params, previous, objects, needed):
+        self.token = secrets.token_hex(16)
+        self.params = params
+        self.previous = previous
+        self.remaining = [f for f in params["files"] if f["role"] in needed]
+        self.staged = {}
+        self.objects = os.dup(objects)
+
+    def close(self):
+        for stream in self.staged.values():
+            with suppress(OSError):
+                stream.close()
+        os.close(self.objects)
+
+    def chunk(self, params, data):
+        role, offset = params["role"], params["offset"]
+        if not self.remaining or role != self.remaining[0]["role"]:
+            raise ValueError
+        size = self.remaining[0]["size"]
+        if offset + len(data) > size:
+            raise ValueError
+        if role not in self.staged:
+            if not hasattr(os, "O_TMPFILE"):
+                raise UnsupportedStaging
+            try:
+                fd = os.open(".", os.O_TMPFILE | os.O_RDWR, 0o600, dir_fd=self.objects)
+            except OSError as exc:
+                if exc.errno in (errno.EOPNOTSUPP, errno.EISDIR, errno.EINVAL, errno.ENOENT):
+                    raise UnsupportedStaging from exc
+                raise
+            self.staged[role] = os.fdopen(fd, "w+b")
+            os.fchmod(fd, 0o600)
+        stream = self.staged[role]
+        if stream.tell() != offset or stream.write(data) != len(data):
+            raise ValueError
+        if stream.tell() == size:
+            self.remaining.pop(0)
+        return {"role": role, "offset": stream.tell()}
+
+    def commit(self):
+        if self.remaining:
+            raise ValueError
+        files = self.params["files"]
+        # Check the bytes actually written, including duplicate roles of the same digest.
+        for item in files:
+            stream = self.staged.get(item["role"])
+            if stream is not None:
+                stream.flush()
+                os.fsync(stream.fileno())
+                stream.seek(0)
+                if not verified(stream, item):
+                    raise ValueError
+        # Uploads hold no project lock. Reject a concurrent prepare or publication
+        # and check cached objects again under the exclusive publication lock.
+        with ExitStack() as stack:
+            inputs, objects, previous = artifact_workspace(stack, self.params, exclusive=True)
+            if objects is None or not os.path.sameopenfile(self.objects, objects) or previous != self.previous:
+                raise ValueError
+            replacements = {}
+            for item in files:
+                state = object_status(objects, item, previous)
+                if state != "verified":
+                    if item["role"] not in self.staged:
+                        raise ValueError
+                    replacements[item["sha256"]] = (state, self.staged[item["role"]])
+            for digest, (state, stream) in replacements.items():
+                if state == "missing":
+                    link_staged(objects, stream, digest)
+                else:
+                    temporary = ".pending-" + secrets.token_hex(16)
+                    link_staged(objects, stream, temporary)
+                    try:
+                        os.replace(temporary, digest, src_dir_fd=objects, dst_dir_fd=objects)
+                    finally:
+                        with suppress(FileNotFoundError):
+                            os.unlink(temporary, dir_fd=objects)
+            os.fsync(objects)
+            manifest = {"version": 1, **self.params}
+            if previous != manifest:
+                atomic_write(inputs, ARTIFACTS, json.dumps(manifest).encode())
+        return {"files": files, "needed": [], "current": True}
+
+
 class Session:
     initialized = False
+    transfer = None
+
+    def close(self):
+        if self.transfer is not None:
+            self.transfer.close()
+            self.transfer = None
+
+    def artifacts(self, method, params, data):
+        if method in (ART_STATUS, BEGIN):
+            if self.transfer is not None:
+                raise ValueError
+            begin = method == BEGIN
+            with ExitStack() as stack:
+                _, objects, previous = artifact_workspace(stack, params, create=begin, exclusive=begin)
+                needed = [f["role"] for f in params["files"] if object_status(objects, f, previous) != "verified"]
+                current = not needed and previous == {"version": 1, **params}
+                result = {"files": params["files"], "needed": needed, "current": current}
+                if begin and not current:
+                    self.transfer = Transfer(params, previous, objects, needed)
+                    result["token"] = self.transfer.token
+                return result
+        if self.transfer is None or self.transfer.token != params["token"]:
+            raise ValueError
+        if method == CHUNK:
+            return self.transfer.chunk(params, data)
+        result = self.transfer.commit() if method == COMMIT else {"aborted": True}
+        self.close()
+        return result
+
+    def error(self, rid, code, message):
+        self.close()
+        return packet(rid, code=code, message=message)
 
     def handle(self, raw: bytes) -> bytes:
         try:
             request = decode(raw.decode("utf-8"))
         except (ValueError, RecursionError):
-            return packet(None, code=-32700, message="Invalid UTF-8 JSON.")
+            return self.error(None, code=-32700, message="Invalid UTF-8 JSON.")
         if (not isinstance(request, dict) or request.get("jsonrpc") != "2.0"
                 or type(request.get("id")) is not int or abs(request["id"]) > 2**53 - 1
                 or not isinstance(request.get("method"), str)
                 or request.keys() - {"id", "jsonrpc", "method", "params"}):
-            return packet(None, code=-32600, message="Invalid request.")
+            return self.error(None, code=-32600, message="Invalid request.")
         rid, method, params = request["id"], request["method"], request.get("params", {})
-        if method not in ("initialize", DISCOVER, INSPECT):
-            return packet(rid, code=-32601, message="Unknown method.")
+        if method != "initialize" and method not in METHODS:
+            return self.error(rid, code=-32601, message="Unknown method.")
         if method == "initialize":
             if self.initialized:
-                return packet(rid, code=-32003, message="Runner already initialized.")
+                return self.error(rid, code=-32003, message="Runner already initialized.")
             if (not isinstance(params, dict) or params.keys() != {"protocolVersion"}
                     or type(params["protocolVersion"]) is not int):
-                return packet(rid, code=-32602, message="Invalid initialization parameters.")
+                return self.error(rid, code=-32602, message="Invalid initialization parameters.")
             if params["protocolVersion"] != 1:
-                return packet(rid, code=-32002, message="Unsupported protocol version.")
+                return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.9",
-                                       "capabilities": [DISCOVER, INSPECT]})
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.11",
+                                       "capabilities": METHODS})
         if not self.initialized:
-            return packet(rid, code=-32001, message="Initialize the runner first.")
+            return self.error(rid, code=-32001, message="Initialize the runner first.")
+        if method in ARTIFACT_METHODS:
+            try:
+                data = artifact_params(method, params)
+            except (ValueError, RecursionError):
+                return self.error(rid, -32602, "Invalid artifact parameters.")
+            try:
+                return packet(rid, result=self.artifacts(method, params, data))
+            except UnsupportedStaging:
+                return self.error(rid, -32006, "Artifact transfers require O_TMPFILE and /proc/self/fd support.")
+            except (OSError, ValueError, RecursionError):
+                return self.error(rid, -32005, "Artifact state, storage or integrity check failed.")
+        if method in (STATUS, PREPARE):
+            try:
+                data = workspace_params(params, method == PREPARE)
+            except (ValueError, RecursionError):
+                return self.error(rid, code=-32602, message="Invalid workspace parameters or digest.")
+            try:
+                return packet(rid, result=workspace(params, data))
+            except (ValueError, OSError, RecursionError):
+                return self.error(rid, code=-32004, message="Remote workspace is unsafe, busy or inaccessible.")
         try:
-            sample = ROOT / "orin-sample.json"
+            sample = None if BUNDLE is not None else ROOT / "orin-sample.json"
+            available = BUNDLE is not None or (sample.is_file() and not sample.is_symlink())
             if method == DISCOVER and params == {}:
                 result = {"devices": [local_device()]}
-                if sample.is_file() and not sample.is_symlink():
+                if available:
                     result["devices"].append(SAMPLE)
             elif method == INSPECT and params == {"deviceId": "local"}:
                 result = inspect_local()
-            elif (method == INSPECT and params == {"deviceId": SAMPLE["id"]}
-                  and sample.is_file() and not sample.is_symlink()):
-                result = decode(read_text(sample, MAX_RESPONSE))
+            elif method == INSPECT and params == {"deviceId": SAMPLE["id"]} and available:
+                result = BUNDLE["sample"] if BUNDLE is not None else decode(read_text(sample, MAX_RESPONSE))
                 if not isinstance(result, dict) or result.get("deviceId") != SAMPLE["id"]:
                     raise ValueError("Invalid sample identity")
             else:
-                return packet(rid, code=-32602, message="Invalid parameters or unknown device.")
+                return self.error(rid, code=-32602, message="Invalid parameters or unknown device.")
             output = packet(rid, result=result)
             if len(output) <= MAX_RESPONSE:
                 return output
-            return packet(rid, code=-32603, message="Device response exceeds size limit.")
+            return self.error(rid, code=-32603, message="Device response exceeds size limit.")
         except (OSError, ValueError, RecursionError):
-            return packet(rid, code=-32603, message="Unable to inspect this device.")
+            return self.error(rid, code=-32603, message="Unable to inspect this device.")
 
 
 def main() -> None:
     session = Session()
-    while line := sys.stdin.buffer.readline(MAX_REQUEST + 1):
-        if len(line) > MAX_REQUEST:
-            while line and not line.endswith(b"\n"):
-                line = sys.stdin.buffer.readline(MAX_REQUEST + 1)
-            response = packet(None, code=-32600, message="Request exceeds size limit.")
-        else:
-            response = session.handle(line)
-        sys.stdout.buffer.write(response)
-        sys.stdout.buffer.flush()
+    try:
+        while line := sys.stdin.buffer.readline(MAX_REQUEST + 1):
+            if len(line) > MAX_REQUEST:
+                while line and not line.endswith(b"\n"):
+                    line = sys.stdin.buffer.readline(MAX_REQUEST + 1)
+                response = session.error(None, code=-32600, message="Request exceeds size limit.")
+            else:
+                response = session.handle(line)
+            sys.stdout.buffer.write(response)
+            sys.stdout.buffer.flush()
+    finally:
+        session.close()
 
 
 if __name__ == "__main__":

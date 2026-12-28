@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build as bundle } from "esbuild";
 import { build as viteBuild } from "vite";
+import { fixture } from "../../examples/yolov8-tensorrt/fixtures.ts";
 
 process.chdir(fileURLToPath(new URL(".", import.meta.url)));
 const output = path.resolve("dist");
@@ -31,8 +32,19 @@ const catalog = graph.providers.map(({ artifactRef, filePath }) => {
 });
 await writeFile("dist/runner/catalog.json", JSON.stringify(catalog) + "\n");
 await copyFile("../../python/runner/runner.py", "dist/runner/runner.py");
+await copyFile("../../python/runner/bootstrap.py", "dist/runner/bootstrap.py");
 await copyFile("../../tools/debian_facts.py", "dist/runner/debian_facts.py");
 await copyFile("../../examples/yolov8-tensorrt/orin-sample.json", "dist/runner/orin-sample.json");
+// Exactly the same inert placeholder bytes as the lifecycle and rehearsal examples.
+for (const [role, file] of [
+  ["model", "models/yolov8.onnx"],
+  ["application", "bin/yolov8-onnx"],
+  ["engine", "engines/yolov8.engine"],
+]) {
+  const dest = path.join("dist/demo", file);
+  await mkdir(path.dirname(dest), { recursive: true });
+  await writeFile(dest, fixture(role));
+}
 await writeFile(
   "dist/data/jetanvil.yaml",
   example.replace(/^# yaml-language-server:.*/, "# JetAnvil · YOLOv8 ONNX · Read-only example"),

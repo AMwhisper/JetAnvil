@@ -1,12 +1,22 @@
 import * as vscode from "vscode";
-import { Controller, localRehearsal, type Execution } from "@jetanvil/controller";
+import { dirname } from "node:path";
+import {
+  Controller,
+  FileTransport,
+  localRehearsal,
+  type ArtifactRole,
+  type TransferProgress,
+  type Execution,
+} from "@jetanvil/controller";
 import { parseProject, ProjectConfigError, taskNames, type TaskName } from "@jetanvil/core";
 import { isDeviceId, isScenario, isSelection, isTask } from "./bridge.ts";
+import { ArtifactSelection, pickedSource, transferBytes } from "./artifacts.ts";
 import { DiscoveryService } from "./discovery.ts";
 import { PreviewClient } from "./client.ts";
 import { example, findProjects, markIssue, pickProject, pickSource, same, textFile } from "./files.ts";
 import { executionHint, initialView, Inputs } from "./model.ts";
 import { WorkspacePanel } from "./panel.ts";
+import { RemoteSession, profile, endpoint, rememberedEndpoint, workspaceParams } from "./remote.ts";
 import type { Binding, DeviceId, Discovery, Tab, ViewMessage, ViewState } from "./protocol.ts";
 import { NativeViews, pickEnvironment } from "./views.ts";
 
@@ -36,15 +46,26 @@ class Workspace {
   private enabled?: boolean;
   private readonly devices: DiscoveryService;
   private candidates: Discovery["devices"] = [];
-  private probe?: { abort: AbortController; kind: "discover" | "inspect" };
+  private probe?: { abort: AbortController; kind: NonNullable<Discovery["busy"]> };
   private probeError?: string;
   private pendingProbe?: Promise<unknown>;
+  private readonly remote: RemoteSession;
+  private readonly artifacts = new ArtifactSelection();
+  private lastHost?: string;
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.views = new NativeViews(context);
     this.panel = new WorkspacePanel(context.extensionUri, (m) => void this.safe(() => this.receive(m)));
     this.client = new PreviewClient(context.asAbsolutePath("dist"));
     this.devices = new DiscoveryService(context.asAbsolutePath("dist"));
+    this.remote = new RemoteSession(context.asAbsolutePath("dist"), () => {
+      if (!this.stopped) void this.safe(() => this.resetConnection());
+    });
+    this.lastHost =
+      rememberedEndpoint(context.workspaceState.get("sshHost")) ??
+      rememberedEndpoint(
+        workspace.getConfiguration("jetanvil.ssh").inspect<string>("defaultHost")?.globalValue,
+      );
     const changes = workspace.createFileSystemWatcher("**/jetanvil.yaml");
     context.subscriptions.push(
       this.client,
@@ -105,6 +126,13 @@ class Workspace {
       arg === undefined ? this.pickDevice() : isDeviceId(arg) ? this.probeDevice(arg) : undefined,
     );
     register("cancelProbe", () => this.cancelProbe());
+    register("sshConnect", () => this.connect(false));
+    register("sshReconnect", () => this.connect(true));
+    register("sshDisconnect", () => this.disconnect());
+    register("workspaceStatus", () => this.workspaceAction(false));
+    register("workspacePrepare", () => this.workspaceAction(true));
+    register("artifactPreview", () => this.transfer(false));
+    register("artifactSync", () => this.transfer(true));
     register("openExample", () => this.load(example, true));
     register("selectProject", async () => {
       if (this.controller.activeId) return;
@@ -132,13 +160,17 @@ class Workspace {
     return this.panel.isReady;
   }
 
+  titles() {
+    return this.views.titles();
+  }
+
   async stop() {
     this.stopped = true;
     clearTimeout(this.timer);
     this.revision++;
     this.cancel();
     this.cancelProbe();
-    await Promise.allSettled([this.pending, this.pendingProbe]);
+    await Promise.allSettled([this.pending, this.pendingProbe, this.remote.close()]);
   }
 
   async safe<T>(action: () => T): Promise<Awaited<T> | undefined> {
@@ -173,15 +205,23 @@ class Workspace {
     this.uri = undefined;
     this.current = undefined;
     this.panel.dispose();
+    const closed = this.remote.close();
+    void commands.executeCommand("setContext", "jetanvil.sshConnected", false);
+    void commands.executeCommand("setContext", "jetanvil.canPrepareWorkspace", false);
+    void commands.executeCommand("setContext", "jetanvil.artifactReady", false);
+    void commands.executeCommand("setContext", "jetanvil.canSync", false);
     this.views.update(undefined);
     this.setControls(false, false);
     this.diagnostics.clear();
+    await closed;
   }
 
   private async load(file: vscode.Uri, open = false) {
     if (this.controller.activeId) return;
     const demo = same(file, example);
     this.invalidate();
+    if (this.uri && !same(this.uri, file)) void this.remote.close();
+    this.remote.resetWorkspace();
     this.diagnostics.clear();
     this.uri = file;
     this.yaml = undefined;
@@ -197,6 +237,7 @@ class Workspace {
 
   private invalidate() {
     clearTimeout(this.timer);
+    this.artifacts.clear();
     this.cancelProbe();
     this.client.cancel();
     return ++this.revision;
@@ -212,7 +253,7 @@ class Workspace {
   private publish(state: ViewState, updateTree = true) {
     if (this.stopped) return;
     const hint = this.probe
-      ? "Waiting for the read-only device probe."
+      ? "Waiting for the device operation."
       : executionHint(state, workspace.isTrusted, same(this.uri, example));
     const canExecute = !hint && !this.controller.activeId && !this.reload && !this.rescan;
     const discovery = {
@@ -221,7 +262,26 @@ class Workspace {
       busy: this.probe?.kind,
       error: this.probeError,
     };
-    this.current = { ...state, canExecute, executionHint: hint, discovery };
+    const ssh = this.remote.view(state, workspace.isTrusted, this.lastHost);
+    const demo = same(this.uri, example);
+    if (demo || this.uri?.scheme === "file") {
+      ssh.artifacts = this.artifacts.view(state, ssh, demo);
+    }
+    this.current = { ...state, canExecute, executionHint: hint, discovery, ssh };
+    if (updateTree) {
+      void commands.executeCommand("setContext", "jetanvil.sshConnected", ssh.connected);
+      void commands.executeCommand("setContext", "jetanvil.artifactReady", !!ssh.artifacts);
+      void commands.executeCommand(
+        "setContext",
+        "jetanvil.canSync",
+        ssh.artifacts?.plan?.current === false && !ssh.artifacts.error,
+      );
+      void commands.executeCommand(
+        "setContext",
+        "jetanvil.canPrepareWorkspace",
+        !!ssh.canPrepare && !this.probe,
+      );
+    }
     this.setControls(!!this.controller.activeId || !!this.probe, canExecute);
     if (updateTree) this.views.update(this.current);
     this.panel.update(this.current);
@@ -248,7 +308,9 @@ class Workspace {
         description: architecture,
         detail:
           id === "local"
-            ? "Read-only inspection of this VS Code workspace host"
+            ? this.remote.connected
+              ? "Read-only inspection of the connected SSH host"
+              : "Read-only inspection of this VS Code workspace host"
             : "Simulated Jetson inventory and file digests",
       })),
       { title: "JetAnvil · Inspect Device" },
@@ -256,47 +318,277 @@ class Workspace {
     if (choice && revision === this.revision) return this.probeDevice(choice.id);
   }
 
+  /** One operation at a time. Never apply a late response after the project,
+   * connection, or environment changes. No mutating RPC is retried. */
+  private async deviceOperation<T>(
+    kind: NonNullable<Discovery["busy"]>,
+    perform: (signal: AbortSignal) => Promise<T>,
+    focus = true,
+  ): Promise<{ result: T; revision: number } | undefined> {
+    if (this.stopped || this.probe || this.controller.activeId) return;
+    const state = this.current;
+    if (!state || state.loading || state.revision !== this.revision || !state.environment) return;
+    const revision = ++this.revision;
+    const abort = new AbortController();
+    this.probe = { abort, kind };
+    this.probeError = undefined;
+    void commands.executeCommand("setContext", "jetanvil.probing", true);
+    if (focus) this.panel.show();
+    this.publish({ ...state, tab: focus ? "device" : state.tab, revision });
+    try {
+      const work = perform(abort.signal);
+      this.pendingProbe = work;
+      const result = await work;
+      if (!abort.signal.aborted && revision === this.revision) return { result, revision };
+    } catch (error) {
+      if (revision !== this.revision || this.stopped) return;
+      const issue = abort.signal.aborted
+        ? kind === "artifacts"
+          ? "Transfer canceled. Preview changes again."
+          : "Device probe canceled."
+        : message(error);
+      if (kind === "connect" || kind === "workspace") this.remote.error = issue;
+      else if (kind === "artifacts") this.artifacts.result = { error: issue };
+      else this.probeError = issue;
+      this.output.appendLine(issue);
+    } finally {
+      if (this.probe?.abort === abort) {
+        this.probe = undefined;
+        this.pendingProbe = undefined;
+        if (!this.stopped) {
+          void commands.executeCommand("setContext", "jetanvil.probing", false);
+          if (this.current) this.publish(this.current);
+        }
+      }
+    }
+  }
+
+  private async resetConnection() {
+    this.candidates = [];
+    this.probeError = undefined;
+    this.remote.resetWorkspace();
+    if (this.current && (this.current.source.kind !== "runner" || !this.current.source.sshHost)) {
+      // A local rehearsal or imported preview can outlive an idle SSH connection.
+      this.publish(this.current);
+      return;
+    }
+    this.inputs = new Inputs();
+    if (this.uri && this.current) return this.refresh(["configure"], this.current.environment, "device");
+  }
+
+  private async connect(reuse: boolean) {
+    const state = this.current;
+    if (
+      !workspace.isTrusted ||
+      this.probe ||
+      this.controller.activeId ||
+      this.remote.connected ||
+      this.stopped
+    )
+      return;
+    if (!state) return this.discoverIfNeeded();
+    if (state.loading || !state.environment || this.revision !== state.revision) return;
+    const input =
+      reuse && this.lastHost
+        ? this.lastHost
+        : await window.showInputBox({
+            title: "JetAnvil · Connect via SSH",
+            prompt: "Use a known host with an SSH key or agent. The bundled Runner runs in memory.",
+            placeHolder: "OpenSSH alias or user@host:port",
+            value: this.lastHost,
+            ignoreFocusOut: true,
+            validateInput: (value) => {
+              try {
+                profile(value);
+                return undefined;
+              } catch (error) {
+                return message(error);
+              }
+            },
+          });
+    if (!input || this.revision !== state.revision || !workspace.isTrusted) return;
+    // Workspace settings are never allowed to select an SSH config or endpoint.
+    const config = workspace.getConfiguration("jetanvil.ssh").inspect<string>("configFile")?.globalValue;
+    const settings = profile(input, config);
+    this.remote.error = undefined;
+    this.candidates = [];
+    const reply = await this.deviceOperation("connect", (signal) => this.remote.connect(settings, signal));
+    if (!reply || reply.revision !== this.revision || !this.remote.connected) return;
+    this.lastHost = endpoint(settings);
+    void this.context.workspaceState.update("sshHost", this.lastHost);
+    this.candidates = reply.result;
+    this.inputs = new Inputs();
+    await this.refresh(["configure"], state.environment, "device");
+    return structuredClone(this.candidates);
+  }
+
+  private async disconnect() {
+    if (this.probe || this.controller.activeId || !this.remote.connected) return;
+    const closed = this.remote.close();
+    await this.resetConnection();
+    await closed;
+    return true;
+  }
+
+  private async workspaceAction(write: boolean, focus = true) {
+    const state = this.current;
+    if (
+      !workspace.isTrusted ||
+      !state ||
+      !this.uri ||
+      !this.remote.connected ||
+      this.probe ||
+      state.source.kind !== "runner" ||
+      !state.source.sshHost ||
+      !state.preview?.report ||
+      state.revision !== this.revision ||
+      state.dirty ||
+      state.loading ||
+      this.controller.activeId
+    )
+      return;
+    if (
+      write &&
+      (!this.remote.view(state, true).canPrepare ||
+        workspace.textDocuments.some((d) => same(this.uri, d.uri) && d.isDirty))
+    )
+      return;
+    const uri = this.uri.toString();
+    this.artifacts.clear();
+    const reply = await this.deviceOperation(
+      "workspace",
+      (signal) => this.remote.workspace(uri, state, write, signal),
+      focus,
+    );
+    if (!reply || reply.revision !== this.revision) return;
+    return structuredClone(reply.result);
+  }
+
+  private async chooseArtifact(role: ArtifactRole) {
+    const state = this.current;
+    const file = this.uri;
+    const list = state?.ssh?.artifacts;
+    if (
+      !workspace.isTrusted ||
+      this.probe ||
+      !state ||
+      !list ||
+      list.sample ||
+      file?.scheme !== "file" ||
+      !list.sources.some((source) => source.role === role)
+    )
+      return;
+    const [selected] =
+      (await window.showOpenDialog({
+        title:
+          "JetAnvil · Select " +
+          { model: "ONNX model", engine: "TensorRT engine", application: "application" }[role],
+        defaultUri: vscode.Uri.joinPath(file, ".."),
+        canSelectMany: false,
+        canSelectFolders: false,
+        filters:
+          role === "model"
+            ? { ONNX: ["onnx"] }
+            : role === "engine"
+              ? { TensorRT: ["engine", "plan", "trt"] }
+              : undefined,
+      })) ?? [];
+    if (!selected || !workspace.isTrusted || this.revision !== state.revision || this.probe) return;
+    if (selected.scheme !== "file") throw new Error("Choose a file on the workspace host.");
+    this.artifacts.set(state.environment, pickedSource(dirname(file.fsPath), selected.fsPath, role));
+    this.publish({ ...this.current!, revision: ++this.revision });
+  }
+
+  /** Preview and sync each use a fresh local read. Neither accepts paths, remote
+   * identity, configuration or a previous plan from the Webview or command API. */
+  private async transfer(write: boolean) {
+    const state = this.current;
+    const file = this.uri;
+    const client = this.remote.client;
+    if (
+      !workspace.isTrusted ||
+      !state ||
+      !file ||
+      !client ||
+      this.probe ||
+      this.controller.activeId ||
+      this.stopped ||
+      state.revision !== this.revision ||
+      !state.ssh?.artifacts ||
+      workspace.textDocuments.some((d) => same(file, d.uri) && d.isDirty)
+    )
+      return;
+    const ssh = this.remote.view(state, true);
+    const selection = this.artifacts.view(state, ssh, same(file, example));
+    if (!selection || (!selection.sample && file.scheme !== "file")) return;
+    const target = workspaceParams(file.toString(), state, false);
+    if (ssh.workspace?.sha256 !== target.sha256) return;
+    const { sources, sample, plan } = selection;
+    if (write && (!plan || plan.current || selection.error)) return;
+    this.artifacts.clear();
+    const validation = this.artifacts.view(state, ssh, sample);
+    if (validation?.error) {
+      this.publish(state);
+      return;
+    }
+    const root = sample ? this.context.asAbsolutePath("dist/demo") : dirname(file.fsPath);
+    const transport = new FileTransport(client, root);
+    this.remote.error = undefined;
+    if (write) this.artifacts.result = { plan };
+    const reply = await this.deviceOperation("artifacts", async (signal) => {
+      const progress = (progress: TransferProgress) => {
+        if (signal.aborted || !this.current || this.remote.client !== client) return;
+        this.artifacts.result = { ...this.artifacts.result, progress };
+        this.publish(this.current, false);
+      };
+      const result =
+        write && plan
+          ? await transport.sync(target, sources, plan, signal, progress)
+          : await transport.preview(target, sources, signal, progress);
+      signal.throwIfAborted();
+      if (this.remote.client !== client) throw new Error("SSH connection changed. Preview changes again.");
+      this.artifacts.result = { plan: result };
+      const roles = write ? (result.uploaded ?? []) : result.needed;
+      this.output.appendLine(
+        [
+          state.environment,
+          sample ? "Demo files" : "Project files",
+          write ? "Sync verified" : "Artifact preview",
+          roles.length + " files",
+          transferBytes(result, roles) + " bytes",
+        ].join(" · "),
+      );
+      return result;
+    });
+    if (reply && this.revision === reply.revision) return structuredClone(reply.result);
+  }
+
   private async probeDevice(id?: DeviceId) {
     if (this.stopped || this.probe || this.controller.activeId) return;
     const state = this.current;
     if (!state) return this.discoverIfNeeded();
-    if (state.loading || state.revision !== this.revision || !state.environment) return;
     if (id && !this.candidates.some((d) => d.id === id)) return;
-    const revision = ++this.revision;
-    const abort = new AbortController();
-    this.probe = { abort, kind: id ? "inspect" : "discover" };
-    this.probeError = undefined;
-    if (!id) this.candidates = [];
-    void commands.executeCommand("setContext", "jetanvil.probing", true);
-    this.panel.show();
-    this.publish({ ...state, tab: "device", revision });
-    try {
-      const work = id
-        ? this.devices.inspect(id, workspace.isTrusted, abort.signal)
-        : this.devices.discover(workspace.isTrusted, abort.signal);
-      this.pendingProbe = work;
-      const result = await work;
-      if (abort.signal.aborted || revision !== this.revision) return;
-      if (Array.isArray(result)) {
-        this.candidates = result;
-        return structuredClone(result);
-      }
-      this.inputs.set(state.environment, result);
-      // Drop the busy token before the new preview invalidates the probe.
-      this.probe = undefined;
-      return await this.refresh(["prepare"], state.environment, "device");
-    } catch (error) {
-      if (revision !== this.revision || this.stopped) return;
-      this.probeError = abort.signal.aborted ? "Device probe canceled." : message(error);
-      this.output.appendLine(this.probeError);
-    } finally {
-      this.pendingProbe = undefined;
-      if (this.probe?.abort === abort) this.probe = undefined;
-      if (!this.stopped && !this.probe) {
-        void commands.executeCommand("setContext", "jetanvil.probing", false);
-        if (this.current) this.publish(this.current);
-      }
+    const client = this.remote.client;
+    if (!id) {
+      this.candidates = [];
+      const reply = await this.deviceOperation("discover", (signal) =>
+        this.devices.discover(workspace.isTrusted, signal, client),
+      );
+      if (!reply || reply.revision !== this.revision) return;
+      this.candidates = client ? this.remote.labels(reply.result) : reply.result;
+      this.publish(this.current!);
+      return structuredClone(this.candidates);
     }
+    const reply = await this.deviceOperation("inspect", (signal) =>
+      this.devices.inspect(id, workspace.isTrusted, signal, client),
+    );
+    if (!reply || reply.revision !== this.revision || client !== this.remote.client) return;
+    this.inputs.set(
+      state.environment,
+      client ? { ...reply.result, sshHost: this.remote.label } : reply.result,
+    );
+    this.remote.resetWorkspace();
+    return this.refresh(["prepare"], state.environment, "device");
   }
 
   private async execute() {
@@ -374,7 +666,10 @@ class Workspace {
         document?.getText() ??
         (await (same(file, example) ? this.exampleText() : textFile(file, configLimit)));
       if (revision !== this.revision) return;
-      if (this.yaml !== yaml) this.inputs.invalidateImports();
+      if (this.yaml !== yaml) {
+        this.inputs.invalidateImports();
+        this.artifacts.clear(true);
+      }
       this.yaml = yaml;
       const project = parseProject(yaml);
       const selected =
@@ -392,6 +687,9 @@ class Workspace {
       if (revision !== this.revision || !preview) return;
       this.publish({ ...state, tab: this.current?.tab ?? tab, loading: false, preview });
       const { plan } = preview;
+      if (state.source.kind === "runner" && state.source.sshHost && !state.dirty && this.remote.connected) {
+        await this.workspaceAction(false, false);
+      }
       this.output.appendLine(
         [
           plan.project,
@@ -537,6 +835,22 @@ class Workspace {
     if (this.current?.revision !== this.revision) return;
     if (this.probe && !["tab", "cancelProbe", "showLogs"].includes(m.type)) return;
     switch (m.type) {
+      case "sshConnect":
+        return this.connect(false);
+      case "sshReconnect":
+        return this.connect(true);
+      case "sshDisconnect":
+        return this.disconnect();
+      case "workspaceStatus":
+        return this.workspaceAction(false);
+      case "workspacePrepare":
+        return this.workspaceAction(true);
+      case "artifactSelect":
+        return this.chooseArtifact(m.role);
+      case "artifactPreview":
+        return this.transfer(false);
+      case "artifactSync":
+        return this.transfer(true);
       case "discover":
         return this.probeDevice();
       case "inspect":
@@ -575,7 +889,11 @@ export async function activate(context: vscode.ExtensionContext) {
   const host = new Workspace(context);
   activeWorkspace = host;
   await host.safe(() => host.discover());
-  return { getState: () => host.snapshot(), isPanelReady: () => host.ready() };
+  return {
+    getState: () => host.snapshot(),
+    isPanelReady: () => host.ready(),
+    getViewTitles: () => host.titles(),
+  };
 }
 
 export async function deactivate() {

@@ -1,0 +1,561 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import {
+  artifactMethods,
+  artifactResult,
+  ArtifactRejected,
+  manifest,
+  maxChunk,
+  maxFile,
+  token,
+  type Artifact,
+  type ArtifactRole,
+} from "./artifacts.ts";
+import type { DeviceCandidate } from "./runner.ts";
+
+export type SSHProfile = { host: string; port?: number; configFile?: string };
+export type WorkspaceParams = { projectKey: string; environment: string; sha256: string; config?: string };
+export type RemoteWorkspace = {
+  path: string;
+  environment: string;
+  state: "missing" | "stale" | "ready";
+  sha256?: string;
+  changed: boolean;
+};
+
+type WorkspaceMethod = "workspace.status" | "workspace.prepare";
+type Method =
+  WorkspaceMethod | "initialize" | "device.discover" | "device.inspect" | (typeof artifactMethods)[number];
+const required = [
+  "device.discover",
+  "device.inspect",
+  "workspace.status",
+  "workspace.prepare",
+  ...artifactMethods,
+];
+const outgoingLimit = 512 * 1024;
+const incomingLimit = 8 * 1024 * 1024;
+const rpcReasons: Record<number, string> = {
+  [-32004]: "Remote workspace is inaccessible or unsafe. Check its ownership and permissions.",
+  [-32005]:
+    "Remote artifact verification or storage failed. Check workspace status and storage, then preview again.",
+  [-32006]: "Remote filesystem needs O_TMPFILE support and /proc for artifact staging.",
+};
+const object = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === "object" && !Array.isArray(v);
+const label = (v: unknown): v is string =>
+  typeof v === "string" && !!v.trim() && v.length <= 512 && !/[\x00-\x1f\x7f]/.test(v);
+const digest = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
+
+export function validateSSHProfile(input: unknown): SSHProfile {
+  if (!object(input) || Object.keys(input).some((k) => !["host", "port", "configFile"].includes(k)))
+    throw new Error("Invalid SSH profile.");
+  const { host, port, configFile } = input;
+  if (!label(host) || !/^(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(host))
+    throw new Error("Use a simple SSH alias, hostname, IPv4 address or user@host.");
+  if (port !== undefined && (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535))
+    throw new Error("SSH port must be between 1 and 65535.");
+  if (
+    configFile !== undefined &&
+    (typeof configFile !== "string" || !isAbsolute(configFile) || /[\x00-\x1f\x7f]/.test(configFile))
+  )
+    throw new Error("Use an absolute path to a trusted OpenSSH config file.");
+  return {
+    host,
+    ...(port === undefined ? {} : { port }),
+    ...(configFile === undefined ? {} : { configFile }),
+  };
+}
+
+const options = [
+  "BatchMode=yes",
+  "PreferredAuthentications=publickey",
+  "PasswordAuthentication=no",
+  "KbdInteractiveAuthentication=no",
+  "StrictHostKeyChecking=yes",
+  "NoHostAuthenticationForLocalhost=no",
+  "VerifyHostKeyDNS=no",
+  "UpdateHostKeys=no",
+  "ForwardAgent=no",
+  "ForwardX11=no",
+  "Tunnel=no",
+  "ClearAllForwardings=yes",
+  "AddKeysToAgent=no",
+  "PermitLocalCommand=no",
+  "ProxyCommand=none",
+  "RemoteCommand=none",
+  "EscapeChar=none",
+  "StdinNull=no",
+  "ControlMaster=no",
+  "ControlPath=none",
+  "ControlPersist=no",
+  "ForkAfterAuthentication=no",
+  "ConnectTimeout=10",
+  "ConnectionAttempts=1",
+  "ServerAliveInterval=15",
+  "ServerAliveCountMax=2",
+  "LogLevel=ERROR",
+];
+
+function frame(value: unknown) {
+  const line = JSON.stringify(value) + "\n";
+  if (Buffer.byteLength(line) > outgoingLimit) throw new Error("SSH Runner request exceeds 512 KiB.");
+  return line;
+}
+
+function launch(directory: string, profile: SSHProfile) {
+  if (process.platform !== "linux") throw new Error("SSH connections require a Linux workspace host.");
+  const read = (name: string) => readFileSync(join(directory, name), "utf8");
+  let source: string, bundle: string;
+  try {
+    source = read("bootstrap.py");
+    bundle = frame({
+      runner: read("runner.py"),
+      catalog: JSON.parse(read("catalog.json")),
+      sample: JSON.parse(read("orin-sample.json")),
+    });
+  } catch {
+    throw new Error("Cannot load the bundled SSH Runner. Check the extension installation.");
+  }
+  // OpenSSH sends one fixed command to the remote login shell. User values,
+  // project contents and RPC parameters never appear in that command.
+  const command = "/usr/bin/python3 -I -B -S -u -c '" + source.replaceAll("'", "'\"'\"'") + "'";
+  const args = [
+    "-T",
+    ...options.flatMap((option) => ["-o", option]),
+    ...(profile.configFile ? ["-F", profile.configFile] : []),
+    ...(profile.port ? ["-p", String(profile.port)] : []),
+    "--",
+    profile.host,
+    command,
+  ];
+  const { HOME, SSH_AUTH_SOCK } = process.env;
+  const child = spawn("/usr/bin/ssh", args, {
+    cwd: directory,
+    detached: true,
+    shell: false,
+    stdio: "pipe",
+    env: { PATH: "/usr/bin:/bin", LC_ALL: "C.UTF-8", HOME, SSH_AUTH_SOCK },
+  });
+  return { child, bundle };
+}
+
+// Do not forward raw SSH or Python stderr. It can reveal local paths and identities.
+function disconnectReason(stderr: string, code: number | null) {
+  if (/host key verification failed|host identification has changed|no .* host key is known/i.test(stderr))
+    return "SSH host key verification failed. Verify the host fingerprint and known_hosts entry.";
+  if (
+    /permission denied|authentication failed|too many authentication failures|no supported authentication/i.test(
+      stderr,
+    )
+  )
+    return "SSH public key authentication failed. Check the user, key and SSH agent.";
+  if (/could not resolve hostname/i.test(stderr))
+    return "Cannot resolve the SSH host. Check the hostname or SSH alias.";
+  if (/timed out/i.test(stderr)) return "SSH connection timed out.";
+  if (/connection refused|no route to host|network is unreachable/i.test(stderr))
+    return "SSH host is unreachable. Check the address, port and SSH service.";
+  if (/configuration file|bad configuration option|bad owner or permissions/i.test(stderr))
+    return "Cannot read the SSH configuration. Check the file and its permissions.";
+  if (code === 127 || /python3|traceback|invalid jetanvil runner bundle/i.test(stderr))
+    return "Remote Runner failed to start. Check /usr/bin/python3 (Python 3.10 or newer).";
+  return "SSH connection closed unexpectedly.";
+}
+
+function handshake(value: unknown) {
+  if (!object(value) || value.protocolVersion !== 1 || !label(value.runnerVersion))
+    throw new Error("Incompatible SSH Runner handshake. Expected protocol version 1.");
+  const methods = value.capabilities;
+  if (
+    !Array.isArray(methods) ||
+    !methods.every(label) ||
+    !required.every((method) => methods.includes(method))
+  )
+    throw new Error("SSH Runner lacks required device, workspace or artifact methods.");
+}
+
+function candidates(value: unknown): DeviceCandidate[] {
+  if (!object(value) || !Array.isArray(value.devices) || value.devices.length > 2)
+    throw new Error("Invalid SSH Runner device list.");
+  const devices: DeviceCandidate[] = [];
+  for (const item of value.devices) {
+    if (!object(item)) throw new Error("Invalid SSH Runner device.");
+    const { id, label: name, architecture, model } = item;
+    if (
+      (id !== "local" && id !== "orin-sample") ||
+      devices.some((d) => d.id === id) ||
+      !label(name) ||
+      !label(architecture) ||
+      (model !== undefined && !label(model))
+    )
+      throw new Error("Invalid SSH Runner device.");
+    devices.push({ id, label: name, architecture, ...(model === undefined ? {} : { model }) });
+  }
+  if (!devices.some((d) => d.id === "local")) throw new Error("SSH Runner omitted the remote host.");
+  return devices;
+}
+
+function workspaceParams(method: WorkspaceMethod, params: WorkspaceParams) {
+  if (!object(params) || !["workspace.status", "workspace.prepare"].includes(method))
+    throw new Error("Invalid remote workspace request.");
+  const { projectKey, environment, sha256, config } = params;
+  if (
+    typeof projectKey !== "string" ||
+    !/^[a-f0-9]{32}$/.test(projectKey) ||
+    typeof environment !== "string" ||
+    !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(environment) ||
+    !digest(sha256)
+  )
+    throw new Error("Invalid remote workspace identity or digest.");
+  if (method === "workspace.status") {
+    if (config !== undefined) throw new Error("Workspace status cannot send configuration contents.");
+    return { projectKey, environment, sha256 };
+  }
+  if (
+    typeof config !== "string" ||
+    !config.length ||
+    createHash("sha256").update(config).digest("hex") !== sha256
+  )
+    throw new Error("Workspace configuration does not match its SHA-256 digest.");
+  return { projectKey, environment, sha256, config };
+}
+
+function workspaceResult(
+  method: WorkspaceMethod,
+  request: WorkspaceParams,
+  result: unknown,
+): RemoteWorkspace {
+  if (!object(result)) throw new Error("Invalid SSH Runner workspace result.");
+  const { path, environment, state, sha256, changed } = result;
+  if (
+    environment !== request.environment ||
+    path !== "~/.jetanvil/workspaces/" + request.projectKey + "/" + environment ||
+    (state !== "ready" && state !== "stale" && state !== "missing") ||
+    typeof changed !== "boolean" ||
+    (sha256 !== undefined && !digest(sha256)) ||
+    (method === "workspace.prepare" ? state !== "ready" : changed) ||
+    (state === "ready" && sha256 !== request.sha256) ||
+    (state === "missing" && sha256 !== undefined)
+  )
+    throw new Error("Unexpected SSH Runner workspace identity, state or digest.");
+  return { path, environment, state, changed, ...(sha256 === undefined ? {} : { sha256 }) };
+}
+
+type Pending = {
+  method: Method;
+  id: number;
+  line: string;
+  accept: (result: unknown) => void;
+  reject: (reason: Error) => void;
+  cleanup: () => void;
+};
+
+function canceled() {
+  return new DOMException("SSH operation canceled.", "AbortError");
+}
+
+/** One authenticated channel, ordered requests and no implicit reconnection.
+ * Interrupting an outstanding call closes the channel to discard late replies. */
+export class SSHConnection {
+  readonly #directory: string;
+  readonly #profile: SSHProfile;
+  readonly #onClose?: (reason: string) => void;
+  readonly #closed = Promise.withResolvers<void>();
+  #state: "new" | "connecting" | "open" | "closing" | "closed" = "new";
+  #child?: ChildProcessWithoutNullStreams;
+  #stderr = "";
+  #error?: Error;
+  #forceTimer?: NodeJS.Timeout;
+  #next = 1;
+  #queue: Pending[] = [];
+  #active?: Pending;
+  #chunks: Buffer[] = [];
+  #bytes = 0;
+
+  constructor(runnerDirectory: string, profile: SSHProfile, onClose?: (message: string) => void) {
+    if (!isAbsolute(runnerDirectory) || runnerDirectory.includes("\0"))
+      throw new Error("Expected an absolute path to the bundled Runner.");
+    this.#directory = runnerDirectory;
+    this.#profile = validateSSHProfile(profile);
+    this.#onClose = onClose;
+  }
+
+  get connected() {
+    return this.#state === "open" && !this.#error;
+  }
+
+  async connect(signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) throw canceled();
+    if (this.#state !== "new") throw new Error("This SSH connection has already been used.");
+    const { child, bundle } = launch(this.#directory, this.#profile);
+    this.#child = child;
+    this.#state = "connecting";
+    child.on("error", () => this.#fail(new Error("Cannot start OpenSSH. Check /usr/bin/ssh.")));
+    child.once("close", (code) => this.#finish(code));
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => {
+      this.#stderr = (this.#stderr + chunk).slice(-8192);
+    });
+    child.stdout.on("data", (chunk: Buffer) => this.#read(chunk));
+    for (const stream of [child.stdin, child.stdout, child.stderr])
+      stream.on("error", () => this.#fail(new Error(disconnectReason(this.#stderr, child.exitCode))));
+    child.stdin.write(bundle);
+    await this.#request("initialize", { protocolVersion: 1 }, handshake, signal);
+    if (this.#error || child.exitCode !== null)
+      throw this.#error ?? new Error("SSH Runner closed during initialization.");
+    this.#state = "open";
+  }
+
+  async discover(signal?: AbortSignal): Promise<DeviceCandidate[]> {
+    return this.#request("device.discover", {}, candidates, signal);
+  }
+
+  async inspect(deviceId: string, signal?: AbortSignal): Promise<unknown> {
+    if (deviceId !== "local" && deviceId !== "orin-sample") throw new Error("Unknown SSH Runner device.");
+    return this.#request(
+      "device.inspect",
+      { deviceId },
+      (result) => {
+        if (!object(result) || result.deviceId !== deviceId)
+          throw new Error("SSH Runner returned the wrong device.");
+        return result;
+      },
+      signal,
+    );
+  }
+
+  async workspace(
+    method: WorkspaceMethod,
+    params: WorkspaceParams,
+    signal?: AbortSignal,
+  ): Promise<RemoteWorkspace> {
+    const request = workspaceParams(method, params);
+    return this.#request(method, request, (value) => workspaceResult(method, request, value), signal);
+  }
+
+  async artifactPlan(
+    method: "artifact.status" | "artifact.begin",
+    workspace: WorkspaceParams,
+    files: Artifact[],
+    signal?: AbortSignal,
+  ) {
+    if (method !== "artifact.status" && method !== "artifact.begin")
+      throw new Error("Invalid artifact operation.");
+    const request = { ...workspaceParams("workspace.status", workspace), files: manifest(files) };
+    return this.#request(method, request, (value) => artifactResult(method, request.files, value), signal);
+  }
+
+  async artifactChunk(
+    transaction: string,
+    role: ArtifactRole,
+    offset: number,
+    chunk: Buffer,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (
+      !["model", "application", "engine"].includes(role) ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      !Buffer.isBuffer(chunk) ||
+      !chunk.length ||
+      chunk.length > maxChunk ||
+      offset + chunk.length > maxFile
+    )
+      throw new Error("Invalid artifact chunk.");
+    const end = offset + chunk.length;
+    const request = { token: token(transaction), role, offset, data: chunk.toString("base64") };
+    return this.#request(
+      "artifact.chunk",
+      request,
+      (value) => {
+        if (!object(value) || value.role !== role || value.offset !== end)
+          throw new Error("Unexpected SSH Runner artifact offset or role.");
+      },
+      signal,
+    );
+  }
+
+  async artifactCommit(transaction: string, files: Artifact[], signal?: AbortSignal) {
+    const expected = manifest(files);
+    return this.#request(
+      "artifact.commit",
+      { token: token(transaction) },
+      (value) => artifactResult("artifact.commit", expected, value),
+      signal,
+    );
+  }
+
+  async artifactAbort(transaction: string): Promise<void> {
+    return this.#request("artifact.abort", { token: token(transaction) }, (value) => {
+      if (!object(value) || value.aborted !== true)
+        throw new Error("SSH Runner did not confirm artifact cleanup.");
+    });
+  }
+
+  async close(): Promise<void> {
+    if (this.#state === "new" || this.#state === "closed") {
+      this.#state = "closed";
+      return;
+    }
+    if (this.#state !== "closing") {
+      this.#state = "closing";
+      this.#error ??= new Error("SSH connection closed.");
+      this.#forceTimer = setTimeout(() => this.#kill(), 500);
+      this.#child?.stdin.end();
+    }
+    await this.#closed.promise;
+  }
+
+  #request<T>(
+    method: Method,
+    params: object,
+    decode: (value: unknown) => T,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    if (signal?.aborted) throw canceled();
+    if (method !== "initialize" && !this.connected) throw new Error("Connect to the SSH host first.");
+    const id = this.#next++;
+    const line = frame({ jsonrpc: "2.0", id, method, params });
+    return new Promise((resolve, reject) => {
+      const abort = () => {
+        if (this.#active === entry) return this.#fail(canceled());
+        const index = this.#queue.indexOf(entry);
+        if (index < 0) return;
+        this.#queue.splice(index, 1);
+        entry.cleanup();
+        reject(canceled());
+      };
+      const entry: Pending = {
+        method,
+        id,
+        line,
+        accept: (value) => resolve(decode(value)),
+        reject,
+        cleanup: () => signal?.removeEventListener("abort", abort),
+      };
+      signal?.addEventListener("abort", abort, { once: true });
+      this.#queue.push(entry);
+      this.#pump();
+    });
+  }
+
+  #pump() {
+    if (this.#active || this.#error || !this.#queue.length) return;
+    const entry = (this.#active = this.#queue.shift()!);
+    const timer = setTimeout(
+      () => this.#fail(new Error("SSH Runner request timed out.")),
+      entry.method === "initialize"
+        ? 30000
+        : // Rehashing two 8 GiB blobs on a Jetson SD card may take minutes.
+          ["artifact.status", "artifact.begin", "artifact.commit"].includes(entry.method)
+          ? 15 * 60_000
+          : 60_000,
+    );
+    const off = entry.cleanup;
+    entry.cleanup = () => {
+      clearTimeout(timer);
+      off();
+    };
+    this.#child!.stdin.write(entry.line);
+  }
+
+  #read(chunk: Buffer) {
+    if (this.#error) return;
+    const active = this.#active;
+    const end = chunk.indexOf(10);
+    if (!active || (end >= 0 && end !== chunk.length - 1))
+      return this.#fail(new Error("Unexpected SSH Runner output."));
+    this.#bytes += chunk.length;
+    if (this.#bytes > incomingLimit) return this.#fail(new Error("SSH Runner response exceeds 8 MiB."));
+    this.#chunks.push(chunk);
+    if (end < 0) return;
+    let message: unknown;
+    try {
+      message = JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(this.#chunks, this.#bytes)),
+      );
+    } catch {
+      return this.#fail(new Error("Invalid UTF-8 JSON from SSH Runner."));
+    }
+    this.#chunks = [];
+    this.#bytes = 0;
+    if (
+      !object(message) ||
+      message.jsonrpc !== "2.0" ||
+      message.id !== active.id ||
+      Object.hasOwn(message, "result") === Object.hasOwn(message, "error")
+    )
+      return this.#fail(new Error("Unexpected SSH Runner response envelope or request ID."));
+    if ("error" in message) {
+      const error = message.error;
+      if (
+        !object(error) ||
+        typeof error.code !== "number" ||
+        !Number.isSafeInteger(error.code) ||
+        typeof error.message !== "string"
+      )
+        return this.#fail(new Error("Invalid SSH Runner error."));
+      const reason =
+        rpcReasons[error.code] ?? "SSH Runner rejected the request (RPC error " + error.code + ").";
+      if (active.method === "initialize" || active.method === "artifact.abort")
+        return this.#fail(new Error(reason));
+      active.reject(active.method.startsWith("artifact.") ? new ArtifactRejected(reason) : new Error(reason));
+    } else {
+      try {
+        active.accept(message.result);
+      } catch (error) {
+        return this.#fail(error instanceof Error ? error : new Error("Invalid SSH Runner response."));
+      }
+    }
+    active.cleanup();
+    this.#active = undefined;
+    this.#pump();
+  }
+
+  #kill() {
+    const child = this.#child;
+    if (child?.pid && child.exitCode === null && child.signalCode === null) {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        child.kill("SIGKILL");
+      }
+    }
+    child?.stdin.destroy();
+    child?.stdout.destroy();
+    child?.stderr.destroy();
+  }
+
+  #fail(error: Error) {
+    if (this.#error || this.#state === "closed") return;
+    this.#error = error;
+    this.#kill();
+  }
+
+  #finish(code: number | null) {
+    const notify = this.#state === "open";
+    this.#state = "closed";
+    clearTimeout(this.#forceTimer);
+    let error = this.#error ?? new Error(disconnectReason(this.#stderr, code));
+    if (this.#active?.method === "workspace.prepare" || this.#active?.method === "artifact.commit") {
+      const uncertain = new Error(
+        error.message + " Remote workspace state is unknown. Check its status before retrying.",
+      );
+      uncertain.name = error.name;
+      error = uncertain;
+    }
+    this.#error = error;
+    for (const entry of [this.#active, ...this.#queue]) {
+      entry?.cleanup();
+      entry?.reject(error);
+    }
+    this.#active = undefined;
+    this.#queue = [];
+    this.#chunks = [];
+    this.#stderr = "";
+    this.#closed.resolve();
+    if (notify) this.#onClose?.(error.message);
+  }
+}

@@ -220,6 +220,17 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 }
 
 /* Device discovery and inventory comparison */
+.ssh-route { margin-top: 14px; }
+.ssh-route > .row, .ssh-folder .row .row { justify-content: flex-start; }
+.ssh-route > .row > svg { color: var(--muted); }
+.ssh-route > .controls { gap: 13px; }
+.ssh-route + .notice { margin-block: 9px; }
+.ssh-folder { padding: 9px 13px; }
+.ssh-folder .row .row { column-gap: 13px; }
+.ssh-folder .ssh-path { display: block; margin-top: 4px; }
+.ssh-folder p, .ssh-folder details { margin: 4px 0 0; font-size: .94em; }
+.ssh-folder summary { width: fit-content; }
+.ssh-folder .digest { display: block; padding-inline-start: 16px; }
 .discover { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; }
 .device-options {
   margin-top: 17px; display: flex; flex-wrap: wrap;
@@ -269,4 +280,33 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
   .file-evidence summary span:last-child { grid-area: 3 / 2; text-align: start; }
   .device-match small { display: block; margin-inline-start: 0; }
   .device-section time { width: 100%; }
+}
+
+/* SSH artifact comparison and transfer */
+.artifact-list { font-variant-numeric: tabular-nums; }
+.artifact, .artifact-actions { padding: 9px 13px; }
+.artifact {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center; gap: 2px 20px;
+}
+.artifact + .artifact, .artifact-actions { border-top: 1px solid var(--line); }
+.artifact code { display: block; }
+.artifact-result { display: flex; align-items: center; gap: 20px; grid-column: 2; }
+.artifact-result span:last-child { text-align: end; min-width: 6em; }
+.artifact button { grid-column: 3; }
+.artifact details { grid-column: 1 / -1; font-size: .94em; }
+.artifact summary { width: fit-content; }
+.artifact .digest { padding-inline-start: 16px; }
+.artifact-actions { background: var(--hover); }
+.artifact-actions .blocked { margin-bottom: 6px; }
+.artifact-progress { flex: 1 1 12em; }
+.artifact-progress progress {
+  display: block; width: 100%; height: 7px; margin-top: 3px;
+  accent-color: var(--vscode-progressBar-background, var(--link));
+}
+@media (max-width: 630px) {
+  .artifact { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 9px; }
+  .artifact-result { grid-area: 2 / 1 / 3 / -1; gap: 10px; flex-wrap: wrap; }
+  .artifact-result span:last-child { min-width: 0; }
+  .artifact button { grid-area: 1 / 2; }
 }

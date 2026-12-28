@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { RunnerClient, type DeviceCandidate } from "@jetanvil/controller";
+import { RunnerClient, type DeviceCandidate, type SSHConnection } from "@jetanvil/controller";
 import { parseObservation } from "@jetanvil/core";
 import { localFacts } from "./facts.ts";
 import type { Binding, DeviceId } from "./protocol.ts";
@@ -12,7 +12,7 @@ export class DiscoveryService {
     this.client = new RunnerClient(join(dist, "runner", "runner.py"));
   }
 
-  async discover(allowed: boolean, signal: AbortSignal): Promise<DeviceCandidate[]> {
+  async discover(allowed: boolean, signal: AbortSignal, ssh?: SSHConnection): Promise<DeviceCandidate[]> {
     signal.throwIfAborted();
     // Do not access the workspace host in Restricted Mode.
     if (!allowed)
@@ -24,16 +24,18 @@ export class DiscoveryService {
           model: "Jetson Orin Nano 8GB",
         },
       ];
-    return this.client.discover(signal);
+    return (ssh ?? this.client).discover(signal);
   }
 
   async inspect(
     deviceId: DeviceId,
     allowed: boolean,
     signal: AbortSignal,
+    ssh?: SSHConnection,
   ): Promise<Extract<Binding, { kind: "runner" }>> {
-    if (deviceId === "local" && !allowed) throw new Error("Trust the workspace to inspect the local host.");
-    const observation = parseObservation(await this.client.inspect(deviceId, signal), deviceId);
+    if ((ssh || deviceId === "local") && !allowed)
+      throw new Error("Trust the workspace to inspect this host.");
+    const observation = parseObservation(await (ssh ?? this.client).inspect(deviceId, signal), deviceId);
     let facts: unknown;
     if (
       deviceId === "local" &&

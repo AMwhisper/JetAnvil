@@ -36,6 +36,8 @@ function sourceName({ source, preview }: ViewState): string {
     case "simulation":
       return "Simulated";
     case "runner":
+      if (source.sshHost)
+        return source.deviceId === "local" ? "SSH observation" : "SSH · Simulated Orin Nano";
       return source.deviceId === "local" ? "Local observation" : "Simulated Orin Nano";
     case "imported":
       return preview?.device?.source === "simulated" ? "Imported simulation" : "Imported";
@@ -147,6 +149,46 @@ function targetRows(state: ViewState) {
     item("discover", "Discover Devices", "search", state.discovery?.busy ? "Working…" : "", "discover"),
     item("inspector", "Device Inspector", "circuit-board", preview?.report?.architecture ?? "", "device"),
   ];
+  if (state.discovery?.allowed) {
+    if (state.ssh?.connected) {
+      rows.push(item("ssh", "Disconnect SSH", "debug-disconnect", state.ssh.host ?? "", "sshDisconnect"));
+      if (state.ssh.workspace)
+        rows.push(
+          item(
+            "workspace",
+            "Remote Workspace",
+            "remote",
+            { ready: "Ready", missing: "Not prepared", stale: "Out of date" }[state.ssh.workspace.state],
+            "device",
+            [],
+            state.ssh.workspace.path,
+          ),
+        );
+      const artifacts = state.ssh.artifacts;
+      if (artifacts) {
+        const { plan, error } = artifacts;
+        const detail = error
+          ? "Check files"
+          : plan?.current
+            ? "Verified"
+            : plan
+              ? plan.needed.length
+                ? plan.needed.length + " to upload"
+                : "Update manifest"
+              : "Preview changes";
+        rows.push(item("artifacts", "Artifacts", "files", detail, "device"));
+        rows.push(item("artifactPreview", "Preview Artifact Changes", "diff", "", "artifactPreview"));
+        if (plan && !plan.current && !error)
+          rows.push(
+            item("artifactSync", "Sync Artifacts", "cloud-upload", state.environment, "artifactSync"),
+          );
+      }
+    } else {
+      rows.push(item("ssh", "Connect via SSH", "remote", "", "sshConnect"));
+      if (state.ssh?.host)
+        rows.push(item("reconnect", "Reconnect SSH", "refresh", state.ssh.host, "sshReconnect"));
+    }
+  }
   for (const candidate of state.discovery?.devices ?? []) {
     rows.push(
       item(
@@ -158,7 +200,11 @@ function targetRows(state: ViewState) {
         "inspect",
         [candidate.id],
         "Read-only inspection · " +
-          (candidate.id === "local" ? "VS Code workspace host" : "Simulated sample"),
+          (candidate.id === "local"
+            ? state.ssh?.connected
+              ? "SSH host"
+              : "VS Code workspace host"
+            : "Simulated sample"),
       ),
     );
   }
@@ -167,7 +213,7 @@ function targetRows(state: ViewState) {
     rows.push(
       item(
         "match",
-        match.matched ? "Matched" : "Blocked",
+        match.matched ? "Matched" : match.stagingOnly ? "Staging only" : "Blocked",
         match.matched ? "pass" : "warning",
         match.matched ? match.install + " new · " + match.reuse + " reused" : "Inspect issues",
         "device",
@@ -232,6 +278,12 @@ export async function pickEnvironment(state: ViewState): Promise<string | undefi
 }
 
 const sections = { project: projectRows, tasks: taskRows, target: targetRows, inspect: inspectRows };
+const headings = {
+  project: "Project and Environments",
+  tasks: "Project Tasks",
+  target: "Target",
+  inspect: "Inspect",
+};
 
 export class NativeViews {
   readonly #changed = new vscode.EventEmitter<void>();
@@ -241,13 +293,19 @@ export class NativeViews {
     30,
   );
   #state?: ViewState;
+  readonly #trees = new Map<string, vscode.TreeView<vscode.TreeItem>>();
+
+  titles() {
+    return Object.fromEntries([...this.#trees].map(([id, tree]) => [id, tree.title]));
+  }
 
   constructor(context: vscode.ExtensionContext) {
     this.#status.name = "JetAnvil Environment";
     context.subscriptions.push(this.#changed, this.#status);
     for (const [view, rows] of Object.entries(sections)) {
-      context.subscriptions.push(
-        vscode.window.registerTreeDataProvider<vscode.TreeItem>("jetanvil." + view, {
+      const id = "jetanvil." + view;
+      const tree = vscode.window.createTreeView<vscode.TreeItem>(id, {
+        treeDataProvider: {
           onDidChangeTreeData: this.#changed.event,
           getTreeItem: (row) => row,
           getChildren: (parent) => {
@@ -255,8 +313,12 @@ export class NativeViews {
             if (view !== "project" && this.#state.issues?.length) return [];
             return rows(this.#state);
           },
-        }),
-      );
+        },
+      });
+      // Explicitly refresh captions retained by windows opened with 0.2.7.
+      tree.title = headings[view as keyof typeof headings];
+      this.#trees.set(id, tree);
+      context.subscriptions.push(tree);
     }
   }
 
@@ -273,8 +335,14 @@ export class NativeViews {
       this.#status.command = "jetanvil.cancelProbe";
       this.#status.text =
         "$(sync~spin) JetAnvil · " +
-        (state.discovery.busy === "inspect" ? "Inspecting device" : "Discovering devices");
-      this.#status.tooltip = "Cancel the read-only device probe";
+        {
+          inspect: "Inspecting device",
+          discover: "Discovering devices",
+          connect: "Connecting via SSH",
+          workspace: "Remote workspace",
+          artifacts: "Checking artifacts",
+        }[state.discovery.busy];
+      this.#status.tooltip = "Cancel the device operation";
     } else if (execution?.status === "running" || execution?.status === "canceling") {
       this.#status.command = "jetanvil.showLogs";
       this.#status.text = `$(sync~spin) JetAnvil · ${execution.environment} · ${executionLabel(execution)}`;
@@ -289,7 +357,7 @@ export class NativeViews {
       this.#status.tooltip =
         state.source.kind === "runner"
           ? state.project + " · Switch environment\nRead-only snapshot"
-          : `${state.project} · Switch environment\nNo device connected`;
+          : `${state.project} · Switch environment`;
     }
     this.#status.show();
   }

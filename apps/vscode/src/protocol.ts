@@ -1,11 +1,24 @@
-import type { Execution } from "@jetanvil/controller";
+import type {
+  ArtifactPlan,
+  ArtifactRole,
+  ArtifactSource,
+  Execution,
+  TransferProgress,
+} from "@jetanvil/controller";
 import type { Explanation, LifecyclePlan, TaskName, ProjectIssue, Device } from "@jetanvil/core";
 import type { DeviceReport } from "@jetanvil/core";
 export type { DeviceReport };
 
 export type DeviceId = "local" | "orin-sample";
+export type ArtifactView = {
+  sample: boolean;
+  sources: ArtifactSource[];
+  plan?: ArtifactPlan;
+  progress?: TransferProgress;
+  error?: string;
+};
 export type Discovery = {
-  busy?: "discover" | "inspect";
+  busy?: "discover" | "inspect" | "connect" | "workspace" | "artifacts";
   devices: { id: DeviceId; label: string; architecture: string; model?: string }[];
   error?: string;
   allowed: boolean;
@@ -16,10 +29,10 @@ export type Source =
   | { kind: "none" }
   | { kind: "simulation"; scenario: Scenario }
   | { kind: "imported"; label: string }
-  | { kind: "runner"; deviceId: DeviceId };
+  | { kind: "runner"; deviceId: DeviceId; sshHost?: string };
 export type Binding =
   | Exclude<Source, { kind: "imported" | "runner" }>
-  | { kind: "runner"; deviceId: DeviceId; observation: unknown; facts?: unknown }
+  | { kind: "runner"; deviceId: DeviceId; sshHost?: string; observation: unknown; facts?: unknown }
   | {
       kind: "imported";
       label: string;
@@ -56,6 +69,21 @@ export type ViewState = {
   requested: TaskName[];
   source: Source;
   discovery?: Discovery;
+  ssh?: {
+    connected: boolean;
+    host?: string;
+    error?: string;
+    workspace?: {
+      path: string;
+      environment: string;
+      state: "missing" | "stale" | "ready";
+      sha256?: string;
+      changed: boolean;
+    };
+    workspaceHint?: string;
+    canPrepare?: boolean;
+    artifacts?: ArtifactView;
+  };
   tab: Tab;
   dirty: boolean;
   loading: boolean;
@@ -68,7 +96,10 @@ export type ViewState = {
 };
 export type HostMessage =
   | { type: "state"; state: ViewState }
-  | { type: "progress"; state: Pick<ViewState, "revision" | "execution" | "canExecute" | "executionHint"> };
+  | {
+      type: "progress";
+      state: Pick<ViewState, "revision" | "execution" | "canExecute" | "executionHint" | "ssh">;
+    };
 export type ViewMessage =
   | { type: "ready" }
   | { type: "execute" }
@@ -78,6 +109,14 @@ export type ViewMessage =
   | { type: "discover" }
   | { type: "inspect"; deviceId: DeviceId }
   | { type: "cancelProbe" }
+  | { type: "sshConnect" }
+  | { type: "sshReconnect" }
+  | { type: "sshDisconnect" }
+  | { type: "workspaceStatus" }
+  | { type: "workspacePrepare" }
+  | { type: "artifactSelect"; role: ArtifactRole }
+  | { type: "artifactPreview" }
+  | { type: "artifactSync" }
   | { type: "source" }
   | { type: "scenario"; scenario: Scenario }
   | { type: "tasks"; tasks: TaskName[] }

@@ -30,11 +30,23 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
     case "ready":
     case "discover":
     case "cancelProbe":
+    case "sshConnect":
+    case "sshReconnect":
+    case "sshDisconnect":
+    case "workspaceStatus":
+    case "workspacePrepare":
+    case "artifactPreview":
+    case "artifactSync":
     case "source":
     case "refresh":
     case "execute":
     case "showLogs":
       return { type };
+    case "artifactSelect": {
+      const { role } = raw as Record<string, unknown>;
+      if (role === "model" || role === "application" || role === "engine") return { type, role };
+      break;
+    }
     case "environment":
       if (name === undefined) return { type };
       if (typeof name === "string" && name.length > 0 && name.length <= 256) return { type, name };

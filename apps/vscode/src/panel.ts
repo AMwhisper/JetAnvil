@@ -73,6 +73,18 @@ export class WorkspacePanel {
       // The pinned plan includes the complete dependency explanations. Do not
       // serialize it again for every process output event.
       const { revision, execution } = state;
+      if (
+        !full &&
+        state.discovery?.busy === "artifacts" &&
+        state.ssh?.artifacts?.progress &&
+        previous?.revision === revision &&
+        previous.tab === state.tab &&
+        previous.preview === state.preview
+      ) {
+        // Keep the dependency report out of progress messages for large uploads.
+        this.flush ??= setTimeout(() => this.send(true), 75);
+        return;
+      }
       const progress =
         !full &&
         execution &&
@@ -95,7 +107,7 @@ export class WorkspacePanel {
     if (!state || !this.panel || !this.ready) return;
     const { revision, execution, canExecute, executionHint } = state;
     const message: HostMessage = progress
-      ? { type: "progress", state: { revision, execution, canExecute, executionHint } }
+      ? { type: "progress", state: { revision, execution, canExecute, executionHint, ssh: state.ssh } }
       : { type: "state", state };
     void this.panel.webview.postMessage(message);
   }

@@ -49,7 +49,7 @@ def test_runner_handshake_and_real_workstation_inventory(tmp_path):
     (tmp_path / "catalog.json").write_text("[]")
     init, discovery, inspection, unknown = run(tmp_path, INIT, DISCOVER, LOCAL, SAMPLE)
     assert [reply["id"] for reply in (init, discovery, inspection, unknown)] == [0, 1, 2, 3]
-    assert init["result"] == {"protocolVersion": 1, "runnerVersion": "0.2.9",
+    assert init["result"] == {"protocolVersion": 1, "runnerVersion": "0.2.11",
                               "capabilities": ["device.discover", "device.inspect"]}
     (candidate,) = discovery["result"]["devices"]
     data = inspection["result"]
@@ -95,6 +95,10 @@ def test_runner_rejects_unknown_commands_parameters_and_oversized_requests_then_
         (request(13, "device.inspect", deviceId="other"), -32602),
         (request(14, "device.discover", path="/tmp"), -32602),
         (request(15, "device.inspect", deviceId="local", script="arbitrary"), -32602),
+        (request(16, "workspace.status"), -32601),
+        (request(17, "workspace.prepare"), -32601),
+        *[(request(i, "artifact." + name), -32601)
+          for i, name in enumerate(("status", "begin", "chunk", "commit", "abort"), 18)],
     ]
     replies = run(tmp_path, *(r for r, _ in bad), INIT, *(r for r, _ in after), DISCOVER)
     for reply, (_, expected) in zip(replies[:len(bad)] + replies[len(bad)+1:-1], bad + after):

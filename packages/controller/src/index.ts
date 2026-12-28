@@ -3,3 +3,12 @@ export { LocalExecutor, type Executor, type Command, type CommandResult, type St
 export { Controller, type TaskSession, type TaskDriver, type Observer } from "./controller.ts";
 export { localRehearsal } from "./rehearsal.ts";
 export { RunnerClient, type DeviceCandidate } from "./runner.ts";
+export {
+  SSHConnection,
+  validateSSHProfile,
+  type SSHProfile,
+  type WorkspaceParams,
+  type RemoteWorkspace,
+} from "./ssh.ts";
+export type { ArtifactRole, Artifact, ArtifactPlan } from "./artifacts.ts";
+export { FileTransport, type ArtifactSource, type TransferProgress } from "./transport.ts";
