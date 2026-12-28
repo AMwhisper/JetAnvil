@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
+import { types } from "node:util";
 import { engineJob, type EngineRequest, type EngineLog } from "./engine.ts";
-import { maxFile } from "./artifacts.ts";
+import { maxFile, maxChunk } from "./artifacts.ts";
 import { digest, fields, id, type Job } from "./jobs.ts";
 import type { SSHConnection } from "./ssh.ts";
 
@@ -11,6 +13,18 @@ export type DeploymentRequest = {
   fingerprint: string;
   runId?: string;
   resultSha256?: string;
+  imageSha256?: string;
+  /** Local RGB bytes for image runs. Never included in deployment.start. */
+  pixels?: Uint8Array;
+};
+
+export type DetectionBox = {
+  classId: number;
+  score: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
 };
 
 export type InferenceSummary = {
@@ -18,6 +32,9 @@ export type InferenceSummary = {
   detections: number;
   maxScore: number;
   latencyMs: number;
+  imageSha256?: string;
+  boxes?: DetectionBox[];
+  timingsMs?: number[];
 };
 
 export type DeploymentResult = Pick<DeploymentRequest, "operation" | "fingerprint" | "engineSha256"> & {
@@ -40,6 +57,8 @@ function parameters(value: DeploymentRequest): DeploymentRequest {
       "fingerprint",
       "runId",
       "resultSha256",
+      "imageSha256",
+      "pixels",
     ]) ||
     (value.operation !== "check" &&
       value.operation !== "deploy" &&
@@ -60,7 +79,14 @@ function parameters(value: DeploymentRequest): DeploymentRequest {
     (engine.source && engine.source.engineSha256 !== engineSha256)
   )
     throw new Error("Deployment does not match the selected engine.");
-  const request = { operation, engine, engineSha256, engineSize, fingerprint };
+  const request: DeploymentRequest = { operation, engine, engineSha256, engineSize, fingerprint };
+  if ("imageSha256" in value) {
+    if (!digest(value.imageSha256) || (operation !== "run" && operation !== "verify"))
+      throw new Error("Only run and verify accept an image SHA-256 digest.");
+    request.imageSha256 = value.imageSha256;
+  }
+  if ("pixels" in value && !(operation === "run" && request.imageSha256))
+    throw new Error("Only an image run accepts RGB pixels.");
   if (operation === "verify") {
     if (!id(value.runId) || !digest(value.resultSha256))
       throw new Error("Verification requires a run ID and result digest.");
@@ -75,9 +101,29 @@ function inRange(value: unknown, max: number): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= max;
 }
 
-function summary(value: unknown): InferenceSummary {
+function detection(box: unknown, maxScore: number): DetectionBox {
   if (
-    !fields(value, ["frames", "detections", "maxScore", "latencyMs"]) ||
+    !fields(box, ["classId", "score", "x1", "y1", "x2", "y2"]) ||
+    !inRange(box.classId, 79) ||
+    !Number.isInteger(box.classId) ||
+    !inRange(box.score, maxScore) ||
+    !inRange(box.x1, 640) ||
+    !inRange(box.y1, 640) ||
+    !inRange(box.x2, 640) ||
+    !inRange(box.y2, 640) ||
+    box.x2 <= box.x1 ||
+    box.y2 <= box.y1
+  )
+    throw new Error("Invalid SSH Runner detection box.");
+  const { classId, score, x1, y1, x2, y2 } = box;
+  return { classId, score, x1, y1, x2, y2 };
+}
+
+function summary(value: unknown, imageSha256?: string): InferenceSummary {
+  const keys = ["frames", "detections", "maxScore", "latencyMs"];
+  if (imageSha256) keys.push("imageSha256", "boxes", "timingsMs");
+  if (
+    !fields(value, keys) ||
     value.frames !== 1 ||
     !inRange(value.detections, 8400) ||
     !Number.isInteger(value.detections) ||
@@ -86,7 +132,26 @@ function summary(value: unknown): InferenceSummary {
   )
     throw new Error("Invalid SSH Runner inference summary.");
   const { frames, detections, maxScore, latencyMs } = value;
-  return { frames, detections, maxScore, latencyMs };
+  const base: InferenceSummary = { frames, detections, maxScore, latencyMs };
+  if (!imageSha256) return base;
+  const { boxes, timingsMs } = value;
+  if (
+    value.imageSha256 !== imageSha256 ||
+    detections > 100 ||
+    !Array.isArray(boxes) ||
+    boxes.length !== detections ||
+    !Array.isArray(timingsMs) ||
+    timingsMs.length !== 5 ||
+    !timingsMs.every((t) => inRange(t, 300000) && t > 0) ||
+    Math.abs(timingsMs.reduce((sum, t) => sum + t, 0) / 5 - latencyMs) > 0.0010000001
+  )
+    throw new Error("Unexpected SSH Runner image digest, box count or timings.");
+  return {
+    ...base,
+    imageSha256,
+    boxes: boxes.map((box) => detection(box, maxScore)),
+    timingsMs: [...timingsMs],
+  };
 }
 
 function output(value: unknown, request: DeploymentRequest): DeploymentResult {
@@ -135,7 +200,7 @@ function output(value: unknown, request: DeploymentRequest): DeploymentResult {
       ...result,
       runId: value.runId,
       resultSha256: value.resultSha256,
-      summary: summary(value.summary),
+      summary: summary(value.summary, request.imageSha256),
     };
   }
   if ("runId" in value || "resultSha256" in value || "summary" in value)
@@ -147,6 +212,40 @@ export const deploymentJob: Job<DeploymentRequest, DeploymentResult> = {
   kind: "deployment",
   parameters,
   output,
+  stage(input, request, rpc) {
+    const { imageSha256 } = request;
+    if (request.operation !== "run" || !imageSha256) return;
+    if (!types.isUint8Array(input.pixels) || input.pixels.byteLength !== 640 * 640 * 3)
+      throw new Error("Expected a 640 × 640 RGB frame.");
+    // Hash and send the same private copy. The caller may switch images while
+    // this job is awaiting an acknowledgement.
+    const rgb = Buffer.from(input.pixels);
+    if (createHash("sha256").update(rgb).digest("hex") !== imageSha256)
+      throw new Error("RGB frame does not match its SHA-256 digest.");
+    return {
+      async upload(signal) {
+        for (let offset = 0; offset < rgb.length; offset += maxChunk) {
+          signal.throwIfAborted();
+          const end = Math.min(offset + maxChunk, rgb.length);
+          const data = rgb.toString("base64", offset, end);
+          await rpc("deployment.frame", { imageSha256, offset, data }, (value) => {
+            if (
+              !fields(value, ["imageSha256", "offset"]) ||
+              value.imageSha256 !== imageSha256 ||
+              value.offset !== end
+            )
+              throw new Error("Unexpected SSH Runner image digest or offset.");
+          });
+        }
+      },
+      abort() {
+        return rpc("deployment.frame", { abort: true }, (value) => {
+          if (!fields(value, ["aborted"]) || value.aborted !== true)
+            throw new Error("SSH Runner did not confirm image cleanup.");
+        });
+      },
+    };
+  },
 };
 
 export function executeDeployment(

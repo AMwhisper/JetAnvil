@@ -48,9 +48,10 @@ DEPLOY_START = "deployment.start"
 DEPLOY_POLL = "deployment.poll"
 DEPLOY_CANCEL = "deployment.cancel"
 DEPLOY_METHODS = (DEPLOY_START, DEPLOY_POLL, DEPLOY_CANCEL)
+DEPLOY_FRAME = "deployment.frame"
 METHODS = [DISCOVER, INSPECT]
 if BUNDLE is not None:
-    METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS, *ENGINE_METHODS, *DEPLOY_METHODS))
+    METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS, *ENGINE_METHODS, *DEPLOY_METHODS, DEPLOY_FRAME))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -485,6 +486,15 @@ def workspace(params: dict, data: bytes | None) -> dict:
         return open_workspace(stack, params, data)[0]
 
 
+def decoded_chunk(encoded):
+    if not isinstance(encoded, str):
+        raise ValueError
+    data = base64.b64decode(encoded, validate=True)
+    if not 1 <= len(data) <= MAX_CHUNK or base64.b64encode(data).decode() != encoded:
+        raise ValueError
+    return data
+
+
 def artifact_params(method: str, params: dict) -> bytes | None:
     if not isinstance(params, dict):
         raise ValueError
@@ -512,10 +522,7 @@ def artifact_params(method: str, params: dict) -> bytes | None:
                 or type(params["offset"]) is not int or not 0 <= params["offset"] < MAX_ARTIFACT
                 or not isinstance(params["data"], str)):
             raise ValueError
-        data = base64.b64decode(params["data"], validate=True)
-        if not 1 <= len(data) <= MAX_CHUNK or base64.b64encode(data).decode() != params["data"]:
-            raise ValueError
-        return data
+        return decoded_chunk(params["data"])
     return None
 
 
@@ -894,20 +901,21 @@ class CheckedInputs:
 class LastLine:
     """Capture only the final nonempty stdout line, independently of log truncation."""
 
-    def __init__(self):
+    def __init__(self, limit):
+        self.limit = limit
         self.partial = self.line = b""
 
     def feed(self, chunk):
         pieces = chunk.split(b"\n")
         for index, piece in enumerate(pieces):
-            self.partial = (self.partial + piece)[:8193]
+            self.partial = (self.partial + piece)[:self.limit + 1]
             if index < len(pieces) - 1 or not chunk:
-                if self.partial.strip() or len(self.partial) > 8192:
+                if self.partial.strip() or len(self.partial) > self.limit:
                     self.line = self.partial
                 self.partial = b""
 
     def json(self):
-        if len(self.line) > 8192:
+        if len(self.line) > self.limit:
             raise ValueError
         return decode(self.line.decode("utf-8"))
 
@@ -992,8 +1000,8 @@ class RemoteJob:
             self.status, self.details = status, details
             self.condition.notify()
 
-    def invoke(self, args, fds, report=False):
-        final_line = LastLine() if report else None
+    def invoke(self, args, fds, report_limit=0):
+        final_line = LastLine(report_limit) if report_limit else None
         self.checkpoint()
         with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               cwd="/", env={"LC_ALL": "C"}, start_new_session=True, pass_fds=fds) as child:
@@ -1115,6 +1123,7 @@ COMPATIBILITY = "compatibility.json"
 ACTIVE = "active.json"
 LATEST = "latest.json"
 INPUT_SHAPE = [1, 3, 640, 640]
+FRAME_SIZE = 640 * 640 * 3  # Packed RGB8, no header or row padding.
 ELF_MACHINE = 183  # EM_AARCH64
 SIMULATED_APPLICATION = """
 import json, sys, time
@@ -1128,6 +1137,57 @@ else:
     report.update(frames=1, detections=2, maxScore=0.875, latencyMs=1.5)
 print(json.dumps(report))
 """
+SIMULATED_IMAGE_APPLICATION = """
+import json, time
+print("Simulation only. Fixed cup and spoon examples, independent of the image. No inference was performed.")
+time.sleep(0.65)
+boxes = [
+    {"classId": 41, "score": 0.94, "x1": 184, "y1": 125, "x2": 436, "y2": 436},
+    {"classId": 44, "score": 0.78, "x1": 347, "y1": 176, "x2": 453, "y2": 454}
+]
+print(json.dumps({"version": 2, "operation": "run", "frames": 1, "detections": 2,
+                  "maxScore": 0.94, "latencyMs": 1.5, "boxes": boxes, "timingsMs": [1.3, 1.4, 1.5, 1.6, 1.7]}))
+"""
+
+
+class FrameError(Exception):
+    pass
+
+
+class Frame:
+    """A single session-local frame. Only the next matching run can take ownership."""
+
+    def __init__(self, digest):
+        self.digest = digest
+        self.data = bytearray()
+
+    def append(self, digest, offset, data):
+        if (digest != self.digest or offset != len(self.data)
+                or len(data) != min(MAX_CHUNK, FRAME_SIZE - offset)):
+            raise ValueError
+        self.data.extend(data)
+        if len(self.data) == FRAME_SIZE and hashlib.sha256(self.data).hexdigest() != digest:
+            raise ValueError
+        return {"imageSha256": digest, "offset": len(self.data)}
+
+    def descriptor(self, stack):
+        """Expose a sealed, read-only Linux memfd to the checked application."""
+        try:
+            fd = os.memfd_create("jetanvil-rgb8", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+            with os.fdopen(fd, "wb") as stream:
+                os.fchmod(fd, 0o400)
+                if stream.write(self.data) != FRAME_SIZE:
+                    raise FrameError
+                stream.flush()
+                seals = fcntl.F_SEAL_SEAL | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_GROW | fcntl.F_SEAL_WRITE
+                fcntl.fcntl(fd, fcntl.F_ADD_SEALS, seals)
+                readonly = os.open(f"/proc/self/fd/{fd}", os.O_RDONLY)
+                stack.callback(os.close, readonly)
+            if hashlib.sha256(os.pread(readonly, FRAME_SIZE, 0)).hexdigest() != self.digest:
+                raise FrameError
+            return readonly
+        except (AttributeError, OSError) as error:
+            raise FrameError from error
 
 
 def deployment_params(method, params):
@@ -1137,6 +1197,8 @@ def deployment_params(method, params):
     if not isinstance(params, dict) or params.get("operation") not in ("check", "deploy", "run", "verify"):
         raise ValueError
     patterns = {"engineSha256": SHA256, "fingerprint": SHA256}
+    if params["operation"] in ("run", "verify") and "imageSha256" in params:
+        patterns["imageSha256"] = SHA256
     if params["operation"] == "verify":
         patterns.update(runId=PROJECT_KEY, resultSha256=SHA256)
     if (params.keys() != patterns.keys() | {"operation", "engine", "engineSize"}
@@ -1174,17 +1236,37 @@ def require_shape(shape):
         raise ValueError
 
 
-def require_summary(summary):
-    if (not isinstance(summary, dict) or summary.keys() != {"frames", "detections", "maxScore", "latencyMs"}
+def require_summary(summary, image_sha=None):
+    fields = {"frames", "detections", "maxScore", "latencyMs"}
+    if image_sha is not None:
+        fields.update(("imageSha256", "boxes", "timingsMs"))
+    if (not isinstance(summary, dict) or summary.keys() != fields
             or type(summary["frames"]) is not int or summary["frames"] != 1
             or type(summary["detections"]) is not int or not 0 <= summary["detections"] <= 8400
             or type(summary["maxScore"]) not in (int, float) or not 0 <= summary["maxScore"] <= 1
             or type(summary["latencyMs"]) not in (int, float) or not 0 <= summary["latencyMs"] <= 300000):
         raise ValueError
+    if image_sha is None:
+        return
+    timings, boxes = summary["timingsMs"], summary["boxes"]
+    if (summary["imageSha256"] != image_sha
+            or not isinstance(timings, list) or len(timings) != 5
+            or any(type(t) not in (int, float) or not 0 < t <= 300000 for t in timings)
+            or abs(summary["latencyMs"] - sum(timings) / 5) > 0.0010000001
+            or not isinstance(boxes, list) or not len(boxes) == summary["detections"] <= 100):
+        raise ValueError
+    for box in boxes:
+        if (not isinstance(box, dict) or box.keys() != {"classId", "score", "x1", "y1", "x2", "y2"}
+                or type(box["classId"]) is not int or not 0 <= box["classId"] <= 79
+                or any(type(box[k]) not in (int, float) for k in ("score", "x1", "y1", "x2", "y2"))
+                or not 0 <= box["score"] <= summary["maxScore"]
+                or not 0 <= box["x1"] < box["x2"] <= 640 or not 0 <= box["y1"] < box["y2"] <= 640):
+            raise ValueError
 
 
-def application_report(operation, value):
-    if (not isinstance(value, dict) or type(value.get("version")) is not int or value["version"] != 1
+def application_report(operation, value, image_sha=None):
+    version = 2 if image_sha is not None else 1
+    if (not isinstance(value, dict) or type(value.get("version")) is not int or value["version"] != version
             or value.get("operation") != operation):
         raise ValueError
     if operation == "check":
@@ -1193,13 +1275,17 @@ def application_report(operation, value):
         require_shape(value["inputShape"])
         return None
     summary = {k: v for k, v in value.items() if k not in ("version", "operation")}
-    require_summary(summary)
+    if image_sha is not None:
+        if "imageSha256" in summary:
+            raise ValueError
+        summary["imageSha256"] = image_sha
+    require_summary(summary, image_sha)
     return summary
 
 
 def deployment_record(folder, name, engine):
     """Accept only canonical JetAnvil records owned by this project and environment."""
-    raw = workspace_file(folder, name, 16384)
+    raw = workspace_file(folder, name, 65536 if name == LATEST else 16384)
     if raw is None:
         return None
     value = decode(raw.decode("utf-8"))
@@ -1213,9 +1299,11 @@ def deployment_record(folder, name, engine):
         keys.add("pending")
     if name == LATEST:
         identifiers["runId"] = PROJECT_KEY
+        if "imageSha256" in value:
+            identifiers["imageSha256"] = SHA256
         if "summary" in value:
             keys.add("summary")
-            require_summary(value["summary"])
+            require_summary(value["summary"], value.get("imageSha256"))
     if (value.keys() != keys | identifiers.keys() or type(value["version"]) is not int or value["version"] != 1
             or any(not isinstance(value[k], str) or not p.fullmatch(value[k]) for k, p in identifiers.items())):
         raise ValueError
@@ -1231,10 +1319,22 @@ def deployment_record(folder, name, engine):
 class DeploymentJob(RemoteJob):
     category = "deployment"
 
+    def __init__(self, params, frame=None):
+        self.frame = frame
+        super().__init__(params)
+
     def preflight(self):
         self.op = self.params["operation"]
         request = self.params["engine"]
         self.mode = request["mode"]
+        self.image_sha = self.params.get("imageSha256")
+        self.image_fd = None
+        if self.op == "run" and self.image_sha is not None:
+            if self.frame is None or self.frame.digest != self.image_sha or len(self.frame.data) != FRAME_SIZE:
+                raise FrameError
+            if self.mode == "native":
+                self.image_fd = self.frame.descriptor(self.stack)
+        self.frame = None
         self.deadline = time.monotonic() + (30 if self.mode == "simulation" else 300)
         runtime = runtime_identity(self.mode)
         tool = None if request["operation"] == "verify" else engine_tool(self.mode)
@@ -1282,11 +1382,12 @@ class DeploymentJob(RemoteJob):
         if not self.active:
             raise ValueError
         latest = self.read(LATEST)
+        binding = {**active, "imageSha256": self.image_sha} if self.image_sha is not None else active
         if self.op == "run":
             # Invalidate the prior success even if the new job is canceled before its first poll.
-            self.write(LATEST, {**active, "runId": secrets.token_hex(16)})
+            self.write(LATEST, {**binding, "runId": secrets.token_hex(16)})
         elif (not latest or "summary" not in latest
-              or latest != {**active, "runId": self.params["runId"], "summary": latest["summary"]}
+              or latest != {**binding, "runId": self.params["runId"], "summary": latest["summary"]}
               or hashlib.sha256(canonical(latest)).hexdigest() != self.params["resultSha256"]):
             raise ValueError
 
@@ -1325,9 +1426,11 @@ class DeploymentJob(RemoteJob):
 
     def application(self, app, engine):
         self.recheck()
+        limit = 32768 if self.image_sha is not None else 8192
         if self.mode == "simulation":
-            args = ["/usr/bin/python3", "-I", "-B", "-S", "-u", "-c", SIMULATED_APPLICATION, self.op]
-            value = self.invoke(args, (), report=True)
+            program = SIMULATED_IMAGE_APPLICATION if self.image_sha is not None else SIMULATED_APPLICATION
+            args = ["/usr/bin/python3", "-I", "-B", "-S", "-u", "-c", program, self.op]
+            value = self.invoke(args, (), report_limit=limit)
         else:
             # No permanent executable and no writable descriptor left at exec time.
             with staged_file(self.folder) as copy:
@@ -1338,9 +1441,13 @@ class DeploymentJob(RemoteJob):
                 self.stack.callback(os.close, executable)
             action = "--check-engine" if self.op == "check" else "--infer"
             args = [f"/proc/self/fd/{executable}", action, "--engine", f"/proc/self/fd/{engine.fileno()}"]
+            fds = (executable, engine.fileno())
+            if self.image_fd is not None:
+                args.extend(("--image", f"/proc/self/fd/{self.image_fd}"))
+                fds += (self.image_fd,)
             self.recheck()
-            value = self.invoke(args, (executable, engine.fileno()), report=True)
-        return application_report(self.op, value)
+            value = self.invoke(args, fds, report_limit=limit)
+        return application_report(self.op, value, self.image_sha)
 
     def inputs(self):
         request = self.params["engine"]
@@ -1405,8 +1512,10 @@ class Session:
     initialized = False
     transfer = None
     job = None
+    frame = None
 
     def close(self):
+        self.frame = None
         if self.job is not None:
             self.job.close()
             self.job = None
@@ -1414,11 +1523,27 @@ class Session:
             self.transfer.close()
             self.transfer = None
 
-    def job_request(self, method, params, job_type):
+    def frame_chunk(self, params):
+        if self.transfer is not None or self.job is not None or not isinstance(params, dict):
+            raise ValueError
+        if params.keys() == {"abort"} and params["abort"] is True:
+            self.frame = None
+            return {"aborted": True}
+        if (params.keys() != {"imageSha256", "offset", "data"} or not isinstance(params["imageSha256"], str)
+                or not SHA256.fullmatch(params["imageSha256"]) or type(params["offset"]) is not int
+                or not 0 <= params["offset"] < FRAME_SIZE):
+            raise ValueError
+        if params["offset"] == 0:
+            self.frame = Frame(params["imageSha256"])
+        if self.frame is None:
+            raise ValueError
+        return self.frame.append(params["imageSha256"], params["offset"], decoded_chunk(params["data"]))
+
+    def job_request(self, method, params, job_type, frame=None):
         if method in (START, DEPLOY_START):
             if self.transfer is not None or self.job is not None:
                 raise ValueError
-            self.job = job_type(params)
+            self.job = job_type(params, frame) if method == DEPLOY_START else job_type(params)
             return {"jobId": self.job.job_id}
         if not isinstance(self.job, job_type) or self.job.job_id != params["jobId"]:
             raise ValueError
@@ -1479,17 +1604,27 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.13",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.14",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
+        if method == DEPLOY_FRAME:
+            try:
+                return packet(rid, result=self.frame_chunk(params))
+            except ValueError:
+                return self.error(rid, -32011, "Invalid RGB frame, transfer state or digest.")
+        # A frame belongs to one contiguous sequence of calls. Any intervening
+        # request discards it, including requests for an unrelated workspace.
+        frame, self.frame = self.frame, None
         if method in DEPLOY_METHODS:
             try:
                 deployment_params(method, params)
             except (ValueError, RecursionError):
                 return self.error(rid, -32602, "Invalid deployment parameters.")
             try:
-                return packet(rid, result=self.job_request(method, params, DeploymentJob))
+                return packet(rid, result=self.job_request(method, params, DeploymentJob, frame))
+            except FrameError:
+                return self.error(rid, -32011, "A complete matching RGB frame and sealed memory are required.")
             except ToolUnavailable:
                 return self.error(rid, -32010, "A native ARM64 Jetson and compatible ARM64 ELF application are required.")
             except (ValueError, OSError, RecursionError, RuntimeError):

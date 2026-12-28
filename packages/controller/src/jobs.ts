@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 export type JobLog = { sequence: number; stream: "system" | "stdout" | "stderr"; text: string };
 export type JobKind = "engine" | "deployment";
-export type JobMethod = `${JobKind}.${"start" | "poll" | "cancel"}`;
+export type JobMethod = `${JobKind}.${"start" | "poll" | "cancel"}` | "deployment.frame";
 export const jobMethods: JobMethod[] = [
   "engine.start",
   "engine.poll",
@@ -10,10 +10,13 @@ export const jobMethods: JobMethod[] = [
   "deployment.start",
   "deployment.poll",
   "deployment.cancel",
+  "deployment.frame",
 ];
+type Stage = { upload: (signal: AbortSignal) => Promise<void>; abort: () => Promise<void> };
 export type Job<Input extends object, Result extends object> = {
   kind: JobKind;
   parameters: (input: Input) => Input;
+  stage?: (input: Input, request: Input, rpc: Request) => Stage | undefined;
   output: (value: unknown, expected: Input) => Result;
 };
 
@@ -77,13 +80,25 @@ function canceled(kind: JobKind) {
 /** Polls are short. Finish the current RPC before canceling so the channel stays usable. */
 export async function runJob<Input extends object, Result extends object>(
   rpc: Request,
-  { kind, parameters, output }: Job<Input, Result>,
+  { kind, parameters, stage, output }: Job<Input, Result>,
   input: Input,
   signal: AbortSignal,
   onLog?: (log: JobLog) => void,
 ): Promise<Result> {
   if (signal.aborted) throw canceled(kind);
   const request = parameters(input);
+  const pending = stage?.(input, request, rpc);
+  if (pending) {
+    // Keep the lock across staging and start. Let any outstanding chunk
+    // finish before cleanup, without interrupting the authenticated channel.
+    try {
+      await pending.upload(signal);
+      if (signal.aborted) throw canceled(kind);
+    } catch (error) {
+      await pending.abort();
+      throw error;
+    }
+  }
   const jobId = await rpc(`${kind}.start`, request, (value) => {
     if (!fields(value, ["jobId"]) || !id(value.jobId))
       throw new Error("Invalid SSH Runner " + kind + " job ID.");

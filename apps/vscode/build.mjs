@@ -32,6 +32,8 @@ const catalog = graph.providers.map(({ artifactRef, filePath }) => {
 });
 await writeFile("dist/runner/catalog.json", JSON.stringify(catalog) + "\n");
 await copyFile("../../python/runner/runner.py", "dist/runner/runner.py");
+await copyFile("src/image.py", "dist/image.py");
+await copyFile("../../examples/yolov8-tensorrt/images/coffee.png", "dist/data/coffee.png");
 await copyFile("../../python/runner/bootstrap.py", "dist/runner/bootstrap.py");
 await copyFile("../../tools/debian_facts.py", "dist/runner/debian_facts.py");
 await copyFile("../../examples/yolov8-tensorrt/orin-sample.json", "dist/runner/orin-sample.json");
@@ -89,7 +91,11 @@ for (const name of Object.keys(host.metafile.inputs)) {
   const match = name.replaceAll("\\", "/").match(/node_modules\/((?:@[^/]+\/)?[^/]+)/);
   if (match) modules.add(match[1]);
 }
-const notices = [];
+const notices = [
+  "coffee.png by Rachel Michetti (CC0) via scikit-image\n" +
+    "https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.coffee\n" +
+    "https://creativecommons.org/publicdomain/zero/1.0/",
+];
 for (const name of [...modules].sort()) {
   const folder = path.resolve("../../node_modules", name);
   const { version } = JSON.parse(await readFile(path.join(folder, "package.json"), "utf8"));

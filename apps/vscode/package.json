@@ -1,8 +1,8 @@
 {
   "name": "jetanvil",
   "displayName": "JetAnvil",
-  "description": "Build TensorRT engines, check compatibility, deploy applications and verify remote inference over SSH on Jetson.",
-  "version": "0.2.13",
+  "description": "Build and deploy TensorRT applications over SSH, run YOLOv8 on images and inspect detections and latency on Jetson.",
+  "version": "0.2.14",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -307,6 +307,27 @@
         "title": "Verify Inference Result",
         "icon": "$(checklist)",
         "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.verifyResult"
+      },
+      {
+        "command": "jetanvil.chooseImage",
+        "category": "JetAnvil",
+        "title": "Choose Inference Image",
+        "icon": "$(file-media)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.checkCompatibility"
+      },
+      {
+        "command": "jetanvil.useSampleImage",
+        "category": "JetAnvil",
+        "title": "Use Sample Image",
+        "icon": "$(preview)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.checkCompatibility"
+      },
+      {
+        "command": "jetanvil.clearImage",
+        "category": "JetAnvil",
+        "title": "Clear Inference Image",
+        "icon": "$(clear-all)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.hasImage"
       }
     ],
     "viewsContainers": {

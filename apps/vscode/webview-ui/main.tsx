@@ -10,9 +10,12 @@ const root = createRoot(document.getElementById("root")!);
 let latest: ViewState | undefined;
 window.addEventListener("message", ({ data }: MessageEvent<HostMessage>) => {
   if (data?.type === "state") latest = data.state;
-  else if (data?.type === "progress" && latest && latest.revision === data.state.revision)
+  else if (data?.type === "progress" && latest && latest.revision === data.state.revision) {
+    const image = data.state.ssh?.deployment?.image;
+    const previous = latest.ssh?.deployment?.image;
+    if (image && !image.preview && image.sha256 === previous?.sha256) image.preview = previous.preview;
     latest = { ...latest, ...data.state };
-  else return;
+  } else return;
   const { revision } = latest;
   const send = (message: ViewMessage) => host.postMessage({ ...message, revision });
   root.render(<Workspace state={latest} send={send} />);

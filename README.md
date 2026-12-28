@@ -1,14 +1,14 @@
 # JetAnvil
 
-JetAnvil 用可追溯的数据帮助开发者选择 Jetson 软件栈和部署依赖。当前里程碑为 **P2.13 · Remote Deployment & Inference Foundation**。[VS Code 扩展](apps/vscode)和命令行示例共用 [TypeScript Core](packages/core/src/index.ts)，结合 [jetanvil.yaml](examples/yolov8-tensorrt/jetanvil.yaml)、[JetPack 6.2.1 增强快照](data/snapshots/registry-v2-jetpack-6.2.1.json)和设备清单，解释软件包选择、任务依赖及增量构建决策。扩展通过 [Controller](packages/controller/src/index.ts) 和 [Runner](python/runner/runner.py) 只读探测本机或 SSH 主机，比较项目中的各环境，按需准备远程工作区、同步产物，在设备上调用 `trtexec` 构建 TensorRT FP16 Engine 并跨环境复用。开发和发布环境都支持检查兼容性、部署应用、执行单帧推理并校验结果。也可以在独立临时目录演练任务，查看实时日志。
+JetAnvil 用可追溯的数据帮助开发者选择 Jetson 软件栈和部署依赖。当前里程碑为 **P2.14 · Inference Input & Visual Results**。[VS Code 扩展](apps/vscode)和命令行示例共用 [TypeScript Core](packages/core/src/index.ts)，结合 [jetanvil.yaml](examples/yolov8-tensorrt/jetanvil.yaml)、[JetPack 6.2.1 增强快照](data/snapshots/registry-v2-jetpack-6.2.1.json)和设备清单，解释软件包选择、任务依赖及增量构建决策。扩展通过 [Controller](packages/controller/src/index.ts) 和 [Runner](python/runner/runner.py) 只读探测本机或 SSH 主机，比较项目中的各环境，按需准备远程工作区、同步产物，在设备上调用 `trtexec` 构建 TensorRT FP16 Engine 并跨环境复用。开发和发布环境都支持检查兼容性、部署应用、对 PNG 或 JPEG 图片执行推理，查看检测框、类别、置信度和计时结果。也可以在独立临时目录演练任务，查看实时日志。
 
 ## 在 VS Code 里离线试用
 
-Ubuntu 桌面版 VS Code 1.150 及以上的 1.x 版本可通过 **Extensions → … → Install from VSIX…** 选择 `jetanvil-0.2.13.vsix`，也可在仓库根目录运行下列命令安装已构建的文件。
+Ubuntu 桌面版 VS Code 1.150 及以上的 1.x 版本可通过 **Extensions → … → Install from VSIX…** 选择 `jetanvil-0.2.14.vsix`，也可在仓库根目录运行下列命令安装已构建的文件。
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.13.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.13.vsix
+(cd dist && sha256sum -c jetanvil-0.2.14.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.14.vsix
 ```
 
 从源码构建时，在仓库根目录使用 Node 24 或 26 依次运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
@@ -20,12 +20,14 @@ code --install-extension ./dist/jetanvil-0.2.13.vsix
 3. 在 **Environment match** 切换环境，查看 **Inspect dependencies**。核对主机和环境后，按需点击 **Prepare workspace**。此操作会向远端写入当前环境的生效配置，即使选择了模拟样本。准备工作区时只写配置和清单。
 4. 在 **Artifact sync** 中核对文件，点击 **Preview changes**。确认变更后点击 **Sync artifacts**。开发环境同步 ONNX 和应用。再次预览会重新计算摘要，未变化的文件跳过传输。
 5. 在 **orin-nano-dev → Remote engine** 点击 **Simulate build**。真实 Jetson 上请打开自己的项目，确认依赖齐全，再点 **Build FP16 engine**。观察日志并展开 **Engine details**，再次构建可验证 **Cache hit**。
-6. 在 **Remote deployment** 依次选择 **Check compatibility → Deploy application → Run inference → Verify result**，查看运行 ID、检测数量和结果摘要。
+6. 在 **Remote deployment** 依次选择 **Check compatibility → Deploy application**。点击 **Use sample** 预览咖啡照片，或用 **Choose image** 选取 JPEG、PNG。点击 **Run inference → Verify result**。拖动 **Minimum confidence** 筛选检测框，查看五次采样的延迟统计。
 7. 保持连接，切换到 **orin-nano-release**，准备该环境的工作区后点击 **Reuse engine**。无需上传本地 Engine。若使用自己的预编译 Engine，可另行同步应用与 Engine，再点击 **Verify digest**。在发布环境重复第 6 步。详见[远程构建与复用指南](docs/vscode/engine.md)和[部署与推理指南](docs/vscode/deployment.md)。
 
 内置示例搭配模拟设备使用标为 **Demo files** 的占位文件。自己的项目可用 **Choose file** 指定实际产物。即使选择了模拟设备，点击同步仍会将所列文件写到已连接的 SSH 主机。传输不会安装软件或执行推理。详见[文件同步与验收指南](docs/vscode/artifacts.md)。
 
-模拟模式返回固定测试数据。原生模式在用户确认后执行上传的 Linux ARM64 应用，应用将以 SSH 账号的权限加载 Engine。请只使用可信的应用和 Engine。[C++ 示例](examples/yolov8-tensorrt/native/main.cpp)用一帧全黑图像检查 TensorRT 推理通路。
+图片输入需要扩展宿主的系统 Python 和 `python3-pil`。模拟模式使用固定的杯子、勺子检测框与计时数据。原生模式在用户确认后执行上传的 Linux ARM64 应用，应用将以 SSH 账号的权限加载 Engine。请只使用可信的应用和 Engine。[C++ 示例](examples/yolov8-tensorrt/native/main.cpp)支持实际图片和无图时的全黑测试帧。详见[图片推理与可视化指南](docs/vscode/images.md)。
+
+![JetAnvil 英文界面中的咖啡照片、示例检测框和模拟计时结果](docs/vscode/images/image-results.png)
 
 [SSH 使用与验收指南](docs/vscode/ssh.md)提供主机配置、文件范围、故障排查和 Ubuntu 回环测试步骤。
 
@@ -134,7 +136,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 (cd data/baseline/registry-0.1 && sha256sum -c SHA256SUMS)
 ```
 
-在 Ubuntu 图形会话中可用 `npm run vsix` 和 `npm run vscode:ssh-smoke` 验收安装版扩展。SSH 测试额外使用系统的 `python3-paramiko` 和 OpenSSH 客户端。原生进程测试与 YOLOv8 后处理测试还需 `cc` 和支持 C++17 的 `g++`。
+在 Ubuntu 图形会话中可用 `npm run vsix` 和 `npm run vscode:ssh-smoke` 验收安装版扩展。图片测试需要 `python3-pil`。SSH 测试额外使用系统的 `python3-paramiko` 和 OpenSSH 客户端。原生进程测试与 YOLOv8 后处理测试还需 `cc` 和支持 C++17 的 `g++`。
 
 没有 python3-apt 时可以单独运行 `.venv/bin/python -m pytest -q python/registry/tests tests/integration/test_mapping.py`。此时个别 Debian 单元测试会跳过。全量集成测试要求 Debian 解析器，缺少它会明确失败。运行 pytest 时请确认 PATH 中使用受支持的 Node，缺少 Node 24+ 时会跳过跨语言对照。
 
@@ -159,6 +161,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 | [P2.11 产物同步](docs/vscode/artifacts.md) · [FileTransport](packages/controller/src/transport.ts) | 文件选择、增量计划、分块上传、SHA-256 校验和远程清单提交 |
 | [P2.12 远程构建](docs/vscode/engine.md) · [Engine 任务](packages/controller/src/engine.ts) | SSH 实时日志、取消、TensorRT FP16 构建、产物校验与跨环境复用 |
 | [P2.13 部署与推理](docs/vscode/deployment.md) · [Deployment 任务](packages/controller/src/deployment.ts) | 兼容性检查、应用与 Engine 成对部署、单帧推理、结果校验 |
+| [P2.14 图片推理与可视化](docs/vscode/images.md) · [原生程序](examples/yolov8-tensorrt/native/main.cpp) | 图片预览与传输、交互检测框、类别与置信度、延迟和估算 FPS |
 | [共享样本](fixtures/registry/README.md) | 原始数据摘录、虚构验证记录、反例 |
 | [Python 迁移程序](python/registry/src/jetanvil_registry/migration) · [TypeScript contracts](packages/contracts) | 从原始字节生成和校验，跨语言复算快照身份 |
 

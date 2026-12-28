@@ -363,3 +363,70 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
   .deployment-steps button { grid-template-columns: auto minmax(0,1fr) auto; padding-block: 7px; }
   .step-index { grid-row: 1; }
 }
+
+/* Image preview, COCO detections and timing samples. */
+.image-input { border-top: 1px solid var(--line); padding: 8px 13px; }
+.image-input .controls { gap: 8px 12px; }
+.image-input > .muted { margin-top: 4px; font-size: .94em; }
+.image-input svg { color: var(--muted); }
+.image-preview { padding: 12px; border-top: 1px solid var(--line); }
+.detection-frame {
+  display: block; width: 100%; height: auto; max-height: 420px; min-height: 90px;
+  background: var(--hover); border-radius: 4px; stroke: none;
+}
+.image-preview .detection-frame { max-height: 290px; }
+.image-grid {
+  display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(15.5em, 1fr);
+  gap: 16px; margin-block: 11px; align-items: start;
+}
+.detection-color-0 { --object: #4ce8dc; }
+.detection-color-1 { --object: #ffce63; }
+.detection-color-2 { --object: #ff9dcf; }
+.detection-color-3 { --object: #8dc8ff; }
+.detection-color-4 { --object: #bef378; }
+.detection-color-5 { --object: #c9a4ff; }
+.detection-box { cursor: pointer; }
+.detection-box.dimmed { opacity: .32; }
+.object-outline { fill: transparent; stroke: var(--object); stroke-width: 2; }
+.detection-box.active .object-outline { stroke-width: 3; fill: color-mix(in srgb, var(--object) 13%, transparent); }
+.box-tag rect { fill: var(--object); }
+.box-tag text { font-family: var(--font); font-weight: 600; fill: #142027; }
+.detection-list { font-variant-numeric: tabular-nums; }
+.detection-list .muted { font-size: .95em; }
+.confidence-filter { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px; margin: 12px 0; }
+.confidence-filter output { color: var(--link); font-weight: 600; }
+.confidence-filter input {
+  display: block; grid-column: 1/-1; width: 100%; height: 18px; margin: 0; padding: 0;
+  cursor: pointer; accent-color: var(--vscode-progressBar-background,var(--link)); border: none;
+}
+.detection-list ol { max-height: 300px; overflow: auto; list-style: none; padding: 0; margin: 0; }
+.detection-list li { border-top: 1px solid var(--line); }
+.detection-list button {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 10px; align-items: center;
+  width: 100%; padding: 8px 5px; text-align: start;
+}
+.detection-list button.active { background: var(--tint); }
+.detection-list button[aria-pressed=true] { border-color: var(--link); }
+.detection-list button span:first-child {
+  border-radius: 3px; background: var(--object); color: #142027;
+  font: 600 .93em/1.65 var(--font); min-width: 1.65em; text-align: center;
+}
+.image-grid > .detection-frame { grid-row: span 2; align-self: center; }
+.image-metrics { grid-column: 1 / -1; border-block: 1px solid var(--line); }
+.latency-series { align-self: end; padding-top: 10px; border-top: 1px solid var(--line); }
+.latency-series .row { gap: 3px 6px; }
+.latency-series .muted { font-size: .92em; }
+.latency-series ol {
+  list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 4px;
+  grid-template-columns: repeat(5,minmax(0,1fr)); text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.latency-series svg {
+  display: block; height: 64px; width: 72%; max-width: 46px;
+  margin: 0 auto 5px; fill: var(--link); stroke: none;
+}
+@media (max-width: 700px) {
+  .image-grid { grid-template-columns: minmax(0,1fr); }
+  .image-grid > .detection-frame { grid-row: auto; }
+  .detection-list ol { max-height: 174px; }
+}

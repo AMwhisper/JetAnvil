@@ -1,5 +1,5 @@
-// JetAnvil v1 application protocol. Only load engines from a trusted source.
-#include "detections.hpp"
+// JetAnvil synthetic (v1) and image (v2) inference. Only load engines from a trusted source.
+#include "frame.hpp"
 #include <NvInferRuntime.h>
 #include <cuda_runtime_api.h>
 #include <chrono>
@@ -57,7 +57,7 @@ std::unique_ptr<nvinfer1::ICudaEngine> load(nvinfer1::IRuntime& runtime, const c
     return engine;
 }
 
-void execute(bool check, const char* path) {
+void execute(bool check, const char* path, const char* frame) {
     Logger logger;
     std::unique_ptr<nvinfer1::IRuntime> runtime(nvinfer1::createInferRuntime(logger));
     require(runtime != nullptr, "TensorRT runtime unavailable");
@@ -91,27 +91,50 @@ void execute(bool check, const char* path) {
     std::vector<float> host(yolo::elements);
     require(context->setTensorAddress(input, image.data) && context->setTensorAddress(output, prediction.data),
             "Could not bind tensor addresses");
-    // One black RGB frame. Zero detections is a valid smoke-test result.
-    std::cerr << "Running one synthetic 640x640 frame.\n";
-    const auto start = std::chrono::steady_clock::now();
-    cudaCheck(cudaMemsetAsync(image.data, 0, inputBytes, stream.handle));
-    require(context->enqueueV3(stream.handle), "TensorRT enqueue failed");
-    cudaCheck(cudaMemcpyAsync(host.data(), prediction.data, outputBytes, cudaMemcpyDeviceToHost, stream.handle));
-    cudaCheck(cudaStreamSynchronize(stream.handle));
-    const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
-    const auto summary = yolo::summarize(host);
-    std::cout << R"({"version":1,"operation":"run","frames":1,"detections":)" << summary.detections
-              << R"(,"maxScore":)" << summary.maxScore << R"(,"latencyMs":)" << elapsed.count() << "}\n";
+    std::vector<float> rgb;
+    if (frame) {
+        std::ifstream file(frame, std::ios::binary);
+        rgb = yolo::readFrame(file);
+    }
+    // Wall clock for input transfer, TensorRT execution, output transfer and
+    // synchronization. Decode, letterboxing, model loading and NMS are excluded.
+    auto infer = [&]() {
+        const auto start = std::chrono::steady_clock::now();
+        if (frame)
+            cudaCheck(cudaMemcpyAsync(image.data, rgb.data(), inputBytes, cudaMemcpyHostToDevice, stream.handle));
+        else
+            cudaCheck(cudaMemsetAsync(image.data, 0, inputBytes, stream.handle));
+        require(context->enqueueV3(stream.handle), "TensorRT enqueue failed");
+        cudaCheck(cudaMemcpyAsync(host.data(), prediction.data, outputBytes, cudaMemcpyDeviceToHost, stream.handle));
+        cudaCheck(cudaStreamSynchronize(stream.handle));
+        const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
+        return elapsed.count();
+    };
+    if (frame) {
+        std::cerr << "Running one warm-up and five timed passes on the selected image.\n";
+        infer();
+        yolo::Timings timings;
+        for (double& t : timings) t = infer();
+        yolo::report(std::cout, yolo::summarize(host, true), timings);
+    } else {
+        std::cerr << "Running one synthetic 640x640 frame.\n";
+        const double elapsed = infer();
+        const auto summary = yolo::summarize(host);
+        std::cout << R"({"version":1,"operation":"run","frames":1,"detections":)" << summary.boxes.size()
+                  << R"(,"maxScore":)" << summary.maxScore << R"(,"latencyMs":)" << elapsed << "}\n";
+    }
 }
 }  // namespace
 
 int main(int argc, char** argv) {
     try {
-        require(argc == 4 && std::string_view(argv[2]) == "--engine",
-                "Usage: yolov8-onnx (--check-engine|--infer) --engine FILE");
+        require((argc == 4 || argc == 6) && std::string_view(argv[2]) == "--engine",
+                "Usage: yolov8-onnx (--check-engine|--infer) --engine FILE [--image RGB640]");
         const std::string_view action(argv[1]);
         require(action == "--check-engine" || action == "--infer", "Invalid action");
-        execute(action == "--check-engine", argv[3]);
+        if (argc == 6)
+            require(action == "--infer" && std::string_view(argv[4]) == "--image", "Invalid image option");
+        execute(action == "--check-engine", argv[3], argc == 6 ? argv[5] : nullptr);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

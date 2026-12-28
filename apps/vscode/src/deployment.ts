@@ -11,6 +11,7 @@ import {
 import { recheckInputs, type EngineWork } from "./artifacts.ts";
 import type { DeploymentOperation, DeploymentView, ViewState } from "./protocol.ts";
 import { workspaceParams } from "./remote.ts";
+import type { ImageInput } from "./image.ts";
 
 type SSH = NonNullable<ViewState["ssh"]>;
 type Job = NonNullable<DeploymentView["job"]>;
@@ -31,9 +32,19 @@ export class DeploymentSession {
   private completed: DeploymentOperation[] = [];
   private job?: Job;
   private runResult?: DeploymentResult;
+  private image?: ImageInput;
+
+  selectImage(image?: ImageInput) {
+    if (!this.candidate || this.job?.status === "running") return;
+    this.image = image;
+    this.completed = this.completed.slice(0, 2);
+    this.runResult = undefined;
+    if (this.job?.operation === "run" || this.job?.operation === "verify") this.job = undefined;
+  }
 
   clear() {
     this.candidate = undefined;
+    this.image = undefined;
     this.job = this.runResult = undefined;
     this.completed = [];
   }
@@ -94,6 +105,7 @@ export class DeploymentSession {
     const { request } = c.work;
     return {
       mode: c.result.mode,
+      image: this.image?.view,
       source: request.operation,
       sourceEnvironment: request.source?.environment ?? request.environment,
       applicationSha256: c.applicationSha256,
@@ -119,12 +131,16 @@ export class DeploymentSession {
       engineSize: c.result.size,
       fingerprint: c.fingerprint,
     };
+    if (this.image && (operation === "run" || operation === "verify")) {
+      request.imageSha256 = this.image.view.sha256;
+      if (operation === "run") request.pixels = this.image.pixels;
+    }
     if (operation === "verify") {
       if (!this.runResult?.runId || !this.runResult.resultSha256) return;
       request.runId = this.runResult.runId;
       request.resultSha256 = this.runResult.resultSha256;
     }
-    return { request, candidate: c };
+    return { request, candidate: c, image: this.image };
   }
 
   async run(
@@ -135,7 +151,7 @@ export class DeploymentSession {
     publish: (line?: EngineLog) => void,
   ) {
     const { request, candidate } = work;
-    if (candidate !== this.candidate) return;
+    if (candidate !== this.candidate || work.image !== this.image) return;
     const { operation } = request;
     this.completed = steps.slice(0, steps.indexOf(operation));
     if (operation !== "verify") this.runResult = undefined;

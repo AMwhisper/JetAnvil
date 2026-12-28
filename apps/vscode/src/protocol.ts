@@ -31,7 +31,20 @@ export type EngineView = {
   };
 };
 export type DeploymentOperation = DeploymentRequest["operation"];
+export type ImageView = {
+  name: string;
+  width: number;
+  height: number;
+  sha256: string;
+  preview: string;
+  left: number;
+  top: number;
+  scaledWidth: number;
+  scaledHeight: number;
+};
+export type ImageAction = "choose" | "sample" | "clear";
 export type DeploymentView = {
+  image?: ImageView;
   mode: EngineRequest["mode"];
   actions: DeploymentOperation[];
   hint?: string;
@@ -58,7 +71,7 @@ export type ArtifactView = {
   error?: string;
 };
 export type Discovery = {
-  busy?: "discover" | "inspect" | "connect" | "workspace" | "artifacts" | "engine" | "deployment";
+  busy?: "discover" | "inspect" | "connect" | "workspace" | "artifacts" | "engine" | "deployment" | "image";
   devices: { id: DeviceId; label: string; architecture: string; model?: string }[];
   error?: string;
   allowed: boolean;
@@ -163,6 +176,7 @@ export type ViewMessage =
   | { type: "artifactSync" }
   | { type: "engineTask"; operation: EngineOperation }
   | { type: "deploymentTask"; operation: DeploymentOperation }
+  | { type: "imageInput"; action: ImageAction }
   | { type: "source" }
   | { type: "scenario"; scenario: Scenario }
   | { type: "tasks"; tasks: TaskName[] }

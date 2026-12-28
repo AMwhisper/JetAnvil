@@ -12,6 +12,7 @@ import { parseProject, ProjectConfigError, taskNames, type TaskName } from "@jet
 import { isDeviceId, isScenario, isSelection, isTask } from "./bridge.ts";
 import { ArtifactSelection, pickedSource, transferBytes } from "./artifacts.ts";
 import { DiscoveryService } from "./discovery.ts";
+import { loadImage } from "./image.ts";
 import { EngineSession } from "./engine.ts";
 import { PreviewClient } from "./client.ts";
 import { example, findProjects, markIssue, pickProject, pickSource, same, textFile } from "./files.ts";
@@ -24,6 +25,7 @@ import type {
   Discovery,
   EngineOperation,
   DeploymentOperation,
+  ImageAction,
   Tab,
   ViewMessage,
   ViewState,
@@ -63,6 +65,7 @@ class Workspace {
   private readonly artifacts = new ArtifactSelection();
   private readonly engines = new EngineSession();
   private lastHost?: string;
+  private choosingImage = false;
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.views = new NativeViews(context);
@@ -149,6 +152,9 @@ class Workspace {
     register("engineVerify", () => this.engineTask("verify"));
     register("checkCompatibility", () => this.deploymentTask("check"));
     register("deployApplication", () => this.deploymentTask("deploy"));
+    register("chooseImage", () => this.imageInput("choose"));
+    register("useSampleImage", () => this.imageInput("sample"));
+    register("clearImage", () => this.imageInput("clear"));
     register("runInference", () => this.deploymentTask("run"));
     register("verifyResult", () => this.deploymentTask("verify"));
     register("openExample", () => this.load(example, true));
@@ -172,7 +178,15 @@ class Workspace {
   }
 
   snapshot() {
-    return this.current && structuredClone(this.current);
+    const state = this.current && structuredClone(this.current);
+    // This API is visible to other extensions. Only the JetAnvil Webview
+    // needs the filename and preview of the user's local image.
+    const image = state?.ssh?.deployment?.image;
+    if (image) {
+      image.preview = "";
+      image.name = "Selected image";
+    }
+    return state;
   }
   ready() {
     return this.panel.isReady;
@@ -229,6 +243,7 @@ class Workspace {
     void commands.executeCommand("setContext", "jetanvil.artifactReady", false);
     void commands.executeCommand("setContext", "jetanvil.canSync", false);
     this.setRemoteCommands([], []);
+    void commands.executeCommand("setContext", "jetanvil.hasImage", false);
     this.views.update(undefined);
     this.setControls(false, false);
     this.diagnostics.clear();
@@ -309,6 +324,7 @@ class Workspace {
     this.current = { ...state, canExecute, executionHint: hint, discovery, ssh };
     if (updateTree) {
       this.setRemoteCommands(ssh.engine?.actions ?? [], ssh.deployment?.actions ?? []);
+      void commands.executeCommand("setContext", "jetanvil.hasImage", !!ssh.deployment?.image);
       void commands.executeCommand("setContext", "jetanvil.sshConnected", ssh.connected);
       void commands.executeCommand("setContext", "jetanvil.artifactReady", !!ssh.artifacts);
       void commands.executeCommand(
@@ -385,7 +401,9 @@ class Workspace {
       const issue = abort.signal.aborted
         ? kind === "artifacts"
           ? "Transfer canceled. Preview changes again."
-          : "Device probe canceled."
+          : kind === "image"
+            ? "Image selection canceled."
+            : "Device probe canceled."
         : message(error);
       if (kind === "connect" || kind === "workspace") this.remote.error = issue;
       else if (kind === "artifacts") this.artifacts.result = { error: issue };
@@ -633,23 +651,88 @@ class Workspace {
     return { state, file, client, root, ssh };
   }
 
+  private async imageInput(action: ImageAction) {
+    const context = this.remoteTaskContext();
+    if (!context || this.choosingImage || !context.state.ssh?.deployment?.actions.includes("check")) return;
+    const { state, client } = context;
+    this.choosingImage = true;
+    const current = () =>
+      !this.stopped &&
+      !this.probe &&
+      !this.controller.activeId &&
+      workspace.isTrusted &&
+      this.revision === state.revision &&
+      this.remote.client === client;
+    try {
+      if (action !== "clear") {
+        const sample = action === "sample";
+        let path = this.context.asAbsolutePath("dist/data/coffee.png");
+        if (!sample) {
+          const [selected] =
+            (await window.showOpenDialog({
+              title: "JetAnvil · Choose Inference Image",
+              openLabel: "Preview image",
+              canSelectMany: false,
+              canSelectFolders: false,
+              canSelectFiles: true,
+              filters: { "JPEG and PNG": ["jpg", "jpeg", "png"] },
+            })) ?? [];
+          if (!selected || !current()) return;
+          if (selected.scheme !== "file") throw new Error("Choose a file on the workspace host.");
+          path = selected.fsPath;
+        }
+        const response = await this.deviceOperation("image", async (signal) => {
+          const image = await loadImage(path, this.context.asAbsolutePath("dist"), sample, signal);
+          signal.throwIfAborted();
+          if (!workspace.isTrusted || this.remote.client !== client || this.stopped) return;
+          this.engines.deployment.selectImage(image);
+          return image.view.sha256;
+        });
+        return response?.result;
+      }
+      if (!current()) return;
+      this.engines.deployment.selectImage();
+      this.panel.show();
+      this.publish({ ...this.current!, tab: "device", revision: ++this.revision });
+    } finally {
+      this.choosingImage = false;
+    }
+  }
+
   private async deploymentTask(operation: DeploymentOperation) {
     const context = this.remoteTaskContext();
-    if (!context || !context.state.ssh?.deployment?.actions.includes(operation)) return;
+    if (!context || this.choosingImage || !context.state.ssh?.deployment?.actions.includes(operation)) return;
     const { state, file, client, root, ssh } = context;
     const deployment = this.engines.deployment;
     const work = deployment.prepare(file.toString(), state, ssh, operation);
     if (!work) return;
     const { engine, engineSha256 } = work.request;
-    if (engine.mode === "native" && (operation === "check" || operation === "run")) {
-      const action = operation === "check" ? "Check Compatibility" : "Run Inference";
+    const native = engine.mode === "native";
+    const image = operation === "run" ? work.image : undefined;
+    if ((native && (operation === "check" || operation === "run")) || (image && !image.sample)) {
+      const action = !native
+        ? "Send and Simulate"
+        : operation === "check"
+          ? "Check Compatibility"
+          : "Run Inference";
       const app = work.candidate.work.local.sources.find((f) => f.role === "application")!;
       const confirmation = await window.showWarningMessage(
-        "Execute " + app.path + " on " + ssh.host + "?",
+        native
+          ? "Execute " + app.path + " on " + ssh.host + "?"
+          : "Send this image to " + ssh.host + " for simulation?",
         {
           modal: true,
           detail:
-            "This runs the uploaded application with your SSH account permissions. Only proceed if you trust the application and engine.\n\nEnvironment: " +
+            (native
+              ? "This runs the uploaded application with your SSH account permissions. Only proceed if you trust the application and engine."
+              : "The SSH host will receive the image pixels. Simulation uses fixed sample detections.") +
+            (image
+              ? "\n\nSend 640 × 640 RGB pixels from " +
+                image.view.name +
+                "\nImage SHA-256: " +
+                image.view.sha256
+              : "") +
+            "\n\nEnvironment: " +
             state.environment +
             "\nSource: " +
             (engine.source?.environment ?? engine.environment) +
@@ -1035,6 +1118,8 @@ class Workspace {
         return this.transfer(false);
       case "artifactSync":
         return this.transfer(true);
+      case "imageInput":
+        return this.imageInput(m.action);
       case "deploymentTask":
         return this.deploymentTask(m.operation);
       case "engineTask":

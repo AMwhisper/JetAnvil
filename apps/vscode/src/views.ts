@@ -228,6 +228,19 @@ function targetRows(state: ViewState) {
           ),
         );
         if (!state.discovery?.busy) {
+          if (actions.includes("check")) {
+            rows.push(
+              item(
+                "chooseImage",
+                "Choose Inference Image",
+                "file-media",
+                deployment.image?.name ?? "Synthetic frame",
+                "chooseImage",
+              ),
+            );
+            rows.push(item("useSampleImage", "Use Sample Image", "preview", "coffee.png", "useSampleImage"));
+            if (deployment.image) rows.push(item("clearImage", "Clear Image", "clear-all", "", "clearImage"));
+          }
           for (const [op, id, label, icon] of [
             ["check", "checkCompatibility", "Check Compatibility", "verified"],
             ["deploy", "deployApplication", "Deploy Application", "cloud-upload"],
@@ -399,6 +412,7 @@ export class NativeViews {
           artifacts: "Checking artifacts",
           engine: "Remote engine task",
           deployment: "Remote deployment task",
+          image: "Preparing image",
         }[state.discovery.busy];
       this.#status.tooltip = "Cancel the device operation";
     } else if (execution?.status === "running" || execution?.status === "canceling") {

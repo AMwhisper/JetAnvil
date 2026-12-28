@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { parseProject, type TaskName } from "@jetanvil/core";
-import type { Execution } from "@jetanvil/controller";
+import type { Execution, InferenceSummary } from "@jetanvil/controller";
 import { initialView, Inputs } from "../src/model.ts";
 import { PreviewService } from "../src/preview.ts";
 import type {
@@ -865,5 +865,119 @@ it("reports one synthetic frame, preserves zero scores and distinguishes running
       expect(page).toContain("Awaiting verification");
       expect(page).not.toContain("Result verified");
     } else expect(page).toContain("Result verified");
+  }
+});
+
+const image: NonNullable<DeploymentView["image"]> = {
+  name: "coffee.png",
+  width: 600,
+  height: 400,
+  scaledWidth: 640,
+  scaledHeight: 427,
+  left: 0,
+  top: 106,
+  sha256: "9".repeat(64),
+  preview: "data:image/png;base64,iVBORw0KGgo=",
+};
+const imageSummary: InferenceSummary = {
+  frames: 1,
+  detections: 2,
+  maxScore: 0.94,
+  latencyMs: 1.5,
+  imageSha256: image.sha256,
+  boxes: [
+    { classId: 41, score: 0.94, x1: 184, y1: 125, x2: 436, y2: 436 },
+    { classId: 44, score: 0.78, x1: 347, y1: 176, x2: 453, y2: 454 },
+  ],
+  timingsMs: [1.4, 1.7, 1.5, 1.3, 1.6],
+};
+function withImage(summary: InferenceSummary = imageSummary, changes: Partial<DeploymentView> = {}) {
+  const actions: DeploymentView["actions"] = ["check", "deploy", "run", "verify"];
+  return withDeployment({
+    image,
+    actions,
+    completed: actions,
+    job: {
+      operation: "verify",
+      status: "succeeded",
+      logs: [],
+      dropped: 0,
+      result: { ...deployResult, summary },
+    },
+    ...changes,
+  });
+}
+it("offers explicit image selection, shows the preview before a run, and locks changes during execution", () => {
+  const synthetic = render(withDeployment());
+  expect(synthetic).toContain("Synthetic frame");
+  expect(synthetic).toContain("Choose image");
+  expect(synthetic).toContain("Use sample");
+  expect(synthetic).not.toContain('type="file"');
+  expect(synthetic).not.toContain(">Clear<");
+  const chosen = render(withDeployment({ image: { ...image, name: "<script>coffee.png</script>" } }));
+  expect(chosen).toContain('viewBox="0 106 640 427"');
+  expect(chosen).toContain(image.preview);
+  expect(chosen).toContain(image.sha256);
+  expect(chosen).toContain("600 × 400 px");
+  expect(chosen).toContain("&lt;script&gt;coffee.png");
+  expect(chosen).toContain("640 × 640 RGB");
+  expect(chosen).not.toContain("object-outline");
+  const running = render(
+    withDeployment({ image, job: { operation: "run", status: "running", logs: [], dropped: 0 } }),
+  );
+  for (const action of ["Choose image", "Use sample", "Clear"])
+    expect(running).toMatch(new RegExp('disabled=""[^>]*>' + action));
+});
+
+it("aligns COCO boxes with the unpadded preview and computes latency statistics from all five samples", () => {
+  const page = render(withImage());
+  expect(page).toContain("fixed demo data");
+  expect(page).toContain("Result verified");
+  expect(page).toContain('viewBox="0 106 640 427"');
+  expect(page).toContain('class="object-outline" x="184" y="125" width="252" height="311"');
+  expect(page).toContain("2 of 2 shown");
+  expect(page).toContain("cup 94%");
+  expect(page).toContain("spoon 78%");
+  expect(page).toContain('aria-label="Minimum display confidence"');
+  for (const text of ["1.50 ms", "1.70 ms", "1.30 ms", "666.7", "5 samples after 1 warm-up"])
+    expect(page).toContain(text);
+  expect(page).not.toContain("1 synthetic frame");
+  expect(page).not.toContain('style="');
+});
+
+it("clips partial boxes to a portrait image and excludes detections wholly in the padding", () => {
+  const summary = {
+    ...imageSummary,
+    boxes: [
+      { classId: 79, score: 0.65, x1: 10, y1: 10, x2: 580, y2: 270 },
+      { classId: 67, score: 0.87, x1: 4, y1: 105, x2: 80, y2: 205 },
+    ],
+  };
+  const page = render(
+    withImage(summary, {
+      image: { ...image, width: 400, height: 600, left: 106, top: 0, scaledWidth: 427, scaledHeight: 640 },
+    }),
+  );
+  expect(page).toContain('viewBox="106 0 427 640"');
+  expect(page).toContain('class="object-outline" x="106" y="10" width="427" height="260"');
+  expect(page).toContain("toothbrush 65%");
+  expect(page).not.toContain("cell phone");
+  expect(page).toContain("1 of 2 shown");
+  expect(page).toContain("Boxes entirely in padding are hidden.");
+  expect(render(withImage({ ...imageSummary, detections: 0, boxes: [], maxScore: 0 }))).toContain(
+    "No objects detected.",
+  );
+});
+
+it("suppresses detections, timing and verification when the current image no longer matches", () => {
+  for (const state of [
+    withImage({ ...imageSummary, imageSha256: "0".repeat(64) }),
+    withImage(imageSummary, { image: undefined }),
+    withImage(deployResult.summary),
+  ]) {
+    const page = render(state);
+    expect(page).toContain("previous result does not match");
+    for (const text of ["Result verified", "object-outline", "Mean latency", deployResult.resultSha256])
+      expect(page).not.toContain(text);
   }
 });

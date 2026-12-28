@@ -58,7 +58,7 @@ export class WorkspacePanel {
     page.html = `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${page.cspSource}; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src ${page.cspSource}; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none';">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>JetAnvil Workspace</title>
 <link rel="stylesheet" href="${url("styles.css")}">
@@ -107,8 +107,15 @@ export class WorkspacePanel {
     const state = this.latest;
     if (!state || !this.panel || !this.ready) return;
     const { revision, execution, canExecute, executionHint } = state;
+    // The initial full state already carries the PNG for this revision.
+    // Avoid resending it with each log batch.
+    const deployment = state.ssh?.deployment;
+    const ssh =
+      progress && deployment?.image
+        ? { ...state.ssh!, deployment: { ...deployment, image: { ...deployment.image, preview: "" } } }
+        : state.ssh;
     const message: HostMessage = progress
-      ? { type: "progress", state: { revision, execution, canExecute, executionHint, ssh: state.ssh } }
+      ? { type: "progress", state: { revision, execution, canExecute, executionHint, ssh } }
       : { type: "state", state };
     void this.panel.webview.postMessage(message);
   }

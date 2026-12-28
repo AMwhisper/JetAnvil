@@ -1,5 +1,7 @@
+import type { DeploymentResult } from "@jetanvil/controller";
 import type { DeploymentOperation, DeploymentView, ViewMessage } from "../src/protocol.ts";
 import { Console } from "./execution.tsx";
+import { ImageInput, ImagePreview, ImageResults } from "./image.tsx";
 import { Chevron, Field } from "./ui.tsx";
 
 type Props = {
@@ -10,7 +12,6 @@ type Props = {
   send: (message: ViewMessage) => void;
 };
 
-type Job = NonNullable<DeploymentView["job"]>;
 const order: DeploymentOperation[] = ["check", "deploy", "run", "verify"];
 const labels = {
   check: "Check compatibility",
@@ -23,7 +24,7 @@ const statuses = { running: "Running", succeeded: "Succeeded", failed: "Failed",
 const stepLabels = { ...statuses, succeeded: "Completed", waiting: "Waiting", planned: "Ready" };
 
 function Inputs({ deployment, environment }: Pick<Props, "deployment" | "environment">) {
-  const { source, sourceEnvironment, engineSha256, applicationSha256, fingerprint } = deployment;
+  const { source, sourceEnvironment, engineSha256, applicationSha256, fingerprint, image } = deployment;
   if (!source) return null;
   const origin = source === "reuse" ? sourceEnvironment : environment;
   return (
@@ -32,7 +33,7 @@ function Inputs({ deployment, environment }: Pick<Props, "deployment" | "environ
         <strong>{sources[source]}</strong>
         {" · "}Application from <code>{origin ?? "the parent environment"}</code>
       </div>
-      {(engineSha256 || applicationSha256 || fingerprint) && (
+      {(engineSha256 || applicationSha256 || fingerprint || image) && (
         <details>
           <summary className="muted">
             <Chevron />
@@ -49,6 +50,11 @@ function Inputs({ deployment, environment }: Pick<Props, "deployment" | "environ
                 <code className="digest">{applicationSha256}</code>
               </Field>
             )}
+            {image && (
+              <Field label="RGB SHA-256">
+                <code className="digest">{image.sha256}</code>
+              </Field>
+            )}
             {fingerprint && (
               <Field label="Fingerprint">
                 <code className="digest">{fingerprint}</code>
@@ -61,7 +67,7 @@ function Inputs({ deployment, environment }: Pick<Props, "deployment" | "environ
   );
 }
 
-function InferenceResult({ result }: { result: NonNullable<Job["result"]> }) {
+function InferenceResult({ result, image }: { result: DeploymentResult; image?: DeploymentView["image"] }) {
   const { summary, resultSha256, runId, mode, operation } = result;
   if (!summary || !resultSha256 || !runId || (operation !== "run" && operation !== "verify")) return null;
   const verified = operation === "verify";
@@ -73,24 +79,28 @@ function InferenceResult({ result }: { result: NonNullable<Job["result"]> }) {
           {verified ? "Result verified" : "Awaiting verification"}
         </span>
       </div>
-      <dl className="device-facts">
-        <div>
-          <dt>Input</dt>
-          <dd>{summary.frames} synthetic frame</dd>
-        </div>
-        <div>
-          <dt>Detections</dt>
-          <dd>{summary.detections}</dd>
-        </div>
-        <div>
-          <dt>Latency</dt>
-          <dd>{summary.latencyMs} ms</dd>
-        </div>
-        <div>
-          <dt>Max score</dt>
-          <dd>{summary.maxScore}</dd>
-        </div>
-      </dl>
+      {image && summary.boxes && summary.timingsMs ? (
+        <ImageResults image={image} boxes={summary.boxes} timings={summary.timingsMs} />
+      ) : (
+        <dl className="device-facts">
+          <div>
+            <dt>Input</dt>
+            <dd>{summary.frames} synthetic frame</dd>
+          </div>
+          <div>
+            <dt>Detections</dt>
+            <dd>{summary.detections}</dd>
+          </div>
+          <div>
+            <dt>Latency</dt>
+            <dd>{summary.latencyMs} ms</dd>
+          </div>
+          <div>
+            <dt>Max score</dt>
+            <dd>{summary.maxScore}</dd>
+          </div>
+        </dl>
+      )}
       <dl>
         <Field label="Run ID">
           <code className="digest">{runId}</code>
@@ -104,22 +114,31 @@ function InferenceResult({ result }: { result: NonNullable<Job["result"]> }) {
 }
 
 export function RemoteDeployment({ deployment, host, environment, busy, send }: Props) {
-  const { actions, completed, hint, mode, job } = deployment;
+  const { actions, completed, hint, mode, job, image } = deployment;
   const simulated = mode === "simulation";
   const running = job?.status === "running";
+  const summary = job?.result?.summary;
+  const stale =
+    summary &&
+    (summary.imageSha256 !== image?.sha256 || (image && (!summary.boxes || summary.timingsMs?.length !== 5)));
   const result =
-    job?.status === "succeeded" && job.result?.operation === job.operation && job.result.mode === mode
+    !stale &&
+    job?.status === "succeeded" &&
+    job.result?.operation === job.operation &&
+    job.result.mode === mode
       ? job.result
       : undefined;
-  const next = running
-    ? job.operation
-    : order.find((operation) => actions.includes(operation) && !completed.includes(operation));
+  const next = stale
+    ? "run"
+    : running
+      ? job.operation
+      : order.find((operation) => actions.includes(operation) && !completed.includes(operation));
   return (
     <section className="deployment" aria-labelledby="remote-deployment">
       <div className="row device-section">
         <h2 id="remote-deployment">Remote deployment</h2>
         <span className={simulated ? "badge warning" : "badge"}>{simulated ? "Simulation" : "Native"}</span>
-        {job && (
+        {job && !stale && (
           <span className={"status " + job.status} role="status">
             {labels[job.operation]} · {statuses[job.status]}
             {result?.cached && result.operation !== "verify" && " · Cache hit"}
@@ -136,22 +155,31 @@ export function RemoteDeployment({ deployment, host, environment, busy, send }: 
         <div id="deployment-scope" className="scope">
           {simulated ? (
             <>
-              Simulation writes files on <code>{host}</code> and never executes the uploaded application. The
-              compatibility check and single-frame inference are simulated.
+              Simulation writes files on <code>{host}</code> and never executes the uploaded application.{" "}
+              {image
+                ? "Boxes and timings are fixed demo data for every image."
+                : "The compatibility check and single-frame inference are simulated."}
             </>
           ) : (
             <>
               Use only trusted files. JetAnvil asks for confirmation before each check and run on{" "}
               <code>{host}</code>. The application loads the engine to check YOLOv8 tensor shapes. A matching
-              digest alone is insufficient. Inference uses one synthetic frame.
+              digest alone is insufficient.{!image && " Inference uses one synthetic frame."}
             </>
           )}
         </div>
         {hint && <div className="muted deployment-hint">{hint}</div>}
+        <ImageInput
+          image={image}
+          host={host}
+          busy={busy || running || !actions.includes("check")}
+          send={send}
+        />
         <ol aria-label="Deployment steps" className="deployment-steps">
           {order.map((operation, i) => {
-            const available = actions.includes(operation);
-            const done = completed.includes(operation);
+            const available = actions.includes(operation) && !(stale && operation === "verify");
+            const done =
+              completed.includes(operation) && !(stale && (operation === "run" || operation === "verify"));
             const active = next === operation;
             const state =
               job?.operation === operation && job.status !== "succeeded"
@@ -195,9 +223,15 @@ export function RemoteDeployment({ deployment, host, environment, busy, send }: 
             {job.error}
           </div>
         )}
-        {result && <InferenceResult result={result} />}
+        {stale && (
+          <div role="alert" className="warning deployment-error">
+            The previous result does not match this input. Run inference again.
+          </div>
+        )}
+        {image && !result?.summary && <ImagePreview image={image} />}
+        {result && <InferenceResult result={result} image={image} />}
       </div>
-      {job && <Console key={job.operation} label="Deployment" job={job} send={send} />}
+      {job && !stale && <Console key={job.operation} label="Deployment" job={job} send={send} />}
     </section>
   );
 }

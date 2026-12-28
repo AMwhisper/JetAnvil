@@ -47,12 +47,13 @@ def rpc(home, *operations):
     assert child.returncode == 0 and not child.stderr
     replies = list(map(json.loads, child.stdout.splitlines()))
     assert [r["id"] for r in replies] == list(range(len(frames)))
-    assert replies[0]["result"] == {"protocolVersion": 1, "runnerVersion": "0.2.13",
+    assert replies[0]["result"] == {"protocolVersion": 1, "runnerVersion": "0.2.14",
                                     "capabilities": ["device.discover", "device.inspect", STATUS, PREPARE,
                                                      "artifact.status", "artifact.begin", "artifact.chunk",
                                                      "artifact.commit", "artifact.abort",
                                                      "engine.start", "engine.poll", "engine.cancel",
-                                                     "deployment.start", "deployment.poll", "deployment.cancel"]}
+                                                     "deployment.start", "deployment.poll", "deployment.cancel",
+                                                     "deployment.frame"]}
     assert all(r["jsonrpc"] == "2.0" and ("result" in r) != ("error" in r) for r in replies)
     return replies[1:]
 

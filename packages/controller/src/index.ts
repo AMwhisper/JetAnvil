@@ -17,5 +17,6 @@ export {
   executeDeployment,
   type DeploymentRequest,
   type DeploymentResult,
+  type DetectionBox,
   type InferenceSummary,
 } from "./deployment.ts";

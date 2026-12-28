@@ -55,6 +55,7 @@ const rpcReasons: Record<number, string> = {
   [-32008]: "TensorRT trtexec is unavailable on the remote device. Check the native installation.",
   [-32009]: "Remote deployment rejected. Check the active workspace, engine and application.",
   [-32010]: "Unsupported native application or runtime. Check the Jetson target and application interface.",
+  [-32011]: "Remote image upload rejected. Check the RGB frame and its SHA-256 digest.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);

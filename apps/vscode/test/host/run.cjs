@@ -367,6 +367,88 @@ async function testedEngine(api, commandName, operation) {
 }
 
 const deploymentCommands = ["checkCompatibility", "deployApplication", "runInference", "verifyResult"];
+const imageCommands = ["useSampleImage", "chooseImage", "clearImage"];
+
+async function testImageInference(api, source, latest) {
+  const view = () => api.getState().ssh.deployment;
+  const frames = () => readFileSync(join(dirname(expected.loopbackHome), "frames"), "utf8");
+  const initial = frames();
+  const oldFingerprint = view().fingerprint;
+  const selected = await command("useSampleImage", { path: "/ignored", imageSha256: "forged" });
+  const image = view().image;
+  assert(image, api.getState().discovery.error);
+  assert.equal(image.sha256, selected);
+  assert.match(selected, /^[a-f0-9]{64}$/);
+  assert.equal(image.preview, ""); // Public API omits private pixels and names.
+  assert.equal(image.name, "Selected image");
+  assert.deepEqual(
+    [image.width, image.height, image.scaledWidth, image.scaledHeight, image.left, image.top],
+    [600, 400, 640, 427, 0, 106],
+  );
+  assert.equal(view().fingerprint, oldFingerprint);
+  assert.deepEqual(view().completed, ["check", "deploy"]);
+  assert.equal(await command("verifyResult"), undefined);
+  assert.equal(frames(), initial);
+  const run = await command("runInference", { pixels: "ignored", imageSha256: "forged" });
+  assert(run, JSON.stringify(view().job));
+  assert.equal(run.summary.imageSha256, selected);
+  assert.deepEqual(run.summary.timingsMs, [1.3, 1.4, 1.5, 1.6, 1.7]);
+  assert.equal(run.summary.latencyMs, 1.5);
+  assert.deepEqual(run.summary.boxes, [
+    { classId: 41, score: 0.94, x1: 184, y1: 125, x2: 436, y2: 436 },
+    { classId: 44, score: 0.78, x1: 347, y1: 176, x2: 453, y2: 454 },
+  ]);
+  const sent = frames();
+  const chunks = sent
+    .slice(initial.length)
+    .trim()
+    .split("\n")
+    .map((line) => line.split(" "));
+  assert.equal(chunks.length, 5);
+  let offset = 0;
+  for (const [pos, size] of chunks) {
+    assert.equal(Number(pos), offset);
+    assert(Number(size) > 0 && Number(size) <= 256 * 1024);
+    offset += Number(size);
+  }
+  assert.equal(offset, 640 * 640 * 3);
+  assert.equal(chunks.at(-1)[2], selected);
+  const bytes = readFileSync(latest);
+  assert.equal(digest(bytes), run.resultSha256);
+  const record = JSON.parse(bytes);
+  assert.equal(record.imageSha256, selected);
+  assert.deepEqual(record.summary, run.summary);
+  assert(!bytes.toString().includes("coffee.png"));
+  assert(!bytes.toString().includes("pixels"));
+  const verified = await command("verifyResult");
+  assert(verified, JSON.stringify(view().job));
+  assert.deepEqual(verified.summary, run.summary);
+  assert.equal(verified.runId, run.runId);
+  assert.equal(frames(), sent);
+  assert.equal(view().job.status, "succeeded");
+  if (source === "verify") {
+    writeFileSync(latest, bytes.toString().replace('"x1":184', '"x1":185'));
+    assert.equal(await command("verifyResult"), undefined);
+    assert.equal(view().job.status, "failed");
+    assert(!view().job.result);
+    writeFileSync(latest, bytes);
+    checks.push("Changed detection coordinate rejected, stale visual result cleared");
+  } else {
+    await command("clearImage");
+    assert.equal(view().image, undefined);
+    assert(!view().job?.result);
+    assert.deepEqual(view().completed, ["check", "deploy"]);
+    assert.equal(await command("verifyResult"), undefined);
+  }
+  assert.equal(frames(), sent);
+  checks.push(
+    api.getState().environment +
+      " · " +
+      source +
+      " · real PNG, five RGB chunks, two simulated boxes, five latency samples, verify without re-upload",
+  );
+}
+
 async function testDeployment(api, source) {
   const { environment, ssh } = api.getState();
   const folder = join(engineFolder(ssh.workspace), "deploy");
@@ -460,6 +542,9 @@ async function testDeployment(api, source) {
     assert.equal(await command("runInference"), undefined);
     writeFileSync(latest, bytes);
     checks.push("Modified inference summary rejected, prior success cleared");
+  } else {
+    await testImageInference(api, source, latest);
+    assert.equal(wire(), before);
   }
 }
 
@@ -638,7 +723,13 @@ async function inspectSSH(api) {
     assert.equal(await command("sshConnect"), undefined);
     assert.equal(await command("sshReconnect"), undefined);
     assert.equal(await command("workspacePrepare"), undefined);
-    for (const action of ["engineBuild", "engineReuse", "engineVerify", ...deploymentCommands])
+    for (const action of [
+      "engineBuild",
+      "engineReuse",
+      "engineVerify",
+      ...deploymentCommands,
+      ...imageCommands,
+    ])
       assert.equal(await command(action), undefined);
     assert.equal(await command("artifactPreview"), undefined);
     assert.equal(await command("artifactSync"), undefined);
@@ -668,7 +759,13 @@ async function inspectSSH(api) {
     assert(!host.ok);
     assert(state.preview.report.environments.every((e) => !e.matched));
     assert.equal(await command("workspacePrepare"), undefined);
-    for (const action of ["engineBuild", "engineReuse", "engineVerify", ...deploymentCommands])
+    for (const action of [
+      "engineBuild",
+      "engineReuse",
+      "engineVerify",
+      ...deploymentCommands,
+      ...imageCommands,
+    ])
       assert.equal(await command(action), undefined);
     assert.equal(await command("artifactPreview"), undefined);
     assert.equal(await command("artifactSync"), undefined);

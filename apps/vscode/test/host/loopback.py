@@ -5,6 +5,7 @@ never a shell, a generic command, a forwarding request or arbitrary scripts.
 Only the test harness needs python3-paramiko. No system sshd changes.
 """
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -76,10 +77,19 @@ def serve(connection, host_key, client_key, remote):
             ) as process:
                 try:
                     process.stdin.write(data)
+                    frame = hashlib.sha256()
                     while raw := stream.readline(512 * 1024 + 1):
                         if len(raw) > 512 * 1024:
                             break
                         request = json.loads(raw)
+                        if request["method"] == "deployment.frame" and "data" in request["params"]:
+                            params = request["params"]
+                            block = base64.b64decode(params["data"], validate=True)
+                            if params["offset"] == 0:
+                                frame = hashlib.sha256()
+                            frame.update(block)
+                            with (remote.parent / "frames").open("a") as record:
+                                record.write(f"{params['offset']} {len(block)} {frame.hexdigest()}\n")
                         if request["method"] == "artifact.chunk":
                             # Independent wire count. Do not record file contents or session tokens.
                             params = request["params"]
@@ -113,6 +123,7 @@ def main():
         remote = root / "remote-home"
         remote.mkdir(mode=0o700)
         (root / "chunks").touch()
+        (root / "frames").touch()
         host, client = key(root, "host"), key(root, "client")
         listener.bind(("127.0.0.1", 0))
         listener.listen(4)

@@ -53,6 +53,11 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
         return { type, operation };
       break;
     }
+    case "imageInput": {
+      const { action } = raw as Record<string, unknown>;
+      if (action === "choose" || action === "sample" || action === "clear") return { type, action };
+      break;
+    }
     case "deploymentTask": {
       const { operation } = raw as Record<string, unknown>;
       if (operation === "check" || operation === "deploy" || operation === "run" || operation === "verify")

@@ -1,5 +1,7 @@
 # P2.13 · Remote Deployment & Inference Foundation
 
+> 本页记录 P2.13 的无图片 v1 流程。当前版本还支持 [P2.14 图片输入与可视化结果](images.md)，原生应用的图片模式使用 v2 输出。
+
 本版使用 [Orin Nano 8GB 的 YOLOv8 示例](../../examples/yolov8-tensorrt/jetanvil.yaml)，目标为 JetPack 6.2.1、L4T 36.4.4 和 TensorRT FP16。**Device → Remote deployment** 提供四个可分别调用的任务。**Project Tasks** 仍用于预览，**Run rehearsal** 仍在扩展宿主的临时目录演练。
 
 ## 在 Ubuntu 上走通两个环境
