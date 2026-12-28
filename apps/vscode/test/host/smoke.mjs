@@ -1,5 +1,6 @@
 /** Exercise the installed VSIX in the user's existing Ubuntu Code binary, in a disposable profile. */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
@@ -17,7 +18,7 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const read = (path) => JSON.parse(readFileSync(path, "utf8"));
 const save = (path, value) => writeFileSync(path, JSON.stringify(value));
-const { version } = read(join(root, "apps/vscode/package.json"));
+const { version, engines } = read(join(root, "apps/vscode/package.json"));
 const vsix = join(root, "dist", "jetanvil-" + version + ".vsix");
 if (!existsSync(vsix)) throw new Error("Build the VSIX first: " + vsix);
 const example = join(root, "examples/yolov8-tensorrt");
@@ -51,13 +52,14 @@ function plans(scenario, task = "deploy") {
 const temp = mkdtempSync(join(tmpdir(), "jetanvil-host-"));
 // Test only our own disposable fixture and separate user data. The second
 // profile exercises Restricted Mode without exposing the host inventory.
-const restricted = process.env.JETANVIL_TEST_RESTRICTED === "1";
+const video = process.argv.includes("--video");
+const check = video && process.argv.includes("--check");
+const release = video && process.argv.includes("--release");
+const restricted = !video && process.env.JETANVIL_TEST_RESTRICTED === "1";
 const sshConfig = process.env.JETANVIL_SSH_TEST_CONFIG;
 const dir = (name) => join(temp, name);
-try {
-  for (const folder of ["workspace", "driver", "extensions", "profile/User", "home"]) {
-    mkdirSync(dir(folder), { recursive: true });
-  }
+function prepareSmoke() {
+  mkdirSync(dir("workspace"));
   copyFileSync(join(example, "jetanvil.yaml"), dir("workspace/jetanvil.yaml"));
   if (sshConfig && !restricted) {
     // Exercise staging on a project which cannot inherit the example's
@@ -70,7 +72,7 @@ try {
     name: "offline-driver",
     publisher: "jetanvil-test",
     version: "0.0.1",
-    engines: { vscode: "*" },
+    engines: { vscode: engines.vscode },
     main: "./run.cjs",
     capabilities: { untrustedWorkspaces: { supported: true } },
   });
@@ -86,6 +88,31 @@ try {
     repeat: plans("repeat"),
     changed: plans("model-changed"),
   });
+}
+
+// Keep the interactive and automated video paths identical through normal
+// VS Code startup. --extensionTestsPath can run a file from a rejected extension.
+function prepareVideo() {
+  if (!sshConfig || !process.env.JETANVIL_LOOPBACK_HOME)
+    throw new Error("Launch the isolated demo with npm run vscode:video.");
+  copyFileSync(new URL("./video-demo.cjs", import.meta.url), dir("driver/video-demo.cjs"));
+  save(dir("driver/package.json"), {
+    name: "video-demo",
+    publisher: "jetanvil-local",
+    version: "0.0.1",
+    engines: { vscode: engines.vscode },
+    main: "./video-demo.cjs",
+    activationEvents: ["onStartupFinished"],
+  });
+  save(dir("driver/expected.json"), { version, sshConfig, check, release });
+}
+
+try {
+  for (const folder of ["driver", "extensions", "profile/User", "home"]) {
+    mkdirSync(dir(folder), { recursive: true });
+  }
+  if (video) prepareVideo();
+  else prepareSmoke();
   save(dir("profile/User/settings.json"), {
     ...(sshConfig && { "jetanvil.ssh.configFile": sshConfig, "jetanvil.ssh.defaultHost": "ja-loopback" }),
     "extensions.autoCheckUpdates": false,
@@ -95,7 +122,9 @@ try {
     "update.mode": "none",
     "workbench.startupEditor": "none",
     "workbench.enableExperiments": false,
-    "security.workspace.trust.startupPrompt": "never",
+    ...(video
+      ? { "window.title": "JetAnvil · Local video demo" }
+      : { "security.workspace.trust.startupPrompt": "never" }),
     "chat.disableAIFeatures": true,
     "window.restoreWindows": "none",
   });
@@ -109,41 +138,83 @@ try {
   for (const key of Object.keys(env)) {
     if (key.startsWith("VSCODE_") || key === "ELECTRON_RUN_AS_NODE") delete env[key];
   }
-  function code(...args) {
-    const result = spawnSync(
-      process.env.CODE_BIN || "code",
-      [
-        "--user-data-dir",
-        dir("profile"),
-        "--extensions-dir",
-        dir("extensions"),
-        "--disable-telemetry",
-        "--disable-updates",
-        ...args,
-      ],
-      { cwd: temp, env, stdio: "inherit", timeout: 120_000 },
-    );
-    if (result.error) throw result.error;
-    return result.status;
-  }
-  if (code("--install-extension", vsix) !== 0) throw new Error("Local VSIX installation failed");
-  const status = code(
-    "--new-window",
-    ...(restricted ? [] : ["--disable-workspace-trust"]),
-    "--wait",
-    "--disable-gpu",
-    "--skip-welcome",
-    "--skip-release-notes",
-    "--extensionDevelopmentPath=" + dir("driver"),
-    "--extensionTestsPath=" + dir("driver/run.cjs"),
-    dir("workspace"),
-  );
+  // The Snap wrapper expects a normal user home. Use the desktop CLI directly
+  // when running it with a disposable HOME and an isolated extensions folder.
+  const snap = "/snap/code/current/usr/share/code/bin/code";
+  const binary = process.env.CODE_BIN || (existsSync(snap) && !existsSync("/usr/bin/code") ? snap : "code");
+  const profile = [
+    "--user-data-dir",
+    dir("profile"),
+    "--extensions-dir",
+    dir("extensions"),
+    "--disable-telemetry",
+    "--disable-updates",
+  ];
+  const options = { cwd: temp, env, stdio: "inherit", timeout: 120_000 };
+  const install = spawnSync(binary, [...profile, "--install-extension", vsix], options);
+  if (install.error) throw install.error;
+  if (install.status !== 0) throw new Error("Local VSIX installation failed");
+
+  const interactive = video && !check;
   const report = dir("driver/report.json");
-  if (!existsSync(report)) throw new Error("Code exited without a test result (status " + status + ")");
-  const { error, checks } = read(report);
-  if (error) throw new Error(error);
-  if (status !== 0) throw new Error("VS Code host exited with status " + status);
-  console.log("JetAnvil " + version + " · isolated VSIX smoke test passed", checks);
+  const ready = dir("driver/ready.json");
+  if (interactive) console.log("Keep this terminal open. Close the demo window to stop the local Runner.");
+  const child = spawn(
+    binary,
+    [
+      ...profile,
+      "--new-window",
+      "--wait",
+      "--skip-welcome",
+      "--skip-release-notes",
+      "--extensionDevelopmentPath=" + dir("driver"),
+      ...(video
+        ? []
+        : [
+            ...(restricted ? [] : ["--disable-workspace-trust"]),
+            "--disable-gpu",
+            "--extensionTestsPath=" + dir("driver/run.cjs"),
+            dir("workspace"),
+          ]),
+    ],
+    { ...options, timeout: interactive ? 0 : options.timeout },
+  );
+  const monitor =
+    interactive &&
+    setInterval(() => {
+      if (existsSync(ready)) {
+        console.log(
+          "JetAnvil ready · " +
+            (release ? "orin-nano-release" : "orin-nano-dev") +
+            " · Device → Remote deployment → Run video",
+        );
+        clearInterval(monitor);
+      } else if (existsSync(report)) {
+        console.error("Demo preparation failed. See the message in the isolated VS Code window.");
+        clearInterval(monitor);
+      }
+    }, 300);
+  let status;
+  try {
+    [status] = await once(child, "exit");
+  } finally {
+    if (monitor) clearInterval(monitor);
+  }
+  if (existsSync(report)) {
+    const { error, checks } = read(report);
+    if (error) throw new Error(error);
+    if (status !== 0) throw new Error("VS Code host exited with status " + status);
+    console.log(
+      "JetAnvil " + version + (video ? " · video demo check passed" : " · isolated VSIX smoke test passed"),
+      checks,
+    );
+  } else if (!interactive || !existsSync(ready) || status !== 0) {
+    throw new Error(
+      "VS Code closed before the driver completed (status " +
+        status +
+        "). Check the VS Code version and extension host log.",
+    );
+  }
 } finally {
   rmSync(temp, { recursive: true, force: true, maxRetries: 4 });
 }

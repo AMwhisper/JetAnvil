@@ -1020,6 +1020,10 @@ async function inspectSSH(api) {
 }
 
 async function test() {
+  // VS Code can load the test module directly even if it rejected the driver manifest.
+  const driver = vscode.extensions.getExtension("jetanvil-test.offline-driver");
+  assert(driver, "VS Code did not register the development driver");
+  assert.equal(driver.extensionPath, __dirname);
   const extension = vscode.extensions.getExtension("jetanvil.jetanvil");
   assert(extension, "Installed JetAnvil missing");
   assert.equal(dirname(extension.extensionPath), join(dirname(__dirname), "extensions"));

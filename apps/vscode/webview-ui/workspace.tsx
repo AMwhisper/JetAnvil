@@ -1,4 +1,5 @@
 import type { TaskName } from "@jetanvil/core";
+import { useLayoutEffect, useRef } from "react";
 import type { Preview, Scenario, Tab, ViewMessage, ViewState } from "../src/protocol.ts";
 import { scenarioLabels } from "../src/protocol.ts";
 import { Dependencies } from "./dependencies.tsx";
@@ -306,6 +307,25 @@ function Inspector({ state, send, preview }: Props & { preview: Preview }) {
 
 export function Workspace({ state, send }: Props) {
   const { loading, preview, error, issues, revision } = state;
+  // DeviceInspector remounts for each operation. Keep the selected clip here so
+  // progress, tab switches and temporarily hidden deployments preserve the user's scroll.
+  const lastVideo = useRef<string | undefined>(undefined);
+  const hasDeployment = !!state.ssh?.deployment;
+  const video = state.ssh?.deployment?.video?.sha256;
+  useLayoutEffect(() => {
+    if (!hasDeployment || video === lastVideo.current) return;
+    lastVideo.current = video;
+    if (!video || state.tab !== "device") return;
+    const steps = document.querySelector(".deployment-steps");
+    const frame = document.querySelector(".video-monitor .detection-frame");
+    if (!steps || !frame) return;
+    if (
+      steps.getBoundingClientRect().top < -1 ||
+      frame.getBoundingClientRect().bottom > window.innerHeight + 1
+    )
+      steps.scrollIntoView({ block: "start" });
+  }, [hasDeployment, video, state.tab]);
+
   return (
     <main>
       <Header state={state} send={send} />

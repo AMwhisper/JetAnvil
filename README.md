@@ -13,6 +13,12 @@ code --install-extension ./dist/jetanvil-0.2.15.vsix
 
 从源码构建时，在仓库根目录使用 Node 24 或 26 依次运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
 
+### 在工作站试用视频
+
+没有开发板时，准备好上述 VSIX 及同名 SHA-256 文件，在仓库根目录运行 `npm run vscode:video`，或选择 **Tasks: Run Task → JetAnvil: Local video demo**。需要系统 Python 3.10+、`python3-paramiko`、OpenSSH 客户端和 `ffmpeg`。演示使用独立的 VS Code 窗口和临时回环 SSH 端点，自动准备内置示例。看到预览后点击 **Run video → Verify result**。关闭演示窗口会清理临时工作区。
+
+使用 `npm run vscode:video -- --release` 可体验发布环境的 Engine 复用。使用 `npm run vscode:video -- --check` 可自动播放并验证两个环境。详见[本机演示](docs/vscode/video.md#本机演示)。
+
 ### 远程设备与工作区
 
 1. 打开受信任的工作区，执行 **JetAnvil: Open YOLOv8 Example**。从 **Target → Connect via SSH** 输入已核验的 OpenSSH 主机别名。连接使用公钥或 SSH agent。

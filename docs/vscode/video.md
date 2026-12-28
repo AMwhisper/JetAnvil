@@ -23,6 +23,20 @@ code --install-extension ./dist/jetanvil-0.2.15.vsix
 - **Choose video** 选择 MP4、M4V、MOV、MKV、WebM 或 AVI 本地普通文件。实际编码需由宿主 FFmpeg 支持。大小上限 2 GiB，单帧最多 16,777,216 像素，最多 100,000 帧，视频时长和任务总耗时各限 30 分钟。任务包括 SSH 传输，建议先用短片。当前仅支持文件输入。
 - 选择后仅在本机计算源文件 SHA-256、读取视频信息和预览首帧。原始视频、路径、音频和字幕留在扩展宿主。**Run video** 会向指定主机发送源文件摘要及每帧的实际画面。自选视频即使模拟也要确认。**Clear** 回到全黑测试帧。切换媒体会清空上次运行结果，保留有效的兼容性检查和部署。
 
+## 本机演示
+
+无需配置真实设备。准备仓库根目录下的 `dist/jetanvil-0.2.15.vsix` 和 `.vsix.sha256` 校验文件。在安装了系统 Python、`python3-paramiko`、OpenSSH 客户端、FFmpeg、Node 和桌面 VS Code 的 Ubuntu 机器上，任选一条命令。
+
+```sh
+npm run vscode:video
+npm run vscode:video -- --release
+npm run vscode:video -- --check
+```
+
+第一条在开发环境准备好咖啡短片。第二条先在开发环境模拟构建，再切换到发布环境复用。点击 **Run video**，播放结束后点击 **Verify result**。第三条沿用相同的正常扩展激活流程，自动播放并校验两个环境，完成后关闭验收窗口。若 VS Code 不在 PATH 中，可设置 `CODE_BIN`。
+
+保持终端打开。演示使用独立的 VS Code 配置、临时密钥和仅监听 `127.0.0.1` 的 SSH 端点。连接别名 `ja-loopback` 只在演示中生效。关闭窗口会清理本次配置、密钥与模拟部署。用户自己的 SSH 配置、扩展和项目文件保持不变。
+
 ## Ubuntu 上的两条验收路径
 
 1. 在受信任的工作区执行 **JetAnvil: Open YOLOv8 Example**。在 **Target → Connect via SSH** 输入[主机密钥已核验的 SSH 别名](ssh.md#主机配置)。在 **Device** 选择 **Orin Nano 8GB sample → Inspect**，确认 **Simulated over SSH**。模拟仍会在所连主机创建工作区、同步文件和写入运行记录。

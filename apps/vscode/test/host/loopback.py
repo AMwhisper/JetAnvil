@@ -4,34 +4,68 @@ The server accepts one fixed command and one byte-for-byte expected program,
 never a shell, a generic command, a forwarding request or arbitrary scripts.
 Only the test harness needs python3-paramiko. No system sshd changes.
 """
+import argparse
 import base64
 import hashlib
+import io
 import json
 import logging
 import os
+import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
+import zipfile
+from contextlib import suppress
 from pathlib import Path
 
-import paramiko
+try:
+    import paramiko
+except ImportError:
+    sys.exit("The loopback server needs Paramiko. Install python3-paramiko on Ubuntu and use /usr/bin/python3.")
 
 HERE = Path(__file__).resolve().parent
-BUNDLE = HERE.parents[1] / "dist/runner"
-BOOT = (BUNDLE / "bootstrap.py").read_text()
-COMMAND = ("/usr/bin/python3 -I -B -S -u -c '" + BOOT + "'").encode()
-EXPECTED = {
-    "runner": (BUNDLE / "runner.py").read_text(),
-    "sample": json.loads((BUNDLE / "orin-sample.json").read_text()),
-    "catalog": json.loads((BUNDLE / "catalog.json").read_text()),
-}
+APP = HERE.parents[1]
+ROOT = APP.parents[1]
+
+
+def bundle(read):
+    bootstrap = read("bootstrap.py")
+    expected = {"runner": read("runner.py"), "sample": json.loads(read("orin-sample.json")),
+                "catalog": json.loads(read("catalog.json"))}
+    command = ("/usr/bin/python3 -I -B -S -u -c '" + bootstrap + "'").encode()
+    return bootstrap, command, expected
+
+
+def video_bundle():
+    """Use the very same archive as the installed extension, without unpacking it."""
+    package = json.loads((APP / "package.json").read_text(encoding="utf-8"))
+    archive = ROOT / "dist" / f"jetanvil-{package['version']}.vsix"
+    checksum = archive.with_suffix(".vsix.sha256")
+    hint = ("Place the matching VSIX and .vsix.sha256 in the repository's dist directory "
+            "or rebuild them with 'npm run vsix'.")
+    if not archive.is_file() or not checksum.is_file():
+        sys.exit(f"Missing {archive.name} or {checksum.name}. {hint}")
+    data = archive.read_bytes()
+    if checksum.read_text(encoding="utf-8").split() != [hashlib.sha256(data).hexdigest(), archive.name]:
+        sys.exit(f"SHA-256 verification failed for {archive.name}. {hint}")
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as vsix:
+            manifest = json.loads(vsix.read("extension/package.json"))
+            if any(manifest[field] != package[field] for field in ("publisher", "name", "version", "engines")):
+                sys.exit(f"{archive.name} does not match the extension ID, version or VS Code engines. {hint}")
+            return bundle(lambda name: vsix.read("extension/dist/runner/" + name).decode("utf-8"))
+    except (KeyError, TypeError, ValueError, zipfile.BadZipFile):
+        sys.exit(f"Invalid or incomplete JetAnvil package {archive.name}. {hint}")
 
 
 class RestrictedServer(paramiko.ServerInterface):
-    def __init__(self, client_key):
+    def __init__(self, client_key, command):
         self.key = client_key
+        self.command = command
         self.started = threading.Event()
 
     def get_allowed_auths(self, username):
@@ -48,13 +82,14 @@ class RestrictedServer(paramiko.ServerInterface):
         return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
     def check_channel_exec_request(self, channel, command):
-        if command != COMMAND:
+        if command != self.command:
             return False
         self.started.set()
         return True
 
 
-def serve(connection, host_key, client_key, remote):
+def serve(connection, host_key, client_key, remote, resources, trace):
+    bootstrap, command, expected = resources
     def video_event(*fields):
         # The driver checks independent byte counts and hashes. Keep RGB data,
         # file paths, inference coordinates and SSH session tokens out of this log.
@@ -63,7 +98,7 @@ def serve(connection, host_key, client_key, remote):
 
     with paramiko.Transport(connection) as transport:
         transport.add_server_key(host_key)
-        server = RestrictedServer(client_key)
+        server = RestrictedServer(client_key, command)
         try:
             transport.start_server(server=server)
         except (EOFError, OSError, paramiko.SSHException):
@@ -73,11 +108,11 @@ def serve(connection, host_key, client_key, remote):
             return
         with chan, chan.makefile("rb") as stream:
             data = stream.readline(512 * 1024 + 1)
-            if not data or json.loads(data) != EXPECTED:
+            if not data or json.loads(data) != expected:
                 chan.send_exit_status(1)
                 return
             with subprocess.Popen(
-                ["/usr/bin/python3", "-I", "-B", "-S", "-u", "-c", BOOT],
+                ["/usr/bin/python3", "-I", "-B", "-S", "-u", "-c", bootstrap],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=remote,
                 env={"HOME": str(remote), "LC_ALL": "C.UTF-8"},
             ) as process:
@@ -88,8 +123,11 @@ def serve(connection, host_key, client_key, remote):
                     while raw := stream.readline(512 * 1024 + 1):
                         if len(raw) > 512 * 1024:
                             break
-                        request = json.loads(raw)
-                        method, params = request["method"], request["params"]
+                        # Interactive playback neither records nor decodes frame payloads here.
+                        method = None
+                        if trace:
+                            request = json.loads(raw)
+                            method, params = request["method"], request["params"]
                         if method == "video.start":
                             transcript = hashlib.sha256()
                             video_event("start", params["operation"], params["videoSha256"])
@@ -102,17 +140,15 @@ def serve(connection, host_key, client_key, remote):
                                         params["imageSha256"], frame.hexdigest())
                         if method in ("video.finish", "video.cancel"):
                             video_event(method.split(".")[1])
-                        if request["method"] == "deployment.frame" and "data" in request["params"]:
-                            params = request["params"]
+                        if method == "deployment.frame" and "data" in params:
                             block = base64.b64decode(params["data"], validate=True)
                             if params["offset"] == 0:
                                 frame = hashlib.sha256()
                             frame.update(block)
                             with (remote.parent / "frames").open("a") as record:
                                 record.write(f"{params['offset']} {len(block)} {frame.hexdigest()}\n")
-                        if request["method"] == "artifact.chunk":
+                        if method == "artifact.chunk":
                             # Independent wire count. Do not record file contents or session tokens.
-                            params = request["params"]
                             size = len(base64.b64decode(params["data"], validate=True))
                             with (remote.parent / "chunks").open("a") as record:
                                 record.write(f"{params['role']} {params['offset']} {size}\n")
@@ -143,16 +179,83 @@ def key(root, name):
     return paramiko.Ed25519Key.from_private_key_file(str(path))
 
 
+def run_driver(listener, host, client, remote, resources, env, video):
+    command = ["node", str(HERE / ("smoke.mjs" if video else "ssh-check.mjs"))]
+    if video:
+        command.extend(sys.argv[1:])
+        env["TMPDIR"] = str(remote.parent)
+    workers = []
+    driver = subprocess.Popen(command, env=env, start_new_session=video)
+    try:
+        while driver.poll() is None:
+            try:
+                conn, _ = listener.accept()
+            except socket.timeout:
+                continue
+            worker = threading.Thread(target=serve, args=(conn, host, client, remote, resources, not video),
+                                      daemon=True)
+            workers = [(sock, thread) for sock, thread in workers if thread.is_alive()]
+            workers.append((conn, worker))
+            worker.start()
+        return driver.returncode
+    finally:
+        listener.close()
+        if driver.poll() is None:
+            # The demo's process group belongs to this launcher. Never signal the
+            # user's other Code windows, SSH agents or system sshd.
+            with suppress(ProcessLookupError):
+                if video:
+                    os.killpg(driver.pid, signal.SIGTERM)
+                else:
+                    driver.terminate()
+        for conn, _ in workers:
+            with suppress(OSError):
+                conn.shutdown(socket.SHUT_RDWR)
+            conn.close()
+        try:
+            driver.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            with suppress(ProcessLookupError):
+                if video:
+                    os.killpg(driver.pid, signal.SIGKILL)
+                else:
+                    driver.kill()
+            driver.wait()
+        for _, worker in workers:
+            worker.join(timeout=5)
+
+
+def interrupted(_signum, _frame):
+    raise KeyboardInterrupt
+
+
 def main():
+    parser = argparse.ArgumentParser(description="Run JetAnvil in an isolated local SSH fixture.",
+                                     allow_abbrev=False)
+    parser.add_argument("--video", action="store_true", help="launch the offline video demo from the VSIX")
+    parser.add_argument("--release", action="store_true", help="use the release environment with --video")
+    parser.add_argument("--check", action="store_true", help="automatically check the video demo and exit")
+    args = parser.parse_args()
+    if not args.video and (args.release or args.check):
+        parser.error("--release and --check require --video")
+    if args.video:
+        resources = video_bundle()
+        if not all(shutil.which(tool) for tool in ("ffmpeg", "ffprobe")):
+            sys.exit("The video demo needs ffmpeg and ffprobe on PATH. Install Ubuntu's ffmpeg package.")
+        if not shutil.which("node"):
+            sys.exit("The video demo needs Node.js on PATH. Install Node.js 24 or 26.")
+        signal.signal(signal.SIGTERM, interrupted)
+    else:
+        resources = bundle(lambda name: (APP / "dist/runner" / name).read_text(encoding="utf-8"))
     # The negative host-key check intentionally resets its connection.
     logging.getLogger("paramiko.transport").setLevel(logging.CRITICAL)
     with tempfile.TemporaryDirectory(prefix="jetanvil-loopback-") as folder, socket.socket() as listener:
         root = Path(folder)
         remote = root / "remote-home"
         remote.mkdir(mode=0o700)
-        (root / "chunks").touch()
-        (root / "frames").touch()
-        (root / "video-wire").touch()
+        if not args.video:
+            for name in ("chunks", "frames", "video-wire"):
+                (root / name).touch()
         host, client = key(root, "host"), key(root, "client")
         listener.bind(("127.0.0.1", 0))
         listener.listen(4)
@@ -173,15 +276,11 @@ Host ja-loopback ja-untrusted
     GlobalKnownHostsFile /dev/null
 """)
         env = {**os.environ, "JETANVIL_SSH_TEST_CONFIG": str(config), "JETANVIL_LOOPBACK_HOME": str(remote)}
-        with subprocess.Popen(["node", str(HERE / "ssh-check.mjs")], env=env) as tests:
-            while tests.poll() is None:
-                try:
-                    conn, _ = listener.accept()
-                except socket.timeout:
-                    continue
-                threading.Thread(target=serve, args=(conn, host, client, remote), daemon=True).start()
-            return tests.returncode
+        return run_driver(listener, host, client, remote, resources, env, args.video)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
