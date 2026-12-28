@@ -1,0 +1,84 @@
+# P2.19 · 远程终端与进程管理
+
+JetAnvil 0.2.19 在 VS Code 的原生终端中运行 Project v2 已发布的应用。一个工程可以在调试器中暂停，另一个继续运行。每个工程还可以单独开一个交互式 Bash。所有操作都以选定 SSH 账号的权限执行，请先确认主机、工程内容和入口可信。
+
+## 用两个小工程体验
+
+先安装 [VSIX](../../README.md)，打开仓库根目录并信任窗口。准备一台已核验主机密钥、支持密钥或 SSH agent 登录的 Linux 主机。Ubuntu 工作站可充当目标，示例只需要 Python 标准库。SSH 端需提供 `/usr/bin/python3` 3.10+、交互式伪终端、可用的 `/proc/self/fd` 和 `/proc/self/task/<pid>/children`、子进程收养功能和目录锁。远程 Shell 另需 `/bin/bash`。参见 [SSH 连接](ssh.md)和[文件发布](projects.md)。
+
+1. 在当前窗口执行 **JetAnvil: Open JetAnvil Workspace**，选择 [examples/processes/jetanvil.workspace.yaml](../../examples/processes/jetanvil.workspace.yaml)。如果已打开带其他工作区清单的根目录，命令会优先加载那个清单。
+2. 选择 `clock`，点 **Connect via SSH**，填写已配置的主机别名或 `[user@]host[:port]`。在 **Project deployment** 选择 **Preview changes**，确认仅包含 `main.py`。首次发布选择 **Deploy Files** 并确认。
+3. 在 **Remote processes** 点击 **Start**。复核主机、发布目录、入口和版本号，确认后在终端按 Enter 刷新 UTC 时间和运行时长。
+4. 保持连接，选中 `counter` 并重复发布和启动。侧栏应显示两个 **Running**。在第二个终端按 Enter 计数，输入 `r` 可归零。两边都可以用 `q` 正常退出。
+5. 点 **Restart** 并确认。观察 `counter` 会话 ID 变化、计数归零。切回 `clock`，点 **Show terminal** 并按 Enter，运行时长应继续增长。可用 **JetAnvil: Manage Remote Sessions** 查看所有仍活跃的应用、调试器和 Shell，即使当前 Profile 未列出它们。
+6. 切回 `counter`，**Stop** 仅停止它的应用。在重新选择成员、切换环境或重连后，先用 **Preview changes** 确认 **Up to date**。选择 **Debug** 可进入下方调试流程。
+
+**Open remote terminal** 在所选发布版本的文件根目录打开 Bash，无需 `runtime.entry`。它不加载用户的 Bash 启动脚本。可以用 `pwd -P` 检查实际发布目录。**Show remote terminal** 聚焦已有 Shell，**Close shell** 结束它。Shell 和应用使用不同的终端，Shell 内的环境变量不会自动传给应用。Shell 具有该 SSH 账号的文件访问权限，发布目录不是安全沙箱。
+
+## Python 断点
+
+[计数器](../../examples/processes/counter/main.py)第 7 行打印当前计数。确认 **Debug** 后，在应用终端的 `(Pdb)` 提示符逐条输入。
+
+| 输入 | 预期结果 |
+| --- | --- |
+| `break 7` | 在打印计数的位置设置断点 |
+| `continue` | 首次停在第 7 行 |
+| `p count` | 显示 `0` |
+| `next` | 执行打印，停在读取输入的下一行 |
+| `continue` | 程序等待键盘输入，在应用提示符按 Enter 后再次命中断点 |
+| `p count` | 显示 `1` |
+| `quit` | 退出调试器，另一个工程继续运行 |
+
+使用 `help`、`list` 和 `where` 查看命令、源码和调用栈。调试使用远端 Python 自带的 `pdb`。当前未提供编辑器红点断点、DAP、附加既有 PID 或原生二进制调试。调试器可以执行 Python 表达式，只在可信主机上使用。
+
+## 配置自己的入口
+
+以下片段适用于 Project v2 单环境根节点、多环境的 `defaults` 或某个环境。发布清单须包含对应入口和工作目录下的文件。
+
+```yaml
+runtime:
+  type: python
+  entry: src/main.py
+  cwd: src
+  args: ["--verbose"]
+  env:
+    APP_MODE: development
+  terminal: true
+  restart: never
+debug:
+  type: pdb
+  mode: launch
+  terminal: true
+```
+
+- `entry` 和可选的 `cwd` 都相对于**发布后的文件根目录**。省略 `cwd` 即从该根目录启动。使用 `flat` 布局时，入口也应按展平后的路径填写。不要使用绝对路径、`..` 或包含命令行的字符串。
+- `python` 使用目标机的 `/usr/bin/python3 -B -u`。调试加 `-m pdb`，省略 `debug` 时默认可用。`binary` 直接启动可执行文件，目标架构、运行库和执行权限需匹配。
+- `args` 的每个元素传作一个参数，不进行 Shell 展开。最多 128 个参数和 64 个环境变量，单值至多 4096 UTF-8 字节。变量名使用大写英文字母、下划线和数字，首位不能是数字。保留 `PATH`、`HOME`、`SHELL`、`TERM`、`PWD`、`USER`、`LOGNAME`、`IFS`、`ENV`、`BASH_ENV` 以及 `PYTHON`、`LD_` 前缀。不要将凭据写入项目清单或命令行。
+- 此阶段支持手动重启、交互终端和启动式 Python 调试。省略 `restart` 或设为 `never`。依赖规划、锁文件和设备声明不保证程序可运行。需预先准备目标机运行环境。扩展不会构建 ROS 2 工作区、创建虚拟环境、自动执行激活脚本、安装依赖或创建常驻服务。v1 推理流程保持原有入口。
+
+## 发布与进程的关系
+
+同一 SSH 账号下，应用锁按工程 UUID 和环境区分。正常运行和调试共用一个位置，修改别名或部署目录不能绕过锁。每个终端都有独立的 SSH 连接和远端 PTY。启动后，终端标题显示工程、环境、模式和主机。展开 **Release** 可查看完整发布与会话 ID。PID 用于识别进程，停止操作只接受本会话的标识。
+
+- 启动和重启都需确认。扩展重新读取配置、匹配工程成员、检查冻结锁、重新扫描源文件并和活动版本比较。Runner 复核清单、文件摘要、权限和目录后启动。若重启前的复核失败，旧进程保留。旧进程停止后若新入口启动失败，需排查后手动重试。
+- 发布新版本只切换 `current`。已启动的进程仍使用原来的入口和工作目录，界面会提示版本不同。应用若自行访问 `current` 会读到新版本。请把运行日志和缓存写到发布目录之外，否则下一次校验可能要求重新发布。
+- **Stop** 和关闭终端都只结束对应会话。Runner 会回收它启动的子进程，包括后台任务。正常退出时终端保留输出和退出码，可按 Enter 关闭。**Disconnect**、关闭工作区或扩展退出会结束关联会话。意外断网后，清理由远端检测到断开时触发。若显示 **Connection lost** 或无法确认结束，请在主机上检查进程状态，再手动重连和启动。
+- Webview 只发送操作意图。终端输入和输出在 VS Code 原生终端与 Runner 之间传输，不写入 JetAnvil 的 Webview 状态或 Output。**Output → JetAnvil** 记录操作状态和错误。受限模式不能启动远程会话。
+
+## Ubuntu 回环验收
+
+在 Ubuntu 图形会话中使用桌面版 VS Code 1.150 或更新的 1.x 版本、Node.js 24 或 26、OpenSSH 客户端和系统 Python 的 `python3-paramiko`。从仓库根目录执行。
+
+```sh
+npm ci
+npm run vsix
+npm run vscode:processes
+```
+
+也可以指定两个可信工程目录。
+
+```sh
+npm run vscode:processes -- /path/to/project-a /path/to/project-b
+```
+
+测试使用独立 VS Code 配置安装 VSIX，在临时目录中复制选中的文件，为两个工程各添加一份 [诊断入口](../../apps/vscode/test/host/probe.py)。它检查部署的 Python 源文件能否编译，不导入原工程模块。诊断程序不依赖原工程的设备、依赖包或启动设置。测试通过本机回环 SSH 验证托管及自定义目录、双进程并行、交互终端、过期操作拒绝、重启、停止、断点、单步和断连回收。测试结束后清理临时配置与副本。Orin Nano 8GB 是逻辑目标，验收结果不代表 Jetson 硬件或原工程功能已验证。

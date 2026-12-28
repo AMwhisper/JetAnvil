@@ -1060,8 +1060,20 @@ async function inspectSSH(api) {
     assert.equal(await command("artifactPreview"), undefined);
     assert.equal(await command("artifactSync"), undefined);
     assert.equal(api.getState().ssh.connected, false);
-    for (const op of ["projectDeploy", "projectPreview", "projectDirectory"])
-      assert.equal(await command(op), undefined);
+    for (const op of [
+      "projectDeploy",
+      "projectPreview",
+      "projectDirectory",
+      "processStart",
+      "processStop",
+      "processDebug",
+      "processShell",
+      "processRestart",
+      "processCloseShell",
+      "processFocus",
+      "processList",
+    ])
+      assert.equal(await command(op, { pid: 1, command: "ignored" }), undefined);
     checks.push("Restricted Mode · SSH, workspace writes, deployment and inference denied");
     return;
   }

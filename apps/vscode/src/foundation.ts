@@ -128,7 +128,12 @@ export async function foundationView(
     profiles: Object.keys(catalog?.config.profiles ?? {}),
     device: catalog?.plan.deviceId ?? catalog?.plan.device,
     alias: member?.alias,
-    members: members.map((m) => ({ alias: m.alias, name: m.project.name, environment: m.environment.name })),
+    members: members.map((m) => ({
+      alias: m.alias,
+      name: m.project.name,
+      projectId: m.project.id,
+      environment: m.environment.name,
+    })),
     adapters: Object.keys(source.adapters ?? {}),
     bindings: catalog?.plan.bindings ?? [],
     pending,

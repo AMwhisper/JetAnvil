@@ -90,7 +90,7 @@ function projectRows(state: ViewState) {
           "member:" + m.alias,
           m.name,
           m.alias === f.alias ? "circle-filled" : "circle-outline",
-          m.environment,
+          [m.environment, m.status].filter(Boolean).join(" · "),
           "selectMember",
           [m.alias],
         ),
@@ -128,7 +128,17 @@ function projectRows(state: ViewState) {
   ];
 }
 
-function taskRows({ available, requested, preview, execution, project, environment, foundation }: ViewState) {
+function taskRows({
+  available,
+  requested,
+  preview,
+  execution,
+  project,
+  environment,
+  foundation,
+  revision,
+}: ViewState) {
+  const stamp = [String(revision)];
   if (foundation)
     return [
       item("preview", "Review Project", "open-preview", "Project v2", "plan"),
@@ -168,6 +178,43 @@ function taskRows({ available, requested, preview, execution, project, environme
                   ),
                 ]
               : []),
+          ]
+        : []),
+      ...(foundation.process
+        ? [
+            item(
+              "shell",
+              "Remote Terminal",
+              "terminal",
+              foundation.process.shell?.status ?? "",
+              "processShell",
+              stamp,
+            ),
+            ...(foundation.process.app?.status === "running"
+              ? [
+                  item(
+                    "focus",
+                    "Show Project Terminal",
+                    "terminal",
+                    "PID " + foundation.process.app.pid,
+                    "processFocus",
+                    stamp,
+                  ),
+                  item("restart", "Restart Project", "debug-restart", "", "processRestart", stamp),
+                  item("stop", "Stop Project", "debug-stop", "", "processStop", stamp),
+                ]
+              : [
+                  item(
+                    "start",
+                    "Start Project",
+                    "play",
+                    foundation.process.app?.status ?? "",
+                    "processStart",
+                    stamp,
+                  ),
+                  item("debug", "Debug with pdb", "debug-alt", "", "processDebug", stamp),
+                ]),
+            item("manage", "Manage Remote Sessions", "list-tree", "", "processList"),
           ]
         : []),
       item("deps", "Dependency Review", "list-tree", String(foundation.dependencies.length), "dependencies"),
@@ -541,6 +588,7 @@ export class NativeViews {
           connect: "Connecting via SSH",
           workspace: "Remote workspace",
           project: "Project deployment",
+          process: "Checking remote process",
           artifacts: "Checking artifacts",
           engine: "Remote engine task",
           deployment: "Remote deployment task",

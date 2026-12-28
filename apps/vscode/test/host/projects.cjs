@@ -32,8 +32,8 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
     assert.equal(plan.directory, view().directory);
     return plan;
   };
-  async function confirm() {
-    const request = command("projectDeploy");
+  async function confirm(name = "projectDeploy") {
+    const request = command(name);
     // Accept the extension's regular Quick Pick in the isolated test window.
     await new Promise((r) => setTimeout(r, 400));
     await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
@@ -95,6 +95,17 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
     assert.equal((await preview()).current, true);
     assert.equal(await command("projectDeploy"), undefined);
   }
+  if (expected.processes)
+    return require("./processes.cjs")({
+      api,
+      command,
+      checks,
+      waitFor,
+      expected,
+      confirm,
+      preview,
+      upstream,
+    });
   const previous = readlinkSync(upstream.first);
   const second = readlinkSync(upstream.second);
   await select("first");

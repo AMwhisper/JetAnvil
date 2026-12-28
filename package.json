@@ -18,6 +18,7 @@
     "vsix": "npm run vsix -w ./apps/vscode",
     "vscode:smoke": "node apps/vscode/test/host/smoke.mjs",
     "vscode:projects": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --projects",
+    "vscode:processes": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --processes --projects",
     "vscode:ssh-smoke": "/usr/bin/python3 apps/vscode/test/host/loopback.py"
   }
 }

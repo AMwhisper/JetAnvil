@@ -1,4 +1,4 @@
-"""Linux inspection, SSH workspaces, verified artifacts, engines and deployment jobs."""
+"""Linux inspection, SSH workspaces, verified releases and interactive SSH sessions."""
 
 import base64
 import codecs
@@ -13,8 +13,10 @@ import selectors
 import signal
 import shutil
 import stat
+import struct
 import subprocess
 import sys
+import termios
 import threading
 import time
 from collections import deque
@@ -47,6 +49,10 @@ PROJECT_CHUNK = "project.chunk"
 PROJECT_COMMIT = "project.commit"
 PROJECT_ABORT = "project.abort"
 PROJECT_METHODS = (PROJECT_STATUS, PROJECT_BEGIN, PROJECT_CHUNK, PROJECT_COMMIT, PROJECT_ABORT)
+PROCESS_START = "process.start"
+PROCESS_POLL = "process.poll"
+PROCESS_STOP = "process.stop"
+PROCESS_METHODS = (PROCESS_START, PROCESS_POLL, PROCESS_STOP)
 START = "engine.start"
 POLL = "engine.poll"
 CANCEL = "engine.cancel"
@@ -66,7 +72,7 @@ VIDEO_METHODS = (VIDEO_START, VIDEO_FRAME, VIDEO_POLL, VIDEO_FINISH, VIDEO_CANCE
 METHODS = [DISCOVER, INSPECT]
 if BUNDLE is not None:
     METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS, *ENGINE_METHODS, *DEPLOY_METHODS, DEPLOY_FRAME,
-                    *VIDEO_METHODS, *PROJECT_METHODS))
+                    *VIDEO_METHODS, *PROJECT_METHODS, *PROCESS_METHODS))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -754,16 +760,21 @@ def project_files(files):
         seen.add(item["path"])
 
 
+def project_target(params):
+    if (not isinstance(params["projectId"], str) or not PROJECT_ID.fullmatch(params["projectId"])
+            or not isinstance(params["environment"], str) or not PROJECT_ENV.fullmatch(params["environment"])
+            or params["environment"] in ("constructor", "prototype")
+            or not isinstance(params["directory"], str) or len(params["directory"]) > 1024):
+        raise ValueError
+
+
 def project_params(method, params):
     if not isinstance(params, dict):
         raise ValueError
     if method in (PROJECT_STATUS, PROJECT_BEGIN):
-        if (params.keys() != {"projectId", "environment", "directory", "files"}
-                or not isinstance(params["projectId"], str) or not PROJECT_ID.fullmatch(params["projectId"])
-                or not isinstance(params["environment"], str) or not PROJECT_ENV.fullmatch(params["environment"])
-                or params["environment"] in ("constructor", "prototype")
-                or not isinstance(params["directory"], str) or len(params["directory"]) > 1024):
+        if params.keys() != {"projectId", "environment", "directory", "files"}:
             raise ValueError
+        project_target(params)
         project_files(params["files"])
         return None
     keys = {"token", "index", "offset", "data"} if method == PROJECT_CHUNK else {"token"}
@@ -958,6 +969,29 @@ def project_tree(root, files, identities=None):
     return matches(root, expected)
 
 
+def project_release(stack, releases, release_id, params):
+    """Share the same canonical release and ownership checks for publication and execution."""
+    if release_id is None:
+        return {}, None
+    if releases is None:
+        raise ProjectDestinationError
+    release = directory(stack, releases, release_id, False)
+    if release is None:
+        raise ProjectDestinationError
+    raw = workspace_file(release, MANIFEST, MAX_RESPONSE)
+    if raw is None or hashlib.sha256(raw).hexdigest() != release_id:
+        raise ProjectDestinationError
+    saved = decode(raw.decode())
+    if (not isinstance(saved, dict) or saved.get("projectId") != params["projectId"]
+            or saved.get("environment") != params["environment"]):
+        raise ProjectDestinationError
+    project_files(saved.get("files"))
+    source = directory(stack, release, "files", False)
+    if source is None:
+        raise ProjectDestinationError
+    return {item["path"]: item for item in saved["files"]}, source
+
+
 class ProjectTransfer:
     """Build a separate tree per release and publish it with one relative pointer switch."""
 
@@ -975,32 +1009,11 @@ class ProjectTransfer:
                 self.output.close()
         self.stack.close()
 
-    def previous_files(self):
-        if self.previous is None:
-            return {}
-        if self.releases is None:
-            raise ProjectDestinationError
-        release = directory(self.stack, self.releases, self.previous, False)
-        if release is None:
-            raise ProjectDestinationError
-        raw = workspace_file(release, MANIFEST, MAX_RESPONSE)
-        if raw is None or hashlib.sha256(raw).hexdigest() != self.previous:
-            raise ProjectDestinationError
-        saved = decode(raw.decode())
-        if (not isinstance(saved, dict) or saved.get("projectId") != self.params["projectId"]
-                or saved.get("environment") != self.params["environment"]):
-            raise ProjectDestinationError
-        project_files(saved.get("files"))
-        self.source = directory(self.stack, release, "files", False)
-        if self.source is None:
-            raise ProjectDestinationError
-        return {item["path"]: item for item in saved["files"]}
-
     def plan(self, begin):
         try:
             self.root, self.releases = project_root(self.stack, self.params, begin)
             self.previous = current_project(self.root)
-            previous = self.previous_files()
+            previous, self.source = project_release(self.stack, self.releases, self.previous, self.params)
         except (OSError, ValueError) as exc:
             if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
                 raise
@@ -2437,14 +2450,276 @@ class VideoJob(DeploymentJob):
                 "resultSha256": hashlib.sha256(canonical(record)).hexdigest(), **record["summary"]}
 
 
+PROCESS_KEYS = {"projectId", "environment", "directory", "releaseId", "mode", "cols", "rows"}
+RESERVED_ENV = {"PATH", "HOME", "SHELL", "TERM", "PWD", "USER", "LOGNAME", "IFS", "ENV", "BASH_ENV"}
+MAX_TERMINAL_READ = 65536
+MAX_TERMINAL_WRITE = 4096
+
+
+def terminal_size(params):
+    cols, rows = params["cols"], params["rows"]
+    if type(cols) is not int or type(rows) is not int or not 2 <= cols <= 1000 or not 1 <= rows <= 500:
+        raise ValueError
+    return struct.pack("HHHH", rows, cols, 0, 0)
+
+
+def runtime_text(value):
+    return isinstance(value, str) and "\0" not in value and len(value.encode()) <= 4096
+
+
+def process_params(params):
+    if not isinstance(params, dict) or params.get("mode") not in ("run", "debug", "shell"):
+        raise ValueError
+    shell = params["mode"] == "shell"
+    if (params.keys() != (PROCESS_KEYS if shell else PROCESS_KEYS | {"runtime"})
+            or not isinstance(params["releaseId"], str) or not SHA256.fullmatch(params["releaseId"])):
+        raise ValueError
+    project_target(params)
+    terminal_size(params)
+    if shell:
+        return
+    runtime = params["runtime"]
+    if (not isinstance(runtime, dict) or runtime.keys() - {"cwd"} != {"type", "entry", "args", "env"}
+            or runtime["type"] not in ("python", "binary")
+            or (params["mode"] == "debug" and runtime["type"] != "python")
+            or not isinstance(runtime["args"], list) or len(runtime["args"]) > 128
+            or not all(map(runtime_text, runtime["args"]))
+            or not isinstance(runtime["env"], dict) or len(runtime["env"]) > 64):
+        raise ValueError
+    project_parts(runtime["entry"])
+    if "cwd" in runtime:
+        project_parts(runtime["cwd"])
+    for name, value in runtime["env"].items():
+        if (not re.fullmatch("[A-Z_][A-Z0-9_]{0,63}", name)
+                or name in RESERVED_ENV or name.startswith(("PYTHON", "LD_")) or not runtime_text(value)):
+            raise ValueError
+
+
+def lock_process(stack, params):
+    """One application or debugger for this account's UUID and environment, across directories."""
+    home = os.open(os.environ["HOME"], DIR_FLAGS)
+    stack.callback(os.close, home)
+    parent = home
+    for part in (".jetanvil", "processes", params["projectId"], params["environment"]):
+        parent = directory(stack, parent, part, True)
+    try:
+        fcntl.flock(parent, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise ProjectBusy
+
+
+def execution_files(stack, params):
+    """Pin the current release, verify every file and select the entry without following symlinks."""
+    try:
+        root, releases = project_root(stack, params, False)
+        release_id = params["releaseId"]
+        if current_project(root) != release_id:
+            raise ProjectDestinationError
+        files, source = project_release(stack, releases, release_id, params)
+        identities = {}
+        for name, item in files.items():
+            identity = project_content(source, item)
+            if identity is None:
+                raise ProjectDestinationError
+            identities[name] = identity
+        runtime = params.get("runtime", {})
+        cwd = source
+        if "cwd" in runtime:
+            cwd, _ = project_parent(stack, source, runtime["cwd"] + "/_")
+        command = ["/bin/bash", "--noprofile", "--norc", "-i"]
+        inherit = ()
+        if runtime:
+            entry = runtime["entry"]
+            if entry not in files:
+                raise ProjectDestinationError
+            # A pinned parent allows relative resources beside __file__ and never
+            # resolves "current" again, even if another release is later published.
+            parent, name = project_parent(stack, source, entry)
+            filename = f"/proc/self/fd/{parent}/{name}"
+            inherit = (parent,)
+            if runtime["type"] == "python":
+                command = ["/usr/bin/python3", "-B", "-u"]
+                if params["mode"] == "debug":
+                    command.extend(["-m", "pdb"])
+            elif files[entry]["executable"]:
+                command = []
+            else:
+                raise ProjectDestinationError
+            command.extend([filename, *runtime["args"]])
+        if not project_tree(source, files.values(), identities) or current_project(root) != release_id:
+            raise ProjectDestinationError
+        return command, cwd, inherit
+    except (ValueError, OSError, RecursionError) as exc:
+        raise ProjectDestinationError from exc
+
+
+def controlling_terminal():
+    # Popen creates a new session before this hook, with the slave already on fd 0.
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+
+def supervise_children():
+    # One runner per PTY. Adopt orphaned descendants, including shell jobs in
+    # other process groups, rather than signaling an arbitrary PID or session.
+    import ctypes
+    if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
+        raise OSError
+    children = Path(f"/proc/self/task/{os.getpid()}/children")
+    if children.read_bytes().strip():
+        raise ProjectBusy
+    return children
+
+
+def stop_children(child, children):
+    """Only reap children of this dedicated runner. Never use a PID supplied by an RPC."""
+    start = time.monotonic()
+    notified = set()
+    while True:
+        child.poll()
+        pids = children.read_bytes().split()
+        if not pids:
+            return
+        elapsed = time.monotonic() - start
+        for token in pids:
+            pid = int(token)
+            with suppress(ChildProcessError, ProcessLookupError):
+                # We are the sole waiter. An unreaped child cannot have its PID
+                # recycled between this parent check and the signal.
+                if pid == child.pid:
+                    if child.poll() is not None:
+                        continue
+                elif os.waitpid(pid, os.WNOHANG)[0]:
+                    continue
+                if elapsed >= 0.25:
+                    os.kill(pid, signal.SIGKILL)
+                elif pid not in notified:
+                    os.kill(pid, signal.SIGTERM)
+                    notified.add(pid)
+        if elapsed > 1.5:
+            raise TimeoutError
+        time.sleep(0.01)
+
+
+def disconnect_terminal(signum, frame):
+    # Unwind main() just as on EOF if the SSH server terminates this channel.
+    raise SystemExit(0)
+
+
+class TerminalProcess:
+    """One authenticated channel owns one PTY, one lock and an opaque session token."""
+
+    def __init__(self, params):
+        process_params(params)
+        self.session_id = secrets.token_hex(16)
+        self.stack = ExitStack()
+        with self.stack, ExitStack() as pins:
+            command, cwd, inherit = execution_files(pins, params)
+            if params["mode"] != "shell":
+                lock_process(self.stack, params)
+            self.children = supervise_children()
+            master, slave = os.openpty()
+            self.master = master
+            self.stack.callback(os.close, master)
+            pins.callback(os.close, slave)
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, terminal_size(params))
+            os.set_blocking(master, False)
+            env = {"HOME": os.environ["HOME"], "LC_ALL": "C.UTF-8", "TERM": "xterm-256color",
+                   "PATH": "/usr/local/bin:/usr/bin:/bin", "SHELL": "/bin/bash", "HISTFILE": "/dev/null",
+                   **params.get("runtime", {}).get("env", {})}
+            self.child = subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave,
+                                          cwd=f"/proc/self/fd/{cwd}", env=env, pass_fds=inherit,
+                                          start_new_session=True, preexec_fn=controlling_terminal)
+            self.stack.callback(stop_children, self.child, self.children)
+            self.stack = self.stack.pop_all()
+
+    def close(self):
+        # Give cleanup its bounded grace period even on a second hangup.
+        with ExitStack() as signals:
+            for sig in (signal.SIGHUP, signal.SIGTERM):
+                previous = signal.signal(sig, signal.SIG_IGN)
+                signals.callback(signal.signal, sig, previous)
+            self.stack.close()
+
+    def poll(self, params):
+        if params.keys() - {"sessionId", "input", "cols", "rows"} or ("cols" in params) != ("rows" in params):
+            raise ValueError
+        data = decoded_chunk(params["input"]) if "input" in params else b""
+        if len(data) > MAX_TERMINAL_WRITE:
+            raise ValueError
+        size = terminal_size(params) if "cols" in params else None
+        code = self.child.poll()
+        accepted = 0
+        if code is not None:
+            # An inherited slave left open by a background writer must not
+            # keep this session alive indefinitely after the leader exits.
+            stop_children(self.child, self.children)
+        else:
+            try:
+                if size:
+                    fcntl.ioctl(self.master, termios.TIOCSWINSZ, size)
+                if data:
+                    accepted = os.write(self.master, data)
+            except OSError as exc:
+                if exc.errno not in (errno.EIO, errno.EAGAIN):
+                    raise
+        output = bytearray()
+        while len(output) < MAX_TERMINAL_READ:
+            try:
+                part = os.read(self.master, MAX_TERMINAL_READ - len(output))
+            except OSError as exc:
+                if exc.errno not in (errno.EIO, errno.EAGAIN):
+                    raise
+                break
+            if not part:
+                break
+            output.extend(part)
+        result = {"sessionId": self.session_id, "status": "running", "accepted": accepted,
+                  "output": base64.b64encode(output).decode("ascii")}
+        # The leader may already have exited with a full PTY buffer. Drain all
+        # queued output before reporting its exit and retiring this connection.
+        if code is not None and len(output) < MAX_TERMINAL_READ:
+            result.update(status="exited", exitCode=code)
+        return result
+
+
 class Session:
     initialized = False
+    process = None
+    process_used = False
     transfer = None
     job = None
     frame = None
 
+    def process_request(self, method, params):
+        if self.transfer is not None or self.job is not None or self.frame is not None:
+            raise ProjectBusy
+        if method == PROCESS_START:
+            if self.process_used:
+                raise ProjectBusy
+            self.process = TerminalProcess(params)
+            self.process_used = True
+            for sig in (signal.SIGHUP, signal.SIGTERM):
+                signal.signal(sig, disconnect_terminal)
+            return {"sessionId": self.process.session_id, "pid": self.process.child.pid,
+                    "releaseId": params["releaseId"], "mode": params["mode"]}
+        if (self.process is None or not isinstance(params, dict)
+                or params.get("sessionId") != self.process.session_id):
+            raise ValueError
+        if method == PROCESS_POLL:
+            result = self.process.poll(params)
+            if result["status"] == "exited":
+                self.close()
+            return result
+        if params.keys() != {"sessionId"}:
+            raise ValueError
+        self.close()
+        return {"sessionId": params["sessionId"], "stopped": True}
+
     def close(self):
         self.frame = None
+        if self.process is not None:
+            process, self.process = self.process, None
+            process.close()
         if self.job is not None:
             self.job.close()
             self.job = None
@@ -2582,10 +2857,21 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.18",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.19",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
+        if method in PROCESS_METHODS:
+            try:
+                return packet(rid, result=self.process_request(method, params))
+            except ProjectDestinationError:
+                return packet(rid, code=-32016, message="Release missing or changed. Verify the deployment.")
+            except ProjectBusy:
+                return packet(rid, code=-32017, message="Project or process session busy.")
+            except (ValueError, OSError, RecursionError, RuntimeError, subprocess.SubprocessError):
+                return packet(rid, code=-32018, message="Invalid runtime, terminal or process session.")
+        if self.process_used:
+            return packet(rid, code=-32017, message="This connection is dedicated to a process.")
         if isinstance(self.transfer, ProjectTransfer) and method not in PROJECT_METHODS:
             return self.error(rid, -32015, "Finish the current project transfer first.")
         if method in VIDEO_METHODS:

@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=../../contracts/workspace/v1.schema.json
+version: 1
+workspace:
+  id: "2b444e32-5830-4f09-bc89-6f3b6d8fd208"
+  name: remote-processes
+  displayName: Remote processes
+projects:
+  clock:
+    projectId: "bfda4383-1835-44ee-b0bc-04e0df9e2737"
+    path: clock
+  counter:
+    projectId: "6e889232-b3ac-4b62-802a-7ff5f29cc759"
+    path: counter

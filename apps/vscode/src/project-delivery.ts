@@ -37,7 +37,9 @@ export function deliverySummary(plan: ProjectPlan, host: string) {
 export class ProjectDelivery {
   readonly view: ProjectDeliveryView;
   private approved?: ProjectPlan;
-  private readonly settings;
+  private verified?: ProjectPlan;
+  processError?: string;
+  readonly settings;
   readonly root: string;
   readonly key: string;
   constructor(
@@ -67,22 +69,35 @@ export class ProjectDelivery {
     return this.approved && !this.approved.current ? this.approved : undefined;
   }
 
+  get release() {
+    return this.verified;
+  }
+
+  /** Never restart a running project on a stale local tree or a different remote release. */
+  async recheck(client: SSHConnection, signal: AbortSignal) {
+    const approved = this.verified;
+    if (!approved?.previous) throw Error("Verify the active release first.");
+    try {
+      const { target, sources } = await this.inputs(signal);
+      const latest = await new ProjectTransport(client, this.root).preview(target, sources, signal);
+      if (!latest.current || latest.previous !== approved.previous || approved !== this.verified)
+        throw Error("The deployment changed. Preview changes again.");
+    } catch (error) {
+      if (this.verified === approved) this.clear("Verify the deployment again before starting.");
+      throw error;
+    }
+  }
+
   clear(error?: string) {
+    this.processError = undefined;
+    this.verified = undefined;
     this.approved = undefined;
     delete this.view.progress;
     delete this.view.plan;
     this.view.error = error;
   }
 
-  async transfer(
-    client: SSHConnection,
-    write: boolean,
-    signal: AbortSignal,
-    progress: (event: ProjectProgress) => void,
-  ) {
-    const approved = this.pending;
-    if (this.view.blocked || (write && !approved)) throw Error(this.view.blocked ?? "Preview changes again.");
-    this.clear();
+  private async inputs(signal: AbortSignal) {
     if ((await readManifest(this.file)) !== this.yaml)
       throw Error("Project configuration changed. Save it and refresh the project.");
     if (this.settings.lock?.mode === "frozen") {
@@ -98,12 +113,26 @@ export class ProjectDelivery {
       environment: this.environment,
       directory: this.view.directory,
     };
+    return { target, sources };
+  }
+
+  async transfer(
+    client: SSHConnection,
+    write: boolean,
+    signal: AbortSignal,
+    progress: (event: ProjectProgress) => void,
+  ) {
+    const approved = this.pending;
+    if (this.view.blocked || (write && !approved)) throw Error(this.view.blocked ?? "Preview changes again.");
+    this.clear();
+    const { target, sources } = await this.inputs(signal);
     const transport = new ProjectTransport(client, this.root);
     const plan = write
       ? await transport.sync(target, sources, approved!, signal, progress)
       : await transport.preview(target, sources, signal, progress);
     signal.throwIfAborted();
     if (!write) this.approved = plan;
+    if (plan.current) this.verified = plan;
     this.view.plan = structuredClone(plan);
     if (write) this.view.plan.removed = approved!.removed;
     delete this.view.progress;

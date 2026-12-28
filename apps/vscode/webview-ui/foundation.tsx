@@ -1,15 +1,26 @@
 import { useState } from "react";
 import type { FoundationView, ProjectDeliveryView, ViewMessage, ViewState } from "../src/protocol.ts";
+import { ProjectProcesses } from "./project-process.tsx";
 import { Chevron, fileSize } from "./ui.tsx";
 
 type Files = NonNullable<FoundationView["files"]>;
 type Send = (message: ViewMessage) => void;
 
-function MemberPicker({ view, disabled, send }: { view: FoundationView; disabled: boolean; send: Send }) {
+function MemberPicker({
+  view,
+  disabled,
+  send,
+  connected,
+}: {
+  view: FoundationView;
+  disabled: boolean;
+  send: Send;
+  connected: boolean;
+}) {
   if (!view.members.length) return null;
   return (
     <div role="group" aria-label="Workspace projects" className="foundation-members box">
-      {view.members.map(({ alias, name, environment }) => (
+      {view.members.map(({ alias, name, environment, status }) => (
         <button
           key={alias}
           aria-pressed={alias === view.alias}
@@ -21,6 +32,7 @@ function MemberPicker({ view, disabled, send }: { view: FoundationView; disabled
             {alias !== name && <>{alias} · </>}
             {environment}
           </span>
+          {connected && status && <span className="status member-process">{status}</span>}
         </button>
       ))}
     </div>
@@ -455,7 +467,14 @@ export function Foundation({ state, view, send }: { state: ViewState; view: Foun
             </button>
           </div>
         </div>
-        {view.workspace && <MemberPicker view={view} disabled={disabled} send={send} />}
+        {view.workspace && (
+          <MemberPicker
+            view={view}
+            disabled={disabled}
+            send={send}
+            connected={!!(state.discovery?.allowed && state.ssh?.connected)}
+          />
+        )}
         <div className="row heading">
           <h1>{project || "Project preview"}</h1>
           {(!view.delivery || !state.discovery?.allowed) && (
@@ -525,6 +544,7 @@ export function Foundation({ state, view, send }: { state: ViewState; view: Foun
           {!error && (
             <>
               {view.delivery && <ProjectDelivery state={state} delivery={view.delivery} send={send} />}
+              {view.process && <ProjectProcesses state={state} process={view.process} send={send} />}
               <Dependencies view={view} />
               {view.files && <FilePreview key={state.revision} files={view.files} />}
             </>

@@ -14,6 +14,14 @@ import {
   type ArtifactRole,
 } from "./artifacts.ts";
 import { projectMethods, transferProject, type ProjectMethod, type ProjectOperation } from "./project.ts";
+import {
+  processMethods,
+  startRemoteProcess,
+  validateProcessRequest,
+  type ProcessMethod,
+  type RemoteProcessRequest,
+  type RemoteProcess,
+} from "./process.ts";
 import type { DeviceCandidate } from "./runner.ts";
 import { engineJob, type EngineRequest } from "./engine.ts";
 import { deploymentJob, type DeploymentRequest } from "./deployment.ts";
@@ -34,6 +42,7 @@ type WorkspaceMethod = "workspace.status" | "workspace.prepare";
 type Method =
   | WorkspaceMethod
   | ProjectMethod
+  | ProcessMethod
   | "initialize"
   | "device.discover"
   | "device.inspect"
@@ -64,6 +73,9 @@ const rpcReasons: Record<number, string> = {
   [-32014]:
     "Remote project verification or storage failed. The active release is uncertain. Check permissions and free space, then preview again before retrying.",
   [-32015]: "Remote project is busy or changed. Preview again before deploying.",
+  [-32016]: "Remote release is missing or has changed. Preview the project again before starting.",
+  [-32017]: "A remote process is already running for this project and environment.",
+  [-32018]: "Remote process rejected. Check the runtime entry, PTY and launch settings.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
@@ -198,7 +210,10 @@ function handshake(value: unknown) {
     throw new Error(
       "SSH Runner lacks required device, workspace, artifact, engine, deployment or video methods.",
     );
-  return projectMethods.every((method) => methods.includes(method));
+  return {
+    projects: projectMethods.every((method) => methods.includes(method)),
+    processes: processMethods.every((method) => methods.includes(method)),
+  };
 }
 
 function candidates(value: unknown): DeviceCandidate[] {
@@ -282,7 +297,7 @@ function canceled() {
 }
 
 /** One authenticated channel, ordered requests and no implicit reconnection.
- * Interrupting an outstanding call closes the channel to discard late replies. */
+ * Interrupted requests must either drain their reply or close the channel. */
 export class SSHConnection {
   readonly #directory: string;
   readonly #profile: SSHProfile;
@@ -301,6 +316,9 @@ export class SSHConnection {
   #bytes = 0;
   #job?: JobKind | "project";
   #projects = false;
+  #processes = false;
+  #terminal = false;
+  readonly #sessions = new Map<string, () => Promise<void>>();
 
   constructor(runnerDirectory: string, profile: SSHProfile, onClose?: (message: string) => void) {
     if (!isAbsolute(runnerDirectory) || runnerDirectory.includes("\0"))
@@ -330,7 +348,9 @@ export class SSHConnection {
     for (const stream of [child.stdin, child.stdout, child.stderr])
       stream.on("error", () => this.#fail(new Error(disconnectReason(this.#stderr, child.exitCode))));
     child.stdin.write(bundle);
-    this.#projects = await this.#request("initialize", { protocolVersion: 1 }, handshake, signal);
+    const capabilities = await this.#request("initialize", { protocolVersion: 1 }, handshake, signal);
+    this.#projects = capabilities.projects;
+    this.#processes = capabilities.projects && capabilities.processes;
     if (this.#error || child.exitCode !== null)
       throw this.#error ?? new Error("SSH Runner closed during initialization.");
     this.#state = "open";
@@ -438,6 +458,57 @@ export class SSHConnection {
     );
   }
 
+  /** Never multiplex live terminal traffic with deployment transactions. Each session
+   * inherits this exact OpenSSH profile and shuts down when its parent disconnects. */
+  async startProcess(
+    input: RemoteProcessRequest,
+    onOutput: (data: string) => void,
+    signal?: AbortSignal,
+  ): Promise<RemoteProcess> {
+    if (!this.connected) throw new Error("Connect to the SSH host first.");
+    if (!this.#processes) throw new Error("SSH Runner lacks process management support.");
+    if (typeof onOutput !== "function") throw new Error("Expected a terminal output handler.");
+    if (signal?.aborted) throw canceled();
+    const request = validateProcessRequest(input);
+    const scope = [request.projectId, request.environment, request.mode === "shell" ? "shell" : "app"].join(
+      "/",
+    );
+    if (this.#sessions.has(scope))
+      throw new Error("A session is already active for this project and environment.");
+    const channel = new SSHConnection(this.#directory, this.#profile);
+    const controller = new AbortController();
+    const lifetime = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    const disposed = Promise.withResolvers<void>();
+    this.#sessions.set(scope, () => {
+      controller.abort();
+      return disposed.promise;
+    });
+    const dispose = async () => {
+      await channel.close();
+      this.#sessions.delete(scope);
+      disposed.resolve();
+    };
+    try {
+      await channel.connect(lifetime);
+      if (!channel.#processes) throw new Error("Dedicated SSH Runner lacks process management support.");
+      channel.#terminal = true;
+      return await startRemoteProcess(
+        request,
+        (method, params, decode, abort) => channel.#request(method, params, decode, abort),
+        onOutput,
+        lifetime,
+        dispose,
+      );
+    } catch (error) {
+      await dispose();
+      throw error;
+    }
+  }
+
+  #stopSessions() {
+    return Promise.all([...this.#sessions.values()].map((stop) => stop()));
+  }
+
   executeEngine(input: EngineRequest, signal: AbortSignal, onLog?: (log: JobLog) => void) {
     return this.#exclusive("engine", (rpc) => runJob(rpc, engineJob, input, signal, onLog));
   }
@@ -486,15 +557,16 @@ export class SSHConnection {
   async close(): Promise<void> {
     if (this.#state === "new" || this.#state === "closed") {
       this.#state = "closed";
+      await this.#stopSessions();
       return;
     }
     if (this.#state !== "closing") {
       this.#state = "closing";
       this.#error ??= new Error("SSH connection closed.");
-      this.#forceTimer = setTimeout(() => this.#kill(), 500);
+      this.#forceTimer = setTimeout(() => this.#kill(), this.#terminal ? 2000 : 500);
       this.#child?.stdin.end();
     }
-    await this.#closed.promise;
+    await Promise.all([this.#closed.promise, this.#stopSessions()]);
   }
 
   #request<T>(
@@ -512,7 +584,13 @@ export class SSHConnection {
     const line = frame({ jsonrpc: "2.0", id, method, params });
     return new Promise((resolve, reject) => {
       const abort = () => {
-        if (this.#active === entry) return this.#fail(canceled());
+        if (this.#active === entry) {
+          // Dropping the parent would stop unrelated PTYs. Drain one reply so
+          // transferProject can abort staging with its token, or confirm a commit
+          // that was already sent. Keep the normal timeout and response checks.
+          if (this.#sessions.size && method.startsWith("project.")) return;
+          return this.#fail(canceled());
+        }
         const index = this.#queue.indexOf(entry);
         if (index < 0) return;
         this.#queue.splice(index, 1);
@@ -548,6 +626,7 @@ export class SSHConnection {
               "project.status",
               "project.begin",
               "project.commit",
+              "process.start",
             ].includes(entry.method)
           ? 15 * 60_000
           : 60_000,
@@ -637,6 +716,12 @@ export class SSHConnection {
   #fail(error: Error) {
     if (this.#error || this.#state === "closed") return;
     this.#error = error;
+    // A PTY may already exist before the start acknowledgement. Deliver EOF
+    // first so the Runner can reap its descendants even when a launch is canceled.
+    if (this.#terminal) {
+      void this.close();
+      return;
+    }
     this.#kill();
   }
 
@@ -662,6 +747,7 @@ export class SSHConnection {
     }
     this.#error = error;
     this.#disconnected.abort(error);
+    void this.#stopSessions();
     for (const entry of [this.#active, ...this.#queue]) {
       entry?.cleanup();
       entry?.reject(error);

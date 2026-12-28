@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=../../../contracts/project/v2.schema.json
+version: 2
+project:
+  id: "6e889232-b3ac-4b62-802a-7ff5f29cc759"
+  name: counter
+adapters:
+  python: {}
+target:
+  hardware: jetson-orin-nano-series
+  jetpack: "6.2.1"
+  l4t: "36.4.4"
+files:
+  groups:
+    source:
+      include: ["main.py"]
+      required: true
+runtime:
+  type: python
+  entry: main.py

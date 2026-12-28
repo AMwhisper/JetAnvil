@@ -36,6 +36,8 @@ import { PreviewClient } from "./client.ts";
 import { ProjectDelivery, directoryError, deliverySummary } from "./project-delivery.ts";
 import { example, findProjects, markIssue, pickProject, pickSource, same, textFile } from "./files.ts";
 import { executionHint, initialView, Inputs } from "./model.ts";
+import { ProjectSessions } from "./processes.ts";
+import { processRequest } from "./process-request.ts";
 import { WorkspacePanel } from "./panel.ts";
 import { RemoteSession, profile, endpoint, rememberedEndpoint, workspaceParams } from "./remote.ts";
 import type {
@@ -45,6 +47,7 @@ import type {
   EngineOperation,
   DeploymentOperation,
   MediaAction,
+  ProcessAction,
   LiveAction,
   Tab,
   ViewMessage,
@@ -88,6 +91,19 @@ class Workspace {
   private probeError?: string;
   private pendingProbe?: Promise<unknown>;
   private readonly remote: RemoteSession;
+  private readonly sessions = new ProjectSessions(
+    () => {
+      const state = this.current;
+      if (this.stopped || !state || state.loading || state.revision !== this.revision) return;
+      this.publish({ ...state, revision: this.probe ? this.revision : ++this.revision });
+    },
+    (label) => {
+      if (this.stopped) return;
+      const warning = label + " · Could not confirm termination. Check the SSH host before restarting.";
+      this.output.appendLine(warning);
+      void window.showWarningMessage(warning);
+    },
+  );
   private readonly artifacts = new ArtifactSelection();
   private readonly engines = new EngineSession();
   private lastHost?: string;
@@ -164,6 +180,7 @@ class Workspace {
             this.probe &&
             ![
               "cancelProbe",
+              "processList",
               "stopStream",
               "showLogs",
               "device",
@@ -205,6 +222,14 @@ class Workspace {
     register("projectDirectory", () => this.chooseDirectory());
     register("projectPreview", () => this.publishFiles(false));
     register("projectDeploy", () => this.publishFiles(true));
+    for (const action of ["start", "debug", "restart", "stop", "focus", "shell", "closeShell"] as const)
+      register("process" + action[0]!.toUpperCase() + action.slice(1), (stamp) => {
+        // Native tree commands may arrive after the user has switched members.
+        if (stamp === undefined || stamp === String(this.revision)) return this.projectAction(action);
+      });
+    register("processList", () => {
+      if (workspace.isTrusted && this.remote.connected) return this.sessions.manage();
+    });
     register("workspaceStatus", () => this.workspaceAction(false));
     register("workspacePrepare", () => this.workspaceAction(true));
     register("artifactPreview", () => this.transfer(false));
@@ -277,7 +302,7 @@ class Workspace {
     this.revision++;
     this.cancel();
     this.cancelProbe();
-    await Promise.allSettled([this.pending, this.pendingProbe, this.remote.close()]);
+    await Promise.allSettled([this.pending, this.pendingProbe, this.sessions.close(), this.remote.close()]);
   }
 
   async safe<T>(action: () => T): Promise<Awaited<T> | undefined> {
@@ -353,7 +378,7 @@ class Workspace {
     this.selection = undefined;
     this.current = undefined;
     this.panel.dispose();
-    const closed = this.remote.close();
+    const closed = Promise.allSettled([this.sessions.close(), this.remote.close()]);
     void commands.executeCommand("setContext", "jetanvil.sshConnected", false);
     void commands.executeCommand("setContext", "jetanvil.canPrepareWorkspace", false);
     void commands.executeCommand("setContext", "jetanvil.artifactReady", false);
@@ -377,7 +402,10 @@ class Workspace {
     this.invalidate();
     // Members of one workspace can share the authenticated session, never the approved file plan.
     const sameGroup = selection && selection.path === this.selection?.path;
-    if (this.uri && !same(this.uri, file) && !sameGroup) void this.remote.close();
+    if (this.uri && !same(this.uri, file) && !sameGroup) {
+      void this.sessions.close();
+      void this.remote.close();
+    }
     this.remote.resetWorkspace();
     this.engines.reset();
     this.diagnostics.clear();
@@ -446,7 +474,15 @@ class Workspace {
       ssh.engine = this.engines.view(state, ssh);
       ssh.deployment = this.engines.deployment.view(state, ssh);
     }
-    this.current = { ...state, canExecute, executionHint: hint, discovery, ssh };
+    const foundation =
+      state.foundation && this.delivery && workspace.isTrusted
+        ? this.sessions.decorate(
+            state.foundation,
+            this.delivery,
+            state.dirty ? "Save jetanvil.yaml first." : undefined,
+          )
+        : state.foundation;
+    this.current = { ...state, foundation, canExecute, executionHint: hint, discovery, ssh };
     if (updateTree) {
       this.setRemoteCommands(ssh.engine?.actions ?? [], ssh.deployment?.actions ?? []);
       void commands.executeCommand("setContext", "jetanvil.hasImage", !!ssh.deployment?.image);
@@ -543,18 +579,21 @@ class Workspace {
     } catch (error) {
       if (revision !== this.revision || this.stopped) return;
       const issue = abort.signal.aborted
-        ? kind === "project"
-          ? "Transfer interrupted. The active release may have changed. Reconnect if needed and preview again."
-          : kind === "artifacts"
-            ? "Transfer canceled. Preview changes again."
-            : kind === "video"
-              ? "Video selection canceled."
-              : kind === "image"
-                ? "Image selection canceled."
-                : "Device probe canceled."
+        ? kind === "process"
+          ? "Process action interrupted. Check the session status."
+          : kind === "project"
+            ? "Transfer interrupted. The active release may have changed. Reconnect if needed and preview again."
+            : kind === "artifacts"
+              ? "Transfer canceled. Preview changes again."
+              : kind === "video"
+                ? "Video selection canceled."
+                : kind === "image"
+                  ? "Image selection canceled."
+                  : "Device probe canceled."
         : message(error);
       if (kind === "connect" || kind === "workspace") this.remote.error = issue;
       else if (kind === "project") this.delivery?.clear(issue);
+      else if (kind === "process" && this.delivery) this.delivery.processError = issue;
       else if (kind === "artifacts") this.artifacts.result = { error: issue };
       else this.probeError = issue;
       this.output.appendLine(issue);
@@ -571,6 +610,7 @@ class Workspace {
   }
 
   private async resetConnection() {
+    void this.sessions.close();
     this.delivery?.clear();
     this.engines.reset();
     this.candidates = [];
@@ -633,7 +673,7 @@ class Workspace {
 
   private async disconnect() {
     if (this.probe || this.controller.activeId || !this.remote.connected) return;
-    const closed = this.remote.close();
+    const closed = Promise.allSettled([this.sessions.close(), this.remote.close()]);
     await this.resetConnection();
     await closed;
     return true;
@@ -654,6 +694,139 @@ class Workspace {
     if (value) this.directories.set(delivery.key, value);
     else this.directories.delete(delivery.key);
     return this.refresh();
+  }
+
+  private async checkMember(delivery: ProjectDelivery, selection?: Selection) {
+    const unsaved = workspace.textDocuments.some(
+      (d) =>
+        d.isDirty &&
+        d.uri.scheme === "file" &&
+        (d.uri.fsPath.startsWith(delivery.root + "/") || d.uri.fsPath === selection?.path),
+    );
+    if (unsaved) throw Error("Save project files and workspace settings before continuing.");
+    // Recheck the selected member even when its manifest is outside a watched VS Code root.
+    if (selection) {
+      const catalog = await loadCatalog(selection, this.approvedRoots);
+      const member = catalog.plan.members.find((m) => m.alias === selection.alias);
+      if (
+        !member ||
+        member.project.id !== this.current?.foundation?.projectId ||
+        member.environment.name !== this.current?.environment ||
+        catalog.roots.get(member.alias) !== delivery.root
+      )
+        throw Error("Workspace membership changed. Reopen the workspace before continuing.");
+    }
+  }
+
+  private async projectAction(action: ProcessAction) {
+    const state = this.current;
+    const delivery = this.delivery;
+    const client = this.remote.client;
+    const host = this.remote.label;
+    if (
+      !workspace.isTrusted ||
+      !state?.foundation ||
+      !delivery ||
+      !client ||
+      !host ||
+      this.probe ||
+      this.stopped ||
+      this.confirming ||
+      state.loading ||
+      state.revision !== this.revision
+    )
+      return;
+    const shell = action === "shell" || action === "closeShell";
+    const session = this.sessions.get(delivery.key, shell ? "shell" : "app");
+    if (action === "stop" || action === "closeShell") {
+      await session?.stop();
+      return session ? { ...session.view } : undefined;
+    }
+    if (action === "focus" || (shell && session?.view.status === "running")) {
+      session?.focus();
+      return;
+    }
+    const restart = action === "restart";
+    if (restart && session?.view.status !== "running") return;
+    if (!restart && session && ["running", "starting", "stopping"].includes(session.view.status)) return;
+    if (state.dirty || !delivery.release) return this.show("plan");
+    const mode = restart ? session!.view.mode : shell ? "shell" : action === "debug" ? "debug" : "run";
+    const request = processRequest(delivery, mode);
+    const selection = this.selection;
+    const title = restart
+      ? "Restart Project"
+      : shell
+        ? "Open Remote Terminal"
+        : mode === "debug"
+          ? "Debug with pdb"
+          : "Start Project";
+    const label = ["JetAnvil", state.foundation.alias ?? state.project, state.environment, mode, host].join(
+      " · ",
+    );
+    const run = request.runtime;
+    const description = (request.directory.startsWith("/") ? "" : "~/") + request.directory;
+    const detail = run
+      ? [
+          run.type + " · " + run.entry,
+          run.args.length + " arguments",
+          Object.keys(run.env).length + " environment variables",
+        ].join(" · ")
+      : "Interactive Bash · Commands run as the SSH user";
+    const option = {
+      label: title,
+      description: host + " · " + description,
+      detail: detail + " · Release " + request.releaseId.slice(0, 12),
+    };
+    this.confirming = true;
+    try {
+      const answer = await window.showQuickPick([option, { label: "Cancel" }], {
+        title: "JetAnvil · " + state.project + " · " + state.environment,
+        placeHolder: restart
+          ? "Stop the selected process and launch the verified release?"
+          : "Only proceed with a trusted release and host. Disconnecting ends this session.",
+      });
+      if (answer !== option) return;
+    } finally {
+      this.confirming = false;
+    }
+    if (
+      state.revision !== this.revision ||
+      delivery !== this.delivery ||
+      this.remote.client !== client ||
+      !workspace.isTrusted ||
+      this.stopped ||
+      this.probe ||
+      delivery.release?.previous !== request.releaseId
+    )
+      return;
+    delivery.processError = undefined;
+    const reply = await this.deviceOperation(
+      "process",
+      async (signal) => {
+        await this.checkMember(delivery, selection);
+        await delivery.recheck(client, signal);
+        signal.throwIfAborted();
+        if (restart) {
+          if (session!.view.status !== "running") throw Error("The original process is no longer running.");
+          await session!.stop();
+          if (this.sessions.get(delivery.key, "app")?.view.status !== "stopped")
+            throw Error("Stop could not be confirmed. Inspect the SSH host first.");
+        }
+        signal.throwIfAborted();
+        if (
+          !workspace.isTrusted ||
+          delivery !== this.delivery ||
+          client !== this.remote.client ||
+          this.stopped
+        )
+          throw Error("Session changed. Verify the release again.");
+        const started = await this.sessions.launch(client, delivery.key, label, request, signal);
+        this.output.appendLine(label + " · " + started.status + (started.pid ? " · PID " + started.pid : ""));
+        return started;
+      },
+      false,
+    );
+    return reply?.result;
   }
 
   private async publishFiles(write: boolean) {
@@ -704,25 +877,7 @@ class Workspace {
     )
       return;
     const reply = await this.deviceOperation("project", async (signal) => {
-      const unsaved = workspace.textDocuments.some(
-        (d) =>
-          d.isDirty &&
-          d.uri.scheme === "file" &&
-          (d.uri.fsPath.startsWith(delivery.root + "/") || d.uri.fsPath === selection?.path),
-      );
-      if (unsaved) throw Error("Save project files and workspace settings before publishing.");
-      // Recheck the selected member even when its manifest is outside a watched VS Code root.
-      if (selection) {
-        const catalog = await loadCatalog(selection, this.approvedRoots);
-        const member = catalog.plan.members.find((m) => m.alias === selection.alias);
-        if (
-          !member ||
-          member.project.id !== state.foundation!.projectId ||
-          member.environment.name !== state.environment ||
-          catalog.roots.get(member.alias) !== delivery.root
-        )
-          throw Error("Workspace membership changed. Reopen the workspace before publishing.");
-      }
+      await this.checkMember(delivery, selection);
       signal.throwIfAborted();
       let last = 0;
       const result = await delivery.transfer(client, write, signal, (progress) => {
@@ -1495,6 +1650,7 @@ class Workspace {
     if (this.current?.revision !== this.revision) return;
     if (m.type === "liveInput" && !this.current.foundation) return this.liveInput(m.action);
     if (this.probe && !["tab", "cancelProbe", "showLogs"].includes(m.type)) return;
+    if (m.type === "process") return this.projectAction(m.action);
     if (m.type === "member") return this.chooseMember(m.name);
     if (m.type === "profile") return this.switchProfile(m.name);
     if (

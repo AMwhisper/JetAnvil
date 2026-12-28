@@ -1,5 +1,11 @@
 import { taskNames, type TaskName } from "@jetanvil/core";
-import { scenarioLabels, type Scenario, type ViewMessage, type DeviceId } from "./protocol.ts";
+import {
+  processActions,
+  scenarioLabels,
+  type Scenario,
+  type ViewMessage,
+  type DeviceId,
+} from "./protocol.ts";
 
 export function isDeviceId(id: unknown): id is DeviceId {
   return id === "local" || id === "orin-sample";
@@ -45,6 +51,11 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
     case "execute":
     case "showLogs":
       return { type };
+    case "process": {
+      const action = processActions.find((key) => key === (raw as Record<string, unknown>).action);
+      if (action) return { type, action };
+      break;
+    }
     case "artifactSelect": {
       const { role } = raw as Record<string, unknown>;
       if (role === "model" || role === "application" || role === "engine") return { type, role };

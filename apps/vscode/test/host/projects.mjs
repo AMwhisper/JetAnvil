@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { draftProject, discoverProject } from "@jetanvil/discovery";
 import { projectInputs } from "@jetanvil/discovery/deployment";
 
-export async function prepareProjects(workspace, remote, roots) {
+export async function prepareProjects(workspace, remote, roots, processes) {
   if (roots.length !== 2 || !/\/jetanvil-loopback-[^/]+\/remote-home$/.test(remote))
     throw Error("Use the isolated SSH test with exactly two project roots.");
   const projects = {};
@@ -35,6 +35,22 @@ export async function prepareProjects(workspace, remote, roots) {
       const file = join(dir, path);
       mkdirSync(dirname(file), { recursive: true });
       copyFileSync(from, file);
+    }
+    if (processes) {
+      // A fresh subdirectory prevents project modules or pdb startup files from shadowing the probe.
+      mkdirSync(join(dir, "ja-probe"));
+      copyFileSync(new URL("./probe.py", import.meta.url), join(dir, "ja-probe/check.py"));
+      counts[key]++;
+      config.runtime = {
+        type: "python",
+        entry: "ja-probe/check.py",
+        cwd: "ja-probe",
+        args: [key],
+        env: { JA_MEMBER: key },
+        terminal: true,
+        restart: "never",
+      };
+      config.debug = { type: "pdb", mode: "launch", terminal: true };
     }
     writeFileSync(join(dir, "jetanvil.yaml"), JSON.stringify(config));
   }

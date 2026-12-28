@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-Version 0.2.18 adds incremental deployment over SSH for Project v2. Each project and environment has an independent release directory. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
+Version 0.2.19 adds remote terminals, process controls and Python debugging to the incremental SSH deployment workflow introduced in 0.2.18. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
 
 ## Preview a multi-project workspace
 
@@ -33,7 +33,43 @@ deployment:
   directory: apps/dashboard-dev
 ```
 
-This example publishes to `~/apps/dashboard-dev/current`. See the [multi-file deployment guide](https://github.com/AMwhisper/JetAnvil/blob/main/docs/vscode/projects.md) for details. The remaining sections describe the v1 example workflow.
+This example publishes to `~/apps/dashboard-dev/current`. See the [multi-file deployment guide](https://github.com/AMwhisper/JetAnvil/blob/main/docs/vscode/projects.md) for details.
+
+## Run and debug Project v2 applications
+
+For two runnable examples, open the repository root in VS Code, run **JetAnvil: Open JetAnvil Workspace** and select [examples/processes/jetanvil.workspace.yaml](https://github.com/AMwhisper/JetAnvil/blob/main/examples/processes/jetanvil.workspace.yaml). Deploy and start `clock` and `counter` separately in their default managed directories. Each publishes one Python file and runs on an Ubuntu SSH host without Jetson hardware. **No registry capabilities** is expected for these standard library examples.
+
+Press Enter in `counter` to increment the count. Choose **Restart** to reset it. Press Enter in `clock` to check that its uptime kept increasing. Type `q` to exit either application. For a Python debugging exercise, stop `counter`, select **Debug**, and enter `break 7`, `continue` and `p count` at successive `(Pdb)` prompts. Enter `continue`, press Enter at the counter prompt, then enter `p count` again to see the value change from 0 to 1.
+
+After **Deploy Files** succeeds, open **Remote processes**. If you switched back to a project or reconnected, select **Preview changes** first. Check for **Up to date** to confirm the files under `current` match the project. Review and publish any intended changes before launching a new session.
+
+Try **Open remote terminal** with `dashboard`, then switch to `metrics`, verify its release and open its own terminal. Each opens Bash in that release directory without an application entry. **Terminal commands and applications execute on the selected host with the SSH account’s permissions.** Check the host, directory and release ID before confirming a launch or restart. JetAnvil does not automatically install packages, build v2 projects or launch ROS 2 nodes.
+
+For your own project, add a relative entry path to the single-environment configuration, `defaults` or a specific environment. Include the file in the deployment and use its path in the published layout. To run a prebuilt executable, set `runtime.type` to `binary` and select a file with execute permission.
+
+```yaml
+runtime:
+  type: python
+  entry: src/main.py
+```
+
+Save your changes and verify the release again. Each project and environment can run one application in normal or debug mode alongside its own Bash terminal. Each terminal uses a dedicated SSH connection to the same host and closes with the parent session. Switching workspace members leaves existing sessions running.
+
+| Remote processes | Command Palette | Effect |
+| --- | --- | --- |
+| **Open remote terminal** or **Show remote terminal** | **JetAnvil: Open Remote Terminal** | Open Bash or return to the existing shell |
+| **Close shell** | **JetAnvil: Close Remote Terminal** | End the shell session |
+| **Start** | **JetAnvil: Start Project** | Launch the configured Python script or binary |
+| **Debug** | **JetAnvil: Debug Project with Python pdb** | Launch Python under `pdb`. Stop a running application first. Enter `help` at the `(Pdb)` prompt |
+| **Show terminal** | **JetAnvil: Show Project Terminal** | Return to the application or debugger |
+| **Restart** | **JetAnvil: Restart Project** | Restart in the same mode using the currently verified release |
+| **Stop** | **JetAnvil: Stop Project** | Stop the selected application or debugger and leave its shell running |
+
+Use **JetAnvil: Manage Remote Sessions** to check PIDs and release IDs across projects. Select a session, then **Show Terminal** or **Stop Session**. Publishing new files does not restart existing sessions. Closing a terminal ends its session. **Disconnect** ends all sessions on the connection. Launch them manually after reconnecting.
+
+For a local test, build the VSIX in the source checkout and run `npm run vscode:processes` on Ubuntu. It exercises real processes and Python `pdb` over temporary loopback SSH with standalone diagnostics in two projects imported for the test. See [remote terminals and processes](https://github.com/AMwhisper/JetAnvil/blob/main/docs/vscode/processes.md) for prerequisites and limitations.
+
+The following sections cover the v1 example workflow.
 
 ## Connect to a remote device
 

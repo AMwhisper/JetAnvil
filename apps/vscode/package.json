@@ -2,8 +2,8 @@
   "name": "jetanvil",
   "license": "MIT",
   "displayName": "JetAnvil",
-  "description": "Deploy multi-file projects over SSH, inspect Jetson dependencies and manage independent project releases in one workspace.",
-  "version": "0.2.18",
+  "description": "Deploy independent projects to Jetson over SSH. Run, stop, restart and debug verified releases in VS Code terminals.",
+  "version": "0.2.19",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -437,6 +437,62 @@
         "title": "Deploy Project Files",
         "icon": "$(cloud-upload)",
         "enablement": "!jetanvil.busy && isWorkspaceTrusted && jetanvil.projectV2 && jetanvil.projectReady"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.processStart",
+        "title": "Start Project",
+        "icon": "$(play)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.processDebug",
+        "title": "Debug Project with Python pdb",
+        "icon": "$(debug-alt)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.processRestart",
+        "title": "Restart Project",
+        "icon": "$(debug-restart)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.processStop",
+        "title": "Stop Project",
+        "icon": "$(debug-stop)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.processFocus",
+        "title": "Show Project Terminal",
+        "icon": "$(terminal)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.processShell",
+        "title": "Open Remote Terminal",
+        "icon": "$(terminal-bash)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.processCloseShell",
+        "title": "Close Remote Terminal",
+        "icon": "$(close)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.processList",
+        "title": "Manage Remote Sessions",
+        "icon": "$(list-tree)",
+        "enablement": "isWorkspaceTrusted && jetanvil.sshConnected"
       }
     ],
     "viewsContainers": {

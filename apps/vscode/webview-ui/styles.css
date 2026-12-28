@@ -541,6 +541,15 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 .project-delta .foundation-files li > code { grid-column: 1 / -1; }
 .project-delta .digest { font-size: .9em; }
 .project-delivery .artifact-actions .row > [role="status"] { flex: 1 1 19em; }
+.member-process { font-size: .94em; margin-top: 3px; }
+.project-processes .project-route > :first-child { display: grid; gap: 4px; }
+.project-processes code { white-space: pre-wrap; unicode-bidi: isolate; user-select: all; }
+.project-processes .controls { gap: 4px 10px; }
+.process-identity { min-width: 0; max-width: 100%; }
+.process-identity summary { width: fit-content; }
+.process-identity[open] { flex: 1 0 100%; }
+.process-identity[open] .muted { margin-top: 4px; }
+.process-notes { padding: 8px 12px; background: var(--hover); border-top: 1px solid var(--line); }
 @media (max-width: 540px) {
   .foundation-files li { grid-template-columns: minmax(0, 1fr) auto; }
   .foundation-files li code { grid-column: 1 / -1; }

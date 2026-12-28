@@ -257,7 +257,10 @@ def main():
     parser.add_argument("--check", action="store_true", help="automatically check the video demo and exit")
     parser.add_argument("--projects", nargs="*", metavar="ROOT",
                         help="test two project copies from the VSIX on the loopback host")
+    parser.add_argument("--processes", action="store_true", help="exercise interactive PTYs with --projects")
     args = parser.parse_args()
+    if args.processes and args.projects is None:
+        parser.error("--processes requires --projects")
     if args.projects is not None and (args.video or len(args.projects) not in (0, 2)):
         parser.error("--projects takes zero or two project roots and cannot be used with --video")
     if not args.video and (args.release or args.check or args.live):
@@ -301,6 +304,9 @@ Host ja-loopback ja-untrusted
 """)
         env = {**os.environ, "JETANVIL_SSH_TEST_CONFIG": str(config), "JETANVIL_LOOPBACK_HOME": str(remote)}
         env.pop("JETANVIL_PROJECT_TEST", None)
+        env.pop("JETANVIL_PROCESS_TEST", None)
+        if args.processes:
+            env["JETANVIL_PROCESS_TEST"] = "1"
         if args.projects is not None:
             env["JETANVIL_PROJECT_TEST"] = json.dumps([str(Path(p).resolve(strict=True)) for p in args.projects])
         return run_driver(listener, host, client, remote, resources, env, args.video)

@@ -36,3 +36,9 @@ export {
   type ProjectProgress,
   type ProjectPlan,
 } from "./project.ts";
+export {
+  validateProcessRequest,
+  type RemoteProcess,
+  type RemoteProcessExit,
+  type RemoteProcessRequest,
+} from "./process.ts";

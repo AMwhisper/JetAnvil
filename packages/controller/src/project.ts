@@ -85,13 +85,13 @@ function parts(path: string) {
   return components;
 }
 
-function filePath(path: string) {
+export function filePath(path: string) {
   if (parts(path).some((p) => [".git", ".ssh", ".jetanvil"].includes(p.toLowerCase())))
     throw new Error("Protected project path.");
   return path;
 }
 
-function destination({ projectId, environment, directory }: ProjectTarget): ProjectTarget {
+export function destination({ projectId, environment, directory }: ProjectTarget): ProjectTarget {
   if (
     typeof projectId !== "string" ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(projectId) ||

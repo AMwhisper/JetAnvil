@@ -1,0 +1,276 @@
+"""Real SSH bootstrap and controlling PTYs. All entry points and homes are disposable fixtures."""
+
+import base64
+import copy
+import os
+import re
+import signal
+import time
+from pathlib import Path
+
+import pytest
+
+from test_runner_artifacts import session
+from test_runner_project import COMMIT, SECOND, plan, upload
+
+START = "process.start"
+POLL = "process.poll"
+STOP = "process.stop"
+SCRIPT = b"""import os, sys
+import helper
+print("ctty", os.isatty(0), os.getsid(0), os.tcgetpgrp(0))
+print("args", repr(sys.argv[1:]), helper.x, os.environ.get("FIXTURE"))
+print("cwd", os.getcwd(), os.environ["TERM"])
+print("ready")
+for line in sys.stdin:
+    print("received", line.strip(), "cols", os.get_terminal_size().columns)
+    if line.strip() == 'finish':
+        sys.exit(23)
+"""
+DATA = {"src/app.py": SCRIPT, "src/helper.py": b"x = 17\n", "settings/value": b"fixed\n",
+        "bin/version": b"#!/bin/sh\nprintf 'version %s' \"$1\"\n"}
+
+
+def launch(home, data=None, *, mode="run", entry="src/app.py", project=None, directory=None):
+    data = DATA if data is None else data
+    request = plan(data, directory=directory, **({"project": project} if project else {}))
+    with session(home) as call:
+        release = call(COMMIT, upload(call, request, data, list(range(len(data)))))["previous"]
+    del request["files"]
+    request.update(mode=mode, releaseId=release, cols=80, rows=24)
+    if mode != "shell":
+        request.update(runtime={"type": "python", "entry": entry, "args": [], "env": {}})
+    return request
+
+
+def token(start):
+    return {"sessionId": start["sessionId"]}
+
+
+def poll(call, start, data=None, **extra):
+    params = {**token(start), **extra}
+    if data is not None:
+        params["input"] = base64.b64encode(data).decode()
+    result = call(POLL, params)
+    assert result["sessionId"] == start["sessionId"]
+    assert 0 <= result["accepted"] <= len(data or b"")
+    text = base64.b64decode(result["output"], validate=True)
+    assert len(text) <= 65536
+    assert result["status"] in ("running", "exited")
+    assert ("exitCode" in result) == (result["status"] == "exited")
+    return result, text
+
+
+def read(call, start, until=None, send=None, **extra):
+    data = b""
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline:
+        state, output = poll(call, start, send, **extra)
+        if send:
+            send = send[state["accepted"]:] or None
+        data += output
+        if state["status"] == "exited" or (until and until in data):
+            if until:
+                assert until in data
+            return state, data
+        time.sleep(0.01)
+    pytest.fail(f"Timed out reading terminal output: {data[-200:]!r}")
+
+
+def stop(call, start):
+    assert call(STOP, token(start)) == {**token(start), "stopped": True}
+    assert not Path("/proc", str(start["pid"])).exists()
+
+
+def test_run_with_controlling_terminal_args_env_cwd_resize_input_and_status(tmp_path):
+    request = launch(tmp_path)
+    request["runtime"].update(cwd="settings", args=["$(touch trap)", "hello world", "-q"],
+                              env={"FIXTURE": "bar"})
+    with session(tmp_path) as call:
+        start = call(START, request)
+        assert re.fullmatch(r"[0-9a-f]{32}", start["sessionId"])
+        assert start == {**token(start), "releaseId": request["releaseId"], "pid": start["pid"], "mode": "run"}
+        _, output = read(call, start, b"ready")
+        assert f"ctty True {start['pid']} {start['pid']}".encode() in output
+        assert b"args ['$(touch trap)', 'hello world', '-q'] 17 bar" in output
+        assert b"/files/settings xterm-256color" in output
+        assert not list(tmp_path.rglob("trap"))
+        assert not list(tmp_path.rglob("__pycache__"))
+        state, output = read(call, start, b"received hello cols 121", b"hello\n", cols=121, rows=50)
+        assert state["status"] == "running"
+        state, output = read(call, start, send=b"finish\n")
+        assert b"received finish" in output
+        assert state["exitCode"] == 23
+        call(START, request, -32017)
+        call(STOP, token(start), -32018)
+
+
+def test_terminal_binary_and_python_debugger(tmp_path):
+    request = launch(tmp_path, entry="bin/version")
+    request["runtime"].update(type="binary", args=["3.1"])
+    with session(tmp_path) as call:
+        call(START, dict(request, mode="debug"), -32018)
+        state, output = read(call, call(START, request))
+        assert output == b"version 3.1" and state["exitCode"] == 0
+    request["mode"] = "debug"
+    request["runtime"].update(type="python", entry="src/app.py")
+    with session(tmp_path) as call, session(tmp_path) as shell:
+        start = call(START, request)
+        assert start["mode"] == "debug"
+        read(call, start, b"(Pdb)")
+        read(call, start, b"(Pdb)", b"next\n")
+        _, out = read(call, start, b"(Pdb)", b"p 17+25\n")
+        assert b"42" in out
+        bash = {k: v for k, v in request.items() if k != "runtime"}
+        term = shell(START, dict(bash, mode="shell"))
+        assert term["mode"] == "shell"
+        state, output = read(shell, term, send=b"pwd; stty size; exit 7\n")
+        assert state["exitCode"] == 7
+        assert b"/files\r\n" in output and b"24 80\r\n" in output
+        stop(call, start)
+
+
+def test_preserves_final_large_and_binary_output(tmp_path):
+    request = launch(tmp_path, {"src/app.py": b"import sys\nsys.stdout.buffer.write(b'\\xff' * 152000)"})
+    with session(tmp_path) as call:
+        state, out = read(call, call(START, request))
+        assert state["exitCode"] == 0 and out == b"\xff" * 152000
+
+
+def test_leader_exit_reaps_background_writer_and_drains_output(tmp_path):
+    entry = b"""import os, sys, time
+child = os.fork()
+if child:
+    print(f'child {child} ready')
+    time.sleep(0.05)
+    sys.exit(13)
+os.setsid()
+while True:
+    os.write(1, b'x' * 4096)
+"""
+    request = launch(tmp_path, {"src/app.py": entry})
+    with session(tmp_path) as call:
+        state, output = read(call, call(START, request))
+        assert state["exitCode"] == 13
+        child = int(re.search(rb"child (\d+) ready", output)[1])
+        assert not Path(f"/proc/{child}").exists()
+
+
+def test_shared_uuid_lock_independent_publish_stop_and_restart(tmp_path):
+    first = launch(tmp_path)
+    second = launch(tmp_path, project=SECOND, directory=str(tmp_path / "second"))
+    clone = launch(tmp_path, directory="clone")
+    with session(tmp_path) as a, session(tmp_path) as b, session(tmp_path) as restart:
+        left = a(START, first)
+        right = b(START, second)
+        read(a, left, b"ready")
+        read(b, right, b"ready")
+        restart(START, first, -32017)
+        restart(START, dict(clone, mode="debug"), -32017)
+        a(STOP, token(right), -32018)
+        b(STOP, {**token(right), "pid": left["pid"]}, -32018)
+        b(POLL, token(left), -32018)
+        a(START, second, -32017)
+        a("device.discover", {}, -32017)
+        read(a, left, b"received active", b"active\n")
+        # A new release may be published beside a running process. It never moves its cwd.
+        updated_data = {**DATA, "src/app.py": SCRIPT.replace(b"ready", b"updated")}
+        request = plan(updated_data)
+        with session(tmp_path) as writer:
+            fresh = writer(COMMIT, upload(writer, request, updated_data, [2]))["previous"]
+        assert first["releaseId"] in os.readlink(f"/proc/{left['pid']}/cwd")
+        stop(a, left)
+        restart(START, first, -32016)
+        new = restart(START, {**first, "releaseId": fresh})
+        assert new["sessionId"] != left["sessionId"]
+        read(restart, new, b"updated")
+        read(b, right, b"received unchanged", b"unchanged\n")
+        stop(restart, new)
+        stop(b, right)
+
+
+def test_input_limits_and_session_ownership(tmp_path):
+    request = launch(tmp_path)
+    with session(tmp_path) as call:
+        start = call(START, request)
+        read(call, start, b"ready")
+        for invalid in [{"cols": 80}, {"rows": False, "cols": 2}, {"rows": 501, "cols": 80},
+                        {"input": ""}, {"input": "&"}, {"input": "AB=="}, {"input": None},
+                        {"input": base64.b64encode(bytes(4097)).decode()}, {"pid": os.getpid()}]:
+            call(POLL, {**token(start), **invalid}, -32018)
+        read(call, start, b"received ok", b"ok\n")
+        stop(call, start)
+
+
+def test_runtime_whitelist_and_binding(tmp_path):
+    request = launch(tmp_path)
+    with session(tmp_path) as call:
+        for extra in [{"mode": "shell"}, {"mode": "eval"}, {"pid": 1}, {"cols": True}, {"cols": 1},
+                      {"rows": 501}, {"projectId": "../outside"}, {"environment": "../dev"}, {"runtime": []}]:
+            call(START, {**request, **extra}, -32018)
+        for extra in [{"entry": "/bin/bash"}, {"entry": "../main.py"}, {"type": "service"}, {"cwd": ".."},
+                      {"cwd": "/"}, {"command": "pwd"}, {"args": ["\0"]}, {"args": ["界" * 1400]},
+                      {"args": ["x"] * 129}, {"args": [None]}, {"env": {str(i): "1" for i in range(65)}}]:
+            call(START, {**request, "runtime": {**request["runtime"], **extra}}, -32018)
+        for key in ("PATH", "PYTHONPATH", "BASH_ENV", "HOME", "_invalid", "LD_PRELOAD"):
+            bad = copy.deepcopy(request)
+            bad["runtime"]["env"] = {key: "value"}
+            call(START, bad, -32018)
+        for extra in [{"projectId": SECOND}, {"environment": "other"}, {"releaseId": "0" * 64},
+                      {"directory": "/tmp"}, {"directory": "absent"}]:
+            call(START, {**request, **extra}, -32016)
+        for extra in [{"entry": "fake"}, {"type": "binary"}, {"cwd": "missing"}]:
+            call(START, {**request, "runtime": {**request["runtime"], **extra}}, -32016)
+        assert not (tmp_path / "absent").exists()
+        stop(call, call(START, request))
+
+
+@pytest.mark.parametrize("drift", ["link", "unexpected", "bytes", "mode", "pointer"])
+def test_every_launch_revalidates_the_entire_release(tmp_path, drift):
+    request = launch(tmp_path)
+    root = tmp_path / request["directory"] / "current"
+    target = root / "settings/value"
+    if drift == "link":
+        target.unlink()
+        target.symlink_to(root / "src/app.py")
+    elif drift == "unexpected":
+        (root / "new.py").touch()
+    elif drift == "bytes":
+        target.write_bytes(b"drift\n")
+    elif drift == "mode":
+        target.chmod(0o700)
+    elif drift == "pointer":
+        root.unlink()
+        root.symlink_to(tmp_path)
+    with session(tmp_path) as call:
+        call(START, request, -32016)
+
+
+@pytest.mark.parametrize("end", ["stop", "eof", signal.SIGTERM, signal.SIGHUP])
+def test_disconnect_reaps_detached_descendants_and_releases_lock(tmp_path, end):
+    entry = b"""import os, signal, subprocess, sys, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True)
+print('runner', os.getppid(), 'child', child.pid, 'ready')
+time.sleep(60)
+"""
+    request = launch(tmp_path, {"src/app.py": entry})
+    with session(tmp_path) as call:
+        start = call(START, request)
+        _, output = read(call, start, b"ready")
+        runner, child = map(int, re.search(rb"runner (\d+) child (\d+) ready", output).groups())
+        if end == "stop":
+            stop(call, start)
+        elif end != "eof":
+            assert str(runner) in Path(f"/proc/self/task/{os.getpid()}/children").read_text().split()
+            os.kill(runner, end)
+    assert not Path(f"/proc/{start['pid']}").exists()
+    assert not Path(f"/proc/{child}").exists()
+    with session(tmp_path) as call:
+        stop(call, call(START, request))
+
+
+def test_standalone_runner_has_no_process_capability(tmp_path):
+    from test_runner import INIT, request, run
+    _, result = run(tmp_path, INIT, request(1, START, mode="shell"))
+    assert result["error"]["code"] == -32601

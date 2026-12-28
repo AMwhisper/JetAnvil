@@ -108,6 +108,7 @@ export type Discovery = {
     | "workspace"
     | "artifacts"
     | "project"
+    | "process"
     | "engine"
     | "deployment"
     | "image"
@@ -171,7 +172,29 @@ export type ProjectDeliveryView = {
     previous: string | null;
   };
 };
+export const processActions = ["start", "debug", "restart", "stop", "focus", "shell", "closeShell"] as const;
+export type ProcessAction = (typeof processActions)[number];
+export type ProcessView = {
+  mode: "run" | "debug" | "shell";
+  status: "starting" | "running" | "stopping" | "stopped" | "exited" | "lost";
+  releaseId: string;
+  pid?: number;
+  sessionId?: string;
+  exitCode?: number;
+  error?: string;
+};
+export type ProjectProcessView = {
+  entry?: string;
+  type?: string;
+  blocked?: string;
+  debugBlocked?: string;
+  shellBlocked?: string;
+  app?: ProcessView;
+  shell?: ProcessView;
+  error?: string;
+};
 export type FoundationView = {
+  process?: ProjectProcessView;
   delivery?: ProjectDeliveryView;
   projectId: string;
   workspace?: string;
@@ -179,7 +202,7 @@ export type FoundationView = {
   profiles: string[];
   device?: string;
   alias?: string;
-  members: { alias: string; name: string; environment: string }[];
+  members: { alias: string; name: string; environment: string; projectId?: string; status?: string }[];
   adapters: string[];
   bindings: { consumer: string; provider?: string; status: string; candidates: string[] }[];
   pending: string[];
@@ -251,6 +274,7 @@ export type ViewMessage =
   | { type: "sshConnect" }
   | { type: "sshReconnect" }
   | { type: "sshDisconnect" }
+  | { type: "process"; action: ProcessAction }
   | { type: "projectDirectory" | "projectPreview" | "projectDeploy" }
   | { type: "workspaceStatus" }
   | { type: "workspacePrepare" }

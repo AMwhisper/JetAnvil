@@ -272,3 +272,123 @@ it("suppresses deployment of failed or unsaved previews and still lets the user 
     expect(html).not.toMatch(/Deploy Files|bin\/show|disabled="">Change directory/);
   }
 });
+
+const deployed = { ...delivery, plan: { ...plan, current: true, needed: [], removed: [] } };
+const running = {
+  mode: "run" as const,
+  status: "running" as const,
+  pid: 4312,
+  releaseId: "b".repeat(64),
+  sessionId: "3".repeat(32),
+};
+function processPage(
+  process: NonNullable<FoundationView["process"]>,
+  state: Partial<ViewState> = {},
+  selected: ProjectDeliveryView = deployed,
+) {
+  return render(
+    {
+      ...view,
+      delivery: selected,
+      members: view.members.map((item, i) => ({ ...item, status: i ? "Debugging" : "Running" })),
+      process: { type: "python", entry: "src/dashboard.py", ...process },
+    },
+    { ssh, discovery, ...state },
+  );
+}
+
+it("distinguishes workspace member status, shell and application identities, and release drift", () => {
+  const shell = {
+    ...running,
+    mode: "shell" as const,
+    pid: 4387,
+    releaseId: plan.previous!,
+    sessionId: "4".repeat(32),
+  };
+  const html = processPage({ app: running, shell });
+  expect(html).toMatch(/<strong>sample-dashboard<\/strong>[^]*?member-process">Running/);
+  expect(html).toMatch(/<strong>metrics<\/strong>[^]*?member-process">Debugging/);
+  expect(html).toContain("Remote processes");
+  expect(html).toContain("PID 4312");
+  expect(html).toContain("PID 4387");
+  expect(html).toContain(running.sessionId);
+  expect(html).toContain(shell.sessionId);
+  expect(html).toContain(running.releaseId);
+  expect(html.match(/using an earlier release/g)).toHaveLength(1);
+  for (const label of ["Show terminal", "Restart", "Stop", "Show remote terminal", "Close shell"])
+    expect(html).toContain(">" + label + "</button>");
+  expect(html).not.toMatch(/>Start<|>Debug<|>Open remote terminal</);
+});
+
+it("keeps remote launch, Python debugging and shell permissions independent", () => {
+  const ready = processPage({});
+  expect(ready).toMatch(/class="primary start"><svg[^]*?Start<\/button>/);
+  expect(ready).toContain('class="secondary">Debug</button>');
+  expect(ready).toContain('class="secondary">Open remote terminal</button>');
+  const missing = processPage({
+    entry: undefined,
+    blocked: "Set runtime.entry",
+    debugBlocked: "Set runtime.entry",
+  });
+  expect(missing.match(/Set runtime.entry/g)).toHaveLength(1);
+  expect(missing).toContain('class="primary start" disabled=""');
+  expect(missing).toContain('disabled="">Debug</button>');
+  expect(missing).toContain('class="secondary">Open remote terminal</button>');
+  const native = processPage({
+    type: "binary",
+    debugBlocked: "Python only",
+    shellBlocked: "Shell is disabled",
+  });
+  expect(native).toContain('class="primary start"><svg');
+  expect(native).toContain('disabled="">Debug</button>');
+  expect(native).toContain('disabled="">Open remote terminal</button>');
+});
+
+it("requires a fresh release for a new launch but retains the controls for active sessions", () => {
+  for (const html of [
+    processPage({ app: running }, {}, delivery),
+    processPage({ app: running }, {}, { ...delivery, plan }),
+    processPage({ app: running }, {}, { ...deployed, error: "Preview failed" }),
+    processPage({ app: running }, {}, { ...deployed, blocked: "No release directory" }),
+    processPage({ app: running }, { dirty: true }),
+  ]) {
+    expect(html).toContain('disabled="">Restart</button>');
+    expect(html).toContain('disabled="">Open remote terminal</button>');
+    expect(html).toContain('class="secondary">Show terminal</button>');
+    expect(html).toContain('class="stop">Stop</button>');
+  }
+  const debug = processPage({ app: { ...running, mode: "debug" } });
+  expect(debug).toContain("Python debugger");
+  expect(debug).toContain("(Pdb)");
+});
+
+it("handles exits, startup, SSH loss and busy controls without posting a terminal command", () => {
+  const busy = processPage(
+    { app: running, shell: { ...running, mode: "shell" } },
+    { discovery: { ...discovery, busy: "project" } },
+  );
+  for (const label of ["Show terminal", "Restart", "Stop", "Show remote terminal", "Close shell"])
+    expect(busy).toContain('disabled="">' + label + "</button>");
+  const starting = processPage({ app: { ...running, status: "starting" } });
+  expect(starting).toContain("Starting");
+  expect(starting).not.toContain("PID 4312");
+  expect(starting).toContain('disabled="">Restart</button>');
+  const done = processPage({ app: { ...running, status: "exited", exitCode: 1, error: "Bad <entry>" } });
+  expect(done).toContain("Exit code 1");
+  expect(done).toContain("Bad &lt;entry&gt;");
+  expect(done).not.toContain("PID 4312");
+  const lost = processPage(
+    { app: { ...running, status: "lost" }, error: "Host lost" },
+    { ssh: { ...ssh, connected: false } },
+  );
+  expect(lost).toContain("Connection lost");
+  expect(lost).not.toMatch(/PID 4312|>Debug<|>Start<|>Restart<|>Stop<|>Open remote terminal</);
+  const restricted = processPage({ app: running }, { discovery: { ...discovery, allowed: false } });
+  expect(restricted).not.toMatch(/member-process|Remote processes|PID 4312|Remote shell|>Start<|>Stop</);
+});
+
+it("provides progress and cancellation while rechecking a process request", () => {
+  const html = processPage({}, { discovery: { ...discovery, busy: "process" } });
+  expect(html).toContain("Checking release and process…");
+  expect(html).toContain(">Cancel</button>");
+});
