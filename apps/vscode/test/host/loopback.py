@@ -55,6 +55,12 @@ class RestrictedServer(paramiko.ServerInterface):
 
 
 def serve(connection, host_key, client_key, remote):
+    def video_event(*fields):
+        # The driver checks independent byte counts and hashes. Keep RGB data,
+        # file paths, inference coordinates and SSH session tokens out of this log.
+        with (remote.parent / "video-wire").open("a") as record:
+            print(*fields, file=record)
+
     with paramiko.Transport(connection) as transport:
         transport.add_server_key(host_key)
         server = RestrictedServer(client_key)
@@ -78,10 +84,24 @@ def serve(connection, host_key, client_key, remote):
                 try:
                     process.stdin.write(data)
                     frame = hashlib.sha256()
+                    transcript = hashlib.sha256()
                     while raw := stream.readline(512 * 1024 + 1):
                         if len(raw) > 512 * 1024:
                             break
                         request = json.loads(raw)
+                        method, params = request["method"], request["params"]
+                        if method == "video.start":
+                            transcript = hashlib.sha256()
+                            video_event("start", params["operation"], params["videoSha256"])
+                        if method == "video.frame":
+                            block = base64.b64decode(params["data"], validate=True)
+                            if params["offset"] == 0:
+                                frame = hashlib.sha256()
+                            frame.update(block)
+                            video_event("chunk", params["index"], params["offset"], len(block),
+                                        params["imageSha256"], frame.hexdigest())
+                        if method in ("video.finish", "video.cancel"):
+                            video_event(method.split(".")[1])
                         if request["method"] == "deployment.frame" and "data" in request["params"]:
                             params = request["params"]
                             block = base64.b64decode(params["data"], validate=True)
@@ -101,6 +121,14 @@ def serve(connection, host_key, client_key, remote):
                         result = process.stdout.readline(8 * 1024 * 1024 + 1)
                         if not result:
                             break
+                        if method == "video.poll":
+                            event = json.loads(result).get("result", {})
+                            if event.get("status") == "frame":
+                                observation = event["frame"]
+                                transcript.update(json.dumps(observation, sort_keys=True,
+                                                             separators=(",", ":")).encode() + b"\n")
+                                video_event("frame", observation["index"], observation["imageSha256"],
+                                            transcript.hexdigest())
                         chan.sendall(result)
                     process.stdin.close()
                     chan.send_exit_status(process.wait(timeout=4))
@@ -124,6 +152,7 @@ def main():
         remote.mkdir(mode=0o700)
         (root / "chunks").touch()
         (root / "frames").touch()
+        (root / "video-wire").touch()
         host, client = key(root, "host"), key(root, "client")
         listener.bind(("127.0.0.1", 0))
         listener.listen(4)

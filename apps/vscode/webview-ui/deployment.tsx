@@ -1,8 +1,9 @@
 import type { DeploymentResult } from "@jetanvil/controller";
 import type { DeploymentOperation, DeploymentView, ViewMessage } from "../src/protocol.ts";
 import { Console } from "./execution.tsx";
-import { ImageInput, ImagePreview, ImageResults } from "./image.tsx";
+import { MediaInput, ImagePreview, ImageResults } from "./image.tsx";
 import { Chevron, Field } from "./ui.tsx";
+import { VideoMonitor } from "./video.tsx";
 
 type Props = {
   deployment: DeploymentView;
@@ -24,7 +25,8 @@ const statuses = { running: "Running", succeeded: "Succeeded", failed: "Failed",
 const stepLabels = { ...statuses, succeeded: "Completed", waiting: "Waiting", planned: "Ready" };
 
 function Inputs({ deployment, environment }: Pick<Props, "deployment" | "environment">) {
-  const { source, sourceEnvironment, engineSha256, applicationSha256, fingerprint, image } = deployment;
+  const { source, sourceEnvironment, engineSha256, applicationSha256, fingerprint, image, video } =
+    deployment;
   if (!source) return null;
   const origin = source === "reuse" ? sourceEnvironment : environment;
   return (
@@ -33,7 +35,7 @@ function Inputs({ deployment, environment }: Pick<Props, "deployment" | "environ
         <strong>{sources[source]}</strong>
         {" · "}Application from <code>{origin ?? "the parent environment"}</code>
       </div>
-      {(engineSha256 || applicationSha256 || fingerprint || image) && (
+      {(engineSha256 || applicationSha256 || fingerprint || image || video) && (
         <details>
           <summary className="muted">
             <Chevron />
@@ -50,10 +52,16 @@ function Inputs({ deployment, environment }: Pick<Props, "deployment" | "environ
                 <code className="digest">{applicationSha256}</code>
               </Field>
             )}
-            {image && (
-              <Field label="RGB SHA-256">
-                <code className="digest">{image.sha256}</code>
+            {video ? (
+              <Field label="Video SHA-256">
+                <code className="digest">{video.sha256}</code>
               </Field>
+            ) : (
+              image && (
+                <Field label="RGB SHA-256">
+                  <code className="digest">{image.sha256}</code>
+                </Field>
+              )
             )}
             {fingerprint && (
               <Field label="Fingerprint">
@@ -114,13 +122,16 @@ function InferenceResult({ result, image }: { result: DeploymentResult; image?: 
 }
 
 export function RemoteDeployment({ deployment, host, environment, busy, send }: Props) {
-  const { actions, completed, hint, mode, job, image } = deployment;
+  const { actions, completed, hint, mode, job, image, video } = deployment;
+  const stepNames = video ? { ...labels, run: "Run video" } : labels;
   const simulated = mode === "simulation";
   const running = job?.status === "running";
   const summary = job?.result?.summary;
-  const stale =
-    summary &&
-    (summary.imageSha256 !== image?.sha256 || (image && (!summary.boxes || summary.timingsMs?.length !== 5)));
+  const stale = video
+    ? !!summary || (video.result && (video.result.videoSha256 !== video.sha256 || video.result.mode !== mode))
+    : summary &&
+      (summary.imageSha256 !== image?.sha256 ||
+        (image && (!summary.boxes || summary.timingsMs?.length !== 5)));
   const result =
     !stale &&
     job?.status === "succeeded" &&
@@ -140,11 +151,11 @@ export function RemoteDeployment({ deployment, host, environment, busy, send }: 
         <span className={simulated ? "badge warning" : "badge"}>{simulated ? "Simulation" : "Native"}</span>
         {job && !stale && (
           <span className={"status " + job.status} role="status">
-            {labels[job.operation]} · {statuses[job.status]}
+            {stepNames[job.operation]} · {statuses[job.status]}
             {result?.cached && result.operation !== "verify" && " · Cache hit"}
           </span>
         )}
-        {running && (
+        {running && !(video && job.operation === "run" && !stale) && (
           <button className="stop" onClick={() => send({ type: "cancelProbe" })}>
             Cancel
           </button>
@@ -156,21 +167,24 @@ export function RemoteDeployment({ deployment, host, environment, busy, send }: 
           {simulated ? (
             <>
               Simulation writes files on <code>{host}</code> and never executes the uploaded application.{" "}
-              {image
-                ? "Boxes and timings are fixed demo data for every image."
-                : "The compatibility check and single-frame inference are simulated."}
+              {video
+                ? "Moving detection boxes and inference latency are scripted. Host readings come from the SSH device."
+                : image
+                  ? "Boxes and timings are fixed demo data for every image."
+                  : "The compatibility check and single-frame inference are simulated."}
             </>
           ) : (
             <>
               Use only trusted files. JetAnvil asks for confirmation before each check and run on{" "}
               <code>{host}</code>. The application loads the engine to check YOLOv8 tensor shapes. A matching
-              digest alone is insufficient.{!image && " Inference uses one synthetic frame."}
+              digest alone is insufficient.{!image && !video && " Inference uses one synthetic frame."}
             </>
           )}
         </div>
         {hint && <div className="muted deployment-hint">{hint}</div>}
-        <ImageInput
+        <MediaInput
           image={image}
+          video={video}
           host={host}
           busy={busy || running || !actions.includes("check")}
           send={send}
@@ -211,7 +225,7 @@ export function RemoteDeployment({ deployment, host, environment, busy, send }: 
                       i + 1
                     )}
                   </span>
-                  <span>{labels[operation]}</span>
+                  <span>{stepNames[operation]}</span>
                   <small className={state}>{stepLabels[state]}</small>
                 </button>
               </li>
@@ -225,11 +239,27 @@ export function RemoteDeployment({ deployment, host, environment, busy, send }: 
         )}
         {stale && (
           <div role="alert" className="warning deployment-error">
-            The previous result does not match this input. Run inference again.
+            The previous result does not match this input.{" "}
+            {video ? "Run video again." : "Run inference again."}
           </div>
         )}
-        {image && !result?.summary && <ImagePreview image={image} />}
-        {result && <InferenceResult result={result} image={image} />}
+        {video ? (
+          !stale && (
+            <VideoMonitor
+              key={video.sha256}
+              video={video}
+              host={host}
+              job={job}
+              simulated={simulated}
+              send={send}
+            />
+          )
+        ) : (
+          <>
+            {image && !result?.summary && <ImagePreview image={image} />}
+            {result && <InferenceResult result={result} image={image} />}
+          </>
+        )}
       </div>
       {job && !stale && <Console key={job.operation} label="Deployment" job={job} send={send} />}
     </section>

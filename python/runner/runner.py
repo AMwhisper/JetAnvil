@@ -49,9 +49,16 @@ DEPLOY_POLL = "deployment.poll"
 DEPLOY_CANCEL = "deployment.cancel"
 DEPLOY_METHODS = (DEPLOY_START, DEPLOY_POLL, DEPLOY_CANCEL)
 DEPLOY_FRAME = "deployment.frame"
+VIDEO_START = "video.start"
+VIDEO_FRAME = "video.frame"
+VIDEO_POLL = "video.poll"
+VIDEO_FINISH = "video.finish"
+VIDEO_CANCEL = "video.cancel"
+VIDEO_METHODS = (VIDEO_START, VIDEO_FRAME, VIDEO_POLL, VIDEO_FINISH, VIDEO_CANCEL)
 METHODS = [DISCOVER, INSPECT]
 if BUNDLE is not None:
-    METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS, *ENGINE_METHODS, *DEPLOY_METHODS, DEPLOY_FRAME))
+    METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS, *ENGINE_METHODS, *DEPLOY_METHODS, DEPLOY_FRAME,
+                    *VIDEO_METHODS))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -966,10 +973,13 @@ class RemoteJob:
         with self.condition:
             if not self.logs and self.status == "running":
                 self.condition.wait(timeout=0.1)
-            logs = [self.logs.popleft() for _ in range(min(64, len(self.logs)))]
-            status = "running" if self.logs else self.status
-            return {"jobId": self.job_id, "status": status, "logs": logs,
-                    **(self.details if status != "running" else {})}
+            return self.response()
+
+    def response(self):
+        logs = [self.logs.popleft() for _ in range(min(64, len(self.logs)))]
+        status = "running" if self.logs else self.status
+        return {"jobId": self.job_id, "status": status, "logs": logs,
+                **(self.details if status != "running" else {})}
 
     def close(self):
         self.stop.set()
@@ -1122,6 +1132,8 @@ class EngineJob(RemoteJob):
 COMPATIBILITY = "compatibility.json"
 ACTIVE = "active.json"
 LATEST = "latest.json"
+VIDEO = "video.json"
+MAX_VIDEO_FRAMES = 100000
 INPUT_SHAPE = [1, 3, 640, 640]
 FRAME_SIZE = 640 * 640 * 3  # Packed RGB8, no header or row padding.
 ELF_MACHINE = 183  # EM_AARCH64
@@ -1253,13 +1265,19 @@ def require_summary(summary, image_sha=None):
             or not isinstance(timings, list) or len(timings) != 5
             or any(type(t) not in (int, float) or not 0 < t <= 300000 for t in timings)
             or abs(summary["latencyMs"] - sum(timings) / 5) > 0.0010000001
-            or not isinstance(boxes, list) or not len(boxes) == summary["detections"] <= 100):
+            or not isinstance(boxes, list) or len(boxes) != summary["detections"]):
+        raise ValueError
+    require_boxes(boxes, summary["maxScore"])
+
+
+def require_boxes(boxes, max_score=1):
+    if not isinstance(boxes, list) or len(boxes) > 100:
         raise ValueError
     for box in boxes:
         if (not isinstance(box, dict) or box.keys() != {"classId", "score", "x1", "y1", "x2", "y2"}
                 or type(box["classId"]) is not int or not 0 <= box["classId"] <= 79
                 or any(type(box[k]) not in (int, float) for k in ("score", "x1", "y1", "x2", "y2"))
-                or not 0 <= box["score"] <= summary["maxScore"]
+                or not 0 <= box["score"] <= max_score
                 or not 0 <= box["x1"] < box["x2"] <= 640 or not 0 <= box["y1"] < box["y2"] <= 640):
             raise ValueError
 
@@ -1292,7 +1310,7 @@ def deployment_record(folder, name, engine):
     if not isinstance(value, dict) or canonical(value) != raw:
         raise ValueError
     identifiers = {"runtime": SHA256, "checkId": PROJECT_KEY}
-    if name in (ACTIVE, LATEST):
+    if name in (ACTIVE, LATEST, VIDEO):
         identifiers["activationId"] = PROJECT_KEY
     keys = {"version", "request"}
     if name == COMPATIBILITY and value.get("pending") is True:
@@ -1304,6 +1322,19 @@ def deployment_record(folder, name, engine):
         if "summary" in value:
             keys.add("summary")
             require_summary(value["summary"], value.get("imageSha256"))
+    if name == VIDEO:
+        identifiers.update(runId=PROJECT_KEY, videoSha256=SHA256)
+        if "summary" in value:
+            keys.add("summary")
+            identifiers["transcriptSha256"] = SHA256
+            summary = value["summary"]
+            if (not isinstance(summary, dict) or summary.keys() != {"frames", "detections", "meanLatencyMs"}
+                    or type(summary["frames"]) is not int or not 1 <= summary["frames"] <= MAX_VIDEO_FRAMES
+                    or type(summary["detections"]) is not int
+                    or not 0 <= summary["detections"] <= 100 * summary["frames"]
+                    or type(summary["meanLatencyMs"]) not in (int, float)
+                    or not 0 < summary["meanLatencyMs"] <= 300000):
+                raise ValueError
     if (value.keys() != keys | identifiers.keys() or type(value["version"]) is not int or value["version"] != 1
             or any(not isinstance(value[k], str) or not p.fullmatch(value[k]) for k, p in identifiers.items())):
         raise ValueError
@@ -1381,6 +1412,9 @@ class DeploymentJob(RemoteJob):
             return
         if not self.active:
             raise ValueError
+        self.prepare_result(active)
+
+    def prepare_result(self, active):
         latest = self.read(LATEST)
         binding = {**active, "imageSha256": self.image_sha} if self.image_sha is not None else active
         if self.op == "run":
@@ -1424,6 +1458,16 @@ class DeploymentJob(RemoteJob):
         if not verified(output, item, self.checkpoint):
             raise ValueError
 
+    def executable(self, app):
+        # No permanent executable and no writable descriptor left at exec time.
+        with staged_file(self.folder) as copy:
+            self.copy(app, self.app, copy)
+            require_native_app(copy)
+            os.fchmod(copy.fileno(), 0o500)
+            executable = os.open(f"/proc/self/fd/{copy.fileno()}", os.O_RDONLY)
+            self.stack.callback(os.close, executable)
+        return executable
+
     def application(self, app, engine):
         self.recheck()
         limit = 32768 if self.image_sha is not None else 8192
@@ -1432,13 +1476,7 @@ class DeploymentJob(RemoteJob):
             args = ["/usr/bin/python3", "-I", "-B", "-S", "-u", "-c", program, self.op]
             value = self.invoke(args, (), report_limit=limit)
         else:
-            # No permanent executable and no writable descriptor left at exec time.
-            with staged_file(self.folder) as copy:
-                self.copy(app, self.app, copy)
-                require_native_app(copy)
-                os.fchmod(copy.fileno(), 0o500)
-                executable = os.open(f"/proc/self/fd/{copy.fileno()}", os.O_RDONLY)
-                self.stack.callback(os.close, executable)
+            executable = self.executable(app)
             action = "--check-engine" if self.op == "check" else "--infer"
             args = [f"/proc/self/fd/{executable}", action, "--engine", f"/proc/self/fd/{engine.fileno()}"]
             fds = (executable, engine.fileno())
@@ -1508,6 +1546,252 @@ class DeploymentJob(RemoteJob):
         return result
 
 
+GPU_LOAD = ("/sys/devices/platform/bus@0/17000000.gpu/load", "/sys/devices/platform/17000000.gpu/load",
+            "/sys/devices/platform/gpu.0/load", "/sys/devices/gpu.0/load",
+            "/sys/devices/platform/host1x/gpu.0/load", "/sys/class/devfreq/17000000.gpu/device/load")
+THERMAL = Path("/sys/class/thermal")
+
+
+def telemetry():
+    """Observe this host in either mode. Missing sensors are never simulated."""
+    sample = dict(gpuPercent=None, memoryUsedMiB=None, memoryTotalMiB=None, temperatureC=None, sensor=None)
+    for path in GPU_LOAD:
+        raw = optional(path)
+        if re.fullmatch(r"[0-9]{1,4}", raw) and int(raw) <= 1000:
+            sample["gpuPercent"] = int(raw) / 10  # Tegra load is expressed in per mille.
+            break
+    memory = dict(re.findall(r"^(MemTotal|MemAvailable):\s*([0-9]{1,13}) kB$", optional("/proc/meminfo"), re.M))
+    if "MemTotal" in memory and "MemAvailable" in memory:
+        total, available = int(memory["MemTotal"]), int(memory["MemAvailable"])
+        if 0 <= available <= total and 1 <= total // 1024 < 2**31:
+            sample.update(memoryUsedMiB=(total - available) // 1024, memoryTotalMiB=total // 1024)
+    priority = ("gpu", "tj", "cpu", "x86_pkg", "soc")
+    best = len(priority) + 1
+    with suppress(OSError):
+        for zone in sorted(THERMAL.glob("thermal_zone[0-9]*")):
+            sensor = optional(str(zone / "type")).strip()
+            raw = optional(str(zone / "temp"))
+            if (not re.fullmatch(r"[A-Za-z0-9_. -]{1,64}", sensor) or not re.fullmatch(r"-?[0-9]{1,6}", raw)
+                    or not -100000 <= int(raw) <= 250000):
+                continue
+            rank = next((i for i, name in enumerate(priority) if sensor.lower().startswith(name)), len(priority))
+            if rank < best:
+                sample.update(temperatureC=int(raw) / 1000, sensor=sensor)
+                best = rank
+            if best == 0:
+                break
+    return sample
+
+
+class VideoProcess:
+    """One persistent trusted app. Multiplex all three pipes to avoid blocking cancellation."""
+
+    def __init__(self, job, app, engine):
+        executable = job.executable(app)
+        job.recheck()
+        self.job = job
+        self.selector = job.stack.enter_context(selectors.DefaultSelector())
+        self.child = subprocess.Popen(
+            [f"/proc/self/fd/{executable}", "--video", "--engine", f"/proc/self/fd/{engine.fileno()}"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, cwd="/",
+            env={"LC_ALL": "C"}, start_new_session=True, pass_fds=(executable, engine.fileno()))
+        job.stack.callback(self.close)
+        os.set_blocking(self.child.stdin.fileno(), False)
+        self.selector.register(self.child.stdout, selectors.EVENT_READ)
+        self.selector.register(self.child.stderr, selectors.EVENT_READ)
+        self.report = None
+        self.pending = None
+
+    def close(self):
+        if self.child.poll() is None:
+            with suppress(ProcessLookupError):
+                os.killpg(self.child.pid, signal.SIGKILL)
+        self.child.wait()
+        for pipe in (self.child.stdin, self.child.stdout, self.child.stderr):
+            pipe.close()
+
+    def pump(self, wait=0.0, *, finishing=False):
+        self.job.checkpoint()
+        for key, _ in self.selector.select(timeout=wait):
+            if key.fileobj is self.child.stdin:
+                try:
+                    count = os.write(key.fd, self.pending)
+                except BlockingIOError:
+                    continue
+                self.pending = self.pending[count:]
+                if not self.pending:
+                    self.selector.unregister(key.fd)
+                continue
+            data = os.read(key.fd, 8192)
+            if not data:
+                self.selector.unregister(key.fd)
+                if key.fileobj is self.child.stdout and not finishing:
+                    raise ValueError
+            elif key.fileobj is self.child.stderr:
+                if self.job.sequence <= 510:
+                    for line in data.decode("utf-8", errors="replace").splitlines():
+                        self.job.log("stderr", line)
+            else:
+                if self.report is None or self.pending:
+                    raise ValueError
+                self.report.extend(data)
+                if len(self.report) > 32769 or b"\n" in self.report[:-1]:
+                    raise ValueError
+        code = self.child.poll()
+        if code:
+            raise subprocess.CalledProcessError(code, "video")
+        if code is not None and not finishing:
+            raise ValueError
+
+    def infer(self, index, pixels):
+        self.report = bytearray()
+        self.pending = memoryview(pixels)
+        self.selector.register(self.child.stdin, selectors.EVENT_WRITE)
+        while not self.report.endswith(b"\n"):
+            self.pump(0.05)
+        value = decode(self.report.decode("utf-8"))
+        self.report = self.pending = None
+        if (not isinstance(value, dict) or value.keys() != {"version", "operation", "index", "latencyMs", "boxes"}
+                or type(value["version"]) is not int or value["version"] != 3 or value["operation"] != "video"
+                or type(value["index"]) is not int or value["index"] != index
+                or type(value["latencyMs"]) not in (int, float) or not 0 < value["latencyMs"] <= 300000):
+            raise ValueError
+        require_boxes(value["boxes"])
+        return value["latencyMs"], value["boxes"]
+
+    def finish(self):
+        self.child.stdin.close()
+        while self.selector.get_map() or self.child.poll() is None:
+            self.pump(0.05, finishing=True)
+        if self.child.returncode:
+            raise subprocess.CalledProcessError(self.child.returncode, "video")
+
+
+class VideoJob(DeploymentJob):
+    """Only a delivered ready/frame event grants permission to send the next frame."""
+    category = "video"
+
+    def preflight(self):
+        self.end = time.monotonic() + 1800
+        self.count = 0
+        self.event = self.buffer = None
+        self.accepting = self.finishing = False
+        self.last_activity = time.monotonic()
+        super().preflight()
+        self.deadline = min(self.end, time.monotonic() + 300)
+
+    def prepare_result(self, active):
+        previous = self.read(VIDEO)
+        identity = {**active, "videoSha256": self.params["videoSha256"]}
+        if self.op == "run":
+            self.write(VIDEO, {**identity, "runId": secrets.token_hex(16)})
+        elif (not previous or "summary" not in previous
+              or previous != {**identity, "runId": self.params["runId"], "summary": previous["summary"],
+                              "transcriptSha256": previous["transcriptSha256"]}
+              or hashlib.sha256(canonical(previous)).hexdigest() != self.params["resultSha256"]):
+            raise ValueError
+
+    def poll(self):
+        with self.condition:
+            self.last_activity = time.monotonic()
+            if not self.logs and self.status == "running" and self.event is None:
+                self.condition.wait(timeout=0.1)
+            response = self.response()
+            if self.status == "running" and self.event is not None:
+                response.update(self.event)
+                self.event = None
+                self.accepting = True
+            return response
+
+    def receive(self, method, params):
+        with self.condition:
+            if not self.accepting or self.status != "running":
+                raise ValueError
+            self.last_activity = time.monotonic()
+            if method == VIDEO_FINISH:
+                if params.keys() != {"jobId"} or self.buffer is not None or self.count == 0:
+                    raise ValueError
+                self.accepting = False
+                self.finishing = True
+                self.condition.notify()
+                return {"finishing": True}
+            if self.count >= MAX_VIDEO_FRAMES:
+                raise OverflowError
+            if (params.keys() != {"jobId", "index", "imageSha256", "offset", "data"}
+                    or type(params["index"]) is not int or params["index"] != self.count + 1
+                    or type(params["offset"]) is not int or not 0 <= params["offset"] < FRAME_SIZE
+                    or not isinstance(params["imageSha256"], str) or not SHA256.fullmatch(params["imageSha256"])):
+                raise ValueError
+            if self.buffer is None:
+                self.buffer = Frame(params["imageSha256"])
+            progress = self.buffer.append(params["imageSha256"], params["offset"], decoded_chunk(params["data"]))
+            if progress["offset"] == FRAME_SIZE:
+                self.accepting = False
+                self.condition.notify()
+            return {"jobId": self.job_id, "index": params["index"], **progress}
+
+    def next_frame(self, process, event):
+        self.deadline = self.end
+        with self.condition:
+            self.event = event
+            self.last_activity = time.monotonic()
+            self.condition.notify()
+        while True:
+            self.checkpoint()
+            if process:
+                process.pump()
+            with self.condition:
+                if time.monotonic() - self.last_activity > 60:
+                    raise TimeoutError
+                if self.finishing or (self.buffer is not None and len(self.buffer.data) == FRAME_SIZE):
+                    self.deadline = min(self.end, time.monotonic() + 300)
+                    frame, self.buffer = self.buffer, None
+                    return frame
+                self.condition.wait(timeout=0.05)
+
+    def stream(self, app, engine):
+        process = None
+        if self.mode == "native":
+            process = VideoProcess(self, app, engine)
+        else:
+            self.log("system", "Simulation only. Moving cup and spoon boxes are synthetic. Sensors report this host.")
+        event = {"status": "ready"}
+        detections, duration = 0, 0.0
+        transcript = hashlib.sha256()
+        while frame := self.next_frame(process, event):
+            self.recheck()
+            self.count += 1
+            if process is not None:
+                latency, boxes = process.infer(self.count, frame.data)
+            else:
+                dx = 4 * ((self.count - 1) % 17)
+                latency = 1.5
+                boxes = [dict(classId=41, score=0.94, x1=202 - dx, y1=106, x2=480 - dx, y2=446),
+                         dict(classId=44, score=0.78, x1=382 - dx, y1=164, x2=498 - dx, y2=468)]
+            observation = {"index": self.count, "imageSha256": frame.digest, "latencyMs": latency,
+                           "boxes": boxes, "telemetry": telemetry()}
+            transcript.update(canonical(observation) + b"\n")
+            duration += latency
+            detections += len(boxes)
+            event = {"status": "frame", "frame": observation}
+            del frame
+        if process:
+            process.finish()
+        summary = dict(frames=self.count, detections=detections, meanLatencyMs=duration / self.count)
+        self.write(VIDEO, {**self.records[VIDEO], "summary": summary, "transcriptSha256": transcript.hexdigest()})
+
+    def execute(self):
+        app, engine = self.deployed(*self.inputs())
+        self.recheck()
+        if self.op == "run":
+            self.stream(app, engine)
+        record = self.records[VIDEO]
+        return {"operation": self.op, "mode": self.mode, "fingerprint": self.params["fingerprint"],
+                "engineSha256": self.engine["sha256"], "applicationSha256": self.app["sha256"],
+                "videoSha256": record["videoSha256"], "runId": record["runId"],
+                "resultSha256": hashlib.sha256(canonical(record)).hexdigest(), **record["summary"]}
+
+
 class Session:
     initialized = False
     transfer = None
@@ -1553,6 +1837,32 @@ class Session:
             return result
         result = self.job.poll()
         if result["status"] != "running":
+            self.close()
+        return result
+
+    def video(self, method, params):
+        if not isinstance(params, dict):
+            raise ValueError
+        if method == VIDEO_START:
+            if (self.transfer is not None or self.job is not None or params.get("operation") not in ("run", "verify")
+                    or "imageSha256" in params or not isinstance(params.get("videoSha256"), str)
+                    or not SHA256.fullmatch(params["videoSha256"])):
+                raise ValueError
+            deployment_params(DEPLOY_START, {k: v for k, v in params.items() if k != "videoSha256"})
+            self.job = VideoJob(params)
+            return {"jobId": self.job.job_id}
+        if not isinstance(self.job, VideoJob) or params.get("jobId") != self.job.job_id:
+            raise ValueError
+        if method in (VIDEO_FRAME, VIDEO_FINISH):
+            return self.job.receive(method, params)
+        if params.keys() != {"jobId"}:
+            raise ValueError
+        if method == VIDEO_CANCEL:
+            result = {"canceled": self.job.close()}
+            self.job = None
+            return result
+        result = self.job.poll()
+        if result["status"] not in ("running", "ready", "frame"):
             self.close()
         return result
 
@@ -1604,10 +1914,22 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.14",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.15",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
+        if method in VIDEO_METHODS:
+            self.frame = None
+            try:
+                return packet(rid, result=self.video(method, params))
+            except OverflowError:
+                return self.error(rid, -32012, "Video exceeds the limit of 100000 frames.")
+            except ToolUnavailable:
+                return self.error(rid, -32012, "Video inference requires a native ARM64 Jetson and compatible app.")
+            except (ValueError, OSError, RecursionError, RuntimeError):
+                return self.error(rid, -32012, "Video request, frame sequence or active deployment rejected.")
+        if isinstance(self.job, VideoJob):
+            return self.error(rid, -32012, "Finish the current video job first.")
         if method == DEPLOY_FRAME:
             try:
                 return packet(rid, result=self.frame_chunk(params))

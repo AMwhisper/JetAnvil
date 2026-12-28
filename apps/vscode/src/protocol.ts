@@ -8,6 +8,8 @@ import type {
   EngineResult,
   DeploymentRequest,
   DeploymentResult,
+  VideoFrame,
+  VideoResult,
   TransferProgress,
 } from "@jetanvil/controller";
 import type { Explanation, LifecyclePlan, TaskName, ProjectIssue, Device } from "@jetanvil/core";
@@ -42,9 +44,24 @@ export type ImageView = {
   scaledWidth: number;
   scaledHeight: number;
 };
-export type ImageAction = "choose" | "sample" | "clear";
+export type MediaAction = "choose" | "sample" | "clear";
+export type VideoPoint = { fps: number | null; latencyMs: number; telemetry: VideoFrame["telemetry"] };
+export type VideoView = {
+  name: string;
+  sha256: string;
+  sourceFps: number | null;
+  durationMs: number | null;
+  frameCount: number | null;
+  preview: ImageView;
+  frame?: VideoFrame;
+  timeMs: number;
+  fps: number | null;
+  history: VideoPoint[];
+  result?: VideoResult;
+};
 export type DeploymentView = {
   image?: ImageView;
+  video?: VideoView;
   mode: EngineRequest["mode"];
   actions: DeploymentOperation[];
   hint?: string;
@@ -71,7 +88,16 @@ export type ArtifactView = {
   error?: string;
 };
 export type Discovery = {
-  busy?: "discover" | "inspect" | "connect" | "workspace" | "artifacts" | "engine" | "deployment" | "image";
+  busy?:
+    | "discover"
+    | "inspect"
+    | "connect"
+    | "workspace"
+    | "artifacts"
+    | "engine"
+    | "deployment"
+    | "image"
+    | "video";
   devices: { id: DeviceId; label: string; architecture: string; model?: string }[];
   error?: string;
   allowed: boolean;
@@ -176,7 +202,8 @@ export type ViewMessage =
   | { type: "artifactSync" }
   | { type: "engineTask"; operation: EngineOperation }
   | { type: "deploymentTask"; operation: DeploymentOperation }
-  | { type: "imageInput"; action: ImageAction }
+  | { type: "imageInput"; action: MediaAction }
+  | { type: "videoInput"; action: MediaAction }
   | { type: "source" }
   | { type: "scenario"; scenario: Scenario }
   | { type: "tasks"; tasks: TaskName[] }

@@ -365,10 +365,10 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 }
 
 /* Image preview, COCO detections and timing samples. */
-.image-input { border-top: 1px solid var(--line); padding: 8px 13px; }
-.image-input .controls { gap: 8px 12px; }
-.image-input > .muted { margin-top: 4px; font-size: .94em; }
-.image-input svg { color: var(--muted); }
+.media-input { border-top: 1px solid var(--line); padding: 8px 13px; }
+.media-input .controls { gap: 8px 12px; }
+.media-input > .muted { margin-top: 4px; font-size: .94em; }
+.media-input svg { color: var(--muted); }
 .image-preview { padding: 12px; border-top: 1px solid var(--line); }
 .detection-frame {
   display: block; width: 100%; height: auto; max-height: 420px; min-height: 90px;
@@ -429,4 +429,43 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
   .image-grid { grid-template-columns: minmax(0,1fr); }
   .image-grid > .detection-frame { grid-row: auto; }
   .detection-list ol { max-height: 174px; }
+}
+
+/* Rolling video readings on the same coordinate system as still images. */
+.video-monitor { border-top: 1px solid var(--line); padding: 10px 13px; font-variant-numeric: tabular-nums; }
+.video-toolbar { margin-bottom: 8px; }
+.video-toolbar .controls { gap: 6px 12px; }
+.video-monitor .image-preview { padding: 8px 0 0; }
+.video-monitor progress {
+  display: block; width: 100%; height: 5px;
+  accent-color: var(--vscode-progressBar-background,var(--link));
+}
+.video-monitor .detection-list ol { max-height: 172px; }
+.stream-metrics { align-self: end; }
+.stream-metrics > div {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: baseline;
+  border-top: 1px solid var(--line); gap: 4px; padding-top: 7px;
+}
+.stream-metrics > div + div { margin-top: 9px; }
+.stream-metrics dd, .host-telemetry dd { font-size: 1.1em; font-weight: 600; }
+.video-trend { grid-column: 1/-1; width: 100%; height: 32px; color: var(--series); stroke-width: 1.7; }
+.video-fps { --series: var(--link); }
+.video-latency { --series: var(--warn); }
+.video-gpu { --series: var(--reuse); }
+.video-memory { --series: var(--link); }
+.video-temperature { --series: var(--warn); }
+.host-telemetry { padding-top: 10px; border-top: 1px solid var(--line); }
+.host-telemetry .muted, .video-monitor dt, .video-summary dl { font-size: .94em; }
+.host-telemetry dl { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; margin-top: 9px; }
+.host-telemetry dl > div { padding: 7px 10px; background: var(--hover); border-radius: 4px; }
+.host-telemetry .video-trend { margin-top: 4px; }
+.video-summary { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 11px; }
+@media (max-width: 700px) {
+  .media-input .media-actions { display: grid; grid-template-columns: auto auto auto; gap: 6px; }
+  .media-actions button:nth-child(3) { grid-column: 1; }
+  .media-actions button:nth-child(5) { grid-area: 1 / 3 / 3; margin-inline-start: 4px; }
+  .host-telemetry dl { grid-template-columns: 1fr; gap: 6px; }
+  .host-telemetry dl > div { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: baseline; gap: 3px 9px; }
+  .host-telemetry .video-trend { height: 24px; }
+  .video-toolbar .controls { gap: 6px 10px; }
 }

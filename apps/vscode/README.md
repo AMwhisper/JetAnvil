@@ -1,6 +1,6 @@
 # JetAnvil for VS Code
 
-Inspect Jetson over SSH or on the workspace host, compare package changes, sync verified artifacts and inspect YOLOv8 detections and inference timings on a TensorRT FP16 deployment. JetAnvil bundles a JetPack 6.2.1 registry snapshot, Debian package facts, and a YOLOv8 ONNX example for Orin Nano 8GB with TensorRT FP16. Desktop VS Code 1.150 or later provides the runtime for planning and rehearsal.
+Inspect Jetson over SSH or on the workspace host, compare package changes, sync verified artifacts and monitor YOLOv8 image and video inference on a TensorRT FP16 deployment. JetAnvil bundles a JetPack 6.2.1 registry snapshot, Debian package facts, and a YOLOv8 ONNX example for Orin Nano 8GB with TensorRT FP16. Desktop VS Code 1.150 or later provides the runtime for planning and rehearsal.
 
 ## Connect to a remote device
 
@@ -34,14 +34,23 @@ Remote builds use `trtexec --fp16 --skipInference` and keep verified output in `
 
 ## Deploy and verify inference
 
-After an engine build, reuse or digest check, open **Device → Remote deployment**. The same commands are available in **Target**. With **Orin Nano 8GB sample**, the Runner writes real workspace files, uses a fixed test process and reports simulated metrics. It never executes the uploaded application in simulation.
+After an engine build, reuse or digest check, open **Device → Remote deployment**. The same commands are available in **Target**. With **Orin Nano 8GB sample**, the Runner writes real workspace files, uses a fixed test process and reports simulated inference timings. It never executes the uploaded application in simulation.
 
 1. **Check compatibility** binds the result to one application, engine and target. A native check **executes the uploaded application** to load the engine. Confirm the host, environment and both digests. Use only trusted files. The application runs with your SSH account permissions.
 2. **Deploy application** copies and verifies both files before activating the pair. **Reuse engine** selects the parent application too. To deploy a separate release pair, sync the application and external engine, then select **Verify digest** first.
-3. After selecting an optional image, **Run inference** uses that image or a synthetic frame. Follow the live log, use **Cancel** to stop, or select **Open Output**. A run produces an ID, detection count, maximum score, latency and SHA-256 of the result record.
+3. Select an input. **Run inference** processes an image or a synthetic frame. For video, choose **Run video**. Follow the live log, use **Cancel** to stop, or select **Open Output**. Each run has an ID, detection count, latency and SHA-256 of the result record.
 4. **Verify result** reads the active files and latest remote record again. **Result verified** confirms integrity and agreement with the run. This is a functional check. It cannot measure model accuracy or production throughput.
 
-The bundled example uses static YOLOv8 input [1, 3, 640, 640]. Native execution requires a Linux ARM64 ELF application implementing JetAnvil's application protocol (v1 for checks and synthetic frames, v2 for image results), verified runtime providers and an executable workspace filesystem. See `examples/yolov8-tensorrt/native/main.cpp` and `docs/vscode/deployment.md` in the source repository. Reconnects, refreshed observations, artifact changes and environment switches clear the candidate. Select and check the pair again before running.
+The bundled example uses static YOLOv8 input [1, 3, 640, 640]. Native execution requires a Linux ARM64 ELF application implementing JetAnvil's application protocol (v1 for checks and synthetic frames, v2 for images, v3 for video), verified runtime providers and an executable workspace filesystem. See `examples/yolov8-tensorrt/native/main.cpp` and `docs/vscode/deployment.md` in the source repository. Reconnects, refreshed observations, artifact changes and environment switches clear the candidate. Select and check the pair again before running.
+
+## Run a video and monitor the SSH host
+
+1. After deployment, select **Sample video** to preview the 17-frame pan across the bundled CC0 coffee photo. **Choose video** opens a local MP4, M4V, MOV, MKV, WebM or AVI on the Linux workspace host. That machine needs `/usr/bin/ffprobe` and `/usr/bin/ffmpeg`. Choose a regular file up to 2 GiB, 16,777,216 pixels per frame, 100,000 frames and 30 minutes.
+2. **Run video** sends the file digest and each decoded frame as padded 640 × 640 RGB over SSH. The original container, audio and path stay on the workspace host. A custom clip requires confirmation even in simulation. Use **Cancel video** to stop. A canceled run has no completed result.
+3. Watch the current frame, labels, confidence scores and trends. **End-to-end FPS** measures the arrival rate of results, including decoding, pacing, SSH and inference. Frames run in order and playback may lag behind the source. **SSH host telemetry** shows available GPU load, system memory and a named temperature sensor. Missing measurements appear as **Unavailable**. Simulation uses moving demo boxes and fixed latency on any clip. Telemetry always comes from the connected host.
+4. On completion, **Verify result** checks the active deployment, source digest and remote receipt without resending frames. To try release, switch to **orin-nano-release**, prepare its workspace, select **Reuse engine**, check compatibility, deploy and select the video again.
+
+For real inference rebuild and sync the current ARM64 sample. Its `--video` mode reuses one TensorRT context and CUDA stream for all frames. A job can run for up to 30 minutes including transfer. See `docs/vscode/video.md` in the source repository.
 
 ## Inspect image results
 

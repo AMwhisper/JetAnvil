@@ -368,6 +368,171 @@ async function testedEngine(api, commandName, operation) {
 
 const deploymentCommands = ["checkCompatibility", "deployApplication", "runInference", "verifyResult"];
 const imageCommands = ["useSampleImage", "chooseImage", "clearImage"];
+const videoCommands = ["useSampleVideo", "chooseVideo", "clearVideo"];
+const videoSha = "58cdf5d28bbc9a31f24ad1df17328b5335a018d0f126e19803f33d96b40e2e78";
+
+function checkVideoWire(text, first, last) {
+  const events = text.trim().split("\n");
+  assert.equal(events.shift(), "start run " + videoSha);
+  const frameDigests = new Set();
+  let transcript;
+  for (let index = 1; index <= 17; index++) {
+    let frameSha;
+    // Five chunks per RGB frame, followed by its own result before the next upload.
+    const bytes = 640 * 640 * 3;
+    for (let offset = 0; offset < bytes; offset += 262144) {
+      const [event, id, pos, size, declared, actual] = events.shift().split(" ");
+      assert.equal(event, "chunk");
+      assert.deepEqual(
+        [Number(id), Number(pos), Number(size)],
+        [index, offset, Math.min(262144, bytes - offset)],
+      );
+      frameSha ??= declared;
+      assert.equal(declared, frameSha);
+      if (offset + Number(size) === bytes) assert.equal(actual, frameSha);
+    }
+    const [event, id, observed, digest] = events.shift().split(" ");
+    assert.equal(event, "frame");
+    assert.equal(Number(id), index);
+    assert.equal(observed, frameSha);
+    if (index === 1) assert.equal(observed, first);
+    if (index === 17) assert.equal(observed, last);
+    frameDigests.add(observed);
+    transcript = digest;
+  }
+  assert(frameDigests.size > 1, "Decoded frames did not change");
+  assert.deepEqual(events, ["finish"]);
+  return transcript;
+}
+
+async function testVideoInference(api, folder) {
+  const env = api.getState().environment;
+  const view = () => api.getState().ssh.deployment;
+  const videoWire = () => readFileSync(join(dirname(expected.loopbackHome), "video-wire"), "utf8");
+  const initial = videoWire();
+  const record = join(folder, "video.json");
+  const fingerprint = view().fingerprint;
+  const selected = await command("useSampleVideo", { path: "/ignored", videoSha256: "forged" });
+  assert.equal(selected, videoSha, api.getState().discovery.error);
+  const first = view().video;
+  assert.equal(first.sha256, videoSha);
+  assert.equal(first.name, "Selected video");
+  assert.equal(first.preview.name, "Selected video");
+  assert.equal(first.preview.preview, "");
+  assert.deepEqual(
+    [first.preview.width, first.preview.height, first.sourceFps, first.frameCount],
+    [640, 426, 6, 17],
+  );
+  assert.match(first.preview.sha256, /^[a-f0-9]{64}$/);
+  assert.equal(view().image, undefined);
+  assert.equal(view().fingerprint, fingerprint);
+  assert.deepEqual(view().completed, ["check", "deploy"]);
+  assert.equal(await command("verifyResult"), undefined);
+  assert.equal(videoWire(), initial);
+
+  if (env === dev) {
+    const pending = command("runInference");
+    const live = await waitFor(
+      () => {
+        const { video, job } = view();
+        if (job?.status === "failed") throw new Error(job.error);
+        return job?.status === "running" && video.frame?.index >= 1 && video;
+      },
+      "video frame during active inference",
+      10,
+    );
+    assert.equal(live.preview.preview, "");
+    assert.equal(live.frame.imageSha256, live.preview.sha256);
+    assert.equal(live.result, undefined);
+    assert.equal(await command("runInference"), undefined);
+    assert.equal(await command("clearVideo"), undefined);
+    assert.equal(await command("selectEnvironment", release), undefined);
+    assert.equal(await command("cancelProbe"), true);
+    await pending;
+    assert.equal(view().job.status, "canceled");
+    assert.equal(view().video.result, undefined);
+    assert.equal(await command("verifyResult"), undefined);
+    assert.equal(JSON.parse(readFileSync(record, "utf8")).summary, undefined);
+    assert(videoWire().slice(initial.length).endsWith("cancel\n"));
+    assert(api.getState().ssh.connected);
+    checks.push("Live video canceled mid-stream · receipt unpublished, session still connected");
+  }
+
+  const before = videoWire();
+  const run = await command("runInference", { path: "/ignored", videoSha256: "forged" });
+  assert(run, JSON.stringify(view().job));
+  assert.equal(run.operation, "run");
+  assert.equal(run.mode, "simulation");
+  assert.equal(run.fingerprint, fingerprint);
+  assert.equal(run.engineSha256, view().engineSha256);
+  assert.equal(run.applicationSha256, view().applicationSha256);
+  assert.equal(run.videoSha256, videoSha);
+  assert.match(run.runId, /^[a-f0-9]{32}$/);
+  assert.deepEqual([run.frames, run.detections, run.meanLatencyMs], [17, 34, 1.5]);
+  const final = view().video;
+  assert.deepEqual(final.result, run);
+  assert.equal(final.frame.index, 17);
+  assert.equal(final.preview.sha256, final.frame.imageSha256);
+  assert.equal(final.preview.preview, "");
+  assert.deepEqual(
+    final.frame.boxes.map((box) => box.classId),
+    [41, 44],
+  );
+  assert.equal(final.history.length, 17);
+  assert(final.fps > 0 && Number.isFinite(final.fps));
+  assert(final.history.every((point) => point.latencyMs === 1.5));
+  assert.deepEqual(final.history.at(-1).telemetry, final.frame.telemetry);
+  assert.deepEqual(Object.keys(final.frame.telemetry).sort(), [
+    "gpuPercent",
+    "memoryTotalMiB",
+    "memoryUsedMiB",
+    "sensor",
+    "temperatureC",
+  ]);
+  const { gpuPercent, memoryUsedMiB, memoryTotalMiB, temperatureC, sensor } = final.frame.telemetry;
+  const total = Number(/^MemTotal:\s+(\d+)/m.exec(readFileSync("/proc/meminfo", "utf8"))[1]);
+  assert.equal(memoryTotalMiB, Math.floor(total / 1024));
+  assert(memoryUsedMiB > 0 && memoryUsedMiB <= memoryTotalMiB);
+  assert.equal(sensor == null, temperatureC == null);
+  checks.push(
+    `${env} · ${final.fps.toFixed(2)} end-to-end FPS · ${memoryUsedMiB}/${memoryTotalMiB} MiB · GPU ${gpuPercent ?? "unavailable"} · ${sensor ?? "no sensor"} ${temperatureC ?? "unavailable"}`,
+  );
+  const sent = videoWire();
+  const transcript = checkVideoWire(sent.slice(before.length), first.preview.sha256, final.preview.sha256);
+  const bytes = readFileSync(record);
+  assert.equal(digest(bytes), run.resultSha256);
+  const saved = JSON.parse(bytes);
+  assert.equal(saved.videoSha256, selected);
+  assert.equal(saved.runId, run.runId);
+  assert.equal(saved.transcriptSha256, transcript);
+  assert.deepEqual(saved.summary, { frames: 17, detections: 34, meanLatencyMs: 1.5 });
+  assert.equal(statSync(record).mode & 0o777, 0o600);
+  assert.doesNotMatch(bytes.toString(), /\.mp4|pixels|data:image|preview|boxes/);
+  const verified = await command("verifyResult", { runId: "forged" });
+  assert.deepEqual(verified, { ...run, operation: "verify" });
+  assert.deepEqual(view().video.result, verified);
+  assert.equal(videoWire().slice(sent.length), "start verify " + videoSha + "\n");
+  assert.deepEqual(readFileSync(record), bytes);
+  if (env === release) {
+    // Tampering with a valid digest leaves the counters plausible but invalidates the receipt.
+    writeFileSync(record, bytes.toString().replace(transcript, "0".repeat(64)));
+    assert.equal(await command("verifyResult"), undefined);
+    assert.equal(view().job.status, "failed");
+    assert.equal(view().video.result, undefined);
+    assert.equal(view().video.frame, undefined);
+    assert.deepEqual(view().actions, ["check"]);
+    writeFileSync(record, bytes);
+    checks.push("Modified video transcript rejected, stale frame and verification cleared");
+  }
+  await command("clearVideo");
+  assert.equal(view().video, undefined);
+  assert.deepEqual(view().completed, env === release ? [] : ["check", "deploy"]);
+  assert.equal(await command("verifyResult"), undefined);
+  checks.push(
+    env +
+      " · sample video, 17 decoded frames, 85 RGB chunks, telemetry, verified transcript and no re-upload",
+  );
+}
 
 async function testImageInference(api, source, latest) {
   const view = () => api.getState().ssh.deployment;
@@ -544,6 +709,7 @@ async function testDeployment(api, source) {
     checks.push("Modified inference summary rejected, prior success cleared");
   } else {
     await testImageInference(api, source, latest);
+    if (ssh.artifacts.sample) await testVideoInference(api, folder);
     assert.equal(wire(), before);
   }
 }
@@ -729,6 +895,7 @@ async function inspectSSH(api) {
       "engineVerify",
       ...deploymentCommands,
       ...imageCommands,
+      ...videoCommands,
     ])
       assert.equal(await command(action), undefined);
     assert.equal(await command("artifactPreview"), undefined);
@@ -765,6 +932,7 @@ async function inspectSSH(api) {
       "engineVerify",
       ...deploymentCommands,
       ...imageCommands,
+      ...videoCommands,
     ])
       assert.equal(await command(action), undefined);
     assert.equal(await command("artifactPreview"), undefined);

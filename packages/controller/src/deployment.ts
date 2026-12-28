@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { types } from "node:util";
 import { engineJob, type EngineRequest, type EngineLog } from "./engine.ts";
 import { maxFile, maxChunk } from "./artifacts.ts";
-import { digest, fields, id, type Job } from "./jobs.ts";
+import { digest, fields, id, type Job, type Request } from "./jobs.ts";
 import type { SSHConnection } from "./ssh.ts";
 
 export type DeploymentRequest = {
@@ -101,7 +101,7 @@ function inRange(value: unknown, max: number): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= max;
 }
 
-function detection(box: unknown, maxScore: number): DetectionBox {
+export function detection(box: unknown, maxScore: number): DetectionBox {
   if (
     !fields(box, ["classId", "score", "x1", "y1", "x2", "y2"]) ||
     !inRange(box.classId, 79) ||
@@ -208,6 +208,42 @@ function output(value: unknown, request: DeploymentRequest): DeploymentResult {
   return result;
 }
 
+/** Copy one frame before hashing. Neither changing input buffers nor subsequent
+ * decoder reads may change the bytes acknowledged by the remote process. */
+export function snapshotRGB(pixels: unknown) {
+  if (!types.isUint8Array(pixels) || pixels.byteLength !== 640 * 640 * 3)
+    throw new Error("Expected a 640 × 640 RGB frame.");
+  const rgb = Buffer.from(pixels);
+  return { rgb, imageSha256: createHash("sha256").update(rgb).digest("hex") };
+}
+
+export async function uploadRGB(
+  rpc: Request,
+  signal: AbortSignal,
+  { rgb, imageSha256 }: ReturnType<typeof snapshotRGB>,
+  video?: { jobId: string; index: number },
+) {
+  const fieldsExpected = video ? ["jobId", "index", "imageSha256", "offset"] : ["imageSha256", "offset"];
+  for (let offset = 0; offset < rgb.length; offset += maxChunk) {
+    signal.throwIfAborted();
+    const end = Math.min(offset + maxChunk, rgb.length);
+    const data = rgb.toString("base64", offset, end);
+    await rpc(
+      video ? "video.frame" : "deployment.frame",
+      { ...video, imageSha256, offset, data },
+      (value) => {
+        if (
+          !fields(value, fieldsExpected) ||
+          value.imageSha256 !== imageSha256 ||
+          value.offset !== end ||
+          (video && (value.jobId !== video.jobId || value.index !== video.index))
+        )
+          throw new Error("Unexpected SSH Runner image digest or offset.");
+      },
+    );
+  }
+}
+
 export const deploymentJob: Job<DeploymentRequest, DeploymentResult> = {
   kind: "deployment",
   parameters,
@@ -215,29 +251,10 @@ export const deploymentJob: Job<DeploymentRequest, DeploymentResult> = {
   stage(input, request, rpc) {
     const { imageSha256 } = request;
     if (request.operation !== "run" || !imageSha256) return;
-    if (!types.isUint8Array(input.pixels) || input.pixels.byteLength !== 640 * 640 * 3)
-      throw new Error("Expected a 640 × 640 RGB frame.");
-    // Hash and send the same private copy. The caller may switch images while
-    // this job is awaiting an acknowledgement.
-    const rgb = Buffer.from(input.pixels);
-    if (createHash("sha256").update(rgb).digest("hex") !== imageSha256)
-      throw new Error("RGB frame does not match its SHA-256 digest.");
+    const frame = snapshotRGB(input.pixels);
+    if (frame.imageSha256 !== imageSha256) throw new Error("RGB frame does not match its SHA-256 digest.");
     return {
-      async upload(signal) {
-        for (let offset = 0; offset < rgb.length; offset += maxChunk) {
-          signal.throwIfAborted();
-          const end = Math.min(offset + maxChunk, rgb.length);
-          const data = rgb.toString("base64", offset, end);
-          await rpc("deployment.frame", { imageSha256, offset, data }, (value) => {
-            if (
-              !fields(value, ["imageSha256", "offset"]) ||
-              value.imageSha256 !== imageSha256 ||
-              value.offset !== end
-            )
-              throw new Error("Unexpected SSH Runner image digest or offset.");
-          });
-        }
-      },
+      upload: (signal) => uploadRGB(rpc, signal, frame),
       abort() {
         return rpc("deployment.frame", { abort: true }, (value) => {
           if (!fields(value, ["aborted"]) || value.aborted !== true)

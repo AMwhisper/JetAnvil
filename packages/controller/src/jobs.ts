@@ -1,8 +1,9 @@
 import { setTimeout as delay } from "node:timers/promises";
 
 export type JobLog = { sequence: number; stream: "system" | "stdout" | "stderr"; text: string };
-export type JobKind = "engine" | "deployment";
-export type JobMethod = `${JobKind}.${"start" | "poll" | "cancel"}` | "deployment.frame";
+export type JobKind = "engine" | "deployment" | "video";
+export type JobMethod =
+  `${JobKind}.${"start" | "poll" | "cancel"}` | "deployment.frame" | "video.frame" | "video.finish";
 export const jobMethods: JobMethod[] = [
   "engine.start",
   "engine.poll",
@@ -11,16 +12,21 @@ export const jobMethods: JobMethod[] = [
   "deployment.poll",
   "deployment.cancel",
   "deployment.frame",
+  "video.start",
+  "video.frame",
+  "video.poll",
+  "video.finish",
+  "video.cancel",
 ];
 type Stage = { upload: (signal: AbortSignal) => Promise<void>; abort: () => Promise<void> };
 export type Job<Input extends object, Result extends object> = {
-  kind: JobKind;
+  kind: Exclude<JobKind, "video">;
   parameters: (input: Input) => Input;
   stage?: (input: Input, request: Input, rpc: Request) => Stage | undefined;
   output: (value: unknown, expected: Input) => Result;
 };
 
-type Request = <T>(method: JobMethod, params: object, decode: (value: unknown) => T) => Promise<T>;
+export type Request = <T>(method: JobMethod, params: object, decode: (value: unknown) => T) => Promise<T>;
 export const id = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{32}$/.test(v);
 export const digest = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
 const line = (v: unknown): v is string =>
@@ -34,15 +40,9 @@ export function fields(v: unknown, names: string[]): v is Record<string, unknown
   );
 }
 
-function poll<Result>(
-  value: unknown,
-  jobId: string,
-  next: number,
-  kind: JobKind,
-  output: (value: unknown) => Result,
-) {
+export function jobUpdate(value: unknown, jobId: string, next: number, kind: JobKind) {
   if (
-    !fields(value, ["jobId", "status", "logs", "result", "error"]) ||
+    !fields(value, ["jobId", "status", "logs", "result", "error", "frame"]) ||
     value.jobId !== jobId ||
     !Array.isArray(value.logs) ||
     value.logs.length > 64 ||
@@ -50,9 +50,11 @@ function poll<Result>(
     (value.status !== "running" &&
       value.status !== "failed" &&
       value.status !== "canceled" &&
-      value.status !== "succeeded") ||
+      value.status !== "succeeded" &&
+      !(kind === "video" && (value.status === "ready" || value.status === "frame"))) ||
+    (value.status === "frame") !== Object.hasOwn(value, "frame") ||
     (value.status === "succeeded") !== Object.hasOwn(value, "result") ||
-    ("error" in value && (value.status === "succeeded" || value.status === "running" || !line(value.error)))
+    ("error" in value && ((value.status !== "canceled" && value.status !== "failed") || !line(value.error)))
   )
     throw new Error("Invalid SSH Runner " + kind + " status.");
   const logs = value.logs.map((item, i): JobLog => {
@@ -69,12 +71,33 @@ function poll<Result>(
     status: value.status,
     logs,
     error: typeof value.error === "string" ? value.error : undefined,
-    result: value.status === "succeeded" ? output(value.result) : undefined,
+    result: value.result,
+    frame: value.frame,
   };
 }
 
-function canceled(kind: JobKind) {
+export function canceled(kind: JobKind) {
   return new DOMException("Remote " + kind + " operation canceled.", "AbortError");
+}
+
+export function startJob(rpc: Request, kind: JobKind, request: object) {
+  return rpc(`${kind}.start`, request, (value) => {
+    if (!fields(value, ["jobId"]) || !id(value.jobId))
+      throw new Error("Invalid SSH Runner " + kind + " job ID.");
+    return value.jobId;
+  });
+}
+
+export async function cancelJob(rpc: Request, kind: JobKind, jobId: string) {
+  const stopped = await rpc(`${kind}.cancel`, { jobId }, (value) => {
+    if (!fields(value, ["canceled"]) || typeof value.canceled !== "boolean")
+      throw new Error("Invalid SSH Runner " + kind + " cancellation.");
+    return value.canceled;
+  });
+  if (!stopped)
+    throw new Error(
+      "Remote " + kind + " cancellation was not confirmed. Check the workspace before retrying.",
+    );
 }
 
 /** Polls are short. Finish the current RPC before canceling so the channel stays usable. */
@@ -99,11 +122,7 @@ export async function runJob<Input extends object, Result extends object>(
       throw error;
     }
   }
-  const jobId = await rpc(`${kind}.start`, request, (value) => {
-    if (!fields(value, ["jobId"]) || !id(value.jobId))
-      throw new Error("Invalid SSH Runner " + kind + " job ID.");
-    return value.jobId;
-  });
+  const jobId = await startJob(rpc, kind, request);
   const deadline = performance.now() + 31 * 60_000;
   let next = 1;
   let running = true;
@@ -114,9 +133,10 @@ export async function runJob<Input extends object, Result extends object>(
       // A rejected poll discards the Runner's job. Do not send a second
       // operation on an unknown or already-closed job.
       running = false;
-      const update = await rpc(`${kind}.poll`, { jobId }, (value) =>
-        poll(value, jobId, next, kind, (result) => output(result, request)),
-      );
+      const update = await rpc(`${kind}.poll`, { jobId }, (value) => {
+        const event = jobUpdate(value, jobId, next, kind);
+        return { ...event, result: event.status === "succeeded" ? output(event.result, request) : undefined };
+      });
       running = update.status === "running";
       next += update.logs.length;
       for (const log of update.logs) onLog?.(log);
@@ -131,15 +151,7 @@ export async function runJob<Input extends object, Result extends object>(
     throw canceled(kind);
   } finally {
     if (running) {
-      const stopped = await rpc(`${kind}.cancel`, { jobId }, (value) => {
-        if (!fields(value, ["canceled"]) || typeof value.canceled !== "boolean")
-          throw new Error("Invalid SSH Runner " + kind + " cancellation.");
-        return value.canceled;
-      });
-      if (!stopped)
-        throw new Error(
-          "Remote " + kind + " cancellation was not confirmed. Check the workspace before retrying.",
-        );
+      await cancelJob(rpc, kind, jobId);
     }
   }
 }

@@ -20,3 +20,10 @@ export {
   type DetectionBox,
   type InferenceSummary,
 } from "./deployment.ts";
+export {
+  executeVideo,
+  type VideoRequest,
+  type VideoResult,
+  type VideoFrame,
+  type VideoTelemetry,
+} from "./video.ts";

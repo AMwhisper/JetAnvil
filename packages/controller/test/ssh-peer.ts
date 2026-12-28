@@ -56,7 +56,7 @@ bundle=read()
 assert set(bundle)=={"runner","catalog","sample"}
 assert bundle["sample"]["deviceId"]=="orin-sample"
 assert read()=={"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}
-hello={"protocolVersion":1,"runnerVersion":"0.2.14","capabilities":["device.discover","device.inspect","workspace.status","workspace.prepare","artifact.status","artifact.begin","artifact.chunk","artifact.commit","artifact.abort","engine.start","engine.poll","engine.cancel","deployment.start","deployment.poll","deployment.cancel","deployment.frame"]}
+hello={"protocolVersion":1,"runnerVersion":"0.2.15","capabilities":["device.discover","device.inspect","workspace.status","workspace.prepare","artifact.status","artifact.begin","artifact.chunk","artifact.commit","artifact.abort","engine.start","engine.poll","engine.cancel","deployment.start","deployment.poll","deployment.cancel","deployment.frame","video.start","video.frame","video.poll","video.finish","video.cancel"]}
 `;
 const session = prelude + "\nsend(hello)\nrequest=read()\n";
 

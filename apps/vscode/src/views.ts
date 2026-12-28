@@ -234,12 +234,25 @@ function targetRows(state: ViewState) {
                 "chooseImage",
                 "Choose Inference Image",
                 "file-media",
-                deployment.image?.name ?? "Synthetic frame",
+                deployment.image?.name ?? (deployment.video ? "" : "Synthetic frame"),
                 "chooseImage",
               ),
             );
             rows.push(item("useSampleImage", "Use Sample Image", "preview", "coffee.png", "useSampleImage"));
             if (deployment.image) rows.push(item("clearImage", "Clear Image", "clear-all", "", "clearImage"));
+            rows.push(
+              item(
+                "chooseVideo",
+                "Choose Inference Video",
+                "device-camera-video",
+                deployment.video?.name ?? "",
+                "chooseVideo",
+              ),
+            );
+            rows.push(
+              item("useSampleVideo", "Use Sample Video", "preview", "coffee-pan.mp4", "useSampleVideo"),
+            );
+            if (deployment.video) rows.push(item("clearVideo", "Clear Video", "clear-all", "", "clearVideo"));
           }
           for (const [op, id, label, icon] of [
             ["check", "checkCompatibility", "Check Compatibility", "verified"],
@@ -413,6 +426,7 @@ export class NativeViews {
           engine: "Remote engine task",
           deployment: "Remote deployment task",
           image: "Preparing image",
+          video: "Preparing video",
         }[state.discovery.busy];
       this.#status.tooltip = "Cancel the device operation";
     } else if (execution?.status === "running" || execution?.status === "canceling") {

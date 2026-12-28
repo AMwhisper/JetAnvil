@@ -22,6 +22,7 @@ const operations = {
   engine: "Processing remote engine…",
   deployment: "Processing remote deployment…",
   image: "Preparing image…",
+  video: "Preparing video…",
 };
 
 export function DiscoveryControl({ state, send }: Props) {

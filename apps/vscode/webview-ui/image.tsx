@@ -1,6 +1,6 @@
 import type { DetectionBox } from "@jetanvil/controller";
-import { useLayoutEffect, useRef, useState } from "react";
-import type { ImageView, ViewMessage } from "../src/protocol.ts";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import type { ImageView, VideoView, ViewMessage } from "../src/protocol.ts";
 
 // Zero-based COCO model channels, not the sparse annotation category IDs.
 // https://docs.ultralytics.com/datasets/detect/coco/
@@ -91,27 +91,36 @@ type PickerProps = {
   host: string;
   busy: boolean;
   image?: ImageView;
+  video?: VideoView;
   send: (message: ViewMessage) => void;
 };
 
-export function ImageInput({ host, image, busy, send }: PickerProps) {
+export function MediaInput({ host, image, video, busy, send }: PickerProps) {
+  const media = video?.preview ?? image;
   return (
-    <div className="image-input">
+    <div className="media-input">
       <div className="row">
         <div className="controls">
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <rect x="1.5" y="2" width="13" height="12" rx="1.5" />
-            <circle cx="5.5" cy="5.5" r="1" />
-            <path d="m2 12 3.5-3 2 2 3.5-4 3 3" />
+            {video ? (
+              <path d="M6 5v6l5-3Z" />
+            ) : (
+              <>
+                <circle cx="5.5" cy="5.5" r="1" />
+                <path d="m2 12 3.5-3 2 2 3.5-4 3 3" />
+              </>
+            )}
           </svg>
-          <strong>{image ? image.name : "Synthetic frame"}</strong>
-          {image && (
+          <strong>{video?.name ?? image?.name ?? "Synthetic frame"}</strong>
+          {media && (
             <span className="muted">
-              {image.width} × {image.height} px
+              {media.width} × {media.height} px
+              {video?.sourceFps != null && " · " + Number(video.sourceFps.toFixed(2)) + " FPS source"}
             </span>
           )}
         </div>
-        <div className="controls">
+        <div className="controls media-actions">
           <button
             className="secondary"
             disabled={busy}
@@ -122,26 +131,48 @@ export function ImageInput({ host, image, busy, send }: PickerProps) {
           <button
             className="link"
             disabled={busy}
+            title="Use sample image"
             onClick={() => send({ type: "imageInput", action: "sample" })}
           >
             Use sample
           </button>
-          {image && (
+          <button
+            className="secondary"
+            disabled={busy}
+            onClick={() => send({ type: "videoInput", action: "choose" })}
+          >
+            Choose video
+          </button>
+          <button
+            className="link"
+            disabled={busy}
+            onClick={() => send({ type: "videoInput", action: "sample" })}
+          >
+            Sample video
+          </button>
+          {media && (
             <button
               className="link"
               disabled={busy}
               title="Return to a synthetic frame"
-              onClick={() => send({ type: "imageInput", action: "clear" })}
+              onClick={() => send({ type: video ? "videoInput" : "imageInput", action: "clear" })}
             >
               Clear
             </button>
           )}
         </div>
       </div>
-      {image && (
+      {video ? (
         <div className="muted">
-          Run inference sends a 640 × 640 RGB frame to <code>{host}</code>.
+          Run video sends 640 × 640 RGB frames and the source digest to <code>{host}</code>. Audio stays
+          local.
         </div>
+      ) : (
+        image && (
+          <div className="muted">
+            Run inference sends a 640 × 640 RGB frame to <code>{host}</code>.
+          </div>
+        )
       )}
     </div>
   );
@@ -181,6 +212,11 @@ function Overlay({ image, items, selection }: { image: ImageView; items: Region[
   const { left, top, scaledWidth, scaledHeight } = image;
   const ref = useRef<SVGSVGElement>(null);
   const [scale, setScale] = useState(1);
+  // A new data URL can take longer to decode than the React update. Retain only the
+  // previous bitmap while waiting, then expose the new image and its boxes together.
+  const [painted, setPainted] = useState<ImageView>();
+  const ready = painted?.sha256 === image.sha256;
+  const layers = !ready && painted ? [painted, image] : [image];
   // Keep labels readable at any viewport width. The boxes themselves stay in model coordinates.
   useLayoutEffect(() => {
     const node = ref.current;
@@ -202,14 +238,19 @@ function Overlay({ image, items, selection }: { image: ImageView; items: Region[
       aria-label={"Preview of " + image.name}
       viewBox={[left, top, scaledWidth, scaledHeight].join(" ")}
     >
-      <image
-        href={image.preview}
-        x={left}
-        y={top}
-        width={scaledWidth}
-        height={scaledHeight}
-        preserveAspectRatio="none"
-      />
+      {layers.map((layer) => (
+        <image
+          key={layer.sha256}
+          href={layer.preview}
+          onLoad={layer === image ? () => setPainted(layer) : undefined}
+          visibility={layer.sha256 === painted?.sha256 ? "visible" : "hidden"}
+          x={left}
+          y={top}
+          width={scaledWidth}
+          height={scaledHeight}
+          preserveAspectRatio="none"
+        />
+      ))}
       {items.map(({ index, x, y, width, height, label, score }) => {
         const active = selection?.active === index;
         const dimmed = selection?.active !== undefined && !active;
@@ -224,6 +265,7 @@ function Overlay({ image, items, selection }: { image: ImageView; items: Region[
         return (
           <g
             key={index}
+            visibility={ready ? "visible" : "hidden"}
             className={"detection-box " + color(index) + (active ? " active" : dimmed ? " dimmed" : "")}
             onPointerEnter={() => selection?.hover(index)}
             onPointerLeave={() => selection?.hover()}
@@ -262,7 +304,7 @@ function Overlay({ image, items, selection }: { image: ImageView; items: Region[
 export function ImagePreview({ image }: { image: ImageView }) {
   return (
     <div className="image-preview">
-      <Overlay image={image} items={[]} />
+      <Overlay key={image.sha256} image={image} items={[]} />
     </div>
   );
 }
@@ -323,13 +365,32 @@ export function ImageResults({
   boxes: DetectionBox[];
   timings: number[];
 }) {
+  return (
+    <DetectionView image={image} boxes={boxes}>
+      <Timings timings={timings} />
+    </DetectionView>
+  );
+}
+
+export function DetectionView({
+  image,
+  boxes,
+  children,
+  live = false,
+}: {
+  image: ImageView;
+  boxes: DetectionBox[];
+  children: ReactNode;
+  live?: boolean;
+}) {
   const [threshold, setThreshold] = useState(25);
   const [selected, setSelected] = useState<number>();
   const [hovered, setHovered] = useState<number>();
   const visible = regions(image, boxes);
   const items = visible.filter((box) => box.score >= threshold / 100);
+  const focused = hovered ?? selected;
   const selection: Selection = {
-    active: hovered ?? selected,
+    active: items.some((box) => box.index === focused) ? focused : undefined,
     hover: setHovered,
     select: (index) => setSelected(selected === index ? undefined : index),
   };
@@ -347,7 +408,7 @@ export function ImageResults({
       <div className="detection-list">
         <div className="row">
           <strong>Detections</strong>
-          <span role="status" className="muted">
+          <span role={live ? undefined : "status"} className="muted">
             {items.length} of {boxes.length} shown
           </span>
         </div>
@@ -401,7 +462,7 @@ export function ImageResults({
           <div className="muted">Boxes entirely in padding are hidden.</div>
         )}
       </div>
-      <Timings timings={timings} />
+      {children}
     </div>
   );
 }

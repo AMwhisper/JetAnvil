@@ -13,6 +13,7 @@ import type {
   Discovery,
   EngineView,
   Scenario,
+  VideoView,
   ViewState,
 } from "../src/protocol.ts";
 import { Workspace } from "../webview-ui/workspace.tsx";
@@ -980,4 +981,184 @@ it("suppresses detections, timing and verification when the current image no lon
     for (const text of ["Result verified", "object-outline", "Mean latency", deployResult.resultSha256])
       expect(page).not.toContain(text);
   }
+});
+
+const videoTelemetry = {
+  gpuPercent: 0,
+  memoryUsedMiB: 2951,
+  memoryTotalMiB: 7620,
+  temperatureC: 46.5,
+  sensor: "CPU-therm",
+};
+const video: VideoView = {
+  name: "coffee-pan.mp4",
+  sha256: "e".repeat(64),
+  sourceFps: 12,
+  frameCount: 48,
+  durationMs: 4000,
+  preview: image,
+  frame: {
+    index: 16,
+    latencyMs: 4.2,
+    boxes: imageSummary.boxes!,
+    imageSha256: image.sha256,
+    telemetry: videoTelemetry,
+  },
+  timeMs: 1250,
+  fps: 11.86,
+  history: [
+    { fps: null, latencyMs: 3.2, telemetry: { ...videoTelemetry, gpuPercent: 15 } },
+    { fps: 11, latencyMs: 3.9, telemetry: { ...videoTelemetry, gpuPercent: null } },
+    { fps: 11.86, latencyMs: 4.2, telemetry: videoTelemetry },
+  ],
+};
+const videoResult = {
+  operation: "verify",
+  mode: "simulation",
+  videoSha256: video.sha256,
+  engineSha256: deployResult.engineSha256,
+  applicationSha256: deployResult.applicationSha256,
+  fingerprint: deployResult.fingerprint,
+  runId: deployResult.runId,
+  resultSha256: deployResult.resultSha256,
+  frames: 48,
+  detections: 96,
+  meanLatencyMs: 3.75,
+} as const;
+function withVideo(changes: Partial<VideoView> = {}, overrides: Partial<DeploymentView> = {}) {
+  return withDeployment({
+    actions: ["check", "deploy", "run"],
+    completed: ["check", "deploy"],
+    video: { ...video, ...changes },
+    job: { operation: "run", status: "running", logs: [], dropped: 0 },
+    ...overrides,
+  });
+}
+
+it("offers video inputs alongside still images and previews the selected source before running", () => {
+  const empty = render(withDeployment());
+  expect(empty).toContain("Choose video");
+  expect(empty).toContain("Sample video");
+  expect(empty).not.toContain("Run video");
+  const page = render(withVideo({ frame: undefined, timeMs: 0, fps: null, history: [] }, { job: undefined }));
+  for (const text of [
+    "coffee-pan.mp4",
+    "12 FPS source",
+    "Video SHA-256",
+    video.sha256,
+    "Run video",
+    "Clear",
+    image.preview,
+    "Audio stays local",
+  ])
+    expect(page).toContain(text);
+  expect(page).not.toContain("object-outline");
+  expect(page).not.toContain("Result verified");
+  expect(page).not.toContain("Cancel video");
+});
+
+it("tracks source time, real throughput and SSH readings independently from simulated detections", () => {
+  const page = render(withVideo());
+  for (const text of [
+    "Video simulation",
+    "Live",
+    "Run video · Running",
+    "Cancel video",
+    "Frame 16 / 48",
+    "Source time ≈ 00:01.250 / 00:04.000",
+    "End-to-end FPS",
+    "11.9",
+    "Demo latency",
+    "4.20 ms",
+    "cup 94%",
+    "spoon 78%",
+    "SSH host telemetry",
+    "GPU usage</dt><dd>0%",
+    "2951 / 7620 MiB",
+    "CPU-therm",
+    "46.5 °C",
+    "3 samples",
+  ])
+    expect(page).toContain(text);
+  expect(page).toContain('aria-label="Video progress"');
+  expect(page).not.toContain("Estimated FPS");
+  expect(page).not.toContain("5 samples after 1 warm-up");
+  expect(page).not.toContain("1 synthetic frame");
+  for (const label of ["Choose image", "Choose video", "Sample video", "Use sample", "Clear"])
+    expect(page).toMatch(new RegExp('disabled=""[^>]*>' + label));
+  expect(page).toMatch(/M0\.00 [\d.]+\s+M200\.00 /);
+  expect(page).not.toContain('style="');
+});
+
+it("uses explicit missing data labels and never overlays stale video boxes", () => {
+  const telemetry = {
+    gpuPercent: null,
+    memoryUsedMiB: null,
+    memoryTotalMiB: null,
+    temperatureC: null,
+    sensor: null,
+  };
+  const noData = render(
+    withVideo(
+      {
+        sourceFps: null,
+        frameCount: null,
+        durationMs: null,
+        fps: null,
+        history: [],
+        frame: { ...video.frame!, telemetry },
+      },
+      { mode: "native" },
+    ),
+  );
+  expect(noData).toContain("Source time unavailable");
+  expect(noData).toContain("Sensor unavailable");
+  expect(noData.match(/>Unavailable</g)).toHaveLength(4);
+  expect(noData).toContain("Inference latency");
+  expect(noData).not.toContain("Demo latency");
+  expect(noData).not.toContain("video-trend");
+  const divergent = render(withVideo({ preview: { ...image, sha256: "a".repeat(64) } }));
+  expect(divergent).toContain("Waiting for a matching frame preview.");
+  expect(divergent).not.toContain("object-outline");
+  const untrusted = render(
+    withVideo({
+      name: "<script>bad</script>",
+      frame: { ...video.frame!, telemetry: { ...videoTelemetry, sensor: "<em>Sensor</em>" } },
+    }),
+  );
+  expect(untrusted).toContain("&lt;script&gt;");
+  expect(untrusted).toContain("&lt;em&gt;Sensor&lt;/em&gt;");
+  expect(untrusted).not.toContain("<script>");
+});
+
+it("separates live frame metrics from the full video receipt and requires a matching verification", () => {
+  for (const operation of ["run", "verify"] as const) {
+    const page = render(
+      withVideo(
+        { result: { ...videoResult, operation } },
+        {
+          actions: ["check", "deploy", "run", "verify"],
+          completed: ["check", "deploy", "run"],
+          job: { operation, status: "succeeded", logs: [], dropped: 0 },
+        },
+      ),
+    );
+    expect(page).toContain("48 frames · 96 detections");
+    expect(page).toContain("Mean demo latency · 3.75 ms");
+    expect(page).toContain(videoResult.runId);
+    expect(page).toContain(videoResult.resultSha256);
+    expect(page).toContain(operation === "verify" ? "Video result verified" : "Awaiting verification");
+    expect(page).not.toContain("Cancel video");
+  }
+  const stale = render(
+    withVideo(
+      { result: { ...videoResult, videoSha256: "0".repeat(64) } },
+      {
+        job: { operation: "verify", status: "succeeded", logs: [], dropped: 0 },
+      },
+    ),
+  );
+  expect(stale).toContain("previous result does not match");
+  expect(stale).not.toContain(videoResult.resultSha256);
+  expect(stale).not.toContain("Video result verified");
 });

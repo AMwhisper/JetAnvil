@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { deployFingerprint } from "@jetanvil/core";
 import {
   executeDeployment,
+  executeVideo,
   type DeploymentRequest,
   type DeploymentResult,
   type EngineLog,
@@ -9,8 +10,9 @@ import {
   type SSHConnection,
 } from "@jetanvil/controller";
 import { recheckInputs, type EngineWork } from "./artifacts.ts";
-import type { DeploymentOperation, DeploymentView, ViewState } from "./protocol.ts";
+import type { DeploymentOperation, DeploymentView, VideoView, ImageView, ViewState } from "./protocol.ts";
 import { workspaceParams } from "./remote.ts";
+import { videoFrames, type VideoInput } from "./video.ts";
 import type { ImageInput } from "./image.ts";
 
 type SSH = NonNullable<ViewState["ssh"]>;
@@ -34,9 +36,22 @@ export class DeploymentSession {
   private runResult?: DeploymentResult;
   private image?: ImageInput;
 
+  private video?: VideoInput;
+  private videoView?: VideoView;
+
   selectImage(image?: ImageInput) {
+    this.selectInput(image);
+  }
+
+  selectVideo(video?: VideoInput) {
+    this.selectInput(undefined, video);
+  }
+
+  private selectInput(image?: ImageInput, video?: VideoInput) {
     if (!this.candidate || this.job?.status === "running") return;
     this.image = image;
+    this.video = video;
+    this.videoView = video?.view;
     this.completed = this.completed.slice(0, 2);
     this.runResult = undefined;
     if (this.job?.operation === "run" || this.job?.operation === "verify") this.job = undefined;
@@ -45,6 +60,7 @@ export class DeploymentSession {
   clear() {
     this.candidate = undefined;
     this.image = undefined;
+    this.video = this.videoView = undefined;
     this.job = this.runResult = undefined;
     this.completed = [];
   }
@@ -106,6 +122,7 @@ export class DeploymentSession {
     return {
       mode: c.result.mode,
       image: this.image?.view,
+      video: this.videoView,
       source: request.operation,
       sourceEnvironment: request.source?.environment ?? request.environment,
       applicationSha256: c.applicationSha256,
@@ -136,11 +153,12 @@ export class DeploymentSession {
       if (operation === "run") request.pixels = this.image.pixels;
     }
     if (operation === "verify") {
-      if (!this.runResult?.runId || !this.runResult.resultSha256) return;
-      request.runId = this.runResult.runId;
-      request.resultSha256 = this.runResult.resultSha256;
+      const receipt = this.video ? this.videoView?.result : this.runResult;
+      if (!receipt?.runId || !receipt.resultSha256) return;
+      request.runId = receipt.runId;
+      request.resultSha256 = receipt.resultSha256;
     }
-    return { request, candidate: c, image: this.image };
+    return { request, candidate: c, image: this.image, video: this.video };
   }
 
   async run(
@@ -148,13 +166,16 @@ export class DeploymentSession {
     root: string,
     work: NonNullable<ReturnType<DeploymentSession["prepare"]>>,
     signal: AbortSignal,
-    publish: (line?: EngineLog) => void,
+    publish: (line?: EngineLog, progress?: boolean) => void,
   ) {
     const { request, candidate } = work;
-    if (candidate !== this.candidate || work.image !== this.image) return;
+    if (candidate !== this.candidate || work.image !== this.image || work.video !== this.video) return;
     const { operation } = request;
     this.completed = steps.slice(0, steps.indexOf(operation));
-    if (operation !== "verify") this.runResult = undefined;
+    if (operation !== "verify") {
+      this.runResult = undefined;
+      this.videoView = work.video?.view;
+    }
     const job: Job = { operation, status: "running", logs: [], dropped: 0 };
     this.job = job;
     publish();
@@ -162,7 +183,7 @@ export class DeploymentSession {
       await recheckInputs(client, root, candidate.work, signal);
       signal.throwIfAborted();
       if (this.job !== job) return;
-      const result = await executeDeployment(client, request, signal, (line) => {
+      const onLog = (line: EngineLog) => {
         if (this.job !== job) return;
         if (job.logs.length >= 200) {
           job.logs.shift();
@@ -170,7 +191,58 @@ export class DeploymentSession {
         }
         job.logs.push(line);
         publish(line);
-      });
+      };
+      if (work.video && (operation === "run" || operation === "verify")) {
+        const video = work.video;
+        const previous = this.videoView?.result;
+        let pending: ImageView | undefined;
+        const timestamps: number[] = [];
+        // Closing an async generator alone cannot interrupt a pending codec read or pacing timer.
+        const decoder = new AbortController();
+        const frames =
+          operation === "run"
+            ? videoFrames(video, AbortSignal.any([signal, decoder.signal]), (preview) => {
+                pending = preview;
+              })
+            : undefined;
+        const result = await executeVideo(
+          client,
+          { ...request, operation, videoSha256: video.view.sha256 },
+          frames,
+          signal,
+          (frame) => {
+            if (this.job !== job) return;
+            if (!pending || pending.sha256 !== frame.imageSha256)
+              throw new Error("Frame and preview do not match.");
+            const now = performance.now();
+            timestamps.push(now);
+            if (timestamps.length > 10) timestamps.shift();
+            const elapsed = now - timestamps[0]!;
+            const fps = elapsed > 0 ? ((timestamps.length - 1) * 1000) / elapsed : null;
+            const { latencyMs, telemetry } = frame;
+            const history = [...(this.videoView?.history ?? []).slice(-39), { fps, latencyMs, telemetry }];
+            this.videoView = {
+              ...video.view,
+              preview: pending,
+              frame,
+              fps,
+              history,
+              timeMs: video.view.sourceFps ? ((frame.index - 1) * 1000) / video.view.sourceFps : 0,
+            };
+            pending = undefined;
+            publish(undefined, true);
+          },
+          onLog,
+        ).finally(() => decoder.abort());
+        if (this.job !== job) return;
+        if (operation === "verify" && !isDeepStrictEqual({ ...previous, operation }, result))
+          throw new Error("Stored video results differ from the completed run.");
+        this.videoView = { ...this.videoView!, result };
+        this.completed.push(operation);
+        job.status = "succeeded";
+        return result;
+      }
+      const result = await executeDeployment(client, request, signal, onLog);
       if (this.job !== job) return;
       if (operation === "verify" && !isDeepStrictEqual(this.runResult?.summary, result.summary))
         throw new Error("The stored summary differs from the inference response.");
@@ -186,6 +258,7 @@ export class DeploymentSession {
       if (job.status === "failed") {
         this.completed = [];
         this.runResult = undefined;
+        this.videoView = this.video?.view;
       }
     }
   }

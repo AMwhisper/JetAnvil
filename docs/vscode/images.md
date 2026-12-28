@@ -1,5 +1,7 @@
 # P2.14 · Inference Input & Visual Results
 
+> 本页记录图片输入和应用协议 v2。当前版本同时支持[视频输入、连续帧推理和主机监控](video.md)，视频模式使用应用协议 v3。
+
 在 [Orin Nano 8GB 示例](../../examples/yolov8-tensorrt/jetanvil.yaml)中，开发环境使用 ONNX 构建 TensorRT FP16 Engine，发布环境复用开发环境的应用与 Engine，或部署自己上传的文件对。两个环境都可以在 **Device → Remote deployment** 中选择图片、查看检测框并校验结果。
 
 ![英文界面中咖啡照片上的杯子、勺子示例框，右侧为置信度筛选与延迟采样](images/image-results.png)

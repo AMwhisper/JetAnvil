@@ -16,7 +16,8 @@ import {
 import type { DeviceCandidate } from "./runner.ts";
 import { engineJob, type EngineRequest } from "./engine.ts";
 import { deploymentJob, type DeploymentRequest } from "./deployment.ts";
-import { runJob, jobMethods, type Job, type JobKind, type JobLog, type JobMethod } from "./jobs.ts";
+import { runJob, jobMethods, type JobKind, type JobLog, type JobMethod, type Request } from "./jobs.ts";
+import { streamVideo, type VideoFrame, type VideoRequest } from "./video.ts";
 
 export type SSHProfile = { host: string; port?: number; configFile?: string };
 export type WorkspaceParams = { projectKey: string; environment: string; sha256: string; config?: string };
@@ -56,6 +57,7 @@ const rpcReasons: Record<number, string> = {
   [-32009]: "Remote deployment rejected. Check the active workspace, engine and application.",
   [-32010]: "Unsupported native application or runtime. Check the Jetson target and application interface.",
   [-32011]: "Remote image upload rejected. Check the RGB frame and its SHA-256 digest.",
+  [-32012]: "Remote video request rejected. Check the deployment, input and video run.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
@@ -187,7 +189,9 @@ function handshake(value: unknown) {
     !methods.every(label) ||
     !required.every((method) => methods.includes(method))
   )
-    throw new Error("SSH Runner lacks required device, workspace, artifact, engine or deployment methods.");
+    throw new Error(
+      "SSH Runner lacks required device, workspace, artifact, engine, deployment or video methods.",
+    );
 }
 
 function candidates(value: unknown): DeviceCandidate[] {
@@ -277,6 +281,7 @@ export class SSHConnection {
   readonly #profile: SSHProfile;
   readonly #onClose?: (reason: string) => void;
   readonly #closed = Promise.withResolvers<void>();
+  readonly #disconnected = new AbortController();
   #state: "new" | "connecting" | "open" | "closing" | "closed" = "new";
   #child?: ChildProcessWithoutNullStreams;
   #stderr = "";
@@ -410,31 +415,32 @@ export class SSHConnection {
   }
 
   executeEngine(input: EngineRequest, signal: AbortSignal, onLog?: (log: JobLog) => void) {
-    return this.#execute(engineJob, input, signal, onLog);
+    return this.#exclusive("engine", (rpc) => runJob(rpc, engineJob, input, signal, onLog));
   }
 
   executeDeployment(input: DeploymentRequest, signal: AbortSignal, onLog?: (log: JobLog) => void) {
-    return this.#execute(deploymentJob, input, signal, onLog);
+    return this.#exclusive("deployment", (rpc) => runJob(rpc, deploymentJob, input, signal, onLog));
   }
 
-  async #execute<Input extends object, Result extends object>(
-    job: Job<Input, Result>,
-    input: Input,
+  executeVideo(
+    input: VideoRequest,
+    frames: AsyncIterable<Uint8Array> | undefined,
     signal: AbortSignal,
+    onFrame?: (frame: VideoFrame) => void,
     onLog?: (log: JobLog) => void,
-  ): Promise<Result> {
+  ) {
+    return this.#exclusive("video", (rpc) =>
+      streamVideo(rpc, input, frames, AbortSignal.any([signal, this.#disconnected.signal]), onFrame, onLog),
+    );
+  }
+
+  async #exclusive<Result>(kind: JobKind, run: (rpc: Request) => Promise<Result>): Promise<Result> {
     if (!this.connected) throw new Error("Connect to the SSH host first.");
     if (this.#job || this.#active || this.#queue.length)
       throw new Error("Another SSH operation is in progress.");
-    this.#job = job.kind;
+    this.#job = kind;
     try {
-      return await runJob(
-        (method, params, decode) => this.#request(method, params, decode),
-        job,
-        input,
-        signal,
-        onLog,
-      );
+      return await run((method, params, decode) => this.#request(method, params, decode));
     } finally {
       this.#job = undefined;
     }
@@ -552,6 +558,7 @@ export class SSHConnection {
         active.method === "initialize" ||
         active.method === "artifact.abort" ||
         active.method === "engine.cancel" ||
+        active.method === "video.cancel" ||
         active.method === "deployment.cancel"
       )
         return this.#fail(new Error(reason));
@@ -608,6 +615,7 @@ export class SSHConnection {
       error = uncertain;
     }
     this.#error = error;
+    this.#disconnected.abort(error);
     for (const entry of [this.#active, ...this.#queue]) {
       entry?.cleanup();
       entry?.reject(error);

@@ -62,6 +62,20 @@ int main() {
         try { readFrame(bad); assert(false); }
         catch (const std::runtime_error&) {}
     }
+    std::istringstream video(bytes + std::string(3 * plane, 0));
+    int index = 0;
+    auto infer = [&](const std::vector<float>& frame) {
+        assert(frame[0] == (index == 0 ? 127 / 255.0f : 0));
+        return std::make_pair(++index * 1.25, visual);
+    };
+    stream(video, std::cout, infer);
+    assert(index == 2);
+    for (auto size : {0, 3 * plane - 1, 3 * plane + 1}) {
+        std::istringstream bad(std::string(size, 0));
+        std::ostringstream output;
+        try { stream(bad, output, infer); assert(false); }
+        catch (const std::runtime_error&) {}
+    }
     auto expectFailure = [&]() {
         try { summarize(input); }
         catch (const std::runtime_error&) { return; }
@@ -77,9 +91,13 @@ int main() {
 """
     subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(native),
                     "-x", "c++", "-", "-o", str(exe)], check=True, input=source, text=True, timeout=30)
-    result = json.loads(subprocess.check_output([exe], timeout=10))
+    lines = subprocess.check_output([exe], timeout=10).splitlines()
+    result, first, second = map(json.loads, lines)
     assert result["version"] == 2 and result["operation"] == "run"
     assert result["frames"] == 1 and result["detections"] == len(result["boxes"]) == 3
     assert result["latencyMs"] == 3 and result["timingsMs"] == [1, 2, 3, 4, 5]
     assert result["boxes"][0] == {"classId": 1, "score": pytest.approx(0.9),
                                    "x1": 85, "y1": 100, "x2": 115, "y2": 140}
+    for index, frame in enumerate([first, second], 1):
+        assert frame == {"version": 3, "operation": "video", "index": index,
+                         "latencyMs": index * 1.25, "boxes": result["boxes"]}

@@ -1,8 +1,8 @@
 {
   "name": "jetanvil",
   "displayName": "JetAnvil",
-  "description": "Build and deploy TensorRT applications over SSH, run YOLOv8 on images and inspect detections and latency on Jetson.",
-  "version": "0.2.14",
+  "description": "Build and deploy TensorRT applications over SSH, run YOLOv8 on images and video, and monitor live detections and Jetson telemetry.",
+  "version": "0.2.15",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -328,6 +328,27 @@
         "title": "Clear Inference Image",
         "icon": "$(clear-all)",
         "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.hasImage"
+      },
+      {
+        "command": "jetanvil.chooseVideo",
+        "category": "JetAnvil",
+        "title": "Choose Inference Video",
+        "icon": "$(device-camera-video)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.checkCompatibility"
+      },
+      {
+        "command": "jetanvil.useSampleVideo",
+        "category": "JetAnvil",
+        "title": "Use Sample Video",
+        "icon": "$(preview)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.checkCompatibility"
+      },
+      {
+        "command": "jetanvil.clearVideo",
+        "category": "JetAnvil",
+        "title": "Clear Inference Video",
+        "icon": "$(clear-all)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.hasVideo"
       }
     ],
     "viewsContainers": {

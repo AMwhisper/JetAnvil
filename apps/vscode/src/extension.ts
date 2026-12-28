@@ -12,6 +12,7 @@ import { parseProject, ProjectConfigError, taskNames, type TaskName } from "@jet
 import { isDeviceId, isScenario, isSelection, isTask } from "./bridge.ts";
 import { ArtifactSelection, pickedSource, transferBytes } from "./artifacts.ts";
 import { DiscoveryService } from "./discovery.ts";
+import { loadVideo } from "./video.ts";
 import { loadImage } from "./image.ts";
 import { EngineSession } from "./engine.ts";
 import { PreviewClient } from "./client.ts";
@@ -25,7 +26,7 @@ import type {
   Discovery,
   EngineOperation,
   DeploymentOperation,
-  ImageAction,
+  MediaAction,
   Tab,
   ViewMessage,
   ViewState,
@@ -65,7 +66,7 @@ class Workspace {
   private readonly artifacts = new ArtifactSelection();
   private readonly engines = new EngineSession();
   private lastHost?: string;
-  private choosingImage = false;
+  private choosingMedia = false;
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.views = new NativeViews(context);
@@ -152,9 +153,12 @@ class Workspace {
     register("engineVerify", () => this.engineTask("verify"));
     register("checkCompatibility", () => this.deploymentTask("check"));
     register("deployApplication", () => this.deploymentTask("deploy"));
-    register("chooseImage", () => this.imageInput("choose"));
-    register("useSampleImage", () => this.imageInput("sample"));
-    register("clearImage", () => this.imageInput("clear"));
+    register("chooseImage", () => this.mediaInput("image", "choose"));
+    register("useSampleImage", () => this.mediaInput("image", "sample"));
+    register("clearImage", () => this.mediaInput("image", "clear"));
+    register("chooseVideo", () => this.mediaInput("video", "choose"));
+    register("useSampleVideo", () => this.mediaInput("video", "sample"));
+    register("clearVideo", () => this.mediaInput("video", "clear"));
     register("runInference", () => this.deploymentTask("run"));
     register("verifyResult", () => this.deploymentTask("verify"));
     register("openExample", () => this.load(example, true));
@@ -180,11 +184,16 @@ class Workspace {
   snapshot() {
     const state = this.current && structuredClone(this.current);
     // This API is visible to other extensions. Only the JetAnvil Webview
-    // needs the filename and preview of the user's local image.
+    // needs the filename and preview of the user's local media.
     const image = state?.ssh?.deployment?.image;
     if (image) {
       image.preview = "";
       image.name = "Selected image";
+    }
+    const video = state?.ssh?.deployment?.video;
+    if (video) {
+      video.name = video.preview.name = "Selected video";
+      video.preview.preview = "";
     }
     return state;
   }
@@ -244,6 +253,7 @@ class Workspace {
     void commands.executeCommand("setContext", "jetanvil.canSync", false);
     this.setRemoteCommands([], []);
     void commands.executeCommand("setContext", "jetanvil.hasImage", false);
+    void commands.executeCommand("setContext", "jetanvil.hasVideo", false);
     this.views.update(undefined);
     this.setControls(false, false);
     this.diagnostics.clear();
@@ -325,6 +335,7 @@ class Workspace {
     if (updateTree) {
       this.setRemoteCommands(ssh.engine?.actions ?? [], ssh.deployment?.actions ?? []);
       void commands.executeCommand("setContext", "jetanvil.hasImage", !!ssh.deployment?.image);
+      void commands.executeCommand("setContext", "jetanvil.hasVideo", !!ssh.deployment?.video);
       void commands.executeCommand("setContext", "jetanvil.sshConnected", ssh.connected);
       void commands.executeCommand("setContext", "jetanvil.artifactReady", !!ssh.artifacts);
       void commands.executeCommand(
@@ -401,9 +412,11 @@ class Workspace {
       const issue = abort.signal.aborted
         ? kind === "artifacts"
           ? "Transfer canceled. Preview changes again."
-          : kind === "image"
-            ? "Image selection canceled."
-            : "Device probe canceled."
+          : kind === "video"
+            ? "Video selection canceled."
+            : kind === "image"
+              ? "Image selection canceled."
+              : "Device probe canceled."
         : message(error);
       if (kind === "connect" || kind === "workspace") this.remote.error = issue;
       else if (kind === "artifacts") this.artifacts.result = { error: issue };
@@ -651,11 +664,13 @@ class Workspace {
     return { state, file, client, root, ssh };
   }
 
-  private async imageInput(action: ImageAction) {
+  private async mediaInput(kind: "image" | "video", action: MediaAction) {
     const context = this.remoteTaskContext();
-    if (!context || this.choosingImage || !context.state.ssh?.deployment?.actions.includes("check")) return;
+    if (!context || this.choosingMedia || !context.state.ssh?.deployment?.actions.includes("check")) return;
     const { state, client } = context;
-    this.choosingImage = true;
+    if (action === "clear" && !context.state.ssh.deployment[kind]) return;
+    const video = kind === "video";
+    this.choosingMedia = true;
     const current = () =>
       !this.stopped &&
       !this.probe &&
@@ -666,22 +681,31 @@ class Workspace {
     try {
       if (action !== "clear") {
         const sample = action === "sample";
-        let path = this.context.asAbsolutePath("dist/data/coffee.png");
+        let path = this.context.asAbsolutePath(video ? "dist/data/coffee-pan.mp4" : "dist/data/coffee.png");
         if (!sample) {
           const [selected] =
             (await window.showOpenDialog({
-              title: "JetAnvil · Choose Inference Image",
-              openLabel: "Preview image",
+              title: video ? "JetAnvil · Choose Inference Video" : "JetAnvil · Choose Inference Image",
+              openLabel: "Preview " + kind,
               canSelectMany: false,
               canSelectFolders: false,
               canSelectFiles: true,
-              filters: { "JPEG and PNG": ["jpg", "jpeg", "png"] },
+              filters: video
+                ? { "Video files": ["mp4", "m4v", "mov", "mkv", "webm", "avi"] }
+                : { "JPEG and PNG": ["jpg", "jpeg", "png"] },
             })) ?? [];
           if (!selected || !current()) return;
           if (selected.scheme !== "file") throw new Error("Choose a file on the workspace host.");
           path = selected.fsPath;
         }
-        const response = await this.deviceOperation("image", async (signal) => {
+        const response = await this.deviceOperation(kind, async (signal) => {
+          if (video) {
+            const clip = await loadVideo(path, sample, signal);
+            signal.throwIfAborted();
+            if (!workspace.isTrusted || this.remote.client !== client || this.stopped) return;
+            this.engines.deployment.selectVideo(clip);
+            return clip.view.sha256;
+          }
           const image = await loadImage(path, this.context.asAbsolutePath("dist"), sample, signal);
           signal.throwIfAborted();
           if (!workspace.isTrusted || this.remote.client !== client || this.stopped) return;
@@ -691,17 +715,18 @@ class Workspace {
         return response?.result;
       }
       if (!current()) return;
-      this.engines.deployment.selectImage();
+      if (video) this.engines.deployment.selectVideo();
+      else this.engines.deployment.selectImage();
       this.panel.show();
       this.publish({ ...this.current!, tab: "device", revision: ++this.revision });
     } finally {
-      this.choosingImage = false;
+      this.choosingMedia = false;
     }
   }
 
   private async deploymentTask(operation: DeploymentOperation) {
     const context = this.remoteTaskContext();
-    if (!context || this.choosingImage || !context.state.ssh?.deployment?.actions.includes(operation)) return;
+    if (!context || this.choosingMedia || !context.state.ssh?.deployment?.actions.includes(operation)) return;
     const { state, file, client, root, ssh } = context;
     const deployment = this.engines.deployment;
     const work = deployment.prepare(file.toString(), state, ssh, operation);
@@ -709,7 +734,9 @@ class Workspace {
     const { engine, engineSha256 } = work.request;
     const native = engine.mode === "native";
     const image = operation === "run" ? work.image : undefined;
-    if ((native && (operation === "check" || operation === "run")) || (image && !image.sample)) {
+    const video = operation === "run" ? work.video : undefined;
+    const media = video ?? image;
+    if ((native && (operation === "check" || operation === "run")) || (media && !media.sample)) {
       const action = !native
         ? "Send and Simulate"
         : operation === "check"
@@ -719,13 +746,21 @@ class Workspace {
       const confirmation = await window.showWarningMessage(
         native
           ? "Execute " + app.path + " on " + ssh.host + "?"
-          : "Send this image to " + ssh.host + " for simulation?",
+          : "Send this " + (video ? "video" : "image") + " to " + ssh.host + " for simulation?",
         {
           modal: true,
           detail:
             (native
               ? "This runs the uploaded application with your SSH account permissions. Only proceed if you trust the application and engine."
-              : "The SSH host will receive the image pixels. Simulation uses fixed sample detections.") +
+              : video
+                ? "Simulation uses sample detections on the SSH host."
+                : "The SSH host will receive the image pixels. Simulation uses fixed sample detections.") +
+            (video
+              ? "\n\nSend every decoded frame as 640 × 640 RGB pixels from " +
+                video.view.name +
+                ". Audio and the original file stay on the workspace host.\nVideo SHA-256: " +
+                video.view.sha256
+              : "") +
             (image
               ? "\n\nSend 640 × 640 RGB pixels from " +
                 image.view.name +
@@ -755,10 +790,10 @@ class Workspace {
     const tag = [state.environment, engine.mode, operation].join(" · ");
     this.output.appendLine(tag + " · Checking deployment inputs");
     const reply = await this.deviceOperation("deployment", async (signal) => {
-      const result = await deployment.run(client, root, work, signal, (line) => {
+      const result = await deployment.run(client, root, work, signal, (line, progress) => {
         if (this.stopped || !this.current || this.remote.client !== client) return;
         if (line) this.output.appendLine(tag + " [" + line.sequence + " " + line.stream + "] " + line.text);
-        this.publish(this.current, !line);
+        this.publish(this.current, !line && !progress);
       });
       const job = deployment.view(state, ssh)?.job;
       if (job && !this.stopped && this.remote.client === client)
@@ -1118,8 +1153,10 @@ class Workspace {
         return this.transfer(false);
       case "artifactSync":
         return this.transfer(true);
+      case "videoInput":
+        return this.mediaInput("video", m.action);
       case "imageInput":
-        return this.imageInput(m.action);
+        return this.mediaInput("image", m.action);
       case "deploymentTask":
         return this.deploymentTask(m.operation);
       case "engineTask":

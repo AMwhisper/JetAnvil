@@ -53,6 +53,7 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
         return { type, operation };
       break;
     }
+    case "videoInput":
     case "imageInput": {
       const { action } = raw as Record<string, unknown>;
       if (action === "choose" || action === "sample" || action === "clear") return { type, action };
