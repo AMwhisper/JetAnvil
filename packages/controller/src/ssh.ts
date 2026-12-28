@@ -14,6 +14,7 @@ import {
   type ArtifactRole,
 } from "./artifacts.ts";
 import type { DeviceCandidate } from "./runner.ts";
+import { engineMethods, runJob, type EngineLog, type EngineRequest } from "./engine.ts";
 
 export type SSHProfile = { host: string; port?: number; configFile?: string };
 export type WorkspaceParams = { projectKey: string; environment: string; sha256: string; config?: string };
@@ -27,13 +28,19 @@ export type RemoteWorkspace = {
 
 type WorkspaceMethod = "workspace.status" | "workspace.prepare";
 type Method =
-  WorkspaceMethod | "initialize" | "device.discover" | "device.inspect" | (typeof artifactMethods)[number];
+  | WorkspaceMethod
+  | "initialize"
+  | "device.discover"
+  | "device.inspect"
+  | (typeof artifactMethods)[number]
+  | (typeof engineMethods)[number];
 const required = [
   "device.discover",
   "device.inspect",
   "workspace.status",
   "workspace.prepare",
   ...artifactMethods,
+  ...engineMethods,
 ];
 const outgoingLimit = 512 * 1024;
 const incomingLimit = 8 * 1024 * 1024;
@@ -42,6 +49,8 @@ const rpcReasons: Record<number, string> = {
   [-32005]:
     "Remote artifact verification or storage failed. Check workspace status and storage, then preview again.",
   [-32006]: "Remote filesystem needs O_TMPFILE support and /proc for artifact staging.",
+  [-32007]: "Remote engine job rejected. Check the workspace, artifacts and engine source.",
+  [-32008]: "TensorRT trtexec is unavailable on the remote device. Check the native installation.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
@@ -173,7 +182,7 @@ function handshake(value: unknown) {
     !methods.every(label) ||
     !required.every((method) => methods.includes(method))
   )
-    throw new Error("SSH Runner lacks required device, workspace or artifact methods.");
+    throw new Error("SSH Runner lacks required device, workspace, artifact or engine methods.");
 }
 
 function candidates(value: unknown): DeviceCandidate[] {
@@ -273,6 +282,7 @@ export class SSHConnection {
   #active?: Pending;
   #chunks: Buffer[] = [];
   #bytes = 0;
+  #engine = false;
 
   constructor(runnerDirectory: string, profile: SSHProfile, onClose?: (message: string) => void) {
     if (!isAbsolute(runnerDirectory) || runnerDirectory.includes("\0"))
@@ -394,6 +404,23 @@ export class SSHConnection {
     });
   }
 
+  async executeEngine(input: EngineRequest, signal: AbortSignal, onLog?: (log: EngineLog) => void) {
+    if (!this.connected) throw new Error("Connect to the SSH host first.");
+    if (this.#engine || this.#active || this.#queue.length)
+      throw new Error("Another SSH operation is in progress.");
+    this.#engine = true;
+    try {
+      return await runJob(
+        (method, params, decode) => this.#request(method, params, decode),
+        input,
+        signal,
+        onLog,
+      );
+    } finally {
+      this.#engine = false;
+    }
+  }
+
   async close(): Promise<void> {
     if (this.#state === "new" || this.#state === "closed") {
       this.#state = "closed";
@@ -415,6 +442,8 @@ export class SSHConnection {
     signal?: AbortSignal,
   ): Promise<T> {
     if (signal?.aborted) throw canceled();
+    if (this.#engine && !method.startsWith("engine.")) throw new Error("A remote engine job is in progress.");
+    if (this.#engine && this.#error) throw this.#error;
     if (method !== "initialize" && !this.connected) throw new Error("Connect to the SSH host first.");
     const id = this.#next++;
     const line = frame({ jsonrpc: "2.0", id, method, params });
@@ -499,7 +528,11 @@ export class SSHConnection {
         return this.#fail(new Error("Invalid SSH Runner error."));
       const reason =
         rpcReasons[error.code] ?? "SSH Runner rejected the request (RPC error " + error.code + ").";
-      if (active.method === "initialize" || active.method === "artifact.abort")
+      if (
+        active.method === "initialize" ||
+        active.method === "artifact.abort" ||
+        active.method === "engine.cancel"
+      )
         return this.#fail(new Error(reason));
       active.reject(active.method.startsWith("artifact.") ? new ArtifactRejected(reason) : new Error(reason));
     } else {
@@ -539,9 +572,16 @@ export class SSHConnection {
     this.#state = "closed";
     clearTimeout(this.#forceTimer);
     let error = this.#error ?? new Error(disconnectReason(this.#stderr, code));
-    if (this.#active?.method === "workspace.prepare" || this.#active?.method === "artifact.commit") {
+    if (
+      this.#engine ||
+      this.#active?.method === "workspace.prepare" ||
+      this.#active?.method === "artifact.commit"
+    ) {
       const uncertain = new Error(
-        error.message + " Remote workspace state is unknown. Check its status before retrying.",
+        error.message +
+          (this.#engine
+            ? " Remote engine state is unknown. Check the workspace before retrying."
+            : " Remote workspace state is unknown. Check its status before retrying."),
       );
       uncertain.name = error.name;
       error = uncertain;

@@ -12,3 +12,4 @@ export {
 } from "./ssh.ts";
 export type { ArtifactRole, Artifact, ArtifactPlan } from "./artifacts.ts";
 export { FileTransport, type ArtifactSource, type TransferProgress } from "./transport.ts";
+export { executeEngine, type EngineRequest, type EngineResult, type EngineLog } from "./engine.ts";

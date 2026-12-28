@@ -47,6 +47,12 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
       if (role === "model" || role === "application" || role === "engine") return { type, role };
       break;
     }
+    case "engineTask": {
+      const { operation } = raw as Record<string, unknown>;
+      if (operation === "build" || operation === "reuse" || operation === "verify")
+        return { type, operation };
+      break;
+    }
     case "environment":
       if (name === undefined) return { type };
       if (typeof name === "string" && name.length > 0 && name.length <= 256) return { type, name };

@@ -183,6 +183,36 @@ function targetRows(state: ViewState) {
             item("artifactSync", "Sync Artifacts", "cloud-upload", state.environment, "artifactSync"),
           );
       }
+      const engine = state.ssh.engine;
+      if (engine) {
+        const { job, mode } = engine;
+        const detail = job?.status ?? (mode === "simulation" ? "Simulation" : "TensorRT FP16");
+        rows.push(item("engine", "Remote Engine", "chip", detail, "device", [], job?.error ?? engine.hint));
+        if (!state.discovery?.busy) {
+          if (engine.actions.includes("build"))
+            rows.push(
+              item(
+                "engineBuild",
+                mode === "simulation" ? "Simulate Engine Build" : "Build Remote Engine",
+                "tools",
+                "FP16",
+                "engineBuild",
+              ),
+            );
+          if (engine.actions.includes("reuse"))
+            rows.push(
+              item(
+                "engineReuse",
+                "Reuse Development Engine",
+                "references",
+                engine.sourceEnvironment ?? "",
+                "engineReuse",
+              ),
+            );
+          if (engine.actions.includes("verify"))
+            rows.push(item("engineVerify", "Verify Uploaded Engine", "verified", "SHA-256", "engineVerify"));
+        }
+      }
     } else {
       rows.push(item("ssh", "Connect via SSH", "remote", "", "sshConnect"));
       if (state.ssh?.host)
@@ -341,6 +371,7 @@ export class NativeViews {
           connect: "Connecting via SSH",
           workspace: "Remote workspace",
           artifacts: "Checking artifacts",
+          engine: "Remote engine task",
         }[state.discovery.busy];
       this.#status.tooltip = "Cancel the device operation";
     } else if (execution?.status === "running" || execution?.status === "canceling") {

@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { parseProject, type TaskName } from "@jetanvil/core";
+import { buildFingerprint, parseProject, type TaskName } from "@jetanvil/core";
 import { expect, it } from "vitest";
+import { EngineSession } from "../src/engine.ts";
 import { parseMessage } from "../src/bridge.ts";
 import { Inputs, initialView } from "../src/model.ts";
 import { ArtifactSelection, artifactSources, pickedSource, transferBytes } from "../src/artifacts.ts";
@@ -216,4 +217,132 @@ it("reports file payload size only for requested roles", () => {
   ];
   expect(transferBytes({ files, current: false, needed: ["model"] })).toBe(321);
   expect(transferBytes({ files, current: true, needed: [] })).toBe(0);
+});
+
+function engineSSH(state: ViewState): NonNullable<ViewState["ssh"]> {
+  const sources = artifactSources(state);
+  const files = sources.map(({ role }, i) => ({ role, size: 1024 + i, sha256: (i ? "a" : "b").repeat(64) }));
+  return {
+    connected: true,
+    host: "orin-lab",
+    canPrepare: true,
+    workspace: {
+      state: "ready",
+      path: "~/workspace",
+      changed: false,
+      environment: state.environment,
+      sha256: workspaceParams(uri, state, false).sha256,
+    },
+    artifacts: { sample: false, sources, plan: { current: true, needed: [], files } },
+  };
+}
+
+it("permits only current, fixed engine intents without caller-selected modes, files or flags", () => {
+  for (const operation of ["build", "reuse", "verify"]) {
+    const raw = {
+      type: "engineTask",
+      operation,
+      revision: 5,
+      mode: "native",
+      source: "other",
+      file: "/tmp/model",
+      args: ["--foo"],
+    };
+    expect(parseMessage(raw, 5)).toStrictEqual({ type: "engineTask", operation });
+    expect(parseMessage(raw, 6)).toBeUndefined();
+  }
+  for (const operation of ["start", "run", "shell", null, ["build"], "constructor"])
+    expect(parseMessage({ type: "engineTask", operation, revision: 2 }, 2)).toBeUndefined();
+});
+
+it("uses the Core build fingerprint with actual file digests, independent of the application bytes", () => {
+  const session = new EngineSession();
+  const state = inspected(dev);
+  const ssh = engineSSH(state);
+  const work = session.prepare(uri, state, ssh, "build")!;
+  const resolved = state.preview!.plan.resolution!;
+  if (!resolved.ok) throw new Error("Expected a usable sample");
+  expect(work.request).toMatchObject({ mode: "simulation", operation: "build", environment: dev });
+  const expected = buildFingerprint(
+    parseProject(yaml).environments.get(dev)!,
+    resolved,
+    "b".repeat(64),
+    "orin-sample",
+  );
+  expect(work.request.fingerprint).toBe(expected);
+  expect(JSON.stringify(work.request)).not.toMatch(
+    /jetanvil.yaml|local\/absolute|orin-lab|models\/yolov8|bin\/yolov8|private-comment/,
+  );
+  ssh.artifacts!.plan!.files[1]!.sha256 = "d".repeat(64);
+  expect(session.prepare(uri, state, ssh, "build")!.request.fingerprint).toBe(expected);
+  ssh.artifacts!.plan!.files[0]!.sha256 = "c".repeat(64);
+  expect(session.prepare(uri, state, ssh, "build")!.request.fingerprint).not.toBe(expected);
+});
+
+it("requires the inspected native tool, with no fallback from missing dependencies to simulation", () => {
+  const state = inspected(dev, "prepare", "local");
+  const session = new EngineSession();
+  const ssh = engineSSH(state);
+  expect(session.view(state, ssh)).toMatchObject({
+    mode: "native",
+    actions: [],
+    hint: expect.stringContaining("trtexec"),
+  });
+  expect(session.prepare(uri, state, ssh, "build")).toBeUndefined();
+  const resolved = state.preview!.plan.resolution!;
+  if (!resolved.ok) throw new Error("Expected a complete plan");
+  const installed = resolved.install.map(({ packageName, packageVersion, architecture }) => ({
+    packageName,
+    packageVersion,
+    architecture,
+    files: resolved.capabilities
+      .filter((c) => c.packageName === packageName)
+      .map((c) => ({ path: c.filePath, present: true, sha256: c.fileSha256 })),
+  }));
+  const full = service.preview({
+    id: 2,
+    environment: dev,
+    yaml,
+    tasks: ["prepare"],
+    binding: {
+      kind: "runner",
+      deviceId: "local",
+      sshHost: "orin-lab",
+      observation: { ...observation, deviceId: "local", installed: [...observation.installed, ...installed] },
+    },
+  });
+  const complete = { ...state, preview: full };
+  expect(session.view(complete, ssh)?.actions).toEqual(["build"]);
+  expect(session.prepare(uri, complete, ssh, "build")?.request.mode).toBe("native");
+  expect(session.prepare(uri, complete, ssh, "reuse")).toBeUndefined();
+});
+
+it("never runs engine tasks against a stale, dirty, unprepared or different workspace", () => {
+  const state = inspected(dev);
+  const session = new EngineSession();
+  const ssh = engineSSH(state);
+  const workspace = ssh.workspace!;
+  for (const variant of [
+    { ...ssh, canPrepare: false },
+    { ...ssh, host: "other" },
+    { ...ssh, connected: false },
+    { ...ssh, workspace: undefined },
+    { ...ssh, workspace: { ...workspace, sha256: "1".repeat(64) } },
+    { ...ssh, workspace: { ...workspace, state: "stale" as const } },
+    { ...ssh, workspace: { ...workspace, environment: release } },
+    { ...ssh, artifacts: undefined },
+    { ...ssh, artifacts: { ...ssh.artifacts!, plan: undefined } },
+  ])
+    expect(session.prepare(uri, state, variant, "build")).toBeUndefined();
+  expect(session.prepare(uri, { ...state, dirty: true }, ssh, "build")).toBeUndefined();
+  expect(session.prepare(uri, { ...state, loading: true }, ssh, "build")).toBeUndefined();
+  const releaseState = inspected(release);
+  const releaseSSH = engineSSH(releaseState);
+  expect(session.view(releaseState, releaseSSH)?.actions).toEqual(["verify"]);
+  expect(session.prepare(uri, releaseState, releaseSSH, "build")).toBeUndefined();
+  expect(session.prepare(uri, releaseState, releaseSSH, "reuse")).toBeUndefined();
+  expect(session.prepare(uri, releaseState, releaseSSH, "verify")?.request.files.map((f) => f.role)).toEqual([
+    "application",
+    "engine",
+  ]);
 });

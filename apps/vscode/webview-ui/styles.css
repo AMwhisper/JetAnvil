@@ -310,3 +310,18 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
   .artifact-result span:last-child { min-width: 0; }
   .artifact button { grid-area: 1 / 2; }
 }
+
+/* Remote TensorRT actions share the process log controls. */
+.engine-panel > div { padding: 9px 13px; }
+.engine-panel > div + div { border-top: 1px solid var(--line); }
+.engine-action > span { flex: 1 1 25em; }
+.engine-action button { min-width: 10em; }
+.engine-result .row { justify-content: flex-start; gap: 6px 12px; }
+.engine-result .succeeded { margin-inline-start: auto; }
+.engine-result .ssh-path { display: block; margin-block: 4px; }
+.engine-result details { font-size: .94em; }
+.engine-result summary { width: fit-content; }
+.remote-engine .console { margin-top: 10px; }
+.remote-engine .log-tail { height: auto; max-height: min(35vh, 280px); }
+.remote-engine .log-row { grid-template-columns: 6ch minmax(0,1fr); gap: 1.6ch; }
+.remote-engine .log-row .output { grid-column: 2; }

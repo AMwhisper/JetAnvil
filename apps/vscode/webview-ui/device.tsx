@@ -1,5 +1,6 @@
 import type { DeviceId, DeviceReport, ViewMessage, ViewState } from "../src/protocol.ts";
 import { ArtifactSync } from "./artifacts.tsx";
+import { RemoteEngine } from "./engine.tsx";
 import { isActive } from "./execution.tsx";
 import { bytes, Chevron, Field } from "./ui.tsx";
 
@@ -17,6 +18,7 @@ const operations = {
   connect: "Connecting via SSH…",
   workspace: "Checking remote workspace…",
   artifacts: "Processing artifacts…",
+  engine: "Processing remote engine…",
 };
 
 export function DiscoveryControl({ state, send }: Props) {
@@ -409,6 +411,9 @@ function RemoteFolder({ state, send }: Props) {
           transferring={discovery.busy === "artifacts"}
           send={send}
         />
+      )}
+      {ready && canStage && !state.dirty && ssh.engine && (
+        <RemoteEngine engine={ssh.engine} host={ssh.host} busy={busy} send={send} />
       )}
     </>
   );

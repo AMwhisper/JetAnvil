@@ -1,6 +1,6 @@
 # JetAnvil for VS Code
 
-Inspect Jetson over SSH or on the workspace host, compare package changes and sync verified artifacts. JetAnvil bundles a JetPack 6.2.1 registry snapshot, Debian package facts, and a YOLOv8 ONNX example for Orin Nano 8GB with TensorRT FP16. Desktop VS Code 1.150 or later provides the runtime for planning and rehearsal.
+Inspect Jetson over SSH or on the workspace host, compare package changes, sync verified artifacts and build TensorRT FP16 engines on a remote device. JetAnvil bundles a JetPack 6.2.1 registry snapshot, Debian package facts, and a YOLOv8 ONNX example for Orin Nano 8GB with TensorRT FP16. Desktop VS Code 1.150 or later provides the runtime for planning and rehearsal.
 
 ## Connect to a remote device
 
@@ -21,6 +21,16 @@ When VS Code Remote SSH already hosts the extension on the target, **Local host*
 5. **Staging only** means the target and dependencies pass but the existing engine still needs a compatibility check. A successful transfer establishes byte integrity only. It never marks an engine compatible, records a deployment or runs an uploaded application.
 
 Select nonempty regular files up to 8 GiB each, outside hidden folders and without links. Both hosts need Linux with `/proc/self/fd`. The remote filesystem must support `O_TMPFILE`. Verified objects remain under `inputs/objects/<sha256>` in each remote workspace. Old objects are retained for reuse. This release supports project-to-device file sync only.
+
+## Build and reuse a remote engine
+
+1. In **orin-nano-dev**, prepare the workspace and sync the ONNX model and application. Open **Device → Remote engine**. With **Orin Nano 8GB sample**, select **Simulate build**. The Runner writes a placeholder to the SSH host. This works on Ubuntu without TensorRT. **Project Tasks → Build** still opens a preview.
+2. For a real build, open your own trusted project, inspect **SSH host** on a matching Jetson and check the build dependencies. Use a trusted, self-contained ONNX file with no custom plugins. **Build FP16 engine** requires the registered `/usr/src/tensorrt/bin/trtexec` with matching file evidence and no pending installs. Check the host and ONNX SHA-256 before confirming **Build Engine**. There is no automatic fallback to simulation.
+3. Follow the log or select **Open Output**. Use **Cancel** to stop a running job. On success, expand **Engine details** for the fingerprint and SHA-256. Repeat with unchanged inputs to see **Cache hit**. After changing only the application, sync again and repeat the build to update the receipt without recompiling.
+4. In the same session, switch to **orin-nano-release** and prepare its workspace. **Reuse engine** verifies the parent build and copies its engine to the release workspace on the same host. No local engine file or release upload is required. After a reconnect, inspect the device, preview the development inputs and run the development build again to revalidate the remote cache.
+5. For an independently supplied release engine, sync it with the application and use **Verify digest**. This checks the uploaded file independently of the development build. Neither action runs inference or confirms runtime compatibility.
+
+Remote builds use `trtexec --fp16 --skipInference` and keep verified output in `build/<sha256>.engine` with a receipt at `build/engine.json`. Simulation and native receipts are separate by mode. A native job is limited to 30 minutes. Only use trusted models and devices. JetAnvil never executes the uploaded application.
 
 ## Inspect a local device
 

@@ -3,6 +3,9 @@ import type {
   ArtifactRole,
   ArtifactSource,
   Execution,
+  EngineLog,
+  EngineRequest,
+  EngineResult,
   TransferProgress,
 } from "@jetanvil/controller";
 import type { Explanation, LifecyclePlan, TaskName, ProjectIssue, Device } from "@jetanvil/core";
@@ -10,6 +13,21 @@ import type { DeviceReport } from "@jetanvil/core";
 export type { DeviceReport };
 
 export type DeviceId = "local" | "orin-sample";
+export type EngineOperation = EngineRequest["operation"];
+export type EngineView = {
+  mode: EngineRequest["mode"];
+  actions: EngineOperation[];
+  sourceEnvironment?: string;
+  hint?: string;
+  job?: {
+    operation: EngineOperation;
+    status: "running" | "succeeded" | "failed" | "canceled";
+    logs: EngineLog[];
+    dropped: number;
+    result?: EngineResult;
+    error?: string;
+  };
+};
 export type ArtifactView = {
   sample: boolean;
   sources: ArtifactSource[];
@@ -18,7 +36,7 @@ export type ArtifactView = {
   error?: string;
 };
 export type Discovery = {
-  busy?: "discover" | "inspect" | "connect" | "workspace" | "artifacts";
+  busy?: "discover" | "inspect" | "connect" | "workspace" | "artifacts" | "engine";
   devices: { id: DeviceId; label: string; architecture: string; model?: string }[];
   error?: string;
   allowed: boolean;
@@ -83,6 +101,7 @@ export type ViewState = {
     workspaceHint?: string;
     canPrepare?: boolean;
     artifacts?: ArtifactView;
+    engine?: EngineView;
   };
   tab: Tab;
   dirty: boolean;
@@ -117,6 +136,7 @@ export type ViewMessage =
   | { type: "artifactSelect"; role: ArtifactRole }
   | { type: "artifactPreview" }
   | { type: "artifactSync" }
+  | { type: "engineTask"; operation: EngineOperation }
   | { type: "source" }
   | { type: "scenario"; scenario: Scenario }
   | { type: "tasks"; tasks: TaskName[] }

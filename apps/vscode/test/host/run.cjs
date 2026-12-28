@@ -334,8 +334,96 @@ async function transferFiles(api, env, workspace) {
   );
 }
 
+// The loopback driver uses an isolated remote HOME. Read back bytes and
+// receipts independently of the UI and Runner RPC responses.
+function engineFolder(workspace) {
+  assert.match(expected.loopbackHome, /\/jetanvil-loopback-[^/]+\/remote-home$/);
+  assert.match(workspace.path, /^~\/\.jetanvil\/workspaces\/[a-f0-9]{32}\/orin-nano-(dev|release)$/);
+  return join(expected.loopbackHome, workspace.path.slice(2));
+}
+async function testedEngine(api, commandName, operation) {
+  const before = wire();
+  const value = await command(commandName);
+  const { ssh } = api.getState();
+  const job = ssh.engine?.job;
+  assert(value, JSON.stringify({ engine: ssh.engine, issue: ssh.error }));
+  assert.equal(job.status, "succeeded");
+  assert.deepEqual(value, job.result);
+  assert.equal(value.mode, "simulation");
+  assert.equal(value.operation, operation);
+  assert.match(value.fingerprint, /^[0-9a-f]{64}$/);
+  assert.match(value.sha256, /^[0-9a-f]{64}$/);
+  assert(value.size > 0);
+  const dir = engineFolder(ssh.workspace);
+  assert.equal(
+    value.path,
+    operation === "verify" ? "inputs/objects/" + value.sha256 : "build/" + value.sha256 + ".engine",
+  );
+  const bytes = readFileSync(join(dir, value.path));
+  assert.equal(bytes.length, value.size);
+  assert.equal(digest(bytes), value.sha256);
+  assert.equal(wire(), before);
+  return value;
+}
+
+async function testRemoteBuild(api, prepared) {
+  const job = () => api.getState().ssh.engine?.job;
+  assert.deepEqual(api.getState().ssh.engine.actions, ["build"]);
+  assert.equal(await command("engineReuse"), undefined);
+  assert.equal(await command("engineVerify"), undefined);
+  const pending = command("engineBuild", { mode: "native", executable: "ignored", args: ["ignored"] });
+  await waitFor(
+    () => job()?.status === "running" && job().logs.some((l) => l.stream === "stdout"),
+    "live remote stdout before exit",
+    5,
+  );
+  assert.equal(api.getState().discovery.busy, "engine");
+  assert.equal(await command("engineBuild"), undefined);
+  assert.equal(await command("selectEnvironment", release), undefined);
+  assert.equal(await command("artifactSync"), undefined);
+  assert.equal(await command("cancelProbe"), true);
+  await pending;
+  assert.equal(job()?.status, "canceled");
+  assert.equal(api.getState().ssh.connected, true);
+  const receipt = join(engineFolder(prepared), "build/engine.json");
+  assert(!existsSync(receipt));
+  checks.push("Live SSH stdout, locked environment, explicit cancellation, no partial build published");
+  const built = await testedEngine(api, "engineBuild", "build");
+  assert.equal(built.cached, false);
+  assert(job().logs.some((l) => l.stream === "stdout"));
+  const published = readFileSync(receipt, "utf8");
+  assert(published.includes(built.sha256));
+  assert(published.includes(built.fingerprint));
+  const cached = await testedEngine(api, "engineBuild", "build");
+  assert.equal(cached.cached, true);
+  assert.equal(cached.sha256, built.sha256);
+  assert.equal(cached.fingerprint, built.fingerprint);
+  assert.equal(readFileSync(receipt, "utf8"), published);
+  checks.push("Development FP16 simulation · actual output SHA-256, receipt and repeat cache hit checked");
+  return built;
+}
+
+async function testRemoteReuse(api, built) {
+  const before = api.getState().ssh;
+  assert.equal(before.engine.sourceEnvironment, dev);
+  assert.deepEqual(before.engine.actions, ["reuse"]);
+  assert.equal(await command("engineBuild"), undefined);
+  const releaseDir = engineFolder(before.workspace);
+  const inputs = join(releaseDir, "inputs/artifacts.json");
+  assert(!existsSync(inputs));
+  const reused = await testedEngine(api, "engineReuse", "reuse");
+  assert.equal(reused.sha256, built.sha256);
+  assert.equal(reused.fingerprint, built.fingerprint);
+  assert(!existsSync(inputs));
+  assert.equal(api.getState().canExecute, false);
+  checks.push(
+    "Release reuse · identical development bytes, no rebuild or file upload, deployment still blocked",
+  );
+}
+
 async function inspectProjectTransfers(api) {
   if (!expected.ssh || expected.restricted) return;
+  let built;
   const project = join(dirname(__dirname), "workspace");
   for (const [role, size] of [
     ["model", 786469],
@@ -367,7 +455,29 @@ async function inspectProjectTransfers(api) {
     assert.equal(await command("artifactSync"), undefined);
     const prepared = await command("workspacePrepare");
     assert(prepared, api.getState().ssh.error);
+    if (env === release) await testRemoteReuse(api, built);
+    else assert.equal(await command("engineBuild"), undefined);
     await transferFiles(api, env, prepared);
+    if (env === dev) {
+      built = await testRemoteBuild(api, prepared);
+      const appFile = join(project, artifactPaths.application);
+      const bytes = readFileSync(appFile);
+      bytes[2] ^= 0xff;
+      writeFileSync(appFile, bytes);
+      assert.deepEqual((await command("artifactPreview")).needed, ["application"]);
+      assert.deepEqual((await command("artifactSync")).uploaded, ["application"]);
+      const refreshed = await testedEngine(api, "engineBuild", "build");
+      assert.equal(refreshed.cached, true);
+      assert.equal(refreshed.fingerprint, built.fingerprint);
+      assert.equal(refreshed.sha256, built.sha256);
+      checks.push("Application-only change · refreshed inputs, no engine recompile");
+    } else {
+      const existing = await testedEngine(api, "engineVerify", "verify");
+      assert.equal(existing.sha256, digest(readFileSync(join(project, artifactPaths.engine))));
+      assert.notEqual(existing.sha256, built.sha256);
+      assert.equal(api.getState().preview.device.engine, "unknown");
+      checks.push("Externally uploaded Engine digest checked independently, no compatibility claim");
+    }
   }
   await command("sshDisconnect");
   assert.equal(api.getState().ssh.artifacts, undefined);
@@ -380,9 +490,43 @@ async function inspectProjectTransfers(api) {
     const recheck = await command("artifactPreview");
     assert.equal(recheck.current, true);
     assert.deepEqual(recheck.needed, []);
+    if (env === dev) {
+      const hit = await testedEngine(api, "engineBuild", "build");
+      assert.equal(hit.cached, true);
+      assert.equal(hit.sha256, built.sha256);
+    } else {
+      assert.equal(await command("engineReuse"), undefined);
+    }
   }
-  await command("sshDisconnect");
   assert.equal(wire(), beforeReconnect);
+  // Change the local model behind a successful preview. The build must fail
+  // before launching trtexec. Re-sync and verify that the recipe changes.
+  const model = join(project, artifactPaths.model);
+  const changed = readFileSync(model);
+  changed[1] ^= 0xff;
+  writeFileSync(model, changed);
+  assert.equal(await command("engineBuild"), undefined);
+  assert.equal(api.getState().ssh.engine.job.status, "failed");
+  assert.equal(wire(), beforeReconnect);
+  assert.deepEqual((await command("artifactPreview")).needed, ["model"]);
+  await command("artifactSync");
+  const rebuilt = await testedEngine(api, "engineBuild", "build");
+  assert(!rebuilt.cached);
+  assert.notEqual(rebuilt.fingerprint, built.fingerprint);
+  assert.notEqual(rebuilt.sha256, built.sha256);
+  const sourceFile = join(engineFolder(api.getState().ssh.workspace), rebuilt.path);
+  const original = readFileSync(sourceFile);
+  original[0] ^= 0xff;
+  writeFileSync(sourceFile, original);
+  await command("selectEnvironment", release);
+  const releaseFolder = engineFolder(api.getState().ssh.workspace);
+  const receipt = join(releaseFolder, "build/engine.json");
+  const old = readFileSync(receipt);
+  assert.equal(await command("engineReuse"), undefined);
+  assert.equal(api.getState().ssh.engine.job.status, "failed");
+  assert.deepEqual(readFileSync(receipt), old);
+  checks.push("Changed ONNX rechecked and rebuilt, corrupt source rejected before replacing prior release");
+  await command("sshDisconnect");
   checks.push("Remote manifests verified after reconnect · no additional payloads");
 }
 
@@ -391,10 +535,12 @@ async function inspectSSH(api) {
     assert.equal(await command("sshConnect"), undefined);
     assert.equal(await command("sshReconnect"), undefined);
     assert.equal(await command("workspacePrepare"), undefined);
+    for (const action of ["engineBuild", "engineReuse", "engineVerify"])
+      assert.equal(await command(action), undefined);
     assert.equal(await command("artifactPreview"), undefined);
     assert.equal(await command("artifactSync"), undefined);
     assert.equal(api.getState().ssh.connected, false);
-    checks.push("Restricted Mode · SSH commands and workspace writes denied");
+    checks.push("Restricted Mode · SSH, workspace writes and engine execution denied");
     return;
   }
   if (!expected.ssh) return;
@@ -419,6 +565,8 @@ async function inspectSSH(api) {
     assert(!host.ok);
     assert(state.preview.report.environments.every((e) => !e.matched));
     assert.equal(await command("workspacePrepare"), undefined);
+    for (const action of ["engineBuild", "engineReuse", "engineVerify"])
+      assert.equal(await command(action), undefined);
     assert.equal(await command("artifactPreview"), undefined);
     assert.equal(await command("artifactSync"), undefined);
   }

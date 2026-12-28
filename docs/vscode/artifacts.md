@@ -2,6 +2,8 @@
 
 P2.11 将项目目录中的文件同步到已连接的 SSH 主机。开发环境在设备上构建 Engine，需要 ONNX 和应用程序。发布环境使用已有的 Engine，只需应用程序和 Engine。两者都通过 **Device → Artifact sync** 预览差异并显式同步。
 
+从 [P2.12](engine.md) 起，还可以在开发环境远程构建，并在同一主机的发布环境中直接复用 Engine。下面的发布环境同步步骤适用于另行上传现成 Engine 的场景。
+
 ## 在 Ubuntu 上试用
 
 在 Ubuntu 桌面版 VS Code 1.150 或更高的 1.x 版本中，安装本地 VSIX 并重载窗口。也可以通过 **Extensions → … → Install from VSIX…** 安装。

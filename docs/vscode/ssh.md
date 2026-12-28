@@ -1,6 +1,6 @@
 # P2.10 · SSH Device Connection & Remote Workspace Foundation
 
-> 本页保留 0.2.10 的连接与配置基线。当前版安装和文件传输请参阅 [P2.11 产物同步](artifacts.md)。
+> 本页保留 0.2.10 的连接与配置基线。文件传输参阅 [P2.11 产物同步](artifacts.md)，当前安装和远程构建参阅 [P2.12 验收指南](engine.md)。
 
 在 Ubuntu 工作站打开 [YOLOv8 项目](../../examples/yolov8-tensorrt/jetanvil.yaml)，通过一个 SSH 会话检查设备，比较开发和发布所需的软件包，再按环境保存生效配置。目标为 JetPack 6.2.1、L4T 36.4.4、Orin Nano 8GB 和 TensorRT FP16。
 

@@ -1,6 +1,6 @@
 import type { Execution, ExecutionStatus, LogLine, TaskExecution, TaskStatus } from "@jetanvil/controller";
 import { useLayoutEffect, useRef, useState } from "react";
-import type { ViewMessage, ViewState } from "../src/protocol.ts";
+import type { EngineView, ViewMessage, ViewState } from "../src/protocol.ts";
 import { taskName } from "./ui.tsx";
 
 type Send = (message: ViewMessage) => void;
@@ -86,11 +86,16 @@ function diagnostic(task: TaskExecution, error?: string) {
   return [exit, duplicate ? undefined : reason].filter(Boolean).join(" · ");
 }
 
-function Console({ execution, send }: { execution: Execution; send: Send }) {
+type ConsoleProps = { send: Send } & ({ execution: Execution } | { job: NonNullable<EngineView["job"]> });
+
+export function Console(props: ConsoleProps) {
   const [follow, setFollow] = useState(true);
   const [filter, setFilter] = useState<LogLine["stream"] | "all">("all");
   const viewport = useRef<HTMLDivElement>(null);
-  const { logs, droppedLogs } = execution;
+  const remote = "job" in props;
+  const logs = remote ? props.job.logs : props.execution.logs;
+  const droppedLogs = remote ? props.job.dropped : props.execution.droppedLogs;
+  const active = remote ? props.job.status === "running" : isActive(props.execution);
   const rows = filter === "all" ? logs : logs.filter((line) => line.stream === filter);
   const latest = rows.at(-1)?.sequence;
   useLayoutEffect(() => {
@@ -98,10 +103,16 @@ function Console({ execution, send }: { execution: Execution; send: Send }) {
     if (follow && node) node.scrollTop = node.scrollHeight;
   }, [follow, filter, latest]);
   return (
-    <section className="box console" aria-label="Local process output">
+    <section className="box console" aria-label={remote ? "Remote engine output" : "Local process output"}>
       <div className="row console-tools">
         <strong>
-          Log <span className="muted">· UTC</span>
+          {remote ? (
+            "Engine log"
+          ) : (
+            <>
+              Log <span className="muted">· UTC</span>
+            </>
+          )}
         </strong>
         <select
           aria-label="Log stream"
@@ -124,13 +135,14 @@ function Console({ execution, send }: { execution: Execution; send: Send }) {
           </svg>
           Follow
         </button>
-        <button className="link" onClick={() => send({ type: "showLogs" })}>
+        <button className="link" onClick={() => props.send({ type: "showLogs" })}>
           Open Output ↗
         </button>
       </div>
       {droppedLogs > 0 && (
         <div className="truncated muted">
-          {droppedLogs} earlier {droppedLogs === 1 ? "line" : "lines"} omitted. Open Output for the full log.
+          {droppedLogs} earlier {droppedLogs === 1 ? "line" : "lines"} omitted.
+          {!remote && " Open Output for the full log."}
         </div>
       )}
       <div
@@ -138,7 +150,7 @@ function Console({ execution, send }: { execution: Execution; send: Send }) {
         className="log-tail"
         tabIndex={0}
         role="log"
-        aria-label="Execution log"
+        aria-label={remote ? "Engine log" : "Execution log"}
         aria-relevant="additions"
         onScroll={(event) => {
           const el = event.currentTarget;
@@ -149,20 +161,24 @@ function Console({ execution, send }: { execution: Execution; send: Send }) {
           <span className="muted">
             {filter !== "all"
               ? "No " + filter + " messages."
-              : isActive(execution)
+              : active
                 ? "Waiting for output…"
                 : "No output recorded."}
           </span>
         )}
         {rows.map((line) => {
-          const timestamp = new Date(line.timestamp).toISOString();
+          const timestamp = "timestamp" in line ? new Date(line.timestamp).toISOString() : undefined;
           return (
             <div key={line.sequence} className={"log-row " + line.stream}>
-              <time dateTime={timestamp} title={timestamp}>
-                {timestamp.slice(11, 23)}
-              </time>
+              {timestamp && (
+                <time dateTime={timestamp} title={timestamp}>
+                  {timestamp.slice(11, 23)}
+                </time>
+              )}
               <span className="stream">{line.stream}</span>
-              <span className="origin">{line.task ? taskName(line.task) : "Controller"}</span>
+              {"timestamp" in line && (
+                <span className="origin">{line.task ? taskName(line.task) : "Controller"}</span>
+              )}
               <span className="output">{line.text}</span>
             </div>
           );

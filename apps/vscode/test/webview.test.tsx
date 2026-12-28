@@ -6,7 +6,14 @@ import { parseProject, type TaskName } from "@jetanvil/core";
 import type { Execution } from "@jetanvil/controller";
 import { initialView, Inputs } from "../src/model.ts";
 import { PreviewService } from "../src/preview.ts";
-import type { ArtifactView, DeviceReport, Discovery, Scenario, ViewState } from "../src/protocol.ts";
+import type {
+  ArtifactView,
+  DeviceReport,
+  Discovery,
+  EngineView,
+  Scenario,
+  ViewState,
+} from "../src/protocol.ts";
 import { Workspace } from "../webview-ui/workspace.tsx";
 
 const resource = join(import.meta.dirname, "../dist/data");
@@ -587,4 +594,123 @@ it("permits staging files while keeping engine compatibility visibly unresolved"
   expect(page).toContain("Staging only");
   expect(page).toContain("Deployment stays blocked");
   expect(page).toContain("Preview changes");
+});
+
+function withEngine(engine: EngineView, environment = dev): ViewState {
+  const state = withArtifacts(
+    environment === dev
+      ? devArtifacts
+      : {
+          sample: engine.mode === "simulation",
+          sources: [
+            { role: "application", path: "bin/yolov8-onnx" },
+            { role: "engine", path: "engines/yolov8.engine" },
+          ],
+        },
+    environment,
+  );
+  const deviceId = engine.mode === "simulation" ? "orin-sample" : "local";
+  return {
+    ...state,
+    source: { kind: "runner", deviceId, sshHost: host },
+    preview: { ...state.preview!, report: { ...state.preview!.report!, deviceId } },
+    discovery: { ...discovery, busy: engine.job?.status === "running" ? "engine" : undefined },
+    ssh: { ...state.ssh!, engine },
+  };
+}
+
+it("distinguishes native and simulated builds and leaves unavailable actions hidden", () => {
+  const state = withEngine({ mode: "native", actions: ["build"] });
+  const page = render(state);
+  expect(page).toContain("Build FP16 engine");
+  expect(page).toContain("trtexec --fp16 --skipInference");
+  expect(page).toContain("Use only trusted files");
+  expect(page).not.toContain("Simulate build");
+  expect(page).not.toContain("Verify digest");
+  expect(page).not.toContain("<input");
+  const sample = render(withEngine({ mode: "simulation", actions: ["build"] }));
+  expect(sample).toContain("Simulate build");
+  expect(sample).toContain("Simulated engines cannot run inference");
+  expect(sample).not.toContain("Build FP16 engine");
+  const blocked = render(withEngine({ mode: "native", actions: [], hint: "Sync the ONNX model first." }));
+  expect(blocked).toContain("Sync the ONNX model first.");
+  expect(blocked).not.toContain("Build FP16 engine");
+  expect(render({ ...state, dirty: true })).not.toContain("Remote engine");
+  expect(render({ ...state, environment: release })).not.toContain("Remote engine");
+  expect(render({ ...state, discovery: { ...discovery, allowed: false } })).not.toContain("Remote engine");
+});
+
+it("offers reuse and external verification separately and discloses the limits of a digest match", () => {
+  const page = render(
+    withEngine({ mode: "native", actions: ["reuse", "verify"], sourceEnvironment: dev }, release),
+  );
+  expect(page).toContain("Reuse engine");
+  expect(page).toContain("from <code>" + dev + "</code>");
+  expect(page).toContain("without recompiling");
+  expect(page).toContain("Verify digest");
+  expect(page).toContain("does not confirm runtime compatibility");
+  expect(page).not.toContain("Build FP16 engine");
+  expect(page).not.toContain("trtexec --fp16");
+});
+
+const engineJob: NonNullable<EngineView["job"]> = {
+  operation: "build",
+  status: "running",
+  dropped: 1,
+  logs: [
+    { sequence: 2, stream: "system", text: "Launching compiler" },
+    { sequence: 3, stream: "stdout", text: "Reading model" },
+    { sequence: 4, stream: "stderr", text: "<script>do not run</script>" },
+  ],
+};
+
+it("streams engine logs without inventing timestamps, exposes cancellation and locks concurrent operations", () => {
+  const page = render(withEngine({ mode: "native", actions: ["build"], job: engineJob }));
+  expect(page).toContain("Build · Running");
+  expect(page).toContain("Cancel");
+  expect(page).toContain("1 earlier line omitted");
+  expect(page).toContain("Reading model");
+  expect(page).toContain("&lt;script&gt;");
+  expect(page).not.toContain("<script>");
+  expect(page).toContain('aria-label="Engine log"');
+  expect(page).toContain("Open Output");
+  expect(page).toMatch(/disabled=""[^>]*>Build FP16 engine/);
+  expect(page).toMatch(/disabled="">Preview changes/);
+  expect(page).toMatch(/disabled="">Disconnect/);
+});
+
+it("shows verified result metadata only after success and keeps failures and cancellations visible", () => {
+  const result = {
+    operation: "build",
+    mode: "simulation",
+    cached: true,
+    sha256: "a".repeat(64),
+    fingerprint: "b".repeat(64),
+    path: "engines/dev.engine",
+    size: 67,
+  } as const;
+  const renderJob = (status: "succeeded" | "failed" | "canceled", error?: string) =>
+    render(
+      withEngine({ mode: "simulation", actions: ["build"], job: { ...engineJob, status, result, error } }),
+    );
+  const page = renderJob("succeeded");
+  for (const text of [
+    "Build · Succeeded",
+    "Simulated result",
+    "Cache hit",
+    "SHA-256 verified",
+    result.sha256,
+    result.fingerprint,
+    result.path,
+    "67 B",
+  ])
+    expect(page).toContain(text);
+  const failed = renderJob("failed", "<b>Input changed</b>");
+  expect(failed).toContain("Build · Failed");
+  expect(failed).toContain("&lt;b&gt;Input changed&lt;/b&gt;");
+  expect(failed).not.toContain(result.sha256);
+  const canceled = renderJob("canceled");
+  expect(canceled).toContain("Build · Canceled");
+  expect(canceled).not.toContain("SHA-256 verified");
+  expect(canceled).not.toContain('class="stop"');
 });

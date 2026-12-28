@@ -1,8 +1,8 @@
 {
   "name": "jetanvil",
   "displayName": "JetAnvil",
-  "description": "Inspect Jetson over SSH, compare dependencies and sync verified models, applications and TensorRT engines.",
-  "version": "0.2.11",
+  "description": "Inspect Jetson over SSH, sync verified artifacts and build or reuse TensorRT engines with live logs.",
+  "version": "0.2.12",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -258,6 +258,27 @@
         "title": "Sync Artifacts",
         "icon": "$(cloud-upload)",
         "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.canSync"
+      },
+      {
+        "command": "jetanvil.engineBuild",
+        "category": "JetAnvil",
+        "title": "Build Remote Engine",
+        "icon": "$(tools)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.engineBuild"
+      },
+      {
+        "command": "jetanvil.engineReuse",
+        "category": "JetAnvil",
+        "title": "Reuse Development Engine",
+        "icon": "$(references)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.engineReuse"
+      },
+      {
+        "command": "jetanvil.engineVerify",
+        "category": "JetAnvil",
+        "title": "Verify Uploaded Engine",
+        "icon": "$(verified)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.engineVerify"
       }
     ],
     "viewsContainers": {

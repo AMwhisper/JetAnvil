@@ -75,13 +75,13 @@ export class WorkspacePanel {
       const { revision, execution } = state;
       if (
         !full &&
-        state.discovery?.busy === "artifacts" &&
-        state.ssh?.artifacts?.progress &&
+        ((state.discovery?.busy === "artifacts" && state.ssh?.artifacts?.progress) ||
+          (state.discovery?.busy === "engine" && state.ssh?.engine?.job)) &&
         previous?.revision === revision &&
         previous.tab === state.tab &&
         previous.preview === state.preview
       ) {
-        // Keep the dependency report out of progress messages for large uploads.
+        // Keep the dependency report out of transfer and remote log updates.
         this.flush ??= setTimeout(() => this.send(true), 75);
         return;
       }

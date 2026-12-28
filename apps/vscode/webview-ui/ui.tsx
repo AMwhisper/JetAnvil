@@ -18,6 +18,12 @@ export function bytes(value: number | null) {
   return value < 1048576 ? (value / 1024).toFixed(1) + " KiB" : (value / 1048576).toFixed(2) + " MiB";
 }
 
+export function fileSize(value: number) {
+  if (value < 1024) return value + " B";
+  if (value >= 2 ** 30) return (value / 2 ** 30).toFixed(2) + " GiB";
+  return bytes(value);
+}
+
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return children === undefined || children === null ? null : (
     <div className="field">

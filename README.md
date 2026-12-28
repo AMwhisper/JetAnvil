@@ -1,14 +1,14 @@
 # JetAnvil
 
-JetAnvil 用可追溯的数据帮助开发者选择 Jetson 软件栈和部署依赖。当前里程碑为 **P2.11 · File Transport & Artifact Synchronization**。[VS Code 扩展](apps/vscode)和命令行示例共用 [TypeScript Core](packages/core/src/index.ts)，结合 [jetanvil.yaml](examples/yolov8-tensorrt/jetanvil.yaml)、[JetPack 6.2.1 增强快照](data/snapshots/registry-v2-jetpack-6.2.1.json)和设备清单，解释软件包选择、任务依赖及增量构建决策。扩展通过 [Controller](packages/controller/src/index.ts) 和 [Runner](python/runner/runner.py) 只读探测本机或 SSH 主机，比较项目中的各环境，按需准备远程工作区和同步产物。也可以在独立临时目录演练任务，查看实时日志。
+JetAnvil 用可追溯的数据帮助开发者选择 Jetson 软件栈和部署依赖。当前里程碑为 **P2.12 · Remote Execution & TensorRT Engine Build Foundation**。[VS Code 扩展](apps/vscode)和命令行示例共用 [TypeScript Core](packages/core/src/index.ts)，结合 [jetanvil.yaml](examples/yolov8-tensorrt/jetanvil.yaml)、[JetPack 6.2.1 增强快照](data/snapshots/registry-v2-jetpack-6.2.1.json)和设备清单，解释软件包选择、任务依赖及增量构建决策。扩展通过 [Controller](packages/controller/src/index.ts) 和 [Runner](python/runner/runner.py) 只读探测本机或 SSH 主机，比较项目中的各环境，按需准备远程工作区、同步产物，在设备上调用 `trtexec` 构建 TensorRT FP16 Engine 并跨环境复用。也可以在独立临时目录演练任务，查看实时日志。
 
 ## 在 VS Code 里离线试用
 
-Ubuntu 桌面版 VS Code 1.150 及以上的 1.x 版本可通过 **Extensions → … → Install from VSIX…** 选择 `jetanvil-0.2.11.vsix`，也可在仓库根目录运行下列命令安装已构建的文件。
+Ubuntu 桌面版 VS Code 1.150 及以上的 1.x 版本可通过 **Extensions → … → Install from VSIX…** 选择 `jetanvil-0.2.12.vsix`，也可在仓库根目录运行下列命令安装已构建的文件。
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.11.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.11.vsix
+(cd dist && sha256sum -c jetanvil-0.2.12.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.12.vsix
 ```
 
 从源码构建时，在仓库根目录使用 Node 24 或 26 依次运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
@@ -18,7 +18,9 @@ code --install-extension ./dist/jetanvil-0.2.11.vsix
 1. 打开受信任的工作区，执行 **JetAnvil: Open YOLOv8 Example**。从 **Target → Connect via SSH** 输入已核验的 OpenSSH 主机别名。连接使用公钥或 SSH agent。
 2. 在 **Device** 页选择 **SSH host → Inspect** 查看真实系统，或选择 **Orin Nano 8GB sample → Inspect** 通过 SSH 重放样本。样本显示 **Simulated over SSH**。两个环境共享本次观测，分别求解依赖。
 3. 在 **Environment match** 切换环境，查看 **Inspect dependencies**。核对主机和环境后，按需点击 **Prepare workspace**。此操作会向远端写入当前环境的生效配置，即使选择了模拟样本。准备工作区时只写配置和清单。
-4. 在 **Artifact sync** 中核对文件，点击 **Preview changes**。确认变更后点击 **Sync artifacts**。开发环境同步 ONNX 和应用，发布环境同步应用和 TensorRT Engine。再次预览会重新计算摘要，未变化的文件跳过传输。
+4. 在 **Artifact sync** 中核对文件，点击 **Preview changes**。确认变更后点击 **Sync artifacts**。开发环境同步 ONNX 和应用。再次预览会重新计算摘要，未变化的文件跳过传输。
+5. 在 **orin-nano-dev → Remote engine** 点击 **Simulate build**。真实 Jetson 上请打开自己的项目，确认依赖齐全，再点 **Build FP16 engine**。观察日志并展开 **Engine details**，再次构建可验证 **Cache hit**。
+6. 保持连接，切换到 **orin-nano-release**，准备该环境的工作区后点击 **Reuse engine**。无需上传本地 Engine。若使用自己的预编译 Engine，可另行同步应用与 Engine，再点击 **Verify digest**。详见[远程构建与复用指南](docs/vscode/engine.md)。
 
 内置示例搭配模拟设备使用标为 **Demo files** 的占位文件。自己的项目可用 **Choose file** 指定实际产物。即使选择了模拟设备，点击同步仍会将所列文件写到已连接的 SSH 主机。传输不会安装软件或执行推理。详见[文件同步与验收指南](docs/vscode/artifacts.md)。
 
@@ -36,7 +38,7 @@ code --install-extension ./dist/jetanvil-0.2.11.vsix
 
 ### 本地演练
 
-选择 **Change input → Release packages installed**，从任务下拉框选择 **Run + Verify**，检查计划后点击 **Run rehearsal**。打开 **Execution** 查看进度和实时日志。演练使用模拟产物，无需 Python 或 Jetson 真机。设备探测结果和导入清单只供预览，不会触发安装、编译或推理。详见 [P2.8 演练和执行边界](docs/vscode/execution.md)。
+选择 **Change input → Release packages installed**，从任务下拉框选择 **Run + Verify**，检查计划后点击 **Run rehearsal**。打开 **Execution** 查看进度和实时日志。演练使用模拟产物，无需 Python 或 Jetson 真机。探测或导入清单本身不会触发安装、编译或推理。详见 [P2.8 演练和执行边界](docs/vscode/execution.md)。
 
 ## 试跑 YOLOv8 ONNX 示例
 
@@ -152,6 +154,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 | [P2.9 设备发现](docs/vscode/discovery.md) · [Runner](python/runner/runner.py) | 本机只读探测、设备匹配、Provider 文件校验、两套环境的依赖求解 |
 | [P2.10 SSH 与远程工作区](docs/vscode/ssh.md) · [SSH 连接](packages/controller/src/ssh.ts) | 连接管理、远程探测、双环境配置同步和 SSH 回环验收 |
 | [P2.11 产物同步](docs/vscode/artifacts.md) · [FileTransport](packages/controller/src/transport.ts) | 文件选择、增量计划、分块上传、SHA-256 校验和远程清单提交 |
+| [P2.12 远程构建](docs/vscode/engine.md) · [Engine 任务](packages/controller/src/engine.ts) | SSH 实时日志、取消、TensorRT FP16 构建、产物校验与跨环境复用 |
 | [共享样本](fixtures/registry/README.md) | 原始数据摘录、虚构验证记录、反例 |
 | [Python 迁移程序](python/registry/src/jetanvil_registry/migration) · [TypeScript contracts](packages/contracts) | 从原始字节生成和校验，跨语言复算快照身份 |
 

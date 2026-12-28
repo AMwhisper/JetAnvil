@@ -1,5 +1,5 @@
 import type { ArtifactView, ViewMessage } from "../src/protocol.ts";
-import { bytes, Chevron } from "./ui.tsx";
+import { Chevron, fileSize as size } from "./ui.tsx";
 
 type Props = {
   artifacts: ArtifactView;
@@ -12,12 +12,6 @@ type Props = {
 
 const labels = { model: "ONNX model", application: "Application", engine: "TensorRT engine" };
 const phases = { hash: "Hashing", upload: "Uploading", verify: "Verifying" };
-
-function size(value: number) {
-  if (value < 1024) return value + " B";
-  if (value >= 2 ** 30) return (value / 2 ** 30).toFixed(2) + " GiB";
-  return bytes(value);
-}
 
 function Summary({ plan }: { plan: NonNullable<ArtifactView["plan"]> }) {
   const total = plan.files.reduce((sum, file) => sum + file.size, 0);

@@ -1,6 +1,7 @@
 """Linux inspection, SSH workspaces and verified artifact synchronization."""
 
 import base64
+import codecs
 import errno
 import fcntl
 import hashlib
@@ -9,10 +10,13 @@ import os
 import re
 import secrets
 import selectors
+import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
+from collections import deque
 from contextlib import ExitStack, contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
@@ -36,9 +40,13 @@ CHUNK = "artifact.chunk"
 COMMIT = "artifact.commit"
 ABORT = "artifact.abort"
 ARTIFACT_METHODS = (ART_STATUS, BEGIN, CHUNK, COMMIT, ABORT)
+START = "engine.start"
+POLL = "engine.poll"
+CANCEL = "engine.cancel"
+ENGINE_METHODS = (START, POLL, CANCEL)
 METHODS = [DISCOVER, INSPECT]
 if BUNDLE is not None:
-    METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS))
+    METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS, *ENGINE_METHODS))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -414,14 +422,14 @@ def open_workspace(stack: ExitStack, params: dict, data: bytes | None = None, *,
     for part in parts:
         parent = directory(stack, parent, part, prepare)
         if parent is None:
-            return result, None, None
+            return result, None, None, None
     # Concurrent sessions must not race to adopt or replace one another's inputs.
     lock = fcntl.LOCK_EX if prepare or exclusive else fcntl.LOCK_SH
     fcntl.flock(parent, lock | fcntl.LOCK_NB)
     root = directory(stack, parent, environment, False)
     if root is None:
         if not prepare:
-            return result, None, None
+            return result, None, None, None
         os.mkdir(environment, 0o700, dir_fd=parent)
         root = directory(stack, parent, environment, False)
         if root is None:
@@ -447,7 +455,7 @@ def open_workspace(stack: ExitStack, params: dict, data: bytes | None = None, *,
                 and expected == actual == manifest["sha256"])
     result["state"] = "ready" if complete else "stale"
     if complete or not prepare:
-        return result, inputs, previous
+        return result, inputs, previous, folders["build"]
     # Accept either side of an interrupted write. Never overwrite unrelated
     # or externally edited configuration, even if it matches a new request.
     if actual is not None and actual not in (manifest["sha256"], manifest.get("pending")):
@@ -465,7 +473,7 @@ def open_workspace(stack: ExitStack, params: dict, data: bytes | None = None, *,
             raise ValueError
     final = {**identity, "sha256": expected}
     atomic_write(root, MANIFEST, json.dumps(final).encode())
-    return {**result, "state": "ready", "sha256": expected, "changed": True}, inputs, data
+    return {**result, "state": "ready", "sha256": expected, "changed": True}, inputs, data, folders["build"]
 
 
 def workspace(params: dict, data: bytes | None) -> dict:
@@ -508,7 +516,7 @@ def artifact_params(method: str, params: dict) -> bytes | None:
 
 
 def artifact_workspace(stack: ExitStack, params: dict, *, create=False, exclusive=False):
-    state, inputs, config = open_workspace(stack, params, exclusive=exclusive)
+    state, inputs, config, _ = open_workspace(stack, params, exclusive=exclusive)
     if state["state"] != "ready":
         raise ValueError
     configuration = checked_configuration(config.decode("utf-8"), params["environment"])
@@ -516,6 +524,12 @@ def artifact_workspace(stack: ExitStack, params: dict, *, create=False, exclusiv
     if (not isinstance(inference, dict) or not isinstance(inference.get("engine"), str)
             or ROLE_PAIRS.get(inference["engine"]) != [f["role"] for f in params["files"]]):
         raise ValueError
+    previous = artifact_manifest(inputs, params)
+    objects = directory(stack, inputs, "objects", create)
+    return inputs, objects, previous
+
+
+def artifact_manifest(inputs: int, params: dict):
     raw = workspace_file(inputs, ARTIFACTS, 4096)
     previous = None
     if raw is not None:
@@ -525,19 +539,25 @@ def artifact_workspace(stack: ExitStack, params: dict, *, create=False, exclusiv
                 or previous.get("environment") != params["environment"]):
             raise ValueError
         artifact_params(ART_STATUS, {k: v for k, v in previous.items() if k != "version"})
-    objects = directory(stack, inputs, "objects", create)
-    return inputs, objects, previous
+    return previous
 
 
-def verified(stream, item: dict) -> bool:
-    if os.fstat(stream.fileno()).st_size != item["size"]:
-        return False
+def stream_digest(stream, size, checkpoint=None):
     digest = hashlib.sha256()
     while data := stream.read(MAX_CHUNK):
+        if checkpoint:
+            checkpoint()
         digest.update(data)
-        if stream.tell() > item["size"]:
+        if stream.tell() > size:
             raise ValueError
-    return stream.tell() == item["size"] and digest.hexdigest() == item["sha256"]
+    if stream.tell() != size:
+        raise ValueError
+    return digest.hexdigest()
+
+
+def verified(stream, item: dict, checkpoint=None) -> bool:
+    return (os.fstat(stream.fileno()).st_size == item["size"]
+            and stream_digest(stream, item["size"], checkpoint) == item["sha256"])
 
 
 def object_status(objects: int | None, item: dict, previous: dict | None) -> str:
@@ -568,6 +588,23 @@ def link_staged(objects, stream, name):
         raise
 
 
+def staged_file(folder):
+    if not hasattr(os, "O_TMPFILE"):
+        raise UnsupportedStaging
+    try:
+        fd = os.open(".", os.O_TMPFILE | os.O_RDWR, 0o600, dir_fd=folder)
+    except OSError as exc:
+        if exc.errno in (errno.EOPNOTSUPP, errno.EISDIR, errno.EINVAL, errno.ENOENT):
+            raise UnsupportedStaging from exc
+        raise
+    try:
+        os.fchmod(fd, 0o600)
+        return os.fdopen(fd, "w+b")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 class Transfer:
     """Anonymous Linux staging files disappear on abort, EOF or process termination."""
 
@@ -593,16 +630,7 @@ class Transfer:
         if offset + len(data) > size:
             raise ValueError
         if role not in self.staged:
-            if not hasattr(os, "O_TMPFILE"):
-                raise UnsupportedStaging
-            try:
-                fd = os.open(".", os.O_TMPFILE | os.O_RDWR, 0o600, dir_fd=self.objects)
-            except OSError as exc:
-                if exc.errno in (errno.EOPNOTSUPP, errno.EISDIR, errno.EINVAL, errno.ENOENT):
-                    raise UnsupportedStaging from exc
-                raise
-            self.staged[role] = os.fdopen(fd, "w+b")
-            os.fchmod(fd, 0o600)
+            self.staged[role] = staged_file(self.objects)
         stream = self.staged[role]
         if stream.tell() != offset or stream.write(data) != len(data):
             raise ValueError
@@ -654,14 +682,405 @@ class Transfer:
         return {"files": files, "needed": [], "current": True}
 
 
+TRTEXEC = "/usr/src/tensorrt/bin/trtexec"
+RECEIPT = "engine.json"
+SIMULATION = """
+import os, sys, time
+print("Simulation: preparing a synthetic FP16 engine marker.")
+time.sleep(0.65)
+os.write(int(sys.argv[1]), ("JetAnvil simulation only: FP16 " + sys.argv[2]).encode())
+print("Simulation complete. This marker is not a TensorRT engine.")
+"""
+
+
+class ToolUnavailable(Exception):
+    pass
+
+
+class JobCanceled(Exception):
+    pass
+
+
+def engine_tool(mode):
+    if mode == "simulation":
+        return hashlib.sha256(SIMULATION.encode()).hexdigest()
+    try:
+        info = os.stat(TRTEXEC)
+        release = optional("/etc/nv_tegra_release")
+        if (os.uname().machine != "aarch64" or not release or not stat.S_ISREG(info.st_mode)
+                or info.st_uid != 0 or info.st_mode & 0o022 or not os.access(TRTEXEC, os.X_OK)):
+            raise ToolUnavailable
+        identity = [digest(TRTEXEC), release, tree("compatible"), tree("model")]
+        return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+    except (OSError, ValueError, RuntimeError) as error:
+        raise ToolUnavailable from error
+
+
+def engine_params(method, params):
+    if not isinstance(params, dict):
+        raise ValueError
+    if method != START:
+        if (params.keys() != {"jobId"} or not isinstance(params["jobId"], str)
+                or not PROJECT_KEY.fullmatch(params["jobId"])):
+            raise ValueError
+        return
+    op = params.get("operation")
+    if (op not in ("build", "reuse", "verify") or params.get("mode") not in ("native", "simulation")
+            or not isinstance(params.get("fingerprint"), str) or not SHA256.fullmatch(params["fingerprint"])):
+        raise ValueError
+    extra = {"mode", "operation", "fingerprint"}
+    if op == "reuse":
+        extra.add("source")
+        source = params.get("source")
+        if (not isinstance(source, dict) or source.keys() != {"environment", "sha256", "engineSha256"}
+                or source["environment"] == params.get("environment")
+                or not isinstance(source["engineSha256"], str) or not SHA256.fullmatch(source["engineSha256"])):
+            raise ValueError
+        workspace_params({"environment": source["environment"], "sha256": source["sha256"],
+                          "projectKey": params.get("projectKey")}, False)
+    artifact_params(ART_STATUS, {k: v for k, v in params.items() if k not in extra})
+    if (params["files"][0]["role"] == "model") != (op != "verify"):
+        raise ValueError
+
+
+def engine_receipt(build, params):
+    raw = workspace_file(build, RECEIPT, 8192)
+    if raw is None:
+        return None
+    value = decode(raw.decode("utf-8"))
+    if (not isinstance(value, dict) or value.keys() != {"version", "request", "tool", "engine"}
+            or type(value["version"]) is not int or value["version"] != 1
+            or not isinstance(value["tool"], str) or not SHA256.fullmatch(value["tool"])):
+        raise ValueError
+    request, engine = value["request"], value["engine"]
+    engine_params(START, request)
+    if (request["operation"] == "verify" or request["projectKey"] != params["projectKey"]
+            or request["environment"] != params["environment"] or not isinstance(engine, dict)
+            or engine.keys() != {"sha256", "size"} or not isinstance(engine["sha256"], str)
+            or not SHA256.fullmatch(engine["sha256"]) or type(engine["size"]) is not int
+            or not 1 <= engine["size"] <= MAX_ARTIFACT):
+        raise ValueError
+    return value
+
+
+def engine_profile(config, params):
+    body = checked_configuration(config.decode("utf-8"), params["environment"])
+    environment = body.get("environment", {})
+    target = environment.get("target", body.get("target")) if isinstance(environment, dict) else None
+    inference, model = body.get("inference"), body.get("model")
+    expected = "build" if params["operation"] == "build" else "existing"
+    if (not isinstance(target, dict) or target.get("architecture") != "arm64"
+            or not isinstance(inference, dict) or inference.get("engine") != expected
+            or inference.get("backend") != "tensorrt" or inference.get("precision") != "fp16"
+            or inference.get("plugins", False) is not False):
+        raise ValueError
+    if params["operation"] != "verify" and (
+            not isinstance(model, dict) or model.get("format") != "onnx"
+            or not isinstance(model.get("path"), str) or not model["path"].lower().endswith(".onnx")):
+        raise ValueError
+    return target, model, {k: v for k, v in inference.items() if k != "engine"}
+
+
+class EngineWorkspace:
+    """Keep project and build directory locks while resolving or publishing a job."""
+
+    def __init__(self, stack, params, tool, *, source=False, locked=False):
+        state, inputs, config, self.build = open_workspace(stack, params)
+        if state["state"] != "ready":
+            raise ValueError
+        if not locked:
+            fcntl.flock(self.build, (fcntl.LOCK_SH if source else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+        self.profile = engine_profile(config, params)
+        self.params = params
+        self.identity = {"version": 1, "request": params, "tool": tool}
+        op = params["operation"]
+        self.receipt = None if op == "verify" else engine_receipt(self.build, params)
+        self.cached = None
+        if self.receipt and self.receipt["tool"] == tool:
+            previous = self.receipt["request"]
+            # The application belongs to the deployment manifest, not the FP16 recipe.
+            # Only an explicit dev build may rebind its receipt after an app-only sync.
+            if op == "build" and not source:
+                previous = {**previous, "files": [previous["files"][0], params["files"][1]]}
+            if previous == params:
+                self.cached = self.receipt["engine"]
+        if op == "reuse":
+            origin = params["source"]
+            request = {k: v for k, v in params.items() if k != "source"}
+            request.update(operation="build", environment=origin["environment"], sha256=origin["sha256"])
+            self.source = EngineWorkspace(stack, request, tool, source=True, locked=locked)
+            if (self.source.profile != self.profile or self.source.cached is None
+                    or self.source.cached["sha256"] != origin["engineSha256"]):
+                raise ValueError
+            self.objects = self.source.objects
+        else:
+            expected = {k: params[k] for k in ("projectKey", "environment", "sha256", "files")}
+            if artifact_manifest(inputs, params) != {"version": 1, **expected}:
+                raise ValueError
+            self.objects = directory(stack, inputs, "objects", False)
+            if self.objects is None:
+                raise ValueError
+
+    def recheck(self):
+        """Detect out-of-band changes despite the cooperative workspace locks."""
+        with ExitStack() as stack:
+            current = EngineWorkspace(stack, self.params, self.identity["tool"], locked=True)
+            if (current.receipt != self.receipt or not os.path.sameopenfile(self.build, current.build)
+                    or not os.path.sameopenfile(self.objects, current.objects)):
+                raise ValueError
+            if self.params["operation"] == "reuse" and (
+                    current.source.receipt != self.source.receipt
+                    or not os.path.sameopenfile(self.source.build, current.source.build)):
+                raise ValueError
+
+    def publish(self, stream, engine, checkpoint):
+        name = engine["sha256"] + ".engine"
+        repair = False
+        with private_file(self.build, name, MAX_ARTIFACT) as existing:
+            if existing is None:
+                checkpoint()
+                link_staged(self.build, stream, name)
+            elif not verified(existing, engine, checkpoint):
+                if not self.receipt or self.receipt["engine"] != engine:
+                    raise ValueError
+                # Close the descriptor before replacing this owned, corrupt file.
+                repair = True
+        if repair:
+            checkpoint()
+            pending = ".pending-" + secrets.token_hex(16)
+            link_staged(self.build, stream, pending)
+            try:
+                os.replace(pending, name, src_dir_fd=self.build, dst_dir_fd=self.build)
+            finally:
+                with suppress(FileNotFoundError):
+                    os.unlink(pending, dir_fd=self.build)
+        os.fsync(self.build)
+        checkpoint()
+        atomic_write(self.build, RECEIPT, json.dumps({**self.identity, "engine": engine}).encode())
+
+
+class EngineJob:
+    """One bounded producer. The NDJSON session remains responsive to cancel and EOF."""
+
+    def __init__(self, params):
+        self.job_id = secrets.token_hex(16)
+        self.params = params
+        self.logs = deque()
+        self.sequence = 0
+        self.condition = threading.Condition()
+        self.stop = threading.Event()
+        self.status = "running"
+        self.details = {}
+        self.tool = None if params["operation"] == "verify" else engine_tool(params["mode"])
+        self.deadline = time.monotonic() + (30 if params["mode"] == "simulation" else 1800)
+        # Reject an incompatible request before allocating an asynchronous job.
+        with ExitStack() as stack:
+            EngineWorkspace(stack, params, self.tool)
+        self.worker = threading.Thread(target=self.run, name="jetanvil-engine")
+        self.worker.start()
+
+    def checkpoint(self):
+        if self.stop.is_set():
+            raise JobCanceled
+        if time.monotonic() >= self.deadline:
+            raise TimeoutError
+
+    def log(self, stream, text):
+        text = "".join(c if c.isprintable() else " " for c in text).strip()
+        # 2048 Unicode characters fit within 4096 UTF-16 code units in the client.
+        for offset in range(0, len(text), 2048):
+            if self.sequence >= 512:
+                return
+            if stream != "system" and self.sequence >= 510:
+                if self.sequence == 510:
+                    self.log("system", "Engine output truncated after 510 log entries.")
+                return
+            with self.condition:
+                self.sequence += 1
+                self.logs.append({"sequence": self.sequence, "stream": stream, "text": text[offset:offset+2048]})
+                self.condition.notify()
+
+    def poll(self):
+        with self.condition:
+            if not self.logs and self.status == "running":
+                self.condition.wait(timeout=0.1)
+            logs = [self.logs.popleft() for _ in range(min(64, len(self.logs)))]
+            status = "running" if self.logs else self.status
+            return {"jobId": self.job_id, "status": status, "logs": logs,
+                    **(self.details if status != "running" else {})}
+
+    def close(self):
+        self.stop.set()
+        self.worker.join()
+        return self.status == "canceled"
+
+    def run(self):
+        try:
+            self.log("system", f"{self.params['mode'].capitalize()} engine {self.params['operation']} started.")
+            result = self.execute()
+            status, details = "succeeded", {"result": result}
+            self.log("system", "Engine bytes and SHA-256 verified.")
+        except JobCanceled:
+            status, details = "canceled", {}
+        except TimeoutError:
+            status, details = "failed", {"error": "Engine job timed out."}
+        except subprocess.CalledProcessError as error:
+            code = error.returncode
+            reason = f"exited with status {code}" if code > 0 else f"was terminated by signal {-code}"
+            message = f"Engine builder {reason}."
+            self.log("system", message)
+            status, details = "failed", {"error": message}
+        except Exception:
+            status, details = "failed", {"error": "Engine job failed a process, storage or integrity check."}
+        with self.condition:
+            self.status, self.details = status, details
+            self.condition.notify()
+
+    def process(self, model, output):
+        output_fd = output.fileno()
+        if self.params["mode"] == "simulation":
+            args = ["/usr/bin/python3", "-I", "-B", "-S", "-u", "-c", SIMULATION,
+                    str(output_fd), self.params["files"][0]["sha256"]]
+            fds = (output_fd,)
+        else:
+            args = [TRTEXEC, f"--onnx=/proc/self/fd/{model.fileno()}", "--fp16",
+                    f"--saveEngine=/proc/self/fd/{output_fd}", "--skipInference"]
+            fds = (model.fileno(), output_fd)
+        self.checkpoint()
+        with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              cwd="/", env={"LC_ALL": "C"}, start_new_session=True, pass_fds=fds) as child:
+            try:
+                with selectors.DefaultSelector() as selector:
+                    selector.register(child.stdout, selectors.EVENT_READ, "stdout")
+                    selector.register(child.stderr, selectors.EVENT_READ, "stderr")
+                    decoders = {s: codecs.getincrementaldecoder("utf-8")("replace") for s in ("stdout", "stderr")}
+                    pending = {"stdout": "", "stderr": ""}
+                    while selector.get_map() or child.poll() is None:
+                        self.checkpoint()
+                        for key, _ in selector.select(timeout=0.05):
+                            chunk = os.read(key.fd, 8192)
+                            if not chunk:
+                                selector.unregister(key.fd)
+                            if self.sequence > 510:
+                                continue
+                            channel = key.data
+                            text = pending[channel] + decoders[channel].decode(chunk, final=not chunk)
+                            lines = re.split(r"[\r\n]", text)
+                            last = lines.pop() if chunk else ""
+                            for line in lines:
+                                self.log(channel, line)
+                            while len(last) > 2048:
+                                self.log(channel, last[:2048])
+                                last = last[2048:]
+                            pending[channel] = last
+                    if child.returncode != 0:
+                        raise subprocess.CalledProcessError(child.returncode, "engine builder")
+            finally:
+                if child.poll() is None:
+                    with suppress(ProcessLookupError):
+                        os.killpg(child.pid, signal.SIGKILL)
+                    child.wait()
+
+    def result(self, engine, cached):
+        fields = {k: self.params[k] for k in ("operation", "mode", "fingerprint")}
+        digest = engine["sha256"]
+        path = "inputs/objects/" + digest if fields["operation"] == "verify" else f"build/{digest}.engine"
+        return {**fields, "sha256": digest, "size": engine["size"], "path": path, "cached": cached}
+
+    def execute(self):
+        with ExitStack() as stack:
+            workspace = EngineWorkspace(stack, self.params, self.tool)
+            op = self.params["operation"]
+            self.checkpoint()
+            files = self.params["files"]
+            checked = []
+
+            def checked_file(folder, name, item):
+                stream = stack.enter_context(private_file(folder, name, MAX_ARTIFACT))
+                if stream is None or not verified(stream, item, self.checkpoint):
+                    raise ValueError
+                stream.seek(0)
+                checked.append((folder, name, os.fstat(stream.fileno())))
+                return stream
+
+            def recheck():
+                self.checkpoint()
+                workspace.recheck()
+                for folder, name, original in checked:
+                    current = os.stat(name, dir_fd=folder, follow_symlinks=False)
+                    if not os.path.samestat(original, current) or current.st_ctime_ns != original.st_ctime_ns:
+                        raise ValueError
+
+            streams = [checked_file(workspace.objects, item["sha256"], item) for item in files]
+            if op == "verify":
+                recheck()
+                self.log("system", "Verified the external engine without deserializing it.")
+                return self.result(files[1], False)
+            if op == "reuse":
+                origin = workspace.source.cached
+                source = checked_file(workspace.source.build, origin["sha256"] + ".engine", origin)
+            if workspace.cached:
+                name = workspace.cached["sha256"] + ".engine"
+                with private_file(workspace.build, name, MAX_ARTIFACT) as cached:
+                    if cached is not None and verified(cached, workspace.cached, self.checkpoint):
+                        recheck()
+                        if workspace.receipt["request"] != self.params:
+                            atomic_write(workspace.build, RECEIPT, json.dumps(
+                                {**workspace.identity, "engine": workspace.cached}).encode())
+                        self.log("system", "Verified a matching cached engine.")
+                        return self.result(workspace.cached, True)
+            output = stack.enter_context(staged_file(workspace.build))
+            if op == "build":
+                self.process(streams[0], output)
+            else:
+                self.log("system", "Copying the verified development engine.")
+                while part := source.read(MAX_CHUNK):
+                    self.checkpoint()
+                    output.write(part)
+            output.flush()
+            os.fsync(output.fileno())
+            info = os.fstat(output.fileno())
+            if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
+                    or info.st_nlink != 0 or not 1 <= info.st_size <= MAX_ARTIFACT):
+                raise ValueError
+            output.seek(0)
+            engine = {"size": info.st_size, "sha256": stream_digest(output, info.st_size, self.checkpoint)}
+            if op == "reuse" and engine != origin:
+                raise ValueError
+            recheck()
+            workspace.publish(output, engine, self.checkpoint)
+            return self.result(engine, False)
+
+
 class Session:
     initialized = False
     transfer = None
+    job = None
 
     def close(self):
+        if self.job is not None:
+            self.job.close()
+            self.job = None
         if self.transfer is not None:
             self.transfer.close()
             self.transfer = None
+
+    def engine(self, method, params):
+        if method == START:
+            if self.transfer is not None or self.job is not None:
+                raise ValueError
+            self.job = EngineJob(params)
+            return {"jobId": self.job.job_id}
+        if self.job is None or self.job.job_id != params["jobId"]:
+            raise ValueError
+        if method == CANCEL:
+            result = {"canceled": self.job.close()}
+            self.job = None
+            return result
+        result = self.job.poll()
+        if result["status"] != "running":
+            self.close()
+        return result
 
     def artifacts(self, method, params, data):
         if method in (ART_STATUS, BEGIN):
@@ -711,10 +1130,23 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.11",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.12",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
+        if method in ENGINE_METHODS:
+            try:
+                engine_params(method, params)
+            except (ValueError, RecursionError):
+                return self.error(rid, -32602, "Invalid engine parameters.")
+            try:
+                return packet(rid, result=self.engine(method, params))
+            except ToolUnavailable:
+                return self.error(rid, -32008, "Native ARM64 Jetson with TensorRT trtexec required.")
+            except (ValueError, OSError, RecursionError, RuntimeError):
+                return self.error(rid, -32007, "Engine job or workspace rejected.")
+        if self.job is not None:
+            return self.error(rid, -32007, "Finish the current engine job first.")
         if method in ARTIFACT_METHODS:
             try:
                 data = artifact_params(method, params)

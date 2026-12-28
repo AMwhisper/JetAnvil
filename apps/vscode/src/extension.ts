@@ -12,12 +12,21 @@ import { parseProject, ProjectConfigError, taskNames, type TaskName } from "@jet
 import { isDeviceId, isScenario, isSelection, isTask } from "./bridge.ts";
 import { ArtifactSelection, pickedSource, transferBytes } from "./artifacts.ts";
 import { DiscoveryService } from "./discovery.ts";
+import { EngineSession } from "./engine.ts";
 import { PreviewClient } from "./client.ts";
 import { example, findProjects, markIssue, pickProject, pickSource, same, textFile } from "./files.ts";
 import { executionHint, initialView, Inputs } from "./model.ts";
 import { WorkspacePanel } from "./panel.ts";
 import { RemoteSession, profile, endpoint, rememberedEndpoint, workspaceParams } from "./remote.ts";
-import type { Binding, DeviceId, Discovery, Tab, ViewMessage, ViewState } from "./protocol.ts";
+import type {
+  Binding,
+  DeviceId,
+  Discovery,
+  EngineOperation,
+  Tab,
+  ViewMessage,
+  ViewState,
+} from "./protocol.ts";
 import { NativeViews, pickEnvironment } from "./views.ts";
 
 const { workspace, window, commands } = vscode;
@@ -51,6 +60,7 @@ class Workspace {
   private pendingProbe?: Promise<unknown>;
   private readonly remote: RemoteSession;
   private readonly artifacts = new ArtifactSelection();
+  private readonly engines = new EngineSession();
   private lastHost?: string;
 
   constructor(private readonly context: vscode.ExtensionContext) {
@@ -133,6 +143,9 @@ class Workspace {
     register("workspacePrepare", () => this.workspaceAction(true));
     register("artifactPreview", () => this.transfer(false));
     register("artifactSync", () => this.transfer(true));
+    register("engineBuild", () => this.engineTask("build"));
+    register("engineReuse", () => this.engineTask("reuse"));
+    register("engineVerify", () => this.engineTask("verify"));
     register("openExample", () => this.load(example, true));
     register("selectProject", async () => {
       if (this.controller.activeId) return;
@@ -210,6 +223,7 @@ class Workspace {
     void commands.executeCommand("setContext", "jetanvil.canPrepareWorkspace", false);
     void commands.executeCommand("setContext", "jetanvil.artifactReady", false);
     void commands.executeCommand("setContext", "jetanvil.canSync", false);
+    this.setEngineCommands([]);
     this.views.update(undefined);
     this.setControls(false, false);
     this.diagnostics.clear();
@@ -222,6 +236,7 @@ class Workspace {
     this.invalidate();
     if (this.uri && !same(this.uri, file)) void this.remote.close();
     this.remote.resetWorkspace();
+    this.engines.reset();
     this.diagnostics.clear();
     this.uri = file;
     this.yaml = undefined;
@@ -238,6 +253,7 @@ class Workspace {
   private invalidate() {
     clearTimeout(this.timer);
     this.artifacts.clear();
+    this.engines.clear();
     this.cancelProbe();
     this.client.cancel();
     return ++this.revision;
@@ -248,6 +264,15 @@ class Workspace {
     if (enabled !== this.enabled) void commands.executeCommand("setContext", "jetanvil.canExecute", enabled);
     this.busy = busy;
     this.enabled = enabled;
+  }
+
+  private setEngineCommands(actions: EngineOperation[]) {
+    for (const op of ["build", "reuse", "verify"] as const)
+      void commands.executeCommand(
+        "setContext",
+        "jetanvil.engine" + op[0]!.toUpperCase() + op.slice(1),
+        actions.includes(op),
+      );
   }
 
   private publish(state: ViewState, updateTree = true) {
@@ -266,9 +291,11 @@ class Workspace {
     const demo = same(this.uri, example);
     if (demo || this.uri?.scheme === "file") {
       ssh.artifacts = this.artifacts.view(state, ssh, demo);
+      ssh.engine = this.engines.view(state, ssh);
     }
     this.current = { ...state, canExecute, executionHint: hint, discovery, ssh };
     if (updateTree) {
+      this.setEngineCommands(ssh.engine?.actions ?? []);
       void commands.executeCommand("setContext", "jetanvil.sshConnected", ssh.connected);
       void commands.executeCommand("setContext", "jetanvil.artifactReady", !!ssh.artifacts);
       void commands.executeCommand(
@@ -364,6 +391,7 @@ class Workspace {
   }
 
   private async resetConnection() {
+    this.engines.reset();
     this.candidates = [];
     this.probeError = undefined;
     this.remote.resetWorkspace();
@@ -455,6 +483,7 @@ class Workspace {
       return;
     const uri = this.uri.toString();
     this.artifacts.clear();
+    this.engines.clear(write ? state.environment : undefined);
     const reply = await this.deviceOperation(
       "workspace",
       (signal) => this.remote.workspace(uri, state, write, signal),
@@ -496,6 +525,7 @@ class Workspace {
     if (!selected || !workspace.isTrusted || this.revision !== state.revision || this.probe) return;
     if (selected.scheme !== "file") throw new Error("Choose a file on the workspace host.");
     this.artifacts.set(state.environment, pickedSource(dirname(file.fsPath), selected.fsPath, role));
+    this.engines.clear(state.environment);
     this.publish({ ...this.current!, revision: ++this.revision });
   }
 
@@ -526,6 +556,7 @@ class Workspace {
     const { sources, sample, plan } = selection;
     if (write && (!plan || plan.current || selection.error)) return;
     this.artifacts.clear();
+    this.engines.clear(write ? state.environment : undefined);
     const validation = this.artifacts.view(state, ssh, sample);
     if (validation?.error) {
       this.publish(state);
@@ -548,6 +579,7 @@ class Workspace {
       signal.throwIfAborted();
       if (this.remote.client !== client) throw new Error("SSH connection changed. Preview changes again.");
       this.artifacts.result = { plan: result };
+      if (!result.current) this.engines.clear(state.environment);
       const roles = write ? (result.uploaded ?? []) : result.needed;
       this.output.appendLine(
         [
@@ -561,6 +593,76 @@ class Workspace {
       return result;
     });
     if (reply && this.revision === reply.revision) return structuredClone(reply.result);
+  }
+
+  private async engineTask(operation: EngineOperation) {
+    const state = this.current;
+    const file = this.uri;
+    const client = this.remote.client;
+    if (
+      !workspace.isTrusted ||
+      !state ||
+      !file ||
+      !client ||
+      this.probe ||
+      this.controller.activeId ||
+      this.stopped ||
+      state.revision !== this.revision ||
+      !state.ssh?.engine?.actions.includes(operation)
+    )
+      return;
+    const demo = same(file, example);
+    if (!demo && file.scheme !== "file") return;
+    const ssh = this.remote.view(state, true);
+    ssh.artifacts = this.artifacts.view(state, ssh, demo);
+    const work = this.engines.prepare(file.toString(), state, ssh, operation);
+    if (!work) return;
+    if (operation === "build" && work.request.mode === "native") {
+      const confirmation = await window.showWarningMessage(
+        "Build a TensorRT FP16 engine on " + ssh.host + "?",
+        {
+          modal: true,
+          detail:
+            "Only build trusted ONNX files. JetAnvil runs trtexec on the SSH host with inference disabled.\n\nEnvironment: " +
+            state.environment +
+            "\nONNX SHA-256: " +
+            work.request.files[0]!.sha256,
+        },
+        "Build Engine",
+      );
+      if (confirmation !== "Build Engine") return;
+    }
+    if (
+      !workspace.isTrusted ||
+      this.revision !== state.revision ||
+      this.remote.client !== client ||
+      workspace.textDocuments.some((d) => same(file, d.uri) && d.isDirty)
+    )
+      return;
+    const root = demo ? this.context.asAbsolutePath("dist/demo") : dirname(file.fsPath);
+    const tag = [state.environment, work.request.mode, operation].join(" · ");
+    this.output.appendLine(tag + " · Checking synchronized inputs");
+    const reply = await this.deviceOperation("engine", async (signal) => {
+      const result = await this.engines.run(client, root, state, work, signal, (line) => {
+        if (this.stopped || !this.current || this.remote.client !== client) return;
+        if (line) this.output.appendLine(tag + " [" + line.sequence + " " + line.stream + "] " + line.text);
+        this.publish(this.current, !line);
+      });
+      if (!this.stopped && this.current && this.remote.client === client) {
+        const job = this.engines.view(state, ssh)?.job;
+        if (job?.status === "failed" && operation !== "reuse") this.artifacts.clear();
+        if (job)
+          this.output.appendLine(
+            tag +
+              " · " +
+              job.status +
+              " · " +
+              (result ? result.sha256 + " · " + result.size + " bytes" : (job.error ?? "")),
+          );
+      }
+      return result;
+    });
+    if (reply && reply.revision === this.revision) return structuredClone(reply.result);
   }
 
   private async probeDevice(id?: DeviceId) {
@@ -583,6 +685,7 @@ class Workspace {
       this.devices.inspect(id, workspace.isTrusted, signal, client),
     );
     if (!reply || reply.revision !== this.revision || client !== this.remote.client) return;
+    this.engines.reset();
     this.inputs.set(
       state.environment,
       client ? { ...reply.result, sshHost: this.remote.label } : reply.result,
@@ -667,6 +770,7 @@ class Workspace {
         (await (same(file, example) ? this.exampleText() : textFile(file, configLimit)));
       if (revision !== this.revision) return;
       if (this.yaml !== yaml) {
+        this.engines.reset();
         this.inputs.invalidateImports();
         this.artifacts.clear(true);
       }
@@ -773,6 +877,7 @@ class Workspace {
     if (!state.environment) return this.show("configuration");
     const choice = binding ?? (await pickSource(this.inputs.get(state.environment)));
     if (!choice || state.revision !== this.revision) return;
+    this.engines.reset();
     this.inputs.set(state.environment, choice);
     const defaultTask =
       choice.kind === "simulation" && state.available.includes("deploy") ? "deploy" : "prepare";
@@ -851,6 +956,8 @@ class Workspace {
         return this.transfer(false);
       case "artifactSync":
         return this.transfer(true);
+      case "engineTask":
+        return this.engineTask(m.operation);
       case "discover":
         return this.probeDevice();
       case "inspect":

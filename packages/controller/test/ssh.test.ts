@@ -1,4 +1,4 @@
-import { type SpawnOptions } from "node:child_process";
+import { stub, setup, prelude, session, profile } from "./ssh-peer.ts";
 import { createHash } from "node:crypto";
 import { getEventListeners } from "node:events";
 import {
@@ -6,16 +6,13 @@ import {
   mkdirSync,
   symlinkSync,
   truncateSync,
-  copyFileSync,
   existsSync,
-  mkdtempSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+
 import { join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   FileTransport,
   type ArtifactSource,
@@ -24,22 +21,6 @@ import {
   validateSSHProfile,
 } from "../src/index.ts";
 
-// Run a real persistent Python peer in a private HOME. Only the network hop is mocked.
-const stub = vi.hoisted(() => vi.fn());
-vi.mock("node:child_process", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("node:child_process")>()),
-  spawn: stub,
-}));
-const real = await vi.importActual<typeof import("node:child_process")>("node:child_process");
-const sessions: SSHConnection[] = [];
-const dirs: string[] = [];
-afterEach(async () => {
-  vi.useRealTimers();
-  await Promise.all(sessions.splice(0).map((c) => c.close()));
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-  stub.mockReset();
-});
-const profile = { host: "dev@orin-nano", port: 2222, configFile: "/private SSH/config" };
 const projectKey = "b".repeat(32);
 const environment = "orin-nano-dev";
 const config = JSON.stringify({
@@ -52,44 +33,6 @@ const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const status = { projectKey, environment, sha256: hash(config) };
 const prepare = { ...status, config };
 const path = "~/.jetanvil/workspaces/" + projectKey + "/" + environment;
-
-function setup(script?: string) {
-  const dir = mkdtempSync(join(tmpdir(), "jetanvil ssh-"));
-  dirs.push(dir);
-  for (const name of ["bootstrap.py", "runner.py"]) {
-    copyFileSync(new URL("../../../python/runner/" + name, import.meta.url), join(dir, name));
-  }
-  writeFileSync(join(dir, "catalog.json"), "[]");
-  copyFileSync(
-    new URL("../../../examples/yolov8-tensorrt/orin-sample.json", import.meta.url),
-    join(dir, "orin-sample.json"),
-  );
-  const bootstrap = readFileSync(join(dir, "bootstrap.py"), "utf8");
-  const notify = vi.fn();
-  const connection = new SSHConnection(dir, profile, notify);
-  sessions.push(connection);
-  stub.mockImplementation((_exe: string, _args: string[], opts: SpawnOptions) =>
-    real.spawn("/usr/bin/python3", ["-I", "-B", "-S", "-u", "-c", script ?? bootstrap], {
-      ...opts,
-      env: { HOME: dir, LC_ALL: "C.UTF-8" },
-    }),
-  );
-  return { connection, notify, dir, bootstrap };
-}
-
-const prelude = String.raw`
-import json,sys,os,time,select
-def read():
-    return json.loads(sys.stdin.buffer.readline())
-def send(result,idx=1):
-    print(json.dumps({"jsonrpc":"2.0","id":idx,"result":result}))
-bundle=read()
-assert set(bundle)=={"runner","catalog","sample"}
-assert bundle["sample"]["deviceId"]=="orin-sample"
-assert read()=={"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}
-hello={"protocolVersion":1,"runnerVersion":"0.2.11","capabilities":["device.discover","device.inspect","workspace.status","workspace.prepare","artifact.status","artifact.begin","artifact.chunk","artifact.commit","artifact.abort"]}
-`;
-const session = prelude + "\nsend(hello)\nrequest=read()\n";
 
 it("accepts only one profile with a single OpenSSH destination and a trusted absolute config", () => {
   for (const host of ["orin", "host.lan", "192.0.2.10", "user@host", "user_name@lab-box"]) {
