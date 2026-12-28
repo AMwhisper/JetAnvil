@@ -1,0 +1,785 @@
+{
+  "schema": 1,
+  "generated": "2026-12-28T12:09:21.221381+00:00",
+  "sources": {
+    "archive": {
+      "url": "https://developer.nvidia.com/embedded/jetpack-archive",
+      "sha256": "e1dbfadd95873a99e30cf67b86461be5b7962f6a13183a90a0524edc4d0e260a"
+    },
+    "torch": {
+      "url": "https://docs.nvidia.com/deeplearning/frameworks/install-pytorch-jetson-platform-release-notes/pytorch-jetson-rel.html",
+      "sha256": "6331bb3f76c3ec3dbc7cdd885db529504a6772154f739c72bd3a7f23a97f4e12"
+    },
+    "apt": {
+      "url": "https://repo.download.nvidia.com/jetson/common/dists/r36.4/main/binary-arm64/Packages.gz",
+      "sha256": "1624dba6de6fb5bd7a0d8d79c128a8dc5021999ffbc0b141816b91571d55f3d8"
+    }
+  },
+  "orin_nano": [
+    {
+      "jetpack": "6.2.3",
+      "l4t": "36.5.2",
+      "hardware": "Jetson AGX Orin Series, Jetson Orin NX Series, Jetson Orin Nano Series"
+    },
+    {
+      "jetpack": "6.2.2",
+      "l4t": "36.5.0",
+      "hardware": "Jetson AGX Orin Series, Jetson Orin NX Series, Jetson Orin Nano Series"
+    },
+    {
+      "jetpack": "6.2.1",
+      "l4t": "36.4.4",
+      "hardware": "Jetson AGX Orin Series, Jetson Orin NX Series, Jetson Orin Nano Series"
+    },
+    {
+      "jetpack": "6.2",
+      "l4t": "36.4.3",
+      "hardware": "Jetson AGX Orin Series, Jetson Orin NX Series, Jetson Orin Nano Series"
+    },
+    {
+      "jetpack": "6.1",
+      "l4t": "36.4",
+      "hardware": "Jetson AGX Orin Series, Jetson Orin NX Series, Jetson Orin Nano Series"
+    },
+    {
+      "jetpack": "6.0",
+      "l4t": "36.3",
+      "hardware": "Jetson AGX Orin Series, Jetson Orin NX Series, Jetson Orin Nano Series"
+    },
+    {
+      "jetpack": "6.0 DP",
+      "l4t": "36.2",
+      "hardware": "Jetson AGX Orin Series, Jetson Orin NX Series, Jetson Orin Nano Series"
+    },
+    {
+      "jetpack": "5.1.8",
+      "l4t": "35.7.0",
+      "hardware": "Jetson AGX Orin Series, Jetson Orin NX Series, Jetson Orin Nano Series, Jetson Xavier NX series, Jetson AGX Xavier Series,"
+    },
+    {
+      "jetpack": "5.1.7",
+      "l4t": "35.6.5",
+      "hardware": "Jetson AGX Orin Series, Jetson Orin NX Series, Jetson Orin Nano Series, Jetson Xavier NX series, Jetson AGX Xavier Series,"
+    },
+    {
+      "jetpack": "5.1.6",
+      "l4t": "35.6.4",
+      "hardware": "Jetson AGX Orin Series, Jetson Orin NX Series, Jetson Orin Nano Series, Jetson Xavier NX series, Jetson AGX Xavier Series,"
+    },
+    {
+      "jetpack": "5.1.5",
+      "l4t": "35.6.1",
+      "hardware": "Jetson AGX Orin Series, Jetson Orin NX Series, Jetson Orin Nano Series, Jetson Xavier NX series, Jetson AGX Xavier Series,"
+    },
+    {
+      "jetpack": "5.1.4",
+      "l4t": "35.6.0",
+      "hardware": "Jetson AGX Orin Series, Jetson Orin NX Series, Jetson Orin Nano Series, Jetson Xavier NX series, Jetson AGX Xavier Series,"
+    },
+    {
+      "jetpack": "5.1.3",
+      "l4t": "35.5.0",
+      "hardware": "Jetson AGX Orin Series, Jetson Orin NX Series, Jetson Orin Nano Series, Jetson Xavier NX series, Jetson AGX Xavier Series,"
+    },
+    {
+      "jetpack": "5.1.2",
+      "l4t": "35.4.1",
+      "hardware": "Jetson AGX Orin Series, Jetson Orin NX Series, Jetson Orin Nano Series, Jetson Xavier NX series, Jetson AGX Xavier Series,"
+    },
+    {
+      "jetpack": "5.1.1",
+      "l4t": "35.3.1",
+      "hardware": "Jetson AGX Orin Series, Jetson Orin NX Series, Jetson Orin Nano Series, Jetson Xavier NX series, Jetson AGX Xavier Series,"
+    }
+  ],
+  "pytorch_all": [
+    {
+      "torch": null,
+      "container": "26.12",
+      "wheel": "-",
+      "jetpack": "7.1"
+    },
+    {
+      "torch": "2.15.0a0+fd23299d96",
+      "container": "26.11",
+      "wheel": "-",
+      "jetpack": "7.1"
+    },
+    {
+      "torch": "2.15.0a0+875d815502",
+      "container": "26.10",
+      "wheel": "-",
+      "jetpack": "7.1"
+    },
+    {
+      "torch": "2.14.0a0+b2c75dd062",
+      "container": "26.09",
+      "wheel": "-",
+      "jetpack": "7.1"
+    },
+    {
+      "torch": "2.14.0a0+4fdf77b940",
+      "container": "26.08",
+      "wheel": "-",
+      "jetpack": "7.1"
+    },
+    {
+      "torch": "2.13.0a0+9186a08b2c",
+      "container": "26.07",
+      "wheel": "-",
+      "jetpack": "7.1"
+    },
+    {
+      "torch": "2.13.0a0+8145d630e8",
+      "container": "26.06",
+      "wheel": "-",
+      "jetpack": "7.1"
+    },
+    {
+      "torch": "2.12.0a0+5aff3928d8",
+      "container": "26.05",
+      "wheel": "-",
+      "jetpack": "7.1"
+    },
+    {
+      "torch": "2.12.0a0+0291f960b6",
+      "container": "26.04",
+      "wheel": "-",
+      "jetpack": "7.1"
+    },
+    {
+      "torch": "2.11.0a0+a6c236b9fd1",
+      "container": "26.03",
+      "wheel": "-",
+      "jetpack": "7.1"
+    },
+    {
+      "torch": "2.11.0a0+eb65b36914",
+      "container": "26.02",
+      "wheel": "-",
+      "jetpack": "7.1"
+    },
+    {
+      "torch": "2.10.0a0+a36e1d39eb",
+      "container": "26.01",
+      "wheel": "-",
+      "jetpack": "7.1"
+    },
+    {
+      "torch": "2.10.0a0+b4e4ee81d3",
+      "container": "25.12",
+      "wheel": "-",
+      "jetpack": "7.1"
+    },
+    {
+      "torch": "2.10.0a0+b558c986e8",
+      "container": "25.11",
+      "wheel": "-",
+      "jetpack": "7.0"
+    },
+    {
+      "torch": "2.9.0a0+145a3a7bda",
+      "container": "25.10",
+      "wheel": "-",
+      "jetpack": "7.0"
+    },
+    {
+      "torch": "2.9.0a0+50eac811a6",
+      "container": "25.09",
+      "wheel": "-",
+      "jetpack": "7.0"
+    },
+    {
+      "torch": "2.8.0a0+34c6371d24",
+      "container": "25.08",
+      "wheel": "-",
+      "jetpack": "7.0"
+    },
+    {
+      "torch": "2.8.0a0+5228986c39",
+      "container": "25.06",
+      "wheel": "-",
+      "jetpack": "6.2"
+    },
+    {
+      "torch": "2.8.0a0+5228986c39",
+      "container": "25.05",
+      "wheel": "-",
+      "jetpack": "6.2"
+    },
+    {
+      "torch": "2.7.0a0+79aa17489c",
+      "container": "25.04",
+      "wheel": "-",
+      "jetpack": "6.2"
+    },
+    {
+      "torch": "2.7.0a0+7c8ec84dab",
+      "container": "25.03",
+      "wheel": "-",
+      "jetpack": "6.2"
+    },
+    {
+      "torch": "2.7.0a0+6c54963f75",
+      "container": "25.02",
+      "wheel": "-",
+      "jetpack": "6.2"
+    },
+    {
+      "torch": "2.6.0a0+ecf3bae40a",
+      "container": "25.01",
+      "wheel": "-",
+      "jetpack": "6.1"
+    },
+    {
+      "torch": "2.6.0a0+df5bbc09d1",
+      "container": "24.12",
+      "wheel": "-",
+      "jetpack": "6.1"
+    },
+    {
+      "torch": "2.6.0a0+df5bbc0",
+      "container": "24.11",
+      "wheel": "-",
+      "jetpack": "6.1"
+    },
+    {
+      "torch": "2.5.0a0+e000cf0ad9",
+      "container": "24.10",
+      "wheel": "-",
+      "jetpack": "6.1"
+    },
+    {
+      "torch": "2.5.0a0+b465a5843b",
+      "container": "24.09",
+      "wheel": "24.09",
+      "jetpack": "6.1"
+    },
+    {
+      "torch": "2.5.0a0+872d972e41",
+      "container": "24.08",
+      "wheel": "-",
+      "jetpack": "6.0"
+    },
+    {
+      "torch": "2.4.0a0+3bcc3cddb5",
+      "container": "24.07",
+      "wheel": "24.07",
+      "jetpack": "6.0"
+    },
+    {
+      "torch": "2.4.0a0+f70bd71a48",
+      "container": "24.06",
+      "wheel": "24.06",
+      "jetpack": "6.0"
+    },
+    {
+      "torch": "2.4.0a0+07cecf4168",
+      "container": "24.05",
+      "wheel": "24.05",
+      "jetpack": "6.0"
+    },
+    {
+      "torch": "2.3.0a0+6ddf5cf85e",
+      "container": "24.04",
+      "wheel": "24.04",
+      "jetpack": "6.0 Developer Preview"
+    },
+    {
+      "torch": "2.3.0a0+40ec155e58",
+      "container": "24.03",
+      "wheel": "24.03",
+      "jetpack": "6.0 Developer Preview"
+    },
+    {
+      "torch": "2.3.0a0+ebedce2",
+      "container": "24.02",
+      "wheel": "24.02",
+      "jetpack": "6.0 Developer Preview"
+    },
+    {
+      "torch": "2.2.0a0+81ea7a4",
+      "container": "23.12, 24.01",
+      "wheel": "23.12, 24.01",
+      "jetpack": "6.0 Developer Preview"
+    },
+    {
+      "torch": "2.2.0a0+6a974bec",
+      "container": "23.11",
+      "wheel": "23.11",
+      "jetpack": "6.0 Developer Preview"
+    },
+    {
+      "torch": "2.1.0a",
+      "container": null,
+      "wheel": "23.06",
+      "jetpack": "5.1.x"
+    },
+    {
+      "torch": "2.0.0",
+      "container": null,
+      "wheel": "23.05",
+      "jetpack": "5.1.x"
+    },
+    {
+      "torch": "2.0.0a0+fe05266f",
+      "container": null,
+      "wheel": "23.04",
+      "jetpack": "5.1.x"
+    },
+    {
+      "torch": "2.0.0a0+8aa34602",
+      "container": null,
+      "wheel": "23.03",
+      "jetpack": "5.1.x"
+    },
+    {
+      "torch": "1.14.0a0+44dac51c",
+      "container": null,
+      "wheel": "23.02, 23.01",
+      "jetpack": "5.1.x"
+    },
+    {
+      "torch": "1.13.0a0+936e930",
+      "container": null,
+      "wheel": "22.11",
+      "jetpack": "5.0.2"
+    },
+    {
+      "torch": "1.13.0a0+d0d6b1f",
+      "container": null,
+      "wheel": "22.09, 22,10",
+      "jetpack": "5.0.2"
+    },
+    {
+      "torch": "1.13.0a0+08820cb",
+      "container": "22.07",
+      "wheel": "22.07",
+      "jetpack": "5.0.2"
+    },
+    {
+      "torch": "1.13.0a0+340c412",
+      "container": "22.06",
+      "wheel": "22.06",
+      "jetpack": "5.0.1"
+    },
+    {
+      "torch": "1.12.0a0+8a1a93a9",
+      "container": "22.05",
+      "wheel": "22.05",
+      "jetpack": "5.0"
+    },
+    {
+      "torch": "1.12.0a0+bd13bc66",
+      "container": null,
+      "wheel": "22.04",
+      "jetpack": "5.0"
+    },
+    {
+      "torch": "1.12.0a0+2c916ef",
+      "container": null,
+      "wheel": "22.03",
+      "jetpack": "5.0"
+    },
+    {
+      "torch": "1.11.0a0+bfe5ad28",
+      "container": null,
+      "wheel": "22.01",
+      "jetpack": "4.6.1"
+    }
+  ],
+  "apt_suite": "r36.4",
+  "common_arm64": [
+    {
+      "Package": "cuda-toolkit",
+      "Version": "12.6.11-1",
+      "Architecture": "arm64",
+      "Depends": "cuda-toolkit-12-6 (>= 12.6.11)",
+      "Filename": "pool/main/c/cuda-toolkit/cuda-toolkit_12.6.11-1_arm64.deb",
+      "SHA256": "a30e689a1bcf3b177d1b452e7741bbbdb2b126c3ec4a3e2c07e8b4a8f4f438aa"
+    },
+    {
+      "Package": "cuda-toolkit-12",
+      "Version": "12.6.11-1",
+      "Architecture": "arm64",
+      "Depends": "cuda-toolkit-12-6 (>= 12.6.11)",
+      "Filename": "pool/main/c/cuda-toolkit-12/cuda-toolkit-12_12.6.11-1_arm64.deb",
+      "SHA256": "a9800128460048b322fc575d7f1b0c29bcad5113c0930b2b3771edf0373a05df"
+    },
+    {
+      "Package": "cuda-toolkit-12-6",
+      "Version": "12.6.11-1",
+      "Architecture": "arm64",
+      "Depends": "cuda-compiler-12-6 (>= 12.6.11), cuda-libraries-12-6 (>= 12.6.11), cuda-libraries-dev-12-6 (>= 12.6.11), cuda-tools-12-6 (>= 12.6.11), cuda-documentation-12-6 (>= 12.6.68), cuda-nvml-dev-12-6 (>= 12.6.68)",
+      "Filename": "pool/main/c/cuda-toolkit-12-6/cuda-toolkit-12-6_12.6.11-1_arm64.deb",
+      "SHA256": "63e41ac93f513dda727cabd88c3f423caa3dbf246329ec5a26d1621185e907ab"
+    },
+    {
+      "Package": "cuda-toolkit-12-6-config-common",
+      "Version": "12.6.68-1",
+      "Architecture": "all",
+      "Filename": "pool/main/c/cuda-cudart/cuda-toolkit-12-6-config-common_12.6.68-1_all.deb",
+      "SHA256": "4b3030e33bb2d58010d66ad1380987556906260c1438a47f088be5116b27925b"
+    },
+    {
+      "Package": "cuda-toolkit-12-config-common",
+      "Version": "12.6.68-1",
+      "Architecture": "all",
+      "Filename": "pool/main/c/cuda-cudart/cuda-toolkit-12-config-common_12.6.68-1_all.deb",
+      "SHA256": "b24be39e9f8baa8a44e8a3d787f45f577e50f9de6af5e0b6c3b09a7b7e2edbcc"
+    },
+    {
+      "Package": "cuda-toolkit-config-common",
+      "Version": "12.6.68-1",
+      "Architecture": "all",
+      "Filename": "pool/main/c/cuda-cudart/cuda-toolkit-config-common_12.6.68-1_all.deb",
+      "SHA256": "91b3cfe61d903a401c8ac043712c427042e3829ff2602f3aa594c1a2f25e48e8"
+    },
+    {
+      "Package": "libcudnn9-cuda-12",
+      "Version": "9.3.0.75-1",
+      "Architecture": "arm64",
+      "Depends": "zlib1g",
+      "Conflicts": "libcudnn9",
+      "Filename": "pool/main/c/cudnn/libcudnn9-cuda-12_9.3.0.75-1_arm64.deb",
+      "SHA256": "0f3a869f4b9f5c20912acfb043c911f210304a554de27c71346638ac73c96377"
+    },
+    {
+      "Package": "libcudnn9-dev-cuda-12",
+      "Version": "9.3.0.75-1",
+      "Architecture": "arm64",
+      "Depends": "libcudnn9-cuda-12 (= 9.3.0.75-1)",
+      "Conflicts": "libcudnn9-dev",
+      "Filename": "pool/main/c/cudnn/libcudnn9-dev-cuda-12_9.3.0.75-1_arm64.deb",
+      "SHA256": "749c910beca1b32216a0dbb2705aac261c3180437eb69922cb70932c2315ceff"
+    },
+    {
+      "Package": "libcudnn9-samples",
+      "Version": "9.3.0.75-1",
+      "Architecture": "all",
+      "Filename": "pool/main/c/cudnn-samples/libcudnn9-samples_9.3.0.75-1_all.deb",
+      "SHA256": "d823a34d283bc12416e1a3606be83f50ee75d6ad59ae206a4ed037f60c79e215"
+    },
+    {
+      "Package": "libcudnn9-static-cuda-12",
+      "Version": "9.3.0.75-1",
+      "Architecture": "arm64",
+      "Depends": "libcudnn9-dev-cuda-12 (= 9.3.0.75-1)",
+      "Conflicts": "libcudnn9-static",
+      "Filename": "pool/main/c/cudnn/libcudnn9-static-cuda-12_9.3.0.75-1_arm64.deb",
+      "SHA256": "8f951856fedc3b890b56109917e2877413c5c49a2d2cb81a4dd4d30269d2d565"
+    },
+    {
+      "Package": "libnvinfer-bin",
+      "Version": "10.3.0.30-1+cuda12.5",
+      "Architecture": "arm64",
+      "Depends": "libnvinfer10 (= 10.3.0.30-1+cuda12.5), libnvinfer-lean10 (= 10.3.0.30-1+cuda12.5), libnvinfer-plugin10 (= 10.3.0.30-1+cuda12.5), libnvinfer-vc-plugin10 (= 10.3.0.30-1+cuda12.5), libnvinfer-dispatch10 (= 10.3.0.30-1+cuda12.5), libnvonnxparsers10 (= 10.3.0.30-1+cuda12.5)",
+      "Filename": "pool/main/t/tensorrt/libnvinfer-bin_10.3.0.30-1+cuda12.5_arm64.deb",
+      "SHA256": "98494de17fc6596475141fa342ab34ce05f6c19d34769cf686628e16398484b7"
+    },
+    {
+      "Package": "libnvinfer-dev",
+      "Version": "10.3.0.30-1+cuda12.5",
+      "Architecture": "arm64",
+      "Depends": "libnvinfer-headers-dev (= 10.3.0.30-1+cuda12.5), libnvinfer10 (= 10.3.0.30-1+cuda12.5)",
+      "Filename": "pool/main/t/tensorrt/libnvinfer-dev_10.3.0.30-1+cuda12.5_arm64.deb",
+      "SHA256": "b24b0c9d09fda80b2b9d4fdee6f02deb513e3f876f94e4119caa538a68964e15"
+    },
+    {
+      "Package": "libnvinfer-dispatch-dev",
+      "Version": "10.3.0.30-1+cuda12.5",
+      "Architecture": "arm64",
+      "Depends": "libnvinfer-headers-dev (= 10.3.0.30-1+cuda12.5), libnvinfer-dispatch10 (= 10.3.0.30-1+cuda12.5)",
+      "Filename": "pool/main/t/tensorrt/libnvinfer-dispatch-dev_10.3.0.30-1+cuda12.5_arm64.deb",
+      "SHA256": "a87c324e438bcc669c86c7e959ba9fb6827cd0d3122a1d730b2224f7ca82c91a"
+    },
+    {
+      "Package": "libnvinfer-dispatch10",
+      "Version": "10.3.0.30-1+cuda12.5",
+      "Architecture": "arm64",
+      "Filename": "pool/main/t/tensorrt/libnvinfer-dispatch10_10.3.0.30-1+cuda12.5_arm64.deb",
+      "SHA256": "0a39d0e37017d677ee05e122ae3bad500e7d819c4c11ea3c92197dcc62e322bc"
+    },
+    {
+      "Package": "libnvinfer-headers-dev",
+      "Version": "10.3.0.30-1+cuda12.5",
+      "Architecture": "arm64",
+      "Filename": "pool/main/t/tensorrt/libnvinfer-headers-dev_10.3.0.30-1+cuda12.5_arm64.deb",
+      "SHA256": "40a4fa566218f71176144a0eafa5aef8cf0af7ee9211b20487f1970d5344bbb8"
+    },
+    {
+      "Package": "libnvinfer-headers-plugin-dev",
+      "Version": "10.3.0.30-1+cuda12.5",
+      "Architecture": "arm64",
+      "Depends": "libnvinfer-headers-dev (= 10.3.0.30-1+cuda12.5)",
+      "Filename": "pool/main/t/tensorrt/libnvinfer-headers-plugin-dev_10.3.0.30-1+cuda12.5_arm64.deb",
+      "SHA256": "ce43de06fdcaa65bb11378df10973bf726aa1c83f0ee53709d53b5b8c5a2d09f"
+    },
+    {
+      "Package": "libnvinfer-lean-dev",
+      "Version": "10.3.0.30-1+cuda12.5",
+      "Architecture": "arm64",
+      "Depends": "libnvinfer-headers-dev (= 10.3.0.30-1+cuda12.5), libnvinfer-lean10 (= 10.3.0.30-1+cuda12.5)",
+      "Filename": "pool/main/t/tensorrt/libnvinfer-lean-dev_10.3.0.30-1+cuda12.5_arm64.deb",
+      "SHA256": "3c8bba2c5a5fdac9e57ac13490ca42eb79ae9caf8ca1a07bd94a9f7ed10d370b"
+    },
+    {
+      "Package": "libnvinfer-lean10",
+      "Version": "10.3.0.30-1+cuda12.5",
+      "Architecture": "arm64",
+      "Filename": "pool/main/t/tensorrt/libnvinfer-lean10_10.3.0.30-1+cuda12.5_arm64.deb",
+      "SHA256": "27e2d97fd79f1a0a6f864d6a2ec234be72c173f48dbfa8788b38e89df49261de"
+    },
+    {
+      "Package": "libnvinfer-plugin-dev",
+      "Version": "10.3.0.30-1+cuda12.5",
+      "Architecture": "arm64",
+      "Depends": "libnvinfer-headers-plugin-dev (= 10.3.0.30-1+cuda12.5), libnvinfer-dev (= 10.3.0.30-1+cuda12.5), libnvinfer-plugin10 (= 10.3.0.30-1+cuda12.5)",
+      "Filename": "pool/main/t/tensorrt/libnvinfer-plugin-dev_10.3.0.30-1+cuda12.5_arm64.deb",
+      "SHA256": "d61e98f8f477143a5a211bc01b3f240875700af591cc117b77af44f18433a941"
+    },
+    {
+      "Package": "libnvinfer-plugin10",
+      "Version": "10.3.0.30-1+cuda12.5",
+      "Architecture": "arm64",
+      "Depends": "libnvinfer10 (= 10.3.0.30-1+cuda12.5)",
+      "Filename": "pool/main/t/tensorrt/libnvinfer-plugin10_10.3.0.30-1+cuda12.5_arm64.deb",
+      "SHA256": "709a8b3111e4d5966abaa806de3282c59586e175f3db9898f3f2a3bf93a5886b"
+    },
+    {
+      "Package": "libnvinfer-samples",
+      "Version": "10.3.0.30-1+cuda12.5",
+      "Architecture": "all",
+      "Depends": "libnvinfer-lean-dev (= 10.3.0.30-1+cuda12.5) | libnvinfer-lean-dev-cross-aarch64 (= 10.3.0.30-1+cuda12.5), libnvinfer-dev (= 10.3.0.30-1+cuda12.5) | libnvinfer-dev-cross-aarch64 (= 10.3.0.30-1+cuda12.5), libnvinfer-dispatch-dev (= 10.3.0.30-1+cuda12.5) | libnvinfer-dispatch-dev-cross-aarch64 (= 10.3.0.30-1+cuda12.5), libnvinfer-plugin-dev (= 10.3.0.30-1+cuda12.5) | libnvinfer-plugin-dev-cross-aarch64 (= 10.3.0.30-1+cuda12.5), libnvinfer-vc-plugin-dev (= 10.3.0.30-1+cuda12.5) | libnvinfer-vc-plugin-dev-cross-aarch64 (= 10.3.0.30-1+cuda12.5), libnvonnxparsers-dev (= 10.3.0.30-1+cuda12.5) | libnvonnxparsers-dev-cross-aarch64 (= 10.3.0.30-1+cuda12.5), libcudart.so.12-dev | cuda-cudart-cross-aarch64-12-1 | cuda-cudart-cross-aarch64-12-2 | cuda-cudart-cross-aarch64-12-3 | cuda-cudart-cross-aarch64-12-4 | cuda-cudart-cross-aarch64-12-5 | cuda-cudart-cross-aarch64-12-6 | cuda-cudart-cross-aarch64-12-7 | cuda-cudart-cross-aarch64-12-8 | cuda-cudart-cross-aarch64-12-9 | cuda-cudart-cross-aarch64-12-0, cuda-nvcc-12-1 | cuda-nvcc-12-2 | cuda-nvcc-12-3 | cuda-nvcc-12-4 | cuda-nvcc-12-5 | cuda-nvcc-12-6 | cuda-nvcc-12-7 | cuda-nvcc-12-8 | cuda-nvcc-12-9 | cuda-nvcc-12-0, zlib1g-dev",
+      "Filename": "pool/main/t/tensorrt/libnvinfer-samples_10.3.0.30-1+cuda12.5_all.deb",
+      "SHA256": "57a3633cf1242a157138395da3e57ead9bcf1fc15c5653ad5422b1bd7a80aae0"
+    },
+    {
+      "Package": "libnvinfer-vc-plugin-dev",
+      "Version": "10.3.0.30-1+cuda12.5",
+      "Architecture": "arm64",
+      "Depends": "libnvinfer-headers-plugin-dev (= 10.3.0.30-1+cuda12.5), libnvinfer-lean-dev (= 10.3.0.30-1+cuda12.5) | libnvinfer-dispatch-dev (= 10.3.0.30-1+cuda12.5), libnvinfer-vc-plugin10 (= 10.3.0.30-1+cuda12.5)",
+      "Filename": "pool/main/t/tensorrt/libnvinfer-vc-plugin-dev_10.3.0.30-1+cuda12.5_arm64.deb",
+      "SHA256": "86bc05dc389a94146c698e175505c7ca6b45d54d87f08865caf39fa92d0771c9"
+    },
+    {
+      "Package": "libnvinfer-vc-plugin10",
+      "Version": "10.3.0.30-1+cuda12.5",
+      "Architecture": "arm64",
+      "Filename": "pool/main/t/tensorrt/libnvinfer-vc-plugin10_10.3.0.30-1+cuda12.5_arm64.deb",
+      "SHA256": "318238a61b8a434ed54d148c05b31bebca0ad072657721a596190177fc1306d5"
+    },
+    {
+      "Package": "libnvinfer10",
+      "Version": "10.3.0.30-1+cuda12.5",
+      "Architecture": "arm64",
+      "Filename": "pool/main/t/tensorrt/libnvinfer10_10.3.0.30-1+cuda12.5_arm64.deb",
+      "SHA256": "fabaad3ac8a50cf25da83a25938844808be4a3a43c2e76ea0b70b9cd2c6234bc"
+    },
+    {
+      "Package": "nvidia-cuda",
+      "Version": "6.2.1+b38",
+      "Architecture": "arm64",
+      "Depends": "cuda-cudart-dev-12-6 (= 12.6.68-1), nvidia-l4t-cudadebuggingsupport (= 12.6-34622040.0), cuda-runtime-12-6 (= 12.6.11-1), cuda-driver-dev-12-6 (= 12.6.68-1)",
+      "Conflicts": "cuda-command-line-tools-10-0, cuda-compiler-10-0, cuda-cublas-10-0, cuda-cublas-dev-10-0, cuda-cudart-10-0, cuda-cudart-dev-10-0, cuda-cufft-10-0, cuda-cufft-dev-10-0, cuda-cuobjdump-10-0, cuda-cupti-10-0, cuda-curand-10-0, cuda-curand-dev-10-0, cuda-cusolver-10-0, cuda-cusolver-dev-10-0, cuda-cusparse-10-0, cuda-cusparse-dev-10-0, cuda-documentation-10-0, cuda-driver-dev-10-0, cuda-gdb-10-0, cuda-gpu-library-advisor-10-0, cuda-libraries-10-0, cuda-libraries-dev-10-0, cuda-license-10-0, cuda-memcheck-10-0, cuda-misc-headers-10-0, cuda-npp-10-0, cuda-npp-dev-10-0, cuda-nsight-compute-addon-l4t-10-0, cuda-nvcc-10-0, cuda-nvdisasm-10-0, cuda-nvgraph-10-0, cuda-nvgraph-dev-10-0, cuda-nvml-dev-10-0, cuda-nvprof-10-0, cuda-nvprune-10-0, cuda-nvrtc-10-0, cuda-nvrtc-dev-10-0, cuda-nvtx-10-0, cuda-samples-10-0, cuda-toolkit-10-0, cuda-tools-10-0",
+      "Filename": "pool/main/n/nvidia-cuda/nvidia-cuda_6.2.1+b38_arm64.deb",
+      "SHA256": "f96e73d602de4be82540b5697e03b17735b085c9a15b65dde6c4d76fd1b6cee9"
+    },
+    {
+      "Package": "nvidia-cuda",
+      "Version": "6.2+b77",
+      "Architecture": "arm64",
+      "Depends": "cuda-cudart-dev-12-6 (= 12.6.68-1), nvidia-l4t-cudadebuggingsupport (= 12.6-34622040.0), cuda-runtime-12-6 (= 12.6.11-1), cuda-driver-dev-12-6 (= 12.6.68-1)",
+      "Conflicts": "cuda-command-line-tools-10-0, cuda-compiler-10-0, cuda-cublas-10-0, cuda-cublas-dev-10-0, cuda-cudart-10-0, cuda-cudart-dev-10-0, cuda-cufft-10-0, cuda-cufft-dev-10-0, cuda-cuobjdump-10-0, cuda-cupti-10-0, cuda-curand-10-0, cuda-curand-dev-10-0, cuda-cusolver-10-0, cuda-cusolver-dev-10-0, cuda-cusparse-10-0, cuda-cusparse-dev-10-0, cuda-documentation-10-0, cuda-driver-dev-10-0, cuda-gdb-10-0, cuda-gpu-library-advisor-10-0, cuda-libraries-10-0, cuda-libraries-dev-10-0, cuda-license-10-0, cuda-memcheck-10-0, cuda-misc-headers-10-0, cuda-npp-10-0, cuda-npp-dev-10-0, cuda-nsight-compute-addon-l4t-10-0, cuda-nvcc-10-0, cuda-nvdisasm-10-0, cuda-nvgraph-10-0, cuda-nvgraph-dev-10-0, cuda-nvml-dev-10-0, cuda-nvprof-10-0, cuda-nvprune-10-0, cuda-nvrtc-10-0, cuda-nvrtc-dev-10-0, cuda-nvtx-10-0, cuda-samples-10-0, cuda-toolkit-10-0, cuda-tools-10-0",
+      "Filename": "pool/main/n/nvidia-cuda/nvidia-cuda_6.2+b77_arm64.deb",
+      "SHA256": "dd5d3988f90c98bd2c7245e861543b30ced32cbb6c5699b80277ef000e1e961f"
+    },
+    {
+      "Package": "nvidia-cuda",
+      "Version": "6.1+b123",
+      "Architecture": "arm64",
+      "Depends": "cuda-cudart-dev-12-6 (= 12.6.68-1), nvidia-l4t-cudadebuggingsupport (= 12.6-34622040.0), cuda-runtime-12-6 (= 12.6.11-1), cuda-driver-dev-12-6 (= 12.6.68-1)",
+      "Conflicts": "cuda-command-line-tools-10-0, cuda-compiler-10-0, cuda-cublas-10-0, cuda-cublas-dev-10-0, cuda-cudart-10-0, cuda-cudart-dev-10-0, cuda-cufft-10-0, cuda-cufft-dev-10-0, cuda-cuobjdump-10-0, cuda-cupti-10-0, cuda-curand-10-0, cuda-curand-dev-10-0, cuda-cusolver-10-0, cuda-cusolver-dev-10-0, cuda-cusparse-10-0, cuda-cusparse-dev-10-0, cuda-documentation-10-0, cuda-driver-dev-10-0, cuda-gdb-10-0, cuda-gpu-library-advisor-10-0, cuda-libraries-10-0, cuda-libraries-dev-10-0, cuda-license-10-0, cuda-memcheck-10-0, cuda-misc-headers-10-0, cuda-npp-10-0, cuda-npp-dev-10-0, cuda-nsight-compute-addon-l4t-10-0, cuda-nvcc-10-0, cuda-nvdisasm-10-0, cuda-nvgraph-10-0, cuda-nvgraph-dev-10-0, cuda-nvml-dev-10-0, cuda-nvprof-10-0, cuda-nvprune-10-0, cuda-nvrtc-10-0, cuda-nvrtc-dev-10-0, cuda-nvtx-10-0, cuda-samples-10-0, cuda-toolkit-10-0, cuda-tools-10-0",
+      "Filename": "pool/main/n/nvidia-cuda/nvidia-cuda_6.1+b123_arm64.deb",
+      "SHA256": "20a2c2d9faca3e0546f85440ad04d32f15341a13f0efec9b59641dad31d3f097"
+    },
+    {
+      "Package": "nvidia-cuda-dev",
+      "Version": "6.2.1+b38",
+      "Architecture": "arm64",
+      "Depends": "cuda-toolkit-12-6 (= 12.6.11-1), nvidia-cuda (= 6.2.1+b38)",
+      "Conflicts": "nvidia-cuda-dev",
+      "Filename": "pool/main/n/nvidia-cuda-dev/nvidia-cuda-dev_6.2.1+b38_arm64.deb",
+      "SHA256": "55429575d5c78e3ee40f7e0e4a182f1479b7e1202bef4d5a67bac5f3cd6be43e"
+    },
+    {
+      "Package": "nvidia-cuda-dev",
+      "Version": "6.2+b77",
+      "Architecture": "arm64",
+      "Depends": "cuda-toolkit-12-6 (= 12.6.11-1), nvidia-cuda (= 6.2+b77)",
+      "Conflicts": "nvidia-cuda-dev",
+      "Filename": "pool/main/n/nvidia-cuda-dev/nvidia-cuda-dev_6.2+b77_arm64.deb",
+      "SHA256": "a6ae7674c7023bef23d6667e19e4a506aa437747ee84f3dfad4a46483c4d07a5"
+    },
+    {
+      "Package": "nvidia-cuda-dev",
+      "Version": "6.1+b123",
+      "Architecture": "arm64",
+      "Depends": "cuda-toolkit-12-6 (= 12.6.11-1), nvidia-cuda (= 6.1+b123)",
+      "Conflicts": "nvidia-cuda-dev",
+      "Filename": "pool/main/n/nvidia-cuda-dev/nvidia-cuda-dev_6.1+b123_arm64.deb",
+      "SHA256": "b0e890972961b665b86f858155b2e6ea05338b408154f4c833a71db45ad49224"
+    },
+    {
+      "Package": "nvidia-jetpack",
+      "Version": "6.2.1+b38",
+      "Architecture": "arm64",
+      "Depends": "nvidia-jetpack-runtime (= 6.2.1+b38), nvidia-jetpack-dev (= 6.2.1+b38)",
+      "Filename": "pool/main/n/nvidia-jetpack/nvidia-jetpack_6.2.1+b38_arm64.deb",
+      "SHA256": "dd9cb893fbe7f80d2c2348b268f17c8140b18b9dbb674fa8d79facfaa2050c53"
+    },
+    {
+      "Package": "nvidia-jetpack",
+      "Version": "6.2+b77",
+      "Architecture": "arm64",
+      "Depends": "nvidia-jetpack-runtime (= 6.2+b77), nvidia-jetpack-dev (= 6.2+b77)",
+      "Filename": "pool/main/n/nvidia-jetpack/nvidia-jetpack_6.2+b77_arm64.deb",
+      "SHA256": "70553d4b5a802057f9436677ef8ce255db386fd3b5d24ff2c0a8ec0e485c59cd"
+    },
+    {
+      "Package": "nvidia-jetpack",
+      "Version": "6.1+b123",
+      "Architecture": "arm64",
+      "Depends": "nvidia-jetpack-runtime (= 6.1+b123), nvidia-jetpack-dev (= 6.1+b123)",
+      "Filename": "pool/main/n/nvidia-jetpack/nvidia-jetpack_6.1+b123_arm64.deb",
+      "SHA256": "b6475a6108aeabc5b16af7c102162b7c46c36361239fef6293535d05ee2c2929"
+    },
+    {
+      "Package": "nvidia-jetpack-dev",
+      "Version": "6.2.1+b38",
+      "Architecture": "arm64",
+      "Depends": "nvidia-vpi-dev (= 6.2.1+b38), nvidia-jetpack-runtime (= 6.2.1+b38), nvidia-cuda-dev (= 6.2.1+b38), nvidia-tensorrt-dev (= 6.2.1+b38), nvidia-nsight-systems (= 6.2.1+b38), nvidia-cudnn-dev (= 6.2.1+b38), nvidia-nsight-graphics (= 6.2.1+b38), nvidia-opencv-dev (= 6.2.1+b38)",
+      "Filename": "pool/main/n/nvidia-jetpack-dev/nvidia-jetpack-dev_6.2.1+b38_arm64.deb",
+      "SHA256": "7ad8fbf86f32e07199326f3256d5692ca97659b1f681b19f0df8f7d897140c47"
+    },
+    {
+      "Package": "nvidia-jetpack-dev",
+      "Version": "6.2+b77",
+      "Architecture": "arm64",
+      "Depends": "nvidia-vpi-dev (= 6.2+b77), nvidia-jetpack-runtime (= 6.2+b77), nvidia-cuda-dev (= 6.2+b77), nvidia-tensorrt-dev (= 6.2+b77), nvidia-nsight-systems (= 6.2+b77), nvidia-cudnn-dev (= 6.2+b77), nvidia-nsight-graphics (= 6.2+b77), nvidia-opencv-dev (= 6.2+b77)",
+      "Filename": "pool/main/n/nvidia-jetpack-dev/nvidia-jetpack-dev_6.2+b77_arm64.deb",
+      "SHA256": "12404f223cb9b89a46a0dd3bf356a97f99146c4f1b3a596ae5add6f6b319168c"
+    },
+    {
+      "Package": "nvidia-jetpack-dev",
+      "Version": "6.1+b123",
+      "Architecture": "arm64",
+      "Depends": "nvidia-vpi-dev (= 6.1+b123), nvidia-jetpack-runtime (= 6.1+b123), nvidia-cuda-dev (= 6.1+b123), nvidia-tensorrt-dev (= 6.1+b123), nvidia-nsight-systems (= 6.1+b123), nvidia-nsight-graphics (= 6.1+b123), nvidia-cudnn9-dev (= 6.1+b123), nvidia-opencv-dev (= 6.1+b123)",
+      "Filename": "pool/main/n/nvidia-jetpack-dev/nvidia-jetpack-dev_6.1+b123_arm64.deb",
+      "SHA256": "b57c7488fecfae2017a9199fa658b5abad622a53085be5bc1364342a3ce2ef70"
+    },
+    {
+      "Package": "nvidia-jetpack-runtime",
+      "Version": "6.2.1+b38",
+      "Architecture": "arm64",
+      "Depends": "nvidia-l4t-jetson-multimedia-api (>> 36.4-0), nvidia-l4t-jetson-multimedia-api (<< 36.5-0), nvidia-l4t-dla-compiler (>> 36.4-0), nvidia-l4t-dla-compiler (<< 36.5-0), nvidia-l4t-gstreamer (>> 36.4-0), nvidia-l4t-gstreamer (<< 36.5-0), nvidia-cuda (= 6.2.1+b38), nvidia-tensorrt (= 6.2.1+b38), nvidia-container (= 6.2.1+b38), nvidia-cupva (= 6.2.1+b38), nvidia-opencv (= 6.2.1+b38), nvidia-cudnn (= 6.2.1+b38), nvidia-vpi (= 6.2.1+b38)",
+      "Filename": "pool/main/n/nvidia-jetpack-runtime/nvidia-jetpack-runtime_6.2.1+b38_arm64.deb",
+      "SHA256": "6f03b180be444e2846789db14619d9a8df4abc17d541254556100ee77f164518"
+    },
+    {
+      "Package": "nvidia-jetpack-runtime",
+      "Version": "6.2+b77",
+      "Architecture": "arm64",
+      "Depends": "nvidia-l4t-jetson-multimedia-api (>> 36.4-0), nvidia-l4t-jetson-multimedia-api (<< 36.5-0), nvidia-l4t-dla-compiler (>> 36.4-0), nvidia-l4t-dla-compiler (<< 36.5-0), nvidia-l4t-gstreamer (>> 36.4-0), nvidia-l4t-gstreamer (<< 36.5-0), nvidia-cuda (= 6.2+b77), nvidia-tensorrt (= 6.2+b77), nvidia-container (= 6.2+b77), nvidia-cupva (= 6.2+b77), nvidia-opencv (= 6.2+b77), nvidia-cudnn (= 6.2+b77), nvidia-vpi (= 6.2+b77)",
+      "Filename": "pool/main/n/nvidia-jetpack-runtime/nvidia-jetpack-runtime_6.2+b77_arm64.deb",
+      "SHA256": "77925ca1dd17d63bd690e512338bb65d7ae23847c12f1f1517116c3709acbecf"
+    },
+    {
+      "Package": "nvidia-jetpack-runtime",
+      "Version": "6.1+b123",
+      "Architecture": "arm64",
+      "Depends": "nvidia-l4t-jetson-multimedia-api (>> 36.4-0), nvidia-l4t-jetson-multimedia-api (<< 36.5-0), nvidia-l4t-dla-compiler (>> 36.4-0), nvidia-l4t-dla-compiler (<< 36.5-0), nvidia-l4t-gstreamer (>> 36.4-0), nvidia-l4t-gstreamer (<< 36.5-0), nvidia-cuda (= 6.1+b123), nvidia-tensorrt (= 6.1+b123), nvidia-cudnn9 (= 6.1+b123), nvidia-container (= 6.1+b123), nvidia-cupva (= 6.1+b123), nvidia-opencv (= 6.1+b123), nvidia-vpi (= 6.1+b123)",
+      "Filename": "pool/main/n/nvidia-jetpack-runtime/nvidia-jetpack-runtime_6.1+b123_arm64.deb",
+      "SHA256": "d1bcf4e37db901c49d5212fcaa537c5699f885b515ebc9f432709bfa65066753"
+    },
+    {
+      "Package": "nvidia-tensorrt",
+      "Version": "6.2.1+b38",
+      "Architecture": "arm64",
+      "Depends": "tensorrt-libs (= 10.3.0.30-1+cuda12.5)",
+      "Conflicts": "libnvinfer-plugin6, libnvinfer-plugin7, libnvinfer6, libnvinfer7, libnvonnxparsers6, libnvonnxparsers7, libnvparsers6, libnvparsers7, python-libnvinfer",
+      "Filename": "pool/main/n/nvidia-tensorrt/nvidia-tensorrt_6.2.1+b38_arm64.deb",
+      "SHA256": "2fee755025345a11511e5845d52f3eab3a429e652739b6e15691fd5b98c925e3"
+    },
+    {
+      "Package": "nvidia-tensorrt",
+      "Version": "6.2+b77",
+      "Architecture": "arm64",
+      "Depends": "tensorrt-libs (= 10.3.0.30-1+cuda12.5)",
+      "Conflicts": "libnvinfer-plugin6, libnvinfer-plugin7, libnvinfer6, libnvinfer7, libnvonnxparsers6, libnvonnxparsers7, libnvparsers6, libnvparsers7, python-libnvinfer",
+      "Filename": "pool/main/n/nvidia-tensorrt/nvidia-tensorrt_6.2+b77_arm64.deb",
+      "SHA256": "37b467e801f4d593cf34bfd4ea880f9c9c72a2e31bce740a41a909199672e772"
+    },
+    {
+      "Package": "nvidia-tensorrt",
+      "Version": "6.1+b123",
+      "Architecture": "arm64",
+      "Depends": "tensorrt-libs (= 10.3.0.30-1+cuda12.5)",
+      "Conflicts": "libnvinfer-plugin6, libnvinfer-plugin7, libnvinfer6, libnvinfer7, libnvonnxparsers6, libnvonnxparsers7, libnvparsers6, libnvparsers7, python-libnvinfer",
+      "Filename": "pool/main/n/nvidia-tensorrt/nvidia-tensorrt_6.1+b123_arm64.deb",
+      "SHA256": "029bfbed5c494874f1afc818d5bbcd4f1435242fd77e23d6967135e3b9417bc2"
+    },
+    {
+      "Package": "nvidia-tensorrt-dev",
+      "Version": "6.2.1+b38",
+      "Architecture": "arm64",
+      "Depends": "tensorrt (= 10.3.0.30-1+cuda12.5), nvidia-tensorrt (= 6.2.1+b38)",
+      "Conflicts": "nvidia-tensorrt-dev",
+      "Filename": "pool/main/n/nvidia-tensorrt-dev/nvidia-tensorrt-dev_6.2.1+b38_arm64.deb",
+      "SHA256": "674a6d116e1aefe095e5f7baae2ae3e370c1e8d475171133d368131a7be3f83c"
+    },
+    {
+      "Package": "nvidia-tensorrt-dev",
+      "Version": "6.2+b77",
+      "Architecture": "arm64",
+      "Depends": "tensorrt (= 10.3.0.30-1+cuda12.5), nvidia-tensorrt (= 6.2+b77)",
+      "Conflicts": "nvidia-tensorrt-dev",
+      "Filename": "pool/main/n/nvidia-tensorrt-dev/nvidia-tensorrt-dev_6.2+b77_arm64.deb",
+      "SHA256": "11d5af33ae0507960ade0d4c2064822ad3da9e0f5aec087ba7e273a5d29daf60"
+    },
+    {
+      "Package": "nvidia-tensorrt-dev",
+      "Version": "6.1+b123",
+      "Architecture": "arm64",
+      "Depends": "tensorrt (= 10.3.0.30-1+cuda12.5), nvidia-tensorrt (= 6.1+b123)",
+      "Conflicts": "nvidia-tensorrt-dev",
+      "Filename": "pool/main/n/nvidia-tensorrt-dev/nvidia-tensorrt-dev_6.1+b123_arm64.deb",
+      "SHA256": "9e113d34d038b072279393caae87f6bcee1cd0aeb133d843dabe7244eac10af3"
+    },
+    {
+      "Package": "tensorrt",
+      "Version": "10.3.0.30-1+cuda12.5",
+      "Architecture": "arm64",
+      "Depends": "libnvinfer10 (= 10.3.0.30-1+cuda12.5), libnvinfer-plugin10 (= 10.3.0.30-1+cuda12.5), libnvinfer-vc-plugin10 (= 10.3.0.30-1+cuda12.5), libnvinfer-lean10 (= 10.3.0.30-1+cuda12.5), libnvinfer-dispatch10 (= 10.3.0.30-1+cuda12.5), libnvonnxparsers10 (= 10.3.0.30-1+cuda12.5), libnvinfer-bin (= 10.3.0.30-1+cuda12.5), libnvinfer-dev (= 10.3.0.30-1+cuda12.5), libnvinfer-lean-dev (= 10.3.0.30-1+cuda12.5), libnvinfer-plugin-dev (= 10.3.0.30-1+cuda12.5), libnvinfer-vc-plugin-dev (= 10.3.0.30-1+cuda12.5), libnvinfer-dispatch-dev (= 10.3.0.30-1+cuda12.5), libnvonnxparsers-dev (= 10.3.0.30-1+cuda12.5), libnvinfer-samples (= 10.3.0.30-1+cuda12.5), python3-libnvinfer-dev (= 10.3.0.30-1+cuda12.5)",
+      "Filename": "pool/main/t/tensorrt/tensorrt_10.3.0.30-1+cuda12.5_arm64.deb",
+      "SHA256": "5185fc2cb820d2adbcd42374d341002b5ebc105321e12d1ad6d25855c23d39fd"
+    },
+    {
+      "Package": "tensorrt-dev",
+      "Version": "10.3.0.30-1+cuda12.5",
+      "Architecture": "arm64",
+      "Depends": "libnvinfer-dev (= 10.3.0.30-1+cuda12.5), libnvinfer-lean-dev (= 10.3.0.30-1+cuda12.5), libnvinfer-dispatch-dev (= 10.3.0.30-1+cuda12.5), libnvinfer-plugin-dev (= 10.3.0.30-1+cuda12.5), libnvinfer-vc-plugin-dev (= 10.3.0.30-1+cuda12.5), libnvonnxparsers-dev (= 10.3.0.30-1+cuda12.5)",
+      "Filename": "pool/main/t/tensorrt/tensorrt-dev_10.3.0.30-1+cuda12.5_arm64.deb",
+      "SHA256": "2f1ddc135b31d7bc065131097196fd25e79305c25863a87d37c7c7e5dfc47434"
+    },
+    {
+      "Package": "tensorrt-libs",
+      "Version": "10.3.0.30-1+cuda12.5",
+      "Architecture": "arm64",
+      "Depends": "libnvinfer10 (= 10.3.0.30-1+cuda12.5), libnvinfer-lean10 (= 10.3.0.30-1+cuda12.5), libnvinfer-plugin10 (= 10.3.0.30-1+cuda12.5), libnvinfer-vc-plugin10 (= 10.3.0.30-1+cuda12.5), libnvinfer-dispatch10 (= 10.3.0.30-1+cuda12.5), libnvonnxparsers10 (= 10.3.0.30-1+cuda12.5)",
+      "Filename": "pool/main/t/tensorrt/tensorrt-libs_10.3.0.30-1+cuda12.5_arm64.deb",
+      "SHA256": "9804a2640442eef173b6f6fae6acd2729ddc40d4ed8f31a0beaaec859616d95b"
+    }
+  ],
+  "local_sw": []
+}

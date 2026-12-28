@@ -1,0 +1,309 @@
+{
+  "name": "jetanvil",
+  "displayName": "JetAnvil",
+  "description": "Inspect local Jetson devices, match capabilities, plan dependencies and rehearse deployments offline.",
+  "version": "0.2.9",
+  "private": true,
+  "publisher": "jetanvil",
+  "engines": {
+    "vscode": "^1.150.0"
+  },
+  "type": "module",
+  "main": "./dist/extension.cjs",
+  "extensionKind": [
+    "workspace"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && vitest run",
+    "vsix": "npm run build && vsce package --no-dependencies --skip-license --allow-missing-repository --out ../../dist/ && node checksum.mjs"
+  },
+  "devDependencies": {
+    "@jetanvil/controller": "0.1.0",
+    "@jetanvil/core": "0.1.0",
+    "@types/node": "^24.0.0",
+    "@types/vscode": "1.150.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.6",
+    "vitest": "^4.0.0"
+  },
+  "categories": [
+    "Other",
+    "Visualization"
+  ],
+  "activationEvents": [
+    "workspaceContains:**/jetanvil.yaml"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Restricted Mode allows previews and the bundled Orin sample. Trust the workspace to inspect the local host, import files or rehearse your project."
+    },
+    "virtualWorkspaces": true
+  },
+  "files": [
+    "dist/**",
+    "resources/jetanvil.svg",
+    "README.md"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.openExample",
+        "title": "Open YOLOv8 Example",
+        "icon": "$(beaker)",
+        "enablement": "!jetanvil.busy"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.selectProject",
+        "title": "Select Project Configuration",
+        "icon": "$(folder-opened)",
+        "enablement": "!jetanvil.busy"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.selectEnvironment",
+        "title": "Switch Environment",
+        "icon": "$(list-selection)",
+        "enablement": "!jetanvil.busy"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.selectSource",
+        "title": "Select Simulation or Import Inventory",
+        "icon": "$(database)",
+        "enablement": "!jetanvil.busy"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.openYaml",
+        "title": "Open jetanvil.yaml",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.plan",
+        "title": "Open Task Plan",
+        "icon": "$(open-preview)"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.preview",
+        "title": "Preview Task",
+        "icon": "$(tasklist)",
+        "enablement": "!jetanvil.busy"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.dependencies",
+        "title": "Inspect Dependencies",
+        "icon": "$(list-tree)"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.configuration",
+        "title": "Inspect Configuration Sources",
+        "icon": "$(references)"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.refresh",
+        "title": "Refresh Preview",
+        "icon": "$(refresh)",
+        "enablement": "!jetanvil.busy"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.configure",
+        "title": "Preview Configure",
+        "enablement": "!jetanvil.busy"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.prepare",
+        "title": "Preview Prepare",
+        "enablement": "!jetanvil.busy"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.build",
+        "title": "Preview Build",
+        "enablement": "!jetanvil.busy"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.deploy",
+        "title": "Preview Deploy",
+        "enablement": "!jetanvil.busy"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.run",
+        "title": "Preview Run",
+        "enablement": "!jetanvil.busy"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.verify",
+        "title": "Preview Verify",
+        "enablement": "!jetanvil.busy"
+      },
+      {
+        "command": "jetanvil.simulate",
+        "title": "Select Simulation Scenario",
+        "category": "JetAnvil",
+        "enablement": "!jetanvil.busy"
+      },
+      {
+        "command": "jetanvil.execute",
+        "category": "JetAnvil",
+        "title": "Run Local Rehearsal",
+        "icon": "$(play)",
+        "enablement": "jetanvil.canExecute"
+      },
+      {
+        "command": "jetanvil.cancel",
+        "category": "JetAnvil",
+        "title": "Cancel Rehearsal",
+        "icon": "$(debug-stop)",
+        "enablement": "jetanvil.busy && !jetanvil.probing"
+      },
+      {
+        "command": "jetanvil.showLogs",
+        "category": "JetAnvil",
+        "title": "Show Execution Log",
+        "icon": "$(output)"
+      },
+      {
+        "command": "jetanvil.device",
+        "category": "JetAnvil",
+        "title": "Open Device Inspector",
+        "icon": "$(circuit-board)"
+      },
+      {
+        "command": "jetanvil.discover",
+        "category": "JetAnvil",
+        "title": "Discover Devices",
+        "icon": "$(search)",
+        "enablement": "!jetanvil.busy"
+      },
+      {
+        "command": "jetanvil.inspect",
+        "category": "JetAnvil",
+        "title": "Inspect Device",
+        "icon": "$(inspect)",
+        "enablement": "!jetanvil.busy"
+      },
+      {
+        "command": "jetanvil.cancelProbe",
+        "category": "JetAnvil",
+        "title": "Cancel Device Probe",
+        "icon": "$(debug-stop)",
+        "enablement": "jetanvil.probing"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "jetanvil",
+          "title": "JetAnvil",
+          "icon": "resources/jetanvil.svg"
+        }
+      ]
+    },
+    "views": {
+      "jetanvil": [
+        {
+          "id": "jetanvil.project",
+          "name": "Project and Environments",
+          "icon": "resources/jetanvil.svg"
+        },
+        {
+          "id": "jetanvil.tasks",
+          "name": "Project Tasks",
+          "icon": "resources/jetanvil.svg"
+        },
+        {
+          "id": "jetanvil.target",
+          "name": "Target",
+          "icon": "resources/jetanvil.svg"
+        },
+        {
+          "id": "jetanvil.inspect",
+          "name": "Inspect",
+          "icon": "resources/jetanvil.svg",
+          "visibility": "collapsed"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "jetanvil.project",
+        "contents": "Open a project with a jetanvil.yaml file or try the Orin Nano example.\n[Select Project Configuration](command:jetanvil.selectProject)\n[Open YOLOv8 Example](command:jetanvil.openExample)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "jetanvil.selectProject",
+          "when": "view == jetanvil.project",
+          "group": "navigation@0"
+        },
+        {
+          "command": "jetanvil.openExample",
+          "when": "view == jetanvil.project",
+          "group": "navigation@1"
+        },
+        {
+          "command": "jetanvil.plan",
+          "when": "view == jetanvil.tasks",
+          "group": "navigation@2"
+        },
+        {
+          "command": "jetanvil.refresh",
+          "when": "view == jetanvil.tasks",
+          "group": "navigation@3"
+        },
+        {
+          "command": "jetanvil.selectSource",
+          "when": "view == jetanvil.target",
+          "group": "navigation@4"
+        },
+        {
+          "command": "jetanvil.execute",
+          "when": "view == jetanvil.tasks && jetanvil.canExecute",
+          "group": "navigation@1"
+        },
+        {
+          "command": "jetanvil.cancel",
+          "when": "view == jetanvil.tasks && jetanvil.busy && !jetanvil.probing",
+          "group": "navigation@1"
+        },
+        {
+          "command": "jetanvil.showLogs",
+          "when": "view == jetanvil.inspect",
+          "group": "navigation@1"
+        },
+        {
+          "command": "jetanvil.discover",
+          "when": "view == jetanvil.target && !jetanvil.busy",
+          "group": "navigation@1"
+        },
+        {
+          "command": "jetanvil.cancelProbe",
+          "when": "view == jetanvil.target && jetanvil.probing",
+          "group": "navigation@1"
+        }
+      ]
+    }
+  }
+}

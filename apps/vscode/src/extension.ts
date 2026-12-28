@@ -1,0 +1,584 @@
+import * as vscode from "vscode";
+import { Controller, localRehearsal, type Execution } from "@jetanvil/controller";
+import { parseProject, ProjectConfigError, taskNames, type TaskName } from "@jetanvil/core";
+import { isDeviceId, isScenario, isSelection, isTask } from "./bridge.ts";
+import { DiscoveryService } from "./discovery.ts";
+import { PreviewClient } from "./client.ts";
+import { example, findProjects, markIssue, pickProject, pickSource, same, textFile } from "./files.ts";
+import { executionHint, initialView, Inputs } from "./model.ts";
+import { WorkspacePanel } from "./panel.ts";
+import type { Binding, DeviceId, Discovery, Tab, ViewMessage, ViewState } from "./protocol.ts";
+import { NativeViews, pickEnvironment } from "./views.ts";
+
+const { workspace, window, commands } = vscode;
+const configLimit = 256 * 1024;
+const envKey = (file: vscode.Uri) => "environment:" + file.toString();
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+class Workspace {
+  private readonly views: NativeViews;
+  private readonly panel: WorkspacePanel;
+  private readonly client: PreviewClient;
+  private readonly diagnostics = vscode.languages.createDiagnosticCollection("jetanvil");
+  private readonly output = window.createOutputChannel("JetAnvil");
+  private uri?: vscode.Uri;
+  private yaml?: string;
+  private inputs = new Inputs();
+  private revision = 0;
+  private timer?: NodeJS.Timeout;
+  private current?: ViewState;
+  private readonly controller = new Controller();
+  private pending?: Promise<Execution>;
+  private reload = false;
+  private rescan = false;
+  private stopped = false;
+  private busy?: boolean;
+  private enabled?: boolean;
+  private readonly devices: DiscoveryService;
+  private candidates: Discovery["devices"] = [];
+  private probe?: { abort: AbortController; kind: "discover" | "inspect" };
+  private probeError?: string;
+  private pendingProbe?: Promise<unknown>;
+
+  constructor(private readonly context: vscode.ExtensionContext) {
+    this.views = new NativeViews(context);
+    this.panel = new WorkspacePanel(context.extensionUri, (m) => void this.safe(() => this.receive(m)));
+    this.client = new PreviewClient(context.asAbsolutePath("dist"));
+    this.devices = new DiscoveryService(context.asAbsolutePath("dist"));
+    const changes = workspace.createFileSystemWatcher("**/jetanvil.yaml");
+    context.subscriptions.push(
+      this.client,
+      this.panel,
+      this.diagnostics,
+      this.output,
+      changes,
+      {
+        dispose: () => {
+          void this.stop();
+        },
+      },
+      workspace.registerTextDocumentContentProvider(example.scheme, {
+        provideTextDocumentContent: (uri) => (same(example, uri) ? this.exampleText() : undefined),
+      }),
+      workspace.onDidChangeTextDocument((e) => {
+        if (e.contentChanges.length) this.changed(e.document.uri);
+      }),
+      workspace.onDidSaveTextDocument((d) => this.changed(d.uri)),
+      workspace.onDidCloseTextDocument((d) => {
+        if (!same(example, d.uri)) this.changed(d.uri);
+      }),
+      changes.onDidChange((uri) => this.changed(uri)),
+      changes.onDidCreate((uri) => (this.uri ? this.changed(uri) : void this.safe(() => this.discover()))),
+      changes.onDidDelete((uri) => {
+        if (same(this.uri, uri)) void this.safe(() => this.discover());
+      }),
+      workspace.onDidChangeWorkspaceFolders(() => void this.safe(() => this.discover())),
+      workspace.onDidGrantWorkspaceTrust(() => {
+        if (this.current) this.publish(this.current);
+      }),
+    );
+    const register = (id: string, handler: (arg?: unknown) => unknown) => {
+      context.subscriptions.push(
+        commands.registerCommand("jetanvil." + id, (arg?: unknown) => {
+          if (
+            this.probe &&
+            ![
+              "cancelProbe",
+              "showLogs",
+              "device",
+              "plan",
+              "configuration",
+              "dependencies",
+              "openYaml",
+            ].includes(id)
+          )
+            return;
+          return this.safe(() => handler(arg));
+        }),
+      );
+    };
+    register("execute", () => this.execute());
+    register("cancel", () => this.cancel());
+    register("showLogs", () => this.output.show(true));
+    register("discover", () => this.probeDevice());
+    register("inspect", (arg) =>
+      arg === undefined ? this.pickDevice() : isDeviceId(arg) ? this.probeDevice(arg) : undefined,
+    );
+    register("cancelProbe", () => this.cancelProbe());
+    register("openExample", () => this.load(example, true));
+    register("selectProject", async () => {
+      if (this.controller.activeId) return;
+      const revision = this.revision;
+      const file = await pickProject();
+      if (file && revision === this.revision) return this.load(file, true);
+    });
+    register("openYaml", (arg) => this.openYaml(typeof arg === "string" ? arg : undefined));
+    register("selectEnvironment", (arg) => this.select(typeof arg === "string" ? arg : undefined));
+    register("selectSource", () => this.setSource());
+    register("simulate", (arg) =>
+      this.setSource(isScenario(arg) ? { kind: "simulation", scenario: arg } : undefined),
+    );
+    register("refresh", () => this.refresh());
+    for (const tab of ["plan", "configuration", "dependencies", "device"] as const)
+      register(tab, () => this.show(tab));
+    register("preview", (arg) => this.preview(isTask(arg) ? [arg] : isSelection(arg) ? [...arg] : undefined));
+    for (const task of taskNames) register(task, () => this.preview([task]));
+  }
+
+  snapshot() {
+    return this.current && structuredClone(this.current);
+  }
+  ready() {
+    return this.panel.isReady;
+  }
+
+  async stop() {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    this.revision++;
+    this.cancel();
+    this.cancelProbe();
+    await Promise.allSettled([this.pending, this.pendingProbe]);
+  }
+
+  async safe<T>(action: () => T): Promise<Awaited<T> | undefined> {
+    try {
+      return await action();
+    } catch (error) {
+      if (this.stopped) return;
+      this.output.appendLine(message(error));
+      void window.showErrorMessage("JetAnvil · " + message(error));
+    }
+  }
+
+  private exampleText() {
+    return textFile(vscode.Uri.joinPath(this.context.extensionUri, "dist/data/jetanvil.yaml"), configLimit);
+  }
+
+  async discover() {
+    if (same(this.uri, example)) return;
+    if (this.controller.activeId) {
+      this.rescan = true;
+      return;
+    }
+    const stamp = this.revision;
+    const files = await findProjects();
+    if (stamp !== this.revision) return;
+    const last = this.context.workspaceState.get<string>("project");
+    const file =
+      files.find((uri) => same(this.uri, uri)) ?? files.find((uri) => uri.toString() === last) ?? files[0];
+    if (file && same(this.uri, file)) return;
+    if (file) return this.load(file);
+    this.invalidate();
+    this.uri = undefined;
+    this.current = undefined;
+    this.panel.dispose();
+    this.views.update(undefined);
+    this.setControls(false, false);
+    this.diagnostics.clear();
+  }
+
+  private async load(file: vscode.Uri, open = false) {
+    if (this.controller.activeId) return;
+    const demo = same(file, example);
+    this.invalidate();
+    this.diagnostics.clear();
+    this.uri = file;
+    this.yaml = undefined;
+    this.current = undefined;
+    this.candidates = [];
+    this.probeError = undefined;
+    this.inputs = new Inputs();
+    if (demo) this.inputs.set("", { kind: "simulation", scenario: "after-release" });
+    else void this.context.workspaceState.update("project", file.toString());
+    if (open) this.panel.show();
+    return this.refresh(demo ? ["deploy"] : ["configure"], undefined, "plan");
+  }
+
+  private invalidate() {
+    clearTimeout(this.timer);
+    this.cancelProbe();
+    this.client.cancel();
+    return ++this.revision;
+  }
+
+  private setControls(busy: boolean, enabled: boolean) {
+    if (busy !== this.busy) void commands.executeCommand("setContext", "jetanvil.busy", busy);
+    if (enabled !== this.enabled) void commands.executeCommand("setContext", "jetanvil.canExecute", enabled);
+    this.busy = busy;
+    this.enabled = enabled;
+  }
+
+  private publish(state: ViewState, updateTree = true) {
+    if (this.stopped) return;
+    const hint = this.probe
+      ? "Waiting for the read-only device probe."
+      : executionHint(state, workspace.isTrusted, same(this.uri, example));
+    const canExecute = !hint && !this.controller.activeId && !this.reload && !this.rescan;
+    const discovery = {
+      devices: this.candidates,
+      allowed: workspace.isTrusted,
+      busy: this.probe?.kind,
+      error: this.probeError,
+    };
+    this.current = { ...state, canExecute, executionHint: hint, discovery };
+    this.setControls(!!this.controller.activeId || !!this.probe, canExecute);
+    if (updateTree) this.views.update(this.current);
+    this.panel.update(this.current);
+  }
+
+  private cancel(id = this.controller.activeId) {
+    return !!id && this.controller.cancel(id);
+  }
+
+  private cancelProbe() {
+    if (!this.probe || this.probe.abort.signal.aborted) return false;
+    this.probe.abort.abort();
+    return true;
+  }
+
+  private async pickDevice() {
+    if (!this.candidates.length) await this.probeDevice();
+    if (!this.candidates.length || this.controller.activeId || this.probe) return;
+    const revision = this.revision;
+    const choice = await window.showQuickPick(
+      this.candidates.map(({ id, label, architecture }) => ({
+        id,
+        label,
+        description: architecture,
+        detail:
+          id === "local"
+            ? "Read-only inspection of this VS Code workspace host"
+            : "Simulated Jetson inventory and file digests",
+      })),
+      { title: "JetAnvil · Inspect Device" },
+    );
+    if (choice && revision === this.revision) return this.probeDevice(choice.id);
+  }
+
+  private async probeDevice(id?: DeviceId) {
+    if (this.stopped || this.probe || this.controller.activeId) return;
+    const state = this.current;
+    if (!state) return this.discoverIfNeeded();
+    if (state.loading || state.revision !== this.revision || !state.environment) return;
+    if (id && !this.candidates.some((d) => d.id === id)) return;
+    const revision = ++this.revision;
+    const abort = new AbortController();
+    this.probe = { abort, kind: id ? "inspect" : "discover" };
+    this.probeError = undefined;
+    if (!id) this.candidates = [];
+    void commands.executeCommand("setContext", "jetanvil.probing", true);
+    this.panel.show();
+    this.publish({ ...state, tab: "device", revision });
+    try {
+      const work = id
+        ? this.devices.inspect(id, workspace.isTrusted, abort.signal)
+        : this.devices.discover(workspace.isTrusted, abort.signal);
+      this.pendingProbe = work;
+      const result = await work;
+      if (abort.signal.aborted || revision !== this.revision) return;
+      if (Array.isArray(result)) {
+        this.candidates = result;
+        return structuredClone(result);
+      }
+      this.inputs.set(state.environment, result);
+      // Drop the busy token before the new preview invalidates the probe.
+      this.probe = undefined;
+      return await this.refresh(["prepare"], state.environment, "device");
+    } catch (error) {
+      if (revision !== this.revision || this.stopped) return;
+      this.probeError = abort.signal.aborted ? "Device probe canceled." : message(error);
+      this.output.appendLine(this.probeError);
+    } finally {
+      this.pendingProbe = undefined;
+      if (this.probe?.abort === abort) this.probe = undefined;
+      if (!this.stopped && !this.probe) {
+        void commands.executeCommand("setContext", "jetanvil.probing", false);
+        if (this.current) this.publish(this.current);
+      }
+    }
+  }
+
+  private async execute() {
+    const state = this.current;
+    if (
+      this.controller.activeId ||
+      this.stopped ||
+      this.pending ||
+      !state?.canExecute ||
+      state.revision !== this.revision ||
+      !this.yaml ||
+      !state.preview?.plan.ok ||
+      executionHint(state, workspace.isTrusted, same(this.uri, example))
+    )
+      return;
+
+    // Invalidate stale clicks and pin this exact YAML + plan until cleanup.
+    const driver = localRehearsal(this.context.asAbsolutePath("dist/rehearsal.cjs"), this.yaml);
+    const revision = ++this.revision;
+    this.panel.show();
+    try {
+      this.pending = this.controller.execute(state.preview.plan, driver, (execution, line) => {
+        if (this.stopped || revision !== this.revision) return;
+        const tag = [execution.id.slice(0, 8), line.sequence, line.task ?? "controller", line.stream].join(
+          " ",
+        );
+        this.output.appendLine(new Date(line.timestamp).toISOString() + " [" + tag + "] " + line.text);
+        const current =
+          line.sequence === 1 ? { ...state, revision, tab: "execution" as const } : this.current!;
+        this.publish({ ...current, execution }, line.stream === "system");
+      });
+      return await this.pending;
+    } finally {
+      this.pending = undefined;
+      if (!this.stopped) {
+        const reload = this.reload;
+        const rescan = this.rescan;
+        this.reload = this.rescan = false;
+        if (rescan) await this.discover();
+        if (
+          this.uri &&
+          revision === this.revision &&
+          (reload || rescan || this.current?.revision !== revision)
+        )
+          await this.refresh();
+      }
+    }
+  }
+
+  private changed(uri: vscode.Uri) {
+    if (!same(this.uri, uri)) return;
+    if (this.controller.activeId) {
+      this.reload = true;
+      return;
+    }
+    const revision = this.invalidate();
+    if (this.current) this.publish({ ...this.current, revision, loading: true, preview: undefined });
+    this.timer = setTimeout(() => void this.safe(() => this.refresh()), 150);
+  }
+
+  private async refresh(
+    tasks = this.current?.requested ?? ["configure"],
+    name = this.current?.environment,
+    tab: Tab = this.current?.tab ?? "plan",
+  ) {
+    if (this.controller.activeId) return;
+    const file = this.uri;
+    if (!file) return this.discoverIfNeeded();
+    const revision = this.invalidate();
+    const document = workspace.textDocuments.find((d) => same(file, d.uri));
+    const dirty = !!document?.isDirty;
+    let state: ViewState | undefined;
+    try {
+      const yaml =
+        document?.getText() ??
+        (await (same(file, example) ? this.exampleText() : textFile(file, configLimit)));
+      if (revision !== this.revision) return;
+      if (this.yaml !== yaml) this.inputs.invalidateImports();
+      this.yaml = yaml;
+      const project = parseProject(yaml);
+      const selected =
+        name || (!same(file, example) ? this.context.workspaceState.get<string>(envKey(file)) : undefined);
+      state = initialView(project, selected, this.inputs, tasks, revision, dirty, tab);
+      this.diagnostics.delete(file);
+      this.publish(state);
+      const preview = await this.client.request({
+        id: revision,
+        yaml,
+        environment: state.environment,
+        tasks: state.requested,
+        binding: this.inputs.get(state.environment),
+      });
+      if (revision !== this.revision || !preview) return;
+      this.publish({ ...state, tab: this.current?.tab ?? tab, loading: false, preview });
+      const { plan } = preview;
+      this.output.appendLine(
+        [
+          plan.project,
+          plan.environment,
+          plan.requested.join(" + "),
+          plan.ok ? "Preview ready" : "Blocked",
+        ].join(" · "),
+      );
+      for (const d of plan.diagnostics) this.output.appendLine(d.code + " · " + d.message);
+      return plan;
+    } catch (error) {
+      if (revision !== this.revision) return;
+      this.output.appendLine(message(error));
+      if (state) {
+        this.publish({ ...state, loading: false, error: message(error) });
+        return;
+      }
+      const issues =
+        error instanceof ProjectConfigError
+          ? error.issues
+          : [{ code: "read", path: "", message: message(error) }];
+      this.diagnostics.set(file, issues.map(markIssue));
+      this.publish({
+        revision,
+        dirty,
+        tab,
+        issues,
+        loading: false,
+        source: { kind: "none" },
+        project: "jetanvil.yaml",
+        environment: "",
+        environments: [],
+        available: [],
+        requested: [],
+      });
+    }
+  }
+
+  private async discoverIfNeeded() {
+    void window
+      .showInformationMessage(
+        "JetAnvil · Select a project or open the built-in example.",
+        "Select Project",
+        "Open Example",
+      )
+      .then((choice) => {
+        if (choice)
+          void commands.executeCommand(
+            choice === "Select Project" ? "jetanvil.selectProject" : "jetanvil.openExample",
+          );
+      });
+  }
+
+  private show(tab: Tab) {
+    if (!this.current) return this.discoverIfNeeded();
+    this.panel.show();
+    this.publish({ ...this.current, tab });
+    return this.current.preview?.plan;
+  }
+
+  private async select(name?: string) {
+    if (this.controller.activeId) return;
+    const state = this.current;
+    if (!state || !this.uri) return this.discoverIfNeeded();
+    const selected = name ?? (await pickEnvironment(state));
+    if (!selected || state.revision !== this.revision) return;
+    if (!state.environments.includes(selected)) throw new Error("Unknown environment " + selected);
+    if (!same(this.uri, example)) void this.context.workspaceState.update(envKey(this.uri), selected);
+    const result = await this.refresh(state.requested, selected);
+    if (result && state.requested.includes("build") && !result.requested.includes("build"))
+      void window.showInformationMessage(
+        "Build is unavailable in this environment. Showing Configure instead.",
+      );
+    return result;
+  }
+
+  private async setSource(binding?: Binding, tasks?: TaskName[]) {
+    if (this.controller.activeId) return;
+    const state = this.current;
+    if (!state) return this.discoverIfNeeded();
+    if (!state.environment) return this.show("configuration");
+    const choice = binding ?? (await pickSource(this.inputs.get(state.environment)));
+    if (!choice || state.revision !== this.revision) return;
+    this.inputs.set(state.environment, choice);
+    const defaultTask =
+      choice.kind === "simulation" && state.available.includes("deploy") ? "deploy" : "prepare";
+    const requested: TaskName[] = tasks ?? (state.source.kind === "none" ? [defaultTask] : state.requested);
+    this.panel.show();
+    return this.refresh(requested, state.environment, "plan");
+  }
+
+  private async preview(tasks?: TaskName[]) {
+    if (this.controller.activeId) return;
+    const state = this.current;
+    if (!state) return this.discoverIfNeeded();
+    if (!state.environment) return this.show("configuration");
+    if (!tasks) {
+      const choices = state.available.map((id) => ({
+        label: id[0]!.toUpperCase() + id.slice(1),
+        tasks: [id],
+      }));
+      if (state.available.includes("run") && state.available.includes("verify"))
+        choices.push({ label: "Run + Verify", tasks: ["run", "verify"] });
+      const choice = await window.showQuickPick(choices, {
+        title: "JetAnvil · Select Task to Preview",
+      });
+      if (!choice || state.revision !== this.revision) return;
+      tasks = choice.tasks;
+    }
+    if (!tasks.every((id) => state.available.includes(id))) {
+      void window
+        .showWarningMessage(
+          "Task unavailable. Environments that reuse an engine cannot build one.",
+          "Switch Environment",
+        )
+        .then((choice) => {
+          if (choice) void commands.executeCommand("jetanvil.selectEnvironment");
+        });
+      return;
+    }
+    if (state.source.kind === "none" && tasks.some((t) => t !== "configure"))
+      return this.setSource(undefined, tasks);
+    this.panel.show();
+    return this.refresh(tasks, state.environment, "plan");
+  }
+
+  private async openYaml(path?: string) {
+    const file = this.uri;
+    if (!file) return this.discoverIfNeeded();
+    const revision = this.revision;
+    const field = this.current?.preview?.fields.find((f) => f.path === path);
+    if (path && !field?.line) return;
+    const doc = await workspace.openTextDocument(file);
+    if (revision !== this.revision) return;
+    const position = field?.line ? new vscode.Position(field.line - 1, (field.column ?? 1) - 1) : undefined;
+    await window.showTextDocument(doc, {
+      preview: false,
+      selection: position ? new vscode.Range(position, position) : undefined,
+    });
+  }
+
+  private receive(m: ViewMessage): unknown {
+    if (this.current?.revision !== this.revision) return;
+    if (this.probe && !["tab", "cancelProbe", "showLogs"].includes(m.type)) return;
+    switch (m.type) {
+      case "discover":
+        return this.probeDevice();
+      case "inspect":
+        return this.probeDevice(m.deviceId);
+      case "cancelProbe":
+        return this.cancelProbe();
+      case "execute":
+        return this.execute();
+      case "cancel":
+        return this.cancel(m.id);
+      case "showLogs":
+        return this.output.show(true);
+      case "environment":
+        if (m.name && !this.current?.environments.includes(m.name)) return;
+        return this.select(m.name);
+      case "source":
+        return this.setSource();
+      case "scenario":
+        return this.setSource({ kind: "simulation", scenario: m.scenario });
+      case "tasks":
+        return this.preview(m.tasks);
+      case "refresh":
+        return this.refresh();
+      case "openYaml":
+        if (m.revision === this.revision) return this.openYaml(m.path);
+        break;
+      case "tab":
+        if (this.current) this.publish({ ...this.current, tab: m.tab });
+        break;
+    }
+  }
+}
+
+let activeWorkspace: Workspace | undefined;
+export async function activate(context: vscode.ExtensionContext) {
+  const host = new Workspace(context);
+  activeWorkspace = host;
+  await host.safe(() => host.discover());
+  return { getState: () => host.snapshot(), isPanelReady: () => host.ready() };
+}
+
+export async function deactivate() {
+  await activeWorkspace?.stop();
+  activeWorkspace = undefined;
+}

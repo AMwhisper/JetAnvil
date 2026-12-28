@@ -1,0 +1,290 @@
+{
+  "deviceId": "orin-sample",
+  "capturedAt": "2025-07-01T00:00:00.000Z",
+  "architecture": "arm64",
+  "mode": "native",
+  "model": "Jetson Orin Nano 8GB",
+  "compatible": [
+    "nvidia,p3768-0000+p3767-0005",
+    "nvidia,tegra234"
+  ],
+  "os": "Ubuntu 22.04 LTS",
+  "l4t": "36.4.4",
+  "memoryMiB": 7620,
+  "freeBytes": 12884901888,
+  "inventory": "complete",
+  "installed": [
+    {
+      "packageName": "cuda-cudart-12-6",
+      "packageVersion": "12.6.68-1",
+      "architecture": "arm64",
+      "debProvides": "libcudart.so.12 (= 12.6.68)",
+      "files": [
+        {
+          "path": "/usr/local/cuda-12.6/targets/aarch64-linux/lib/libcudart.so.12",
+          "present": true,
+          "sha256": "dbd549c91a1fd8bbae65dd9b733fddf0e98382301f587ce1388ab49c42360ead"
+        }
+      ]
+    },
+    {
+      "packageName": "cuda-toolkit-12-6-config-common",
+      "packageVersion": "12.6.68-1",
+      "architecture": "all",
+      "multiArch": "foreign"
+    },
+    {
+      "packageName": "cuda-toolkit-12-config-common",
+      "packageVersion": "12.6.68-1",
+      "architecture": "all",
+      "multiArch": "foreign"
+    },
+    {
+      "packageName": "cuda-toolkit-config-common",
+      "packageVersion": "12.6.68-1",
+      "architecture": "all",
+      "multiArch": "foreign"
+    },
+    {
+      "packageName": "gcc-12-base",
+      "packageVersion": "12-20220319-1ubuntu1",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libbsd0",
+      "packageVersion": "0.11.5-1",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libc6",
+      "packageVersion": "2.35-0ubuntu3",
+      "architecture": "arm64",
+      "multiArch": "same",
+      "debProvides": "libc6-lse"
+    },
+    {
+      "packageName": "libcrypt1",
+      "packageVersion": "1:4.4.27-1",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libcudla-12-6",
+      "packageVersion": "12.6.68-1",
+      "architecture": "arm64",
+      "debProvides": "libcudla.so.1 (= 12.6.68)",
+      "files": [
+        {
+          "path": "/usr/local/cuda-12.6/targets/aarch64-linux/lib/libcudla.so.1",
+          "present": true,
+          "sha256": "a46b3884d3836d40c2ddbbb4556909fcc9eab7bc59580778fedd60e116f32168"
+        }
+      ]
+    },
+    {
+      "packageName": "libdrm-common",
+      "packageVersion": "2.4.110-1ubuntu1",
+      "architecture": "all",
+      "multiArch": "foreign"
+    },
+    {
+      "packageName": "libdrm2",
+      "packageVersion": "2.4.110-1ubuntu1",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libegl-mesa0",
+      "packageVersion": "22.0.1-1ubuntu2",
+      "architecture": "arm64",
+      "multiArch": "same",
+      "debProvides": "libegl-vendor"
+    },
+    {
+      "packageName": "libegl1",
+      "packageVersion": "1.4.0-1",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libexpat1",
+      "packageVersion": "2.4.7-1",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libffi8",
+      "packageVersion": "3.4.2-4",
+      "architecture": "arm64",
+      "multiArch": "same",
+      "debProvides": "libffi8ubuntu1 (= 3.4.2-4)"
+    },
+    {
+      "packageName": "libgbm1",
+      "packageVersion": "22.0.1-1ubuntu2",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libgcc-s1",
+      "packageVersion": "12-20220319-1ubuntu1",
+      "architecture": "arm64",
+      "multiArch": "same",
+      "debProvides": "libgcc1 (= 1:12-20220319-1ubuntu1)"
+    },
+    {
+      "packageName": "libglapi-mesa",
+      "packageVersion": "22.0.1-1ubuntu2",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libglvnd0",
+      "packageVersion": "1.4.0-1",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libmd0",
+      "packageVersion": "1.0.4-1build1",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libnvinfer10",
+      "packageVersion": "10.3.0.30-1+cuda12.5",
+      "architecture": "arm64",
+      "files": [
+        {
+          "path": "/usr/lib/aarch64-linux-gnu/libnvinfer.so.10",
+          "present": true,
+          "sha256": "197e30eccd8dfaeb61f6eec568154ba72a78d66e58d9d897025f8cbf60f4dfc2"
+        }
+      ]
+    },
+    {
+      "packageName": "libstdc++6",
+      "packageVersion": "12-20220319-1ubuntu1",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libwayland-client0",
+      "packageVersion": "1.20.0-1",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libwayland-server0",
+      "packageVersion": "1.20.0-1",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libx11-6",
+      "packageVersion": "2:1.7.5-1",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libx11-data",
+      "packageVersion": "2:1.7.5-1",
+      "architecture": "all",
+      "multiArch": "foreign"
+    },
+    {
+      "packageName": "libx11-xcb1",
+      "packageVersion": "2:1.7.5-1",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libxau6",
+      "packageVersion": "1:1.0.9-1build5",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libxcb-dri2-0",
+      "packageVersion": "1.14-3ubuntu3",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libxcb-dri3-0",
+      "packageVersion": "1.14-3ubuntu3",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libxcb-present0",
+      "packageVersion": "1.14-3ubuntu3",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libxcb-sync1",
+      "packageVersion": "1.14-3ubuntu3",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libxcb-xfixes0",
+      "packageVersion": "1.14-3ubuntu3",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libxcb1",
+      "packageVersion": "1.14-3ubuntu3",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libxdmcp6",
+      "packageVersion": "1:1.1.3-0ubuntu5",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "libxshmfence1",
+      "packageVersion": "1.3-1build4",
+      "architecture": "arm64",
+      "multiArch": "same"
+    },
+    {
+      "packageName": "nvidia-l4t-core",
+      "packageVersion": "36.4.4-20250616085344",
+      "architecture": "arm64"
+    },
+    {
+      "packageName": "nvidia-l4t-cuda",
+      "packageVersion": "36.4.4-20250616085344",
+      "architecture": "arm64",
+      "files": [
+        {
+          "path": "/usr/lib/aarch64-linux-gnu/nvidia/libcuda.so.1",
+          "present": true,
+          "sha256": "255b3a41c663bf0fc37255f5b533bb5dd9d63e6608fff66cdb98800a5a0ae200"
+        }
+      ]
+    },
+    {
+      "packageName": "nvidia-l4t-dla-compiler",
+      "packageVersion": "36.4.4-20250616085344",
+      "architecture": "arm64",
+      "files": [
+        {
+          "path": "/usr/lib/aarch64-linux-gnu/nvidia/libnvdla_compiler.so",
+          "present": true,
+          "sha256": "c21986bed8d48a5ef11928aa54a500cd14a997d1d0bed99edf4d161d1c778bec"
+        }
+      ]
+    }
+  ],
+  "warnings": [
+    "Simulated inventory and file digests for the YOLOv8 example. No physical device was queried."
+  ]
+}

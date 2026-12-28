@@ -1,0 +1,72 @@
+import { taskNames, type TaskName } from "@jetanvil/core";
+import { scenarioLabels, type Scenario, type ViewMessage, type DeviceId } from "./protocol.ts";
+
+export function isDeviceId(id: unknown): id is DeviceId {
+  return id === "local" || id === "orin-sample";
+}
+
+export function isScenario(value: unknown): value is Scenario {
+  return typeof value === "string" && Object.hasOwn(scenarioLabels, value);
+}
+
+export function isTask(value: unknown): value is TaskName {
+  return typeof value === "string" && taskNames.some((task) => value === task);
+}
+
+export function isSelection(value: unknown): value is TaskName[] {
+  return (
+    Array.isArray(value) &&
+    ((value.length === 1 && isTask(value[0])) ||
+      (value.length === 2 && value[0] === "run" && value[1] === "verify"))
+  );
+}
+
+/** Only accept known intents. File paths and command IDs never come from the page. */
+export function parseMessage(raw: unknown, expectedRevision: number | undefined): ViewMessage | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+  const { type, tasks, tab, scenario, revision, path, id, deviceId, name } = raw as Record<string, unknown>;
+  if (type !== "ready" && (expectedRevision === undefined || revision !== expectedRevision)) return;
+  switch (type) {
+    case "ready":
+    case "discover":
+    case "cancelProbe":
+    case "source":
+    case "refresh":
+    case "execute":
+    case "showLogs":
+      return { type };
+    case "environment":
+      if (name === undefined) return { type };
+      if (typeof name === "string" && name.length > 0 && name.length <= 256) return { type, name };
+      break;
+    case "inspect":
+      if (isDeviceId(deviceId)) return { type, deviceId };
+      break;
+    case "cancel":
+      if (typeof id === "string" && id.length > 0 && id.length <= 64) return { type, id };
+      break;
+    case "scenario":
+      if (isScenario(scenario)) return { type, scenario };
+      break;
+    case "tab":
+      if (
+        tab === "plan" ||
+        tab === "dependencies" ||
+        tab === "configuration" ||
+        tab === "execution" ||
+        tab === "device"
+      )
+        return { type, tab };
+      break;
+    case "tasks":
+      if (isSelection(tasks)) return { type, tasks };
+      break;
+    case "openYaml":
+      if (
+        typeof revision === "number" &&
+        Number.isSafeInteger(revision) &&
+        (path === undefined || typeof path === "string")
+      )
+        return { type, revision, path };
+  }
+}

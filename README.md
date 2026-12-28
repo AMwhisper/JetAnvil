@@ -1,0 +1,147 @@
+# JetAnvil
+
+JetAnvil 用可追溯的数据帮助开发者选择 Jetson 软件栈和部署依赖。当前里程碑为 **P2.9 · Device Discovery & Runner Foundation**。[VS Code 扩展](apps/vscode)和命令行示例共用 [TypeScript Core](packages/core/src/index.ts)，结合 [jetanvil.yaml](examples/yolov8-tensorrt/jetanvil.yaml)、[JetPack 6.2.1 增强快照](data/snapshots/registry-v2-jetpack-6.2.1.json)和设备清单，解释软件包选择、任务依赖及增量构建决策。扩展通过 [Controller](packages/controller/src/index.ts) 和 [Runner](python/runner/runner.py) 只读探测本机，比较项目中的各环境。也可以在独立临时目录演练任务，查看实时日志。
+
+## 在 VS Code 里离线试用
+
+Ubuntu 桌面版 VS Code 1.150 及以上的 1.x 版本可通过 **Extensions → … → Install from VSIX…** 选择 `jetanvil-0.2.9.vsix`，也可在仓库根目录运行下列命令安装已构建的文件。
+
+```sh
+(cd dist && sha256sum -c jetanvil-0.2.9.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.9.vsix
+```
+
+从源码构建时，在仓库根目录使用 Node 24 或 26 依次运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
+
+### 设备发现和匹配
+
+1. 选择 **JetAnvil: Open YOLOv8 Example**，打开 **Device**，点击 **Discover devices**。
+2. 选择 **Local host → Inspect** 读取工作区宿主。普通 x86_64 工作站会因架构不符而阻断两个 ARM64 环境。受限模式只显示模拟样本。
+3. 选择 **Orin Nano 8GB sample → Inspect**。展开 **Capability evidence** 核对文件摘要。切换环境后点 **Inspect dependencies**，查看新增或复用软件包的原因。
+
+界面为英文。设备探测需要 Linux 上的 `/usr/bin/python3` 3.10+，无需网络、Jetson SDK 或管理员权限。内置样本通过同一套 Runner 协议重放。详见 [P2.9 设备探测、能力证据和验收指南](docs/vscode/discovery.md)。
+
+![JetAnvil Device Inspector](docs/vscode/images/device-inspector.png)
+
+### 本地演练
+
+选择 **Change input → Release packages installed**，从任务下拉框选择 **Run + Verify**，检查计划后点击 **Run rehearsal**。打开 **Execution** 查看进度和实时日志。演练使用模拟产物，无需 Python 或 Jetson 真机。设备探测结果和导入清单只供预览，不会触发安装、编译或推理。详见 [P2.8 演练和执行边界](docs/vscode/execution.md)。
+
+## 试跑 YOLOv8 ONNX 示例
+
+在仓库根目录使用 Node 24 或 26。安装开发依赖后，示例可以完全离线运行。
+
+```sh
+npm ci
+npm run plan -- --all
+npm run plan -- --task build
+npm run plan -- --all --scenario repeat --task run --task verify
+npm run demo
+npm run demo -- --env orin-nano-release --show-config
+npm run demo -- --env orin-nano-dev --why libnvinfer-bin
+npm run demo -- --project examples/yolov8-tensorrt/single/jetanvil.yaml
+npm run demo -- --why libnvinfer-lean10
+npm run demo -- --plugins --why libnvinfer-plugin10
+node examples/yolov8-tensorrt/resolve.ts --json
+```
+
+假设 Orin Nano 8GB 原生运行预编译 C++ 推理程序，开发环境通过 `trtexec` 从 ONNX 构建，偏好 FP16。发布环境复用兼容 Engine。默认从空包清单出发，开发需要 45 个包，发布需要 39 个包。在发布依赖已装齐的清单上，开发只新增 6 个包，再次发布新增 0 个。数字包含基础系统和 BSP 依赖，真机结果取决于现有清单与模型。详见 [Core API、自定义清单与求解边界](docs/core/resolver.md)。
+
+### 预览任务
+
+`npm run plan` 默认预览开发环境的 `deploy`。用 `--task` 单独选择 configure、prepare、build、deploy、run 或 verify，可以重复指定。单独构建只需 41 个包。部署会补齐运行依赖，验证和运行各自依赖部署。发布环境没有构建节点，缺少兼容 Engine 时停止。
+
+使用 `--scenario after-release` 模拟设备已有发布依赖，`repeat` 模拟此前已成功部署且文件仍然匹配，`model-changed` 模拟更换 ONNX 后的重建和发布阻塞。默认示例使用模拟摘要，全程只读。支持用 `--device` 和显式文件输入自己的观测。详见[任务图、指纹与预览示例](docs/core/lifecycle.md)。
+
+### 配置项目
+
+可以从[单环境简写](examples/yolov8-tensorrt/single/jetanvil.yaml)开始。需要区分开发与发布时，使用[多环境配置](examples/yolov8-tensorrt/jetanvil.yaml)，把共用的目标、模型和推理参数放在 `defaults`。环境通过 `extends` 继承另一个环境，标量按字段覆盖，数组整体替换。Core 在合并后推导能力，`engine: existing` 要求已有兼容引擎。
+
+`--project` 指定文件，`--env` 选择环境，`--all` 分别求解全部环境，`--show-config` 只查看展开结果和字段来源。省略项目文件且不指定环境时，示例仍演示 P2.4 的四种清单组合。[配置参考](docs/core/project.md)给出优先级、诊断和验证方式。模型路径仅用于描述项目，示例不附带模型文件。
+
+### 与 P2.3 对照
+
+以下 Python 3.10+ 命令独立追溯证据并在 Ubuntu 上运行隔离的 APT 模拟。无需 Jetson、联网或安装目标包。
+
+```sh
+python3 examples/yolov8-tensorrt/trace.py
+python3 examples/yolov8-tensorrt/trace.py --simulate
+python3 examples/yolov8-tensorrt/trace.py --simulate --plugins
+```
+
+P2.3 的 579 个 DEB 候选和 8 组能力映射均保留在原快照中。详见[证据链与静态检查复现](docs/registry/enrichment-6.2.1.md)。
+
+## 重建和核对快照
+
+以下命令在仓库根目录执行。生成、增强版语义校验和全量测试需要与系统 Python 匹配的 `python3-apt`。假设 Ubuntu 已安装 `python3-venv` 和 `python3-pip`。首次安装开发依赖需要联网或本地包缓存。
+
+```sh
+/usr/bin/python3 -m venv --system-site-packages .venv
+.venv/bin/python -m pip install './python/registry[test]'
+baseline=data/baseline/registry-0.1
+.venv/bin/jetanvil-registry migrate "$baseline/registry.json" \
+  --expect "$baseline/expected.json" --check data/snapshots/registry-v2.json
+.venv/bin/jetanvil-registry validate data/snapshots/registry-v2.json \
+  --source "source:jetanvil:registry-0.1=$baseline/registry.json"
+.venv/bin/jetanvil-registry enrich data/snapshots/registry-v2.json \
+  --profile data/enrichment/jetpack-6.2.1 \
+  --check data/snapshots/registry-v2-jetpack-6.2.1.json
+```
+
+安装完成后，最后三条命令只读。`migrate --check` 比对 P2.1 冻结指标和 P2.2 输出字节，预期包含 112 行、114 条证据、181 条关系和一条已知的 Wheel 部分解析警告。`validate` 检查图与证据。`enrich --check` 离线重放 P2.3 采集记录和能力目录，核对 1,890 个依赖组和增强快照的全部字节。要写出迁移快照，使用以下命令。
+
+```sh
+.venv/bin/jetanvil-registry migrate data/baseline/registry-0.1/registry.json \
+  --expect data/baseline/registry-0.1/expected.json \
+  --out data/snapshots/registry-v2.json
+```
+
+`--out` 只在验证成功后写入新文件或原子替换具有相同父快照的 v2 文件。结果相同时保留原文件。增强命令禁止覆盖父快照。对不同的 0.1 输入，另选输出路径并省略仅针对冻结基线的 `--expect`。详细边界见[生成与验收记录](docs/registry/migration-0.1.md)。
+
+只检查结构或校验 P2.2 时可以创建普通隔离环境，安装 `./python/registry`。已安装系统 pip 但缺少 venv 的 pip 引导文件时，第一条命令可加 `--without-pip`，保留 `--system-site-packages`。修改 Python 源码或契约后，重新安装即可更新命令行程序。pytest 直接测试工作区源码。
+
+- `validate` 默认检查结构、ID、图中引用、证据和快照身份。`--source` 可重复绑定不同来源的本地原件，核对原件 SHA-256 和 JSON Pointer 原值。对 0.1 还核对对应上游 URL 和摘要。非 JSON 材料只校验字节摘要。
+- `--structure-only` 可单独检查结构，不能与 `--source` 同用。输出区分检查层级和绑定的原件数。成功退出码 0，校验不通过为 1，校验命令的读取、JSON 解析或用法错误为 2。同坐标异内容会报告警告并保留两者。
+- 校验器不会下载材料、执行厂商命令、重跑采集器或改写快照。图通过校验并不保证原始声明真实或依赖可解。迁移时使用系统 Debian 解析器构建依赖分组，集成测试再逐项反向核对。
+
+## 运行测试
+
+TypeScript 工作区支持 Node 24 和 26，默认版本见 .nvmrc。Python 全量测试还使用系统的 `dpkg-deb`、`readelf` 和 `apt-get`。用 npm 锁文件安装依赖，运行共享样本、类型检查和基准回归。
+
+```sh
+npm ci
+npm run typecheck
+npm test
+python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
+  --check examples/yolov8-tensorrt/debian-facts.json
+.venv/bin/python -m pytest -q
+(cd data/baseline/registry-0.1 && sha256sum -c SHA256SUMS)
+```
+
+没有 python3-apt 时可以单独运行 `.venv/bin/python -m pytest -q python/registry/tests tests/integration/test_mapping.py`。此时个别 Debian 单元测试会跳过。全量集成测试要求 Debian 解析器，缺少它会明确失败。运行 pytest 时请确认 PATH 中使用受支持的 Node，缺少 Node 24+ 时会跳过跨语言对照。
+
+[Registry Schema v2](contracts/registry/v2.schema.json) 定义快照结构，[Project Schema v1](contracts/project/v1.schema.json) 定义项目配置结构。更新后运行 `npm run generate`，再运行以上测试。npm test 也检查生成类型是否过期。TypeScript 的 `validateRegistryStructure` 和 `validateProjectStructure` 接收已解码对象，返回带类型的数据或带路径的错误。Registry 发布前还需 Python 的图语义检查。
+
+## 阅读顺序
+
+| 入口 | 内容 |
+| --- | --- |
+| [工作区与模块边界](docs/decisions/0001-boundaries.md) | Registry、Core、Controller、Runner 的分工和后续 MVP |
+| [快照与身份](docs/decisions/0002-snapshot.md) · [证据与求解](docs/decisions/0003-evidence.md) | 已采纳的设计决策 |
+| [数据字典](docs/registry/v2.md) | 字段、语义 ID、关系、选择器及摘要算法 |
+| [0.1 映射基准](docs/registry/migration-0.1.md) | 三张来源表的映射、已知缺口和验收案例 |
+| [P2.3 验收说明](docs/registry/enrichment-6.2.1.md) · [增强程序](python/registry/src/jetanvil_registry/enrichment) | APT 索引、实查文件、Provider 目录和两种环境的模拟 |
+| [P2.4 求解说明](docs/core/resolver.md) · [Core](packages/core) · [原始基准](examples/yolov8-tensorrt/project.ts) | 能力查询、设备清单、最小增量、选择原因与独立对照 |
+| [P2.5 配置说明](docs/core/project.md) · [示例配置](examples/yolov8-tensorrt/jetanvil.yaml) | 单环境、多环境、继承覆盖与能力推导 |
+| [P2.6 生命周期](docs/core/lifecycle.md) · [预览入口](examples/yolov8-tensorrt/lifecycle.ts) | 任务依赖、分阶段求解、构建与部署指纹、跳过和阻塞原因 |
+| [P2.7 可视化工作区](docs/vscode/workspace.md) · [扩展工程](apps/vscode) | 离线安装、环境切换、任务计划、依赖分析、配置定位、宿主验收 |
+| [P2.8 本地演练](docs/vscode/execution.md) · [Controller](packages/controller) | 英文界面、进程调度、日志、取消、任务跳过和失败处理 |
+| [P2.9 设备发现](docs/vscode/discovery.md) · [Runner](python/runner/runner.py) | 本机只读探测、设备匹配、Provider 文件校验、两套环境的依赖求解 |
+| [共享样本](fixtures/registry/README.md) | 原始数据摘录、虚构验证记录、反例 |
+| [Python 迁移程序](python/registry/src/jetanvil_registry/migration) · [TypeScript contracts](packages/contracts) | 从原始字节生成和校验，跨语言复算快照身份 |
+
+## 保留的原型
+
+[基线目录](data/baseline/registry-0.1) 保存 ZIP 中原始的 registry.json、registry.py 和 README.md。根目录的 registry.json、registry.py 也保留原字节。旧采集器默认会覆盖当前目录的 registry.json，请勿在基线目录运行它。需要重新采集时请按[原说明](data/baseline/registry-0.1/README.md)通过 `--out` 另存新文件。
+
+原型和 P2.2 的 APT 数据只覆盖 r36.4 common 的部分包。P2.3 收录 4 份经签名元数据核验的索引子集。候选覆盖和离线模拟都不能证明真机可以安装和运行。

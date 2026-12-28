@@ -1,0 +1,16 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "JetAnvil · YOLOv8",
+      "type": "extensionHost",
+      "request": "launch",
+      "args": [
+        "--extensionDevelopmentPath=${workspaceFolder}/apps/vscode",
+        "${workspaceFolder}/examples/yolov8-tensorrt"
+      ],
+      "preLaunchTask": "JetAnvil: build extension",
+      "outFiles": ["${workspaceFolder}/apps/vscode/dist/*.cjs"]
+    }
+  ]
+}

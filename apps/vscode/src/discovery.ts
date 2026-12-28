@@ -1,0 +1,57 @@
+import { join } from "node:path";
+import { RunnerClient, type DeviceCandidate } from "@jetanvil/controller";
+import { parseObservation } from "@jetanvil/core";
+import { localFacts } from "./facts.ts";
+import type { Binding, DeviceId } from "./protocol.ts";
+
+/** The extension owns all process names and routes. No workspace-supplied
+ * executable, command line, network address or filesystem path crosses RPC. */
+export class DiscoveryService {
+  private readonly client: RunnerClient;
+  constructor(private readonly dist: string) {
+    this.client = new RunnerClient(join(dist, "runner", "runner.py"));
+  }
+
+  async discover(allowed: boolean, signal: AbortSignal): Promise<DeviceCandidate[]> {
+    signal.throwIfAborted();
+    // Do not access the workspace host in Restricted Mode.
+    if (!allowed)
+      return [
+        {
+          id: "orin-sample",
+          label: "Orin Nano 8GB sample",
+          architecture: "arm64",
+          model: "Jetson Orin Nano 8GB",
+        },
+      ];
+    return this.client.discover(signal);
+  }
+
+  async inspect(
+    deviceId: DeviceId,
+    allowed: boolean,
+    signal: AbortSignal,
+  ): Promise<Extract<Binding, { kind: "runner" }>> {
+    if (deviceId === "local" && !allowed) throw new Error("Trust the workspace to inspect the local host.");
+    const observation = parseObservation(await this.client.inspect(deviceId, signal), deviceId);
+    let facts: unknown;
+    if (
+      deviceId === "local" &&
+      observation.mode === "native" &&
+      observation.architecture === "arm64" &&
+      observation.inventory === "complete"
+    ) {
+      try {
+        // Preserve real installed versions and virtual names even outside
+        // the pinned snapshot. Only the optional adapter needs python3-apt.
+        facts = await localFacts(this.dist, observation.installed, signal);
+      } catch {
+        signal.throwIfAborted();
+        observation.warnings.push(
+          "Local Debian comparison unavailable. Check python3-apt. Unknown versions or Provides will block resolution.",
+        );
+      }
+    }
+    return { kind: "runner", deviceId, observation, facts };
+  }
+}

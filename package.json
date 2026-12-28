@@ -1,0 +1,17 @@
+{
+  "name": "jetanvil",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*", "apps/*"],
+  "engines": {"node": "^24.0.0 || ^26.0.0"},
+  "scripts": {
+    "generate": "npm run generate -w @jetanvil/contracts",
+    "typecheck": "npm run typecheck --workspaces",
+    "test": "npm test --workspaces",
+    "demo": "node examples/yolov8-tensorrt/resolve.ts",
+    "plan": "node examples/yolov8-tensorrt/lifecycle.ts",
+    "vscode:build": "npm run build -w ./apps/vscode",
+    "vsix": "npm run vsix -w ./apps/vscode",
+    "vscode:smoke": "node apps/vscode/test/host/smoke.mjs"
+  }
+}

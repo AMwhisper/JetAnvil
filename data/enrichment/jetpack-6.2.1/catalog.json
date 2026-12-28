@@ -1,0 +1,272 @@
+{
+  "profile": "jetpack-6.2.1",
+  "parentSnapshotId": "registry:sha256:f87bee866ef7bc6b0adb91e62cbe74132f9c81c6634b2d2b71860011e4926993",
+  "scope": {
+    "architectures": [
+      "arm64"
+    ],
+    "modes": [
+      "native"
+    ],
+    "hardwareRefs": [
+      "hw:nvidia:jetson-orin-nano-series"
+    ],
+    "releaseRefs": [
+      "release:nvidia:jetpack:6.2.1:ga"
+    ],
+    "platformRefs": [
+      "platform:nvidia:l4t:36.4.4"
+    ]
+  },
+  "references": [
+    "https://developer.nvidia.com/embedded/jetpack-sdk-621",
+    "https://docs.nvidia.com/jetson/archives/r36.4.4/DeveloperGuide/SD/SoftwarePackagesAndTheUpdateMechanism.html"
+  ],
+  "inspect": {
+    "libnvinfer-bin": {
+      "sha256": "98494de17fc6596475141fa342ab34ce05f6c19d34769cf686628e16398484b7",
+      "paths": [
+        "/usr/src/tensorrt/bin/trtexec"
+      ]
+    },
+    "libnvinfer10": {
+      "sha256": "fabaad3ac8a50cf25da83a25938844808be4a3a43c2e76ea0b70b9cd2c6234bc",
+      "paths": [
+        "/usr/lib/aarch64-linux-gnu/libnvinfer.so.10",
+        "/usr/lib/aarch64-linux-gnu/libnvinfer_builder_resource.so.10.3.0"
+      ]
+    },
+    "libnvinfer-plugin10": {
+      "sha256": "709a8b3111e4d5966abaa806de3282c59586e175f3db9898f3f2a3bf93a5886b",
+      "paths": [
+        "/usr/lib/aarch64-linux-gnu/libnvinfer_plugin.so.10"
+      ]
+    },
+    "libnvonnxparsers10": {
+      "sha256": "042e21f28a271934d3c497504b41533e25f044893474e7567e3042e803384950",
+      "paths": [
+        "/usr/lib/aarch64-linux-gnu/libnvonnxparser.so.10"
+      ]
+    },
+    "libnvinfer-dispatch10": {
+      "sha256": "0a39d0e37017d677ee05e122ae3bad500e7d819c4c11ea3c92197dcc62e322bc",
+      "paths": [
+        "/usr/lib/aarch64-linux-gnu/libnvinfer_dispatch.so.10"
+      ]
+    },
+    "libnvinfer-vc-plugin10": {
+      "sha256": "318238a61b8a434ed54d148c05b31bebca0ad072657721a596190177fc1306d5",
+      "paths": [
+        "/usr/lib/aarch64-linux-gnu/libnvinfer_vc_plugin.so.10"
+      ]
+    },
+    "libnvinfer-lean10": {
+      "sha256": "27e2d97fd79f1a0a6f864d6a2ec234be72c173f48dbfa8788b38e89df49261de",
+      "paths": [
+        "/usr/lib/aarch64-linux-gnu/libnvinfer_lean.so.10"
+      ]
+    },
+    "cuda-cudart-12-6": {
+      "sha256": "54456ed3372670d6a6d7e19d5971ec234800fe620dfb822aa751bc7d80f2a516",
+      "paths": [
+        "/usr/local/cuda-12.6/targets/aarch64-linux/lib/libcudart.so.12"
+      ]
+    },
+    "nvidia-l4t-cuda": {
+      "sha256": "b7bcb9d5b6c10347b1c4d05cd2540edc5e69f438d9bd249fff00c536f7bea0cb",
+      "paths": [
+        "/usr/lib/aarch64-linux-gnu/nvidia/libcuda.so.1",
+        "/usr/lib/aarch64-linux-gnu/nvidia/libnvcudla.so",
+        "/usr/lib/aarch64-linux-gnu/nvidia/libcuda.so"
+      ]
+    },
+    "nvidia-l4t-dla-compiler": {
+      "sha256": "01f0453a154e077a468c9bfb9b19c817cb130d207cd82d1d57487ffffe7c65b9",
+      "paths": [
+        "/usr/lib/aarch64-linux-gnu/nvidia/libnvdla_compiler.so"
+      ]
+    },
+    "nvidia-l4t-core": {
+      "sha256": "04975607d121dd679a9f026939d5c126dd9e682bbba6b71c01942212ebc2b090",
+      "paths": [
+        "/usr/lib/aarch64-linux-gnu/nvidia/libnvdla_runtime.so",
+        "/usr/lib/aarch64-linux-gnu/nvidia/libnvos.so",
+        "/usr/lib/aarch64-linux-gnu/nvidia/libnvrm_gpu.so",
+        "/usr/lib/aarch64-linux-gnu/nvidia/libnvrm_host1x.so",
+        "/usr/lib/aarch64-linux-gnu/nvidia/libnvrm_mem.so",
+        "/usr/lib/aarch64-linux-gnu/nvidia/libnvsocsys.so",
+        "/usr/lib/aarch64-linux-gnu/nvidia/libnvrm_chip.so",
+        "/usr/lib/aarch64-linux-gnu/nvidia/libnvrm_sync.so",
+        "/usr/lib/aarch64-linux-gnu/nvidia/libnvtegrahv.so",
+        "/usr/lib/aarch64-linux-gnu/nvidia/libnvsciipc.so"
+      ]
+    },
+    "libstdc++6": {
+      "sha256": "d9903f1cf4e3c0a74e0bd2f7c65e673c104833cfaaab370d3f2114ffd06728f3",
+      "paths": [
+        "/usr/lib/aarch64-linux-gnu/libstdc++.so.6"
+      ]
+    },
+    "libgcc-s1": {
+      "sha256": "b6e9a39b0ef3302053734e3a5e52ef12151566bb42d625feab7a502b3071c13b",
+      "paths": [
+        "/lib/aarch64-linux-gnu/libgcc_s.so.1"
+      ]
+    },
+    "libc6": {
+      "sha256": "b1206b51690a810efc701e1d311e0ac5fd9a9f0f8e216585362512d805d261af",
+      "paths": [
+        "/lib/ld-linux-aarch64.so.1",
+        "/lib/aarch64-linux-gnu/libc.so.6",
+        "/lib/aarch64-linux-gnu/libm.so.6",
+        "/lib/aarch64-linux-gnu/libpthread.so.0",
+        "/lib/aarch64-linux-gnu/libdl.so.2",
+        "/lib/aarch64-linux-gnu/librt.so.1"
+      ]
+    },
+    "libcudla-12-6": {
+      "sha256": "bc14ff94b6211e7536b54faa6a7f38bb67a919671869c22d13b2bcae2146887c",
+      "paths": [
+        "/usr/local/cuda-12.6/targets/aarch64-linux/lib/libcudla.so.1"
+      ]
+    }
+  },
+  "capabilities": {
+    "tensorrt.engine.build": "Build a serialized TensorRT engine from ONNX using trtexec. FP16 is a preference.",
+    "tensorrt.onnx.parse": "Parse ONNX with the TensorRT ONNX parser ABI 10.",
+    "tensorrt.runtime": "Use the full TensorRT C++ runtime ABI 10.",
+    "tensorrt.plugins": "Load the standard TensorRT plugin library when the engine requires it.",
+    "cuda.runtime": "Use the CUDA 12 runtime API for native buffers, streams and transfers.",
+    "cuda.driver": "Access the host Jetson CUDA driver. A working device and matching BSP are required.",
+    "cuda.cudla": "Load the cuDLA ABI 1 library required by the TensorRT ELF.",
+    "jetson.dla.compiler": "Load the DLA compiler library required by the TensorRT ELF. This does not imply DLA hardware."
+  },
+  "providers": {
+    "trtexec": {
+      "name": "TensorRT trtexec",
+      "kind": "executable",
+      "package": "libnvinfer-bin",
+      "path": "/usr/src/tensorrt/bin/trtexec",
+      "adapter": "trtexec",
+      "provides": "tensorrt.engine.build",
+      "requires": [
+        "tensorrt.onnx.parse",
+        "tensorrt.runtime"
+      ],
+      "phases": [
+        "build"
+      ],
+      "precisions": [
+        "fp16"
+      ],
+      "requiredOptions": [
+        "--onnx",
+        "--fp16",
+        "--saveEngine",
+        "--skipInference"
+      ]
+    },
+    "nvonnxparser": {
+      "name": "TensorRT ONNX parser",
+      "kind": "library",
+      "package": "libnvonnxparsers10",
+      "path": "/usr/lib/aarch64-linux-gnu/libnvonnxparser.so.10",
+      "adapter": "elf",
+      "provides": "tensorrt.onnx.parse",
+      "requires": [
+        "tensorrt.runtime"
+      ],
+      "phases": [
+        "build"
+      ]
+    },
+    "nvinfer": {
+      "name": "TensorRT full runtime",
+      "kind": "library",
+      "package": "libnvinfer10",
+      "path": "/usr/lib/aarch64-linux-gnu/libnvinfer.so.10",
+      "adapter": "elf",
+      "provides": "tensorrt.runtime",
+      "requires": [
+        "cuda.driver",
+        "cuda.cudla",
+        "jetson.dla.compiler"
+      ],
+      "phases": [
+        "build",
+        "run"
+      ]
+    },
+    "nvinfer-plugin": {
+      "name": "TensorRT standard plugins",
+      "kind": "library",
+      "package": "libnvinfer-plugin10",
+      "path": "/usr/lib/aarch64-linux-gnu/libnvinfer_plugin.so.10",
+      "adapter": "elf",
+      "provides": "tensorrt.plugins",
+      "requires": [
+        "tensorrt.runtime"
+      ],
+      "phases": [
+        "build",
+        "run"
+      ]
+    },
+    "cudart": {
+      "name": "CUDA runtime",
+      "kind": "library",
+      "package": "cuda-cudart-12-6",
+      "path": "/usr/local/cuda-12.6/targets/aarch64-linux/lib/libcudart.so.12",
+      "adapter": "elf",
+      "provides": "cuda.runtime",
+      "requires": [
+        "cuda.driver"
+      ],
+      "phases": [
+        "build",
+        "run"
+      ]
+    },
+    "cuda-driver": {
+      "name": "Jetson CUDA driver",
+      "kind": "library",
+      "package": "nvidia-l4t-cuda",
+      "path": "/usr/lib/aarch64-linux-gnu/nvidia/libcuda.so.1",
+      "adapter": "elf",
+      "provides": "cuda.driver",
+      "requires": [],
+      "phases": [
+        "build",
+        "run"
+      ]
+    },
+    "cudla": {
+      "name": "CUDA cuDLA library",
+      "kind": "library",
+      "package": "libcudla-12-6",
+      "path": "/usr/local/cuda-12.6/targets/aarch64-linux/lib/libcudla.so.1",
+      "adapter": "elf",
+      "provides": "cuda.cudla",
+      "requires": [
+        "cuda.driver"
+      ],
+      "phases": [
+        "build",
+        "run"
+      ]
+    },
+    "nvdla-compiler": {
+      "name": "Jetson DLA compiler library",
+      "kind": "library",
+      "package": "nvidia-l4t-dla-compiler",
+      "path": "/usr/lib/aarch64-linux-gnu/nvidia/libnvdla_compiler.so",
+      "adapter": "elf",
+      "provides": "jetson.dla.compiler",
+      "requires": [],
+      "phases": [
+        "build",
+        "run"
+      ]
+    }
+  }
+}

@@ -1,0 +1,25 @@
+export { Registry, registrySnapshotId } from "./registry.ts";
+export type { Target, Need, Offer } from "./registry.ts";
+export { DebianIndex } from "./debian.ts";
+export type { DebianFacts, PackageInfo } from "./debian.ts";
+export { matchDevice, parseDevice } from "./device.ts";
+export type { Device, InstalledPackage, Environment, Diagnostic } from "./device.ts";
+export type { PackageAction, Cost, PackageReason } from "./packages.ts";
+export { Resolver } from "./resolver.ts";
+export type { Plan, CapabilityChoice, Resolution } from "./resolver.ts";
+export { explain, type Explanation } from "./explain.ts";
+export { parseProject, selectEnvironment, type Project, type ProjectEnvironment } from "./project.ts";
+export { ProjectConfigError, readYaml, type ProjectIssue } from "./yaml.ts";
+export { taskNames, TaskGraph, lifecycleGraph, type TaskName, type TaskNode } from "./task-graph.ts";
+export { buildFingerprint, deployFingerprint } from "./fingerprint.ts";
+export { parseLifecycleInputs, type LifecycleInputs, type LifecycleState } from "./lifecycle-inputs.ts";
+export {
+  planLifecycle,
+  type LifecycleContext,
+  type LifecycleDiagnostic,
+  type LifecyclePlan,
+  type LifecycleRequest,
+  type TaskStep,
+} from "./lifecycle.ts";
+export type { Observation, ProviderObservation, DeviceReport } from "./observation.ts";
+export { parseObservation, assessObservation } from "./observation.ts";

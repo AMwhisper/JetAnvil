@@ -1,0 +1,26 @@
+{
+  "sha256": "82ebeaa6db5b35b6a37c1f3064fd957d558f2f8a5a88f485ea61b8d537462728",
+  "bytes": 34642,
+  "schema": 1,
+  "generated": "2026-12-28T12:09:21.221381+00:00",
+  "rows": {"orin_nano": 15, "pytorch_all": 49, "common_arm64": 48, "local_sw": 0, "total": 112},
+  "archive": {
+    "releases": 15, "platforms": 15, "scopedRelations": 15, "hardwareTriples": 61,
+    "series": {
+      "Jetson AGX Orin Series": 15, "Jetson Orin NX Series": 15, "Jetson Orin Nano Series": 15,
+      "Jetson Xavier NX series": 8, "Jetson AGX Xavier Series": 8
+    }
+  },
+  "pytorch": {
+    "nonNullVersions": 48, "distinctBuilds": 47, "nullVersions": 1,
+    "nullContainers": 10, "dashWheels": 27, "containerLabels": 40, "wheelLabels": 24,
+    "distributionMentions": 64,
+    "unparsed": [{"pointer": "/pytorch_all/42/wheel", "raw": "22.09, 22,10", "fragment": "22,10"}]
+  },
+  "apt": {
+    "suite": "r36.4", "distinctPackages": 34, "coordinates": 48, "digests": 48,
+    "architectures": {"arm64": 43, "all": 5}, "stackRoots": 9,
+    "Depends": {"fields": 39, "groups": 163, "atoms": 189, "orGroups": 9, "rowsWithOr": 2},
+    "Conflicts": {"fields": 15, "groups": 159, "atoms": 159, "orGroups": 0, "rowsWithOr": 0}
+  }
+}

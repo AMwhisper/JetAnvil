@@ -1,0 +1,108 @@
+import { randomBytes } from "node:crypto";
+import * as vscode from "vscode";
+import { parseMessage } from "./bridge.ts";
+import type { HostMessage, ViewMessage, ViewState } from "./protocol.ts";
+
+export class WorkspacePanel {
+  private panel?: vscode.WebviewPanel;
+  private ready = false;
+  private latest?: ViewState;
+  private flush?: NodeJS.Timeout;
+
+  constructor(
+    private readonly extension: vscode.Uri,
+    private readonly receive: (message: ViewMessage) => void,
+  ) {}
+
+  get isReady() {
+    return this.ready;
+  }
+
+  show() {
+    if (this.panel) {
+      this.panel.reveal();
+      return;
+    }
+    const root = vscode.Uri.joinPath(this.extension, "dist", "webview");
+    const panel = vscode.window.createWebviewPanel(
+      "jetanvil.workspace",
+      "JetAnvil Workspace",
+      vscode.ViewColumn.Active,
+      {
+        enableScripts: true,
+        enableCommandUris: false,
+        localResourceRoots: [root],
+      },
+    );
+    this.panel = panel;
+    const page = panel.webview;
+    const listener = page.onDidReceiveMessage((value: unknown) => {
+      const message = parseMessage(value, this.latest?.revision);
+      if (!message || this.panel !== panel) return;
+      if (message.type === "ready") {
+        this.ready = true;
+        if (this.latest) this.update(this.latest, true);
+      } else this.receive(message);
+    });
+    panel.onDidDispose(() => {
+      listener.dispose();
+      if (this.panel === panel) {
+        clearTimeout(this.flush);
+        this.flush = undefined;
+        this.panel = undefined;
+        this.ready = false;
+      }
+    });
+    const nonce = randomBytes(18).toString("base64");
+    const url = (file: string) => page.asWebviewUri(vscode.Uri.joinPath(root, file));
+    page.html = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${page.cspSource}; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none';">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JetAnvil Workspace</title>
+<link rel="stylesheet" href="${url("styles.css")}">
+<script nonce="${nonce}" defer src="${url("main.js")}"></script></head>
+<body><div id="root"></div></body></html>`;
+  }
+
+  update(state: ViewState, full = false) {
+    const previous = this.latest;
+    this.latest = state;
+    if (this.ready && this.panel) {
+      // The pinned plan includes the complete dependency explanations. Do not
+      // serialize it again for every process output event.
+      const { revision, execution } = state;
+      const progress =
+        !full &&
+        execution &&
+        previous?.revision === revision &&
+        previous.tab === state.tab &&
+        previous.preview === state.preview &&
+        previous.execution !== execution;
+      // Batch bursts of package lines. Transitions, including failures, flush
+      // immediately. The Output channel always receives each line on arrival.
+      if (progress && execution.logs.at(-1)?.stream !== "system") {
+        this.flush ??= setTimeout(() => this.send(true), 32);
+      } else this.send(!!progress);
+    }
+  }
+
+  private send(progress: boolean) {
+    clearTimeout(this.flush);
+    this.flush = undefined;
+    const state = this.latest;
+    if (!state || !this.panel || !this.ready) return;
+    const { revision, execution, canExecute, executionHint } = state;
+    const message: HostMessage = progress
+      ? { type: "progress", state: { revision, execution, canExecute, executionHint } }
+      : { type: "state", state };
+    void this.panel.webview.postMessage(message);
+  }
+
+  dispose() {
+    clearTimeout(this.flush);
+    this.panel?.dispose();
+    this.latest = undefined;
+  }
+}

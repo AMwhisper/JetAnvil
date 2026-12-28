@@ -1,0 +1,1841 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:jetanvil:registry:v2",
+  "title": "RegistryV2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "metadata",
+    "hardware",
+    "platforms",
+    "releases",
+    "stacks",
+    "software",
+    "builds",
+    "distributions",
+    "artifacts",
+    "repositories",
+    "repositoryIndexes",
+    "capabilities",
+    "providers",
+    "relations",
+    "sources",
+    "sourceSnapshots",
+    "evidence",
+    "verifications"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "metadata": {
+      "$ref": "#/$defs/Metadata"
+    },
+    "hardware": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Hardware"
+      }
+    },
+    "platforms": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Platform"
+      }
+    },
+    "releases": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Release"
+      }
+    },
+    "stacks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Stack"
+      }
+    },
+    "software": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Software"
+      }
+    },
+    "builds": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Build"
+      }
+    },
+    "distributions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Distribution"
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Artifact"
+      }
+    },
+    "repositories": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Repository"
+      }
+    },
+    "repositoryIndexes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RepositoryIndex"
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Capability"
+      }
+    },
+    "providers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Provider"
+      }
+    },
+    "relations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Relation"
+      }
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Source"
+      }
+    },
+    "sourceSnapshots": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SourceSnapshot"
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Evidence"
+      }
+    },
+    "verifications": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Verification"
+      }
+    }
+  },
+  "$defs": {
+    "Text": {
+      "type": "string",
+      "pattern": "[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]"
+    },
+    "Key": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._+-]*(?![\\s\\S])"
+    },
+    "Id": {
+      "type": "string",
+      "pattern": "^(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+    },
+    "Time": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-5][0-9](?:[.][0-9]+)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])(?![\\s\\S])"
+    },
+    "Sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+    },
+    "EvidenceRefs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^ev:sha256:[a-f0-9]{64}(?![\\s\\S])"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "VersionScheme": {
+      "type": "string",
+      "enum": ["debian", "pep440", "semver", "nvidia", "opaque"]
+    },
+    "ReleaseChannel": {
+      "type": "string",
+      "enum": ["ga", "dp", "beta", "rc", "unknown"]
+    },
+    "ParseStatus": {
+      "type": "string",
+      "enum": ["parsed", "partial", "unparsed", "invalid"]
+    },
+    "Metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["snapshotId", "generatedAt", "generatorVersion", "normalizationVersion"],
+      "properties": {
+        "snapshotId": {
+          "type": "string",
+          "pattern": "^registry:sha256:[a-f0-9]{64}(?![\\s\\S])"
+        },
+        "generatedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "generatorVersion": {
+          "$ref": "#/$defs/Text"
+        },
+        "normalizationVersion": {
+          "$ref": "#/$defs/Text"
+        },
+        "parentSnapshotId": {
+          "type": "string",
+          "pattern": "^registry:sha256:[a-f0-9]{64}(?![\\s\\S])"
+        },
+        "description": {
+          "$ref": "#/$defs/Text"
+        }
+      }
+    },
+    "Hardware": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "vendor", "key", "kind", "evidenceRefs"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^hw:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "vendor": {
+          "$ref": "#/$defs/Key"
+        },
+        "key": {
+          "$ref": "#/$defs/Key"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["soc", "series", "module", "devkit", "carrier"]
+        },
+        "evidenceRefs": {
+          "$ref": "#/$defs/EvidenceRefs"
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "externalIds": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          },
+          "minProperties": 1
+        },
+        "attributes": {
+          "type": "object",
+          "minProperties": 1
+        }
+      }
+    },
+    "Platform": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "vendor", "kind", "version", "versionScheme", "evidenceRefs"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^platform:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "vendor": {
+          "$ref": "#/$defs/Key"
+        },
+        "kind": {
+          "$ref": "#/$defs/Key"
+        },
+        "version": {
+          "$ref": "#/$defs/Text"
+        },
+        "versionScheme": {
+          "$ref": "#/$defs/VersionScheme"
+        },
+        "evidenceRefs": {
+          "$ref": "#/$defs/EvidenceRefs"
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "externalIds": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          },
+          "minProperties": 1
+        },
+        "attributes": {
+          "type": "object",
+          "minProperties": 1
+        }
+      }
+    },
+    "Release": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "vendor", "product", "version", "channel", "channelBasis", "evidenceRefs"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^release:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "vendor": {
+          "$ref": "#/$defs/Key"
+        },
+        "product": {
+          "$ref": "#/$defs/Key"
+        },
+        "version": {
+          "$ref": "#/$defs/Text"
+        },
+        "channel": {
+          "$ref": "#/$defs/ReleaseChannel"
+        },
+        "channelBasis": {
+          "type": "string",
+          "enum": ["explicit", "normalized", "unknown"]
+        },
+        "evidenceRefs": {
+          "$ref": "#/$defs/EvidenceRefs"
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "externalIds": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          },
+          "minProperties": 1
+        },
+        "attributes": {
+          "type": "object",
+          "minProperties": 1
+        }
+      }
+    },
+    "DebCoordinate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["packageName", "architecture", "packageVersion"],
+      "properties": {
+        "packageName": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9+.-]+(?![\\s\\S])"
+        },
+        "architecture": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*(?![\\s\\S])"
+        },
+        "packageVersion": {
+          "$ref": "#/$defs/Text"
+        }
+      }
+    },
+    "RootPackage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "root"],
+      "properties": {
+        "kind": {
+          "const": "metapackage"
+        },
+        "root": {
+          "$ref": "#/$defs/DebCoordinate"
+        }
+      }
+    },
+    "ComponentSet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "componentRefs"],
+      "properties": {
+        "kind": {
+          "const": "componentSet"
+        },
+        "componentRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      }
+    },
+    "Stack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "vendor", "key", "version", "profile", "definition", "evidenceRefs"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^stack:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "vendor": {
+          "$ref": "#/$defs/Key"
+        },
+        "key": {
+          "$ref": "#/$defs/Key"
+        },
+        "version": {
+          "$ref": "#/$defs/Text"
+        },
+        "profile": {
+          "type": "string",
+          "enum": ["full", "dev", "runtime", "custom"]
+        },
+        "definition": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RootPackage"
+            },
+            {
+              "$ref": "#/$defs/ComponentSet"
+            }
+          ]
+        },
+        "evidenceRefs": {
+          "$ref": "#/$defs/EvidenceRefs"
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "externalIds": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          },
+          "minProperties": 1
+        },
+        "attributes": {
+          "type": "object",
+          "minProperties": 1
+        }
+      }
+    },
+    "Software": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "vendor", "key", "category", "evidenceRefs"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^software:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "vendor": {
+          "$ref": "#/$defs/Key"
+        },
+        "key": {
+          "$ref": "#/$defs/Key"
+        },
+        "category": {
+          "$ref": "#/$defs/Key"
+        },
+        "evidenceRefs": {
+          "$ref": "#/$defs/EvidenceRefs"
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "externalIds": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          },
+          "minProperties": 1
+        },
+        "attributes": {
+          "type": "object",
+          "minProperties": 1
+        }
+      }
+    },
+    "Build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "softwareRef", "versionRaw", "versionScheme", "evidenceRefs"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^build:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "softwareRef": {
+          "type": "string",
+          "pattern": "^software:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "versionRaw": {
+          "$ref": "#/$defs/Text"
+        },
+        "versionScheme": {
+          "$ref": "#/$defs/VersionScheme"
+        },
+        "evidenceRefs": {
+          "$ref": "#/$defs/EvidenceRefs"
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "externalIds": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          },
+          "minProperties": 1
+        },
+        "attributes": {
+          "type": "object",
+          "minProperties": 1
+        },
+        "versionNormalized": {
+          "$ref": "#/$defs/Text"
+        },
+        "buildIdentifier": {
+          "$ref": "#/$defs/Text"
+        },
+        "variant": {
+          "$ref": "#/$defs/Text"
+        }
+      }
+    },
+    "Distribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "softwareRef", "publisher", "channel", "releaseLabel", "evidenceRefs"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^dist:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "softwareRef": {
+          "type": "string",
+          "pattern": "^software:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "publisher": {
+          "$ref": "#/$defs/Key"
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["wheel", "container", "deb", "archive"]
+        },
+        "releaseLabel": {
+          "$ref": "#/$defs/Text"
+        },
+        "evidenceRefs": {
+          "$ref": "#/$defs/EvidenceRefs"
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "externalIds": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          },
+          "minProperties": 1
+        },
+        "attributes": {
+          "type": "object",
+          "minProperties": 1
+        },
+        "buildRef": {
+          "type": "string",
+          "pattern": "^build:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      }
+    },
+    "DebArtifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "format",
+        "digests",
+        "integrityStatus",
+        "packageName",
+        "architecture",
+        "packageVersion",
+        "filename",
+        "evidenceRefs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^deb:sha256:[a-f0-9]{64}(?![\\s\\S])"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "format": {
+          "const": "deb"
+        },
+        "digests": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sha256"],
+          "properties": {
+            "sha256": {
+              "$ref": "#/$defs/Sha256"
+            }
+          }
+        },
+        "integrityStatus": {
+          "type": "string",
+          "enum": ["declared", "verified", "failed"]
+        },
+        "packageName": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9+.-]+(?![\\s\\S])"
+        },
+        "architecture": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*(?![\\s\\S])"
+        },
+        "packageVersion": {
+          "$ref": "#/$defs/Text"
+        },
+        "filename": {
+          "$ref": "#/$defs/Text"
+        },
+        "evidenceRefs": {
+          "$ref": "#/$defs/EvidenceRefs"
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "externalIds": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          },
+          "minProperties": 1
+        },
+        "attributes": {
+          "type": "object",
+          "minProperties": 1
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "distributionRef": {
+          "type": "string",
+          "pattern": "^dist:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "verificationRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^verification:sha256:[a-f0-9]{64}(?![\\s\\S])"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "installedSizeBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "multiArch": {
+          "enum": ["same", "foreign", "allowed", "no"]
+        },
+        "debProvides": {
+          "$ref": "#/$defs/Text"
+        },
+        "debReplaces": {
+          "$ref": "#/$defs/Text"
+        },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/DebFile"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "integrityStatus": {
+                "enum": ["verified", "failed"]
+              }
+            }
+          },
+          "then": {
+            "required": ["verificationRefs"],
+            "properties": {
+              "verificationRefs": {}
+            }
+          }
+        }
+      ]
+    },
+    "WheelArtifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "format",
+        "digests",
+        "integrityStatus",
+        "filename",
+        "pythonTag",
+        "abiTag",
+        "platformTag",
+        "evidenceRefs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^wheel:sha256:[a-f0-9]{64}(?![\\s\\S])"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "format": {
+          "const": "wheel"
+        },
+        "digests": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sha256"],
+          "properties": {
+            "sha256": {
+              "$ref": "#/$defs/Sha256"
+            }
+          }
+        },
+        "integrityStatus": {
+          "type": "string",
+          "enum": ["declared", "verified", "failed"]
+        },
+        "filename": {
+          "$ref": "#/$defs/Text"
+        },
+        "pythonTag": {
+          "$ref": "#/$defs/Text"
+        },
+        "abiTag": {
+          "$ref": "#/$defs/Text"
+        },
+        "platformTag": {
+          "$ref": "#/$defs/Text"
+        },
+        "evidenceRefs": {
+          "$ref": "#/$defs/EvidenceRefs"
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "externalIds": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          },
+          "minProperties": 1
+        },
+        "attributes": {
+          "type": "object",
+          "minProperties": 1
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "distributionRef": {
+          "type": "string",
+          "pattern": "^dist:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "verificationRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^verification:sha256:[a-f0-9]{64}(?![\\s\\S])"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "integrityStatus": {
+                "enum": ["verified", "failed"]
+              }
+            }
+          },
+          "then": {
+            "required": ["verificationRefs"],
+            "properties": {
+              "verificationRefs": {}
+            }
+          }
+        }
+      ]
+    },
+    "OciArtifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "format",
+        "digests",
+        "integrityStatus",
+        "image",
+        "architecture",
+        "evidenceRefs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^oci:sha256:[a-f0-9]{64}(?![\\s\\S])"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "format": {
+          "const": "oci"
+        },
+        "digests": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sha256"],
+          "properties": {
+            "sha256": {
+              "$ref": "#/$defs/Sha256"
+            }
+          }
+        },
+        "integrityStatus": {
+          "type": "string",
+          "enum": ["declared", "verified", "failed"]
+        },
+        "image": {
+          "$ref": "#/$defs/Text"
+        },
+        "architecture": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*(?![\\s\\S])"
+        },
+        "evidenceRefs": {
+          "$ref": "#/$defs/EvidenceRefs"
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "externalIds": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          },
+          "minProperties": 1
+        },
+        "attributes": {
+          "type": "object",
+          "minProperties": 1
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "distributionRef": {
+          "type": "string",
+          "pattern": "^dist:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "verificationRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^verification:sha256:[a-f0-9]{64}(?![\\s\\S])"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "tag": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "integrityStatus": {
+                "enum": ["verified", "failed"]
+              }
+            }
+          },
+          "then": {
+            "required": ["verificationRefs"],
+            "properties": {
+              "verificationRefs": {}
+            }
+          }
+        }
+      ]
+    },
+    "Artifact": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DebArtifact"
+        },
+        {
+          "$ref": "#/$defs/WheelArtifact"
+        },
+        {
+          "$ref": "#/$defs/OciArtifact"
+        }
+      ]
+    },
+    "Repository": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "vendor", "family", "component", "baseUrl", "kind", "evidenceRefs"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^repo:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "vendor": {
+          "$ref": "#/$defs/Key"
+        },
+        "family": {
+          "$ref": "#/$defs/Key"
+        },
+        "component": {
+          "$ref": "#/$defs/Key"
+        },
+        "baseUrl": {
+          "type": "string",
+          "pattern": "^https://[^/\\s?#]+(?:[/?#][^\\s]*)?(?![\\s\\S])"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["apt", "wheel", "oci"]
+        },
+        "evidenceRefs": {
+          "$ref": "#/$defs/EvidenceRefs"
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "externalIds": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          },
+          "minProperties": 1
+        },
+        "attributes": {
+          "type": "object",
+          "minProperties": 1
+        }
+      }
+    },
+    "RepositoryIndex": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "repositoryRef",
+        "snapshotRef",
+        "suite",
+        "component",
+        "architecture",
+        "coverage",
+        "evidenceRefs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^index:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "repositoryRef": {
+          "type": "string",
+          "pattern": "^repo:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "snapshotRef": {
+          "type": "string",
+          "pattern": "^snapshot:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "suite": {
+          "$ref": "#/$defs/Key"
+        },
+        "component": {
+          "$ref": "#/$defs/Key"
+        },
+        "architecture": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*(?![\\s\\S])"
+        },
+        "coverage": {
+          "type": "string",
+          "enum": ["partial", "complete", "unknown"]
+        },
+        "evidenceRefs": {
+          "$ref": "#/$defs/EvidenceRefs"
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "externalIds": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          },
+          "minProperties": 1
+        },
+        "attributes": {
+          "type": "object",
+          "minProperties": 1
+        }
+      }
+    },
+    "Capability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "description", "evidenceRefs"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]*(?:[.][a-z][a-z0-9_-]*)+(?![\\s\\S])"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "description": {
+          "$ref": "#/$defs/Text"
+        },
+        "evidenceRefs": {
+          "$ref": "#/$defs/EvidenceRefs"
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "externalIds": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          },
+          "minProperties": 1
+        },
+        "attributes": {
+          "type": "object",
+          "minProperties": 1
+        }
+      }
+    },
+    "Provider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "vendor", "key", "kind", "adapter", "evidenceRefs"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^provider:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "vendor": {
+          "$ref": "#/$defs/Key"
+        },
+        "key": {
+          "$ref": "#/$defs/Key"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["executable", "library", "package", "container", "project"]
+        },
+        "adapter": {
+          "$ref": "#/$defs/Key"
+        },
+        "evidenceRefs": {
+          "$ref": "#/$defs/EvidenceRefs"
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "externalIds": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          },
+          "minProperties": 1
+        },
+        "attributes": {
+          "type": "object",
+          "minProperties": 1
+        },
+        "artifactRef": {
+          "$ref": "#/$defs/Id"
+        },
+        "buildRef": {
+          "type": "string",
+          "pattern": "^build:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "filePath": {
+          "$ref": "#/$defs/DebFilePath"
+        }
+      },
+      "dependentRequired": {
+        "filePath": ["artifactRef"]
+      }
+    },
+    "Scope": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "hardwareRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^hw:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "platformRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^platform:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "releaseRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^release:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "architectures": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*(?![\\s\\S])"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "modes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["native", "container"]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      }
+    },
+    "Constraints": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "pythonTags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "abiTags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "platformTags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "precisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Key"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "phases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["build", "deploy", "run", "verify"]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      }
+    },
+    "EntityReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ref"],
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/Id"
+        }
+      }
+    },
+    "ReleaseSelector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "vendor", "product", "match", "version", "channel"],
+      "properties": {
+        "kind": {
+          "const": "releaseSelector"
+        },
+        "vendor": {
+          "$ref": "#/$defs/Key"
+        },
+        "product": {
+          "$ref": "#/$defs/Key"
+        },
+        "match": {
+          "type": "string",
+          "enum": ["exact", "series"]
+        },
+        "version": {
+          "$ref": "#/$defs/Text"
+        },
+        "channel": {
+          "$ref": "#/$defs/ReleaseChannel"
+        }
+      }
+    },
+    "PackageSelector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["packageName"],
+      "properties": {
+        "packageName": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9+.-]+(?![\\s\\S])"
+        },
+        "architecture": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*(?![\\s\\S])"
+        },
+        "operator": {
+          "type": "string",
+          "enum": ["=", "<<", "<=", ">=", ">>"]
+        },
+        "version": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "dependentRequired": {
+        "operator": ["version"],
+        "version": ["operator"]
+      }
+    },
+    "DependencyGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["anyOf"],
+      "properties": {
+        "anyOf": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PackageSelector"
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "DebExpression": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "raw", "groups"],
+      "properties": {
+        "kind": {
+          "const": "deb"
+        },
+        "raw": {
+          "$ref": "#/$defs/Text"
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DependencyGroup"
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "Relation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "subject", "predicate", "object", "basis", "parseStatus", "evidenceRefs"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^rel:sha256:[a-f0-9]{64}(?![\\s\\S])"
+        },
+        "subject": {
+          "$ref": "#/$defs/Id"
+        },
+        "predicate": {
+          "type": "string",
+          "enum": [
+            "member_of",
+            "uses_soc",
+            "targets_platform",
+            "supports",
+            "has_stack",
+            "published_as",
+            "listed_in",
+            "provides",
+            "requires",
+            "depends_on",
+            "conflicts_with",
+            "pre_depends_on",
+            "breaks"
+          ]
+        },
+        "object": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/EntityReference"
+            },
+            {
+              "$ref": "#/$defs/ReleaseSelector"
+            },
+            {
+              "$ref": "#/$defs/DebExpression"
+            }
+          ]
+        },
+        "basis": {
+          "type": "string",
+          "enum": ["declared", "observed", "verified"]
+        },
+        "parseStatus": {
+          "type": "string",
+          "enum": ["parsed", "partial"]
+        },
+        "evidenceRefs": {
+          "$ref": "#/$defs/EvidenceRefs"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "constraints": {
+          "$ref": "#/$defs/Constraints"
+        },
+        "verificationRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^verification:sha256:[a-f0-9]{64}(?![\\s\\S])"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "predicate": {
+                "enum": ["targets_platform"]
+              }
+            }
+          },
+          "then": {
+            "required": ["scope"],
+            "properties": {
+              "scope": {
+                "type": "object",
+                "required": ["hardwareRefs"],
+                "properties": {
+                  "hardwareRefs": {}
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "predicate": {
+                "enum": ["depends_on", "conflicts_with", "pre_depends_on", "breaks"]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "object": {
+                "$ref": "#/$defs/DebExpression"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "predicate": {
+                "enum": ["supports"]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "object": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/ReleaseSelector"
+                  },
+                  {
+                    "$ref": "#/$defs/EntityReference"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "predicate": {
+                "enum": [
+                  "member_of",
+                  "uses_soc",
+                  "targets_platform",
+                  "has_stack",
+                  "published_as",
+                  "listed_in",
+                  "provides",
+                  "requires"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "object": {
+                "$ref": "#/$defs/EntityReference"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "basis": {
+                "enum": ["verified"]
+              }
+            }
+          },
+          "then": {
+            "required": ["verificationRefs"],
+            "properties": {
+              "verificationRefs": {}
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "basis": {
+                "enum": ["declared", "observed"]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "verificationRefs": false
+            }
+          }
+        }
+      ]
+    },
+    "Source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "kind", "url"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^source:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["archive", "compatibility", "apt", "manifest", "baseline", "catalog", "measurement"]
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^(?:https://[^/\\s?#]+(?:[/?#][^\\s]*)?|urn:[a-z0-9-]+:[^\\s]+)(?![\\s\\S])"
+        }
+      }
+    },
+    "SourceSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "sourceRef", "sha256", "signatureStatus"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^snapshot:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "sourceRef": {
+          "type": "string",
+          "pattern": "^source:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "signatureStatus": {
+          "type": "string",
+          "enum": ["unknown", "unverified", "verified", "failed"]
+        },
+        "capturedAt": {
+          "$ref": "#/$defs/Time"
+        }
+      }
+    },
+    "JsonLocator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "pointer"],
+      "properties": {
+        "kind": {
+          "const": "jsonPointer"
+        },
+        "pointer": {
+          "type": "string",
+          "pattern": "^(?:/(?:[^~/]|~[01])*)*(?![\\s\\S])"
+        }
+      }
+    },
+    "TextLocator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "selector"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["html", "deb822", "text"]
+        },
+        "selector": {
+          "$ref": "#/$defs/Text"
+        }
+      }
+    },
+    "Evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "snapshotRef", "locator", "raw", "parseStatus"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^ev:sha256:[a-f0-9]{64}(?![\\s\\S])"
+        },
+        "snapshotRef": {
+          "type": "string",
+          "pattern": "^snapshot:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "locator": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/JsonLocator"
+            },
+            {
+              "$ref": "#/$defs/TextLocator"
+            }
+          ]
+        },
+        "raw": {},
+        "parseStatus": {
+          "$ref": "#/$defs/ParseStatus"
+        },
+        "upstreamSnapshotRef": {
+          "type": "string",
+          "pattern": "^snapshot:(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+(?::(?:[a-zA-Z0-9._+~-]|%[0-9A-F]{2})+)*(?![\\s\\S])"
+        },
+        "unparsedFragments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "minItems": 1
+        },
+        "note": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "parseStatus": {
+                "enum": ["partial"]
+              }
+            }
+          },
+          "then": {
+            "required": ["unparsedFragments"],
+            "properties": {
+              "unparsedFragments": {}
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "parseStatus": {
+                "enum": ["parsed"]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "unparsedFragments": false
+            }
+          }
+        }
+      ]
+    },
+    "Verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "subjectRef", "method", "result", "checkedAt", "evidenceRefs"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^verification:sha256:[a-f0-9]{64}(?![\\s\\S])"
+        },
+        "subjectRef": {
+          "$ref": "#/$defs/Id"
+        },
+        "method": {
+          "type": "string",
+          "enum": ["digest", "signature", "installation", "execution", "inspection"]
+        },
+        "result": {
+          "type": "string",
+          "enum": ["pass", "fail", "inconclusive"]
+        },
+        "checkedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "evidenceRefs": {
+          "$ref": "#/$defs/EvidenceRefs"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "note": {
+          "$ref": "#/$defs/Text"
+        }
+      }
+    },
+    "DebFilePath": {
+      "type": "string",
+      "pattern": "^/(?![.]{1,2}(?:/|$))[^/\\s\\u0000]+(?:/(?![.]{1,2}(?:/|$))[^/\\s\\u0000]+)*(?![\\s\\S])"
+    },
+    "DebFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "member",
+        "sha256",
+        "sizeBytes",
+        "machine",
+        "executable",
+        "needed",
+        "soname",
+        "evidenceRef"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/DebFilePath"
+        },
+        "member": {
+          "$ref": "#/$defs/DebFilePath"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "machine": {
+          "const": "AArch64"
+        },
+        "executable": {
+          "type": "boolean"
+        },
+        "needed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          }
+        },
+        "soname": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidenceRef": {
+          "type": "string",
+          "pattern": "^ev:sha256:[a-f0-9]{64}(?![\\s\\S])"
+        },
+        "embeddedOptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "uniqueItems": true
+        }
+      }
+    }
+  }
+}

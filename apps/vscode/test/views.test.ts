@@ -1,0 +1,161 @@
+import { readFileSync } from "node:fs";
+import type * as vscode from "vscode";
+import { expect, it, vi } from "vitest";
+import { lifecycleGraph, parseProject, planLifecycle } from "@jetanvil/core";
+import { scenarioLabels, type ViewState } from "../src/protocol.ts";
+import { NativeViews, pickEnvironment } from "../src/views.ts";
+
+const host = vi.hoisted(() => ({
+  status: { text: "", command: "", hide: vi.fn(), show: vi.fn(), dispose: vi.fn() },
+  register: vi.fn(),
+  choose: vi.fn(),
+}));
+
+vi.mock("vscode", () => ({
+  ThemeIcon: class {},
+  EventEmitter: class {
+    fire() {}
+    dispose() {}
+  },
+  StatusBarAlignment: { Left: 1 },
+  window: {
+    createStatusBarItem: () => host.status,
+    registerTreeDataProvider: host.register,
+    showQuickPick: host.choose,
+  },
+}));
+
+const project = parseProject(
+  readFileSync(new URL("../../../examples/yolov8-tensorrt/jetanvil.yaml", import.meta.url), "utf8"),
+);
+
+function state(environment = project.defaultEnvironment): ViewState {
+  const plan = planLifecycle(project, { environment, tasks: ["configure"] });
+  return {
+    revision: 1,
+    project: project.name,
+    environments: [...project.environments.keys()],
+    environment,
+    available: lifecycleGraph(plan.configuration.inference!.engine).nodes.map((node) => node.id),
+    requested: ["configure"],
+    source: { kind: "none" },
+    tab: "plan",
+    dirty: false,
+    loading: false,
+    preview: { plan, fields: [], lineage: [], explanations: {} },
+  };
+}
+
+function setup() {
+  host.register.mockClear();
+  const views = new NativeViews({ subscriptions: [] } as unknown as vscode.ExtensionContext);
+  const providers = new Map(host.register.mock.calls.map(([id, provider]) => [id, provider]));
+  const rows = (id: string): vscode.TreeItem[] => providers.get("jetanvil." + id).getChildren();
+  return { views, rows };
+}
+
+it("submits a single task per command and drops Build when switching to existing Engine", () => {
+  const { views, rows } = setup();
+  views.update(state());
+  expect(rows("tasks").map((item) => item.command?.arguments)).toEqual([
+    ["configure"],
+    ["prepare"],
+    ["build"],
+    ["deploy"],
+    ["run"],
+    ["verify"],
+  ]);
+  expect(rows("tasks").every((item) => item.command?.command === "jetanvil.preview")).toBe(true);
+  expect(rows("project").find((item) => item.label === "orin-nano-release")?.command?.arguments).toEqual([
+    "orin-nano-release",
+  ]);
+  expect(rows("target")[0]?.label).toBe("Unbound");
+  views.update({ ...state("orin-nano-release"), source: { kind: "simulation", scenario: "model-changed" } });
+  expect(rows("tasks").some((item) => item.label === "Build")).toBe(false);
+  expect(rows("target")[0]?.description).toBe(scenarioLabels["model-changed"]);
+  expect(host.status.command).toBe("jetanvil.selectEnvironment");
+  expect(host.status.text).toContain("orin-nano-release · Simulated");
+});
+
+it("distinguishes imported simulations and clears stale commands after errors or project removal", () => {
+  const { views, rows } = setup();
+  const current = state();
+  current.source = { kind: "imported", label: "test.json" };
+  current.preview!.device = { source: "simulated" };
+  views.update(current);
+  expect(host.status.text).toContain("Imported simulation");
+  views.update({ ...current, issues: [{ code: "schema", path: "/version", message: "Invalid version" }] });
+  expect(rows("tasks")).toEqual([]);
+  expect(rows("inspect")).toEqual([]);
+  expect(host.status.command).toBe("jetanvil.openYaml");
+  views.update(undefined);
+  expect(rows("project")).toEqual([]);
+  expect(host.status.hide).toHaveBeenCalled();
+});
+
+it("returns only a chosen environment name and preserves cancellation", async () => {
+  host.choose.mockResolvedValueOnce({ label: "orin-nano-release" });
+  expect(await pickEnvironment(state())).toBe("orin-nano-release");
+  expect(await pickEnvironment(state())).toBeUndefined();
+});
+
+it("shows task progress and links the status bar to logs only during execution", () => {
+  const { views, rows } = setup();
+  const current = state();
+  current.source = { kind: "simulation", scenario: "first" };
+  current.requested = ["build"];
+  current.execution = {
+    id: "execution-1",
+    project: current.project,
+    environment: current.environment,
+    requested: ["build"],
+    status: "running",
+    startedAt: 10,
+    logs: [],
+    droppedLogs: 0,
+    tasks: [
+      { id: "configure", status: "succeeded" },
+      { id: "prepare", status: "skipped" },
+      { id: "build", status: "running" },
+    ],
+  };
+  views.update(current);
+  expect(
+    rows("tasks")
+      .slice(0, 3)
+      .map((row) => row.description),
+  ).toEqual(["Succeeded", "Skipped", "Running"]);
+  expect(rows("inspect").find((row) => row.id === "logs")).toMatchObject({
+    label: "Execution Log",
+    description: "Running · Build",
+    command: { command: "jetanvil.showLogs" },
+  });
+  expect(host.status.command).toBe("jetanvil.showLogs");
+  expect(host.status.text).toContain("Running · Build");
+  views.update({ ...current, execution: { ...current.execution, status: "canceling" } });
+  expect(host.status.text).toContain("Canceling");
+  views.update({
+    ...current,
+    execution: { ...current.execution, status: "canceled", tasks: [{ id: "build", status: "canceled" }] },
+  });
+  expect(host.status.command).toBe("jetanvil.selectEnvironment");
+  expect(rows("tasks").find((row) => row.id === "build")?.description).toBe("Canceled");
+  views.update({ ...state("orin-nano-release"), execution: current.execution });
+  expect(rows("tasks").some((row) => row.description === "Skipped")).toBe(false);
+});
+
+it("registers English rehearsal commands with mutually exclusive action states", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  expect(JSON.stringify(manifest.contributes)).not.toMatch(/\p{Script=Han}/u);
+  const enabled = new Map(
+    manifest.contributes.commands.map((c: { command: string; enablement?: string }) => [
+      c.command,
+      c.enablement,
+    ]),
+  );
+  expect(enabled.get("jetanvil.execute")).toBe("jetanvil.canExecute");
+  expect(enabled.get("jetanvil.cancel")).toBe("jetanvil.busy && !jetanvil.probing");
+  expect(enabled.has("jetanvil.showLogs")).toBe(true);
+  expect(enabled.get("jetanvil.selectEnvironment")).toBe("!jetanvil.busy");
+  expect(enabled.get("jetanvil.preview")).toBe("!jetanvil.busy");
+});

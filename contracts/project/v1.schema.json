@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:jetanvil:project:v1",
+  "title": "ProjectV1",
+  "oneOf": [{ "$ref": "#/$defs/SingleProject" }, { "$ref": "#/$defs/MultiProject" }],
+  "$defs": {
+    "SingleProject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "project", "target"],
+      "properties": {
+        "version": { "const": 1 },
+        "project": { "$ref": "#/$defs/ProjectMetadata" },
+        "environment": { "$ref": "#/$defs/EnvironmentName" },
+        "target": { "$ref": "#/$defs/TargetPatch" },
+        "model": { "$ref": "#/$defs/ModelPatch" },
+        "inference": { "$ref": "#/$defs/InferencePatch" },
+        "capabilities": { "$ref": "#/$defs/PhaseCapabilities" }
+      }
+    },
+    "MultiProject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "project", "environments"],
+      "properties": {
+        "version": { "const": 1 },
+        "project": { "$ref": "#/$defs/ProjectMetadata" },
+        "defaultEnvironment": { "$ref": "#/$defs/EnvironmentName" },
+        "defaults": { "$ref": "#/$defs/EnvironmentPatch" },
+        "environments": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/EnvironmentName" },
+          "additionalProperties": { "$ref": "#/$defs/NamedEnvironment" }
+        }
+      }
+    },
+    "ProjectMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": { "name": { "$ref": "#/$defs/NonBlank" } }
+    },
+    "EnvironmentName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*(?![\\s\\S])",
+      "maxLength": 64,
+      "not": { "enum": ["constructor", "prototype"] }
+    },
+    "EnvironmentPatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "target": { "$ref": "#/$defs/TargetPatch" },
+        "model": { "$ref": "#/$defs/ModelPatch" },
+        "inference": { "$ref": "#/$defs/InferencePatch" },
+        "capabilities": { "$ref": "#/$defs/PhaseCapabilities" }
+      }
+    },
+    "NamedEnvironment": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "extends": { "$ref": "#/$defs/EnvironmentName" },
+        "target": { "$ref": "#/$defs/TargetPatch" },
+        "model": { "$ref": "#/$defs/ModelPatch" },
+        "inference": { "$ref": "#/$defs/InferencePatch" },
+        "capabilities": { "$ref": "#/$defs/PhaseCapabilities" }
+      }
+    },
+    "TargetPatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hardware": { "$ref": "#/$defs/ProjectKey" },
+        "jetpack": { "$ref": "#/$defs/TargetVersion" },
+        "l4t": { "$ref": "#/$defs/TargetVersion" },
+        "channel": { "enum": ["ga", "dp", "beta", "rc"] },
+        "architecture": { "const": "arm64" },
+        "mode": { "enum": ["native", "container"] },
+        "minMemoryMiB": { "$ref": "#/$defs/PositiveInteger" }
+      }
+    },
+    "ModelPatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": { "$ref": "#/$defs/NonBlank" },
+        "format": { "const": "onnx" },
+        "opset": { "$ref": "#/$defs/PositiveInteger" },
+        "inputShape": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/PositiveInteger" }
+        }
+      }
+    },
+    "InferencePatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "backend": { "const": "tensorrt" },
+        "precision": { "enum": ["fp16", "fp32", "int8"] },
+        "engine": { "enum": ["build", "existing"] },
+        "plugins": { "type": "boolean" }
+      }
+    },
+    "PhaseCapabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "build": { "$ref": "#/$defs/CapabilityList" },
+        "deploy": { "$ref": "#/$defs/CapabilityList" },
+        "run": { "$ref": "#/$defs/CapabilityList" },
+        "verify": { "$ref": "#/$defs/CapabilityList" }
+      }
+    },
+    "CapabilityList": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/CapabilitySpec" }
+    },
+    "CapabilitySpec": {
+      "oneOf": [
+        { "$ref": "#/$defs/CapabilityKey" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["capability"],
+          "properties": {
+            "capability": { "$ref": "#/$defs/CapabilityKey" },
+            "precision": { "$ref": "#/$defs/ProjectKey" }
+          }
+        }
+      ]
+    },
+    "CapabilityKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*(?:[.][a-z][a-z0-9_-]*)+(?![\\s\\S])"
+    },
+    "TargetVersion": {
+      "type": "string",
+      "pattern": "^[0-9]+(?:[.][0-9]+)+(?![\\s\\S])"
+    },
+    "ProjectKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*(?![\\s\\S])"
+    },
+    "PositiveInteger": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "NonBlank": {
+      "type": "string",
+      "pattern": "\\S"
+    }
+  }
+}

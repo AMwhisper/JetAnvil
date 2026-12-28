@@ -1,0 +1,87 @@
+/** Build self-contained desktop bundles. Never include a workspace, device inventory or node_modules in the VSIX. */
+import { mkdir, copyFile, readFile, writeFile, rm } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { build as bundle } from "esbuild";
+import { build as viteBuild } from "vite";
+
+process.chdir(fileURLToPath(new URL(".", import.meta.url)));
+const output = path.resolve("dist");
+await rm(output, { recursive: true, force: true });
+await mkdir("dist/data", { recursive: true });
+await mkdir("dist/runner", { recursive: true });
+await mkdir("../../dist", { recursive: true });
+for (const file of [
+  "data/snapshots/registry-v2-jetpack-6.2.1.json",
+  "examples/yolov8-tensorrt/debian-facts.json",
+]) {
+  await copyFile(path.join("../..", file), path.join("dist/data", path.basename(file)));
+}
+
+// The virtual example has no repository-relative schema. Keep the original YAML line numbers.
+const example = await readFile("../../examples/yolov8-tensorrt/jetanvil.yaml", "utf8");
+// Only Registry-declared Provider files can be probed. Keep this catalog
+// next to the trusted Runner, outside of the webview resource root.
+const graph = JSON.parse(await readFile("dist/data/registry-v2-jetpack-6.2.1.json", "utf8"));
+const catalog = graph.providers.map(({ artifactRef, filePath }) => {
+  const artifact = graph.artifacts.find((a) => a.id === artifactRef && a.format === "deb");
+  if (!artifact?.files?.some((f) => f.path === filePath))
+    throw new Error("Provider lacks a declared file in the bundled registry.");
+  return { packageName: artifact.packageName, path: filePath };
+});
+await writeFile("dist/runner/catalog.json", JSON.stringify(catalog) + "\n");
+await copyFile("../../python/runner/runner.py", "dist/runner/runner.py");
+await copyFile("../../tools/debian_facts.py", "dist/runner/debian_facts.py");
+await copyFile("../../examples/yolov8-tensorrt/orin-sample.json", "dist/runner/orin-sample.json");
+await writeFile(
+  "dist/data/jetanvil.yaml",
+  example.replace(/^# yaml-language-server:.*/, "# JetAnvil · YOLOv8 ONNX · Read-only example"),
+);
+const host = await bundle({
+  entryPoints: {
+    extension: "src/extension.ts",
+    worker: "src/worker.ts",
+    rehearsal: "../../examples/yolov8-tensorrt/rehearsal-task.ts",
+  },
+  bundle: true,
+  platform: "node",
+  target: "node24",
+  outdir: output,
+  format: "cjs",
+  external: ["vscode"],
+  outExtension: { ".js": ".cjs" },
+  metafile: true,
+  sourcemap: process.env.JETANVIL_DEBUG === "1" ? "external" : false,
+});
+await viteBuild({
+  configFile: false,
+  publicDir: false,
+  build: {
+    outDir: path.join(output, "webview"),
+    lib: {
+      entry: "webview-ui/main.tsx",
+      name: "JetAnvilWorkspace",
+      formats: ["iife"],
+      fileName: () => "main.js",
+      cssFileName: "styles",
+    },
+    target: "es2022",
+    reportCompressedSize: false,
+  },
+  define: { "process.env.NODE_ENV": JSON.stringify("production") },
+});
+
+// Ship the original notices of every dependency compiled into either runtime.
+const modules = new Set(["react", "react-dom", "scheduler"]);
+for (const name of Object.keys(host.metafile.inputs)) {
+  const match = name.replaceAll("\\", "/").match(/node_modules\/((?:@[^/]+\/)?[^/]+)/);
+  if (match) modules.add(match[1]);
+}
+const notices = [];
+for (const name of [...modules].sort()) {
+  const folder = path.resolve("../../node_modules", name);
+  const { version } = JSON.parse(await readFile(path.join(folder, "package.json"), "utf8"));
+  const license = await readFile(path.join(folder, "LICENSE"), "utf8");
+  notices.push(name + " " + version + "\n\n" + license);
+}
+await writeFile("dist/THIRD_PARTY_NOTICES.txt", notices.join("\n\n"));

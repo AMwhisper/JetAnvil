@@ -1,0 +1,18 @@
+.venv/
+node_modules/
+dist/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+
+# Local notes, credentials, project state and untracked build artifacts
+/JetAnvil-Handoff.md
+/.agents/
+/.aws/
+/.codex/
+.env
+.env.*
+.jetanvil/
+*.vsix

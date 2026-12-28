@@ -1,0 +1,29 @@
+{
+  "description": "Synthetic contract fixture. All packages, digests and test results are fictional.",
+  "catalog": {
+    "product": "Example Echo",
+    "version": "1.0.0",
+    "wheel": {
+      "filename": "example_echo-1.0.0-py3-none-any.whl",
+      "sha256": "bbb68ecbd15edb4a4129b6e6cb02c242ce9426e111ea102b0dde3f7b5cdaba43"
+    },
+    "container": {
+      "image": "registry.example.invalid/echo",
+      "tag": "1.0.0",
+      "architecture": "arm64",
+      "sha256": "65bce4850505a856d08d8ec30a65f849f27a3517e6e85ffd13eaa569273d4f85"
+    },
+    "bundle": "Example SDK",
+    "capability": "example.echo",
+    "provider": "echo-container"
+  },
+  "checks/~simulated": {
+    "simulated": true,
+    "provider": "echo-container",
+    "capability": "example.echo",
+    "architecture": "arm64",
+    "mode": "container",
+    "checkedAt": "2026-01-01T00:00:00Z",
+    "result": "pass"
+  }
+}

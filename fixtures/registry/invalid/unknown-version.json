@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 3,
+  "metadata": {
+    "generatedAt": "2026-12-28T13:58:17.224181+00:00",
+    "generatorVersion": "p2.1-fixture",
+    "normalizationVersion": "1",
+    "snapshotId": "registry:sha256:6e4f3db924defae936629f892838b58cb2fdf2230e28f8fbb2d5cc786064f383"
+  },
+  "hardware": [],
+  "platforms": [],
+  "releases": [],
+  "stacks": [],
+  "software": [],
+  "builds": [],
+  "distributions": [],
+  "artifacts": [],
+  "repositories": [],
+  "repositoryIndexes": [],
+  "capabilities": [],
+  "providers": [],
+  "relations": [],
+  "sources": [],
+  "sourceSnapshots": [],
+  "evidence": [],
+  "verifications": []
+}

@@ -1,0 +1,787 @@
+{
+  "schemaVersion": 2,
+  "metadata": {
+    "generatedAt": "2026-12-28T13:58:17.224181+00:00",
+    "generatorVersion": "p2.1-fixture",
+    "normalizationVersion": "1",
+    "snapshotId": "registry:sha256:60c9ac2635ef6a3bda856fbedd961a134f7d5a2f0e4af6e99efc80964a32d823",
+    "description": "Registry 0.1 mapping excerpt. The three tables are independent. No installation or compatibility inference."
+  },
+  "hardware": [
+    {
+      "id": "hw:nvidia:jetson-agx-orin-series",
+      "key": "jetson-agx-orin-series",
+      "vendor": "nvidia",
+      "kind": "series",
+      "name": "Jetson AGX Orin Series",
+      "evidenceRefs": [
+        "ev:sha256:e71732debab0425cee3e65cc078849575f1d680b025a9d63fc5973aa9fae4369"
+      ]
+    },
+    {
+      "id": "hw:nvidia:jetson-orin-nx-series",
+      "key": "jetson-orin-nx-series",
+      "vendor": "nvidia",
+      "kind": "series",
+      "name": "Jetson Orin NX Series",
+      "evidenceRefs": [
+        "ev:sha256:e71732debab0425cee3e65cc078849575f1d680b025a9d63fc5973aa9fae4369"
+      ]
+    },
+    {
+      "id": "hw:nvidia:jetson-orin-nano-series",
+      "key": "jetson-orin-nano-series",
+      "vendor": "nvidia",
+      "kind": "series",
+      "name": "Jetson Orin Nano Series",
+      "evidenceRefs": [
+        "ev:sha256:e71732debab0425cee3e65cc078849575f1d680b025a9d63fc5973aa9fae4369"
+      ]
+    }
+  ],
+  "platforms": [
+    {
+      "id": "platform:nvidia:l4t:36.4.4",
+      "name": "L4T 36.4.4",
+      "vendor": "nvidia",
+      "kind": "l4t",
+      "version": "36.4.4",
+      "versionScheme": "nvidia",
+      "evidenceRefs": [
+        "ev:sha256:e71732debab0425cee3e65cc078849575f1d680b025a9d63fc5973aa9fae4369"
+      ]
+    }
+  ],
+  "releases": [
+    {
+      "id": "release:nvidia:jetpack:6.2.1:ga",
+      "name": "JetPack 6.2.1",
+      "product": "jetpack",
+      "vendor": "nvidia",
+      "version": "6.2.1",
+      "channel": "ga",
+      "channelBasis": "normalized",
+      "evidenceRefs": [
+        "ev:sha256:e71732debab0425cee3e65cc078849575f1d680b025a9d63fc5973aa9fae4369"
+      ]
+    }
+  ],
+  "stacks": [
+    {
+      "id": "stack:nvidia:jetpack:full:6.2.1+b38",
+      "name": "JetPack full 6.2.1+b38",
+      "vendor": "nvidia",
+      "key": "jetpack",
+      "profile": "full",
+      "version": "6.2.1+b38",
+      "definition": {
+        "kind": "metapackage",
+        "root": {
+          "packageName": "nvidia-jetpack",
+          "architecture": "arm64",
+          "packageVersion": "6.2.1+b38"
+        }
+      },
+      "evidenceRefs": [
+        "ev:sha256:a110514acd37316dc8481793baed44c1ff854f675ae1c7efc53dcda5a2460fa4"
+      ]
+    }
+  ],
+  "software": [
+    {
+      "id": "software:pytorch:pytorch",
+      "vendor": "pytorch",
+      "key": "pytorch",
+      "category": "framework",
+      "name": "PyTorch",
+      "evidenceRefs": [
+        "ev:sha256:a277dd46d6f52f2dd9e57eb88fb20f3022c1aa8f19fab9f66238cceccefc3572"
+      ]
+    }
+  ],
+  "builds": [
+    {
+      "id": "build:pytorch:pytorch:2.0.0",
+      "softwareRef": "software:pytorch:pytorch",
+      "versionRaw": "2.0.0",
+      "name": "PyTorch 2.0.0",
+      "versionScheme": "pep440",
+      "evidenceRefs": [
+        "ev:sha256:a277dd46d6f52f2dd9e57eb88fb20f3022c1aa8f19fab9f66238cceccefc3572"
+      ]
+    }
+  ],
+  "distributions": [
+    {
+      "id": "dist:nvidia:pytorch:wheel:23.05",
+      "softwareRef": "software:pytorch:pytorch",
+      "publisher": "nvidia",
+      "channel": "wheel",
+      "releaseLabel": "23.05",
+      "name": "NVIDIA PyTorch wheel 23.05",
+      "evidenceRefs": [
+        "ev:sha256:a277dd46d6f52f2dd9e57eb88fb20f3022c1aa8f19fab9f66238cceccefc3572"
+      ],
+      "buildRef": "build:pytorch:pytorch:2.0.0"
+    },
+    {
+      "id": "dist:nvidia:pytorch:container:26.12",
+      "softwareRef": "software:pytorch:pytorch",
+      "publisher": "nvidia",
+      "channel": "container",
+      "releaseLabel": "26.12",
+      "name": "NVIDIA PyTorch container 26.12",
+      "evidenceRefs": [
+        "ev:sha256:b8ea9e47842e944497132c6cd0f2b2a45fa3f65a40b7791918e6a8ea9c974f18"
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "deb:sha256:dd9cb893fbe7f80d2c2348b268f17c8140b18b9dbb674fa8d79facfaa2050c53",
+      "name": "nvidia-jetpack",
+      "format": "deb",
+      "digests": {
+        "sha256": "dd9cb893fbe7f80d2c2348b268f17c8140b18b9dbb674fa8d79facfaa2050c53"
+      },
+      "integrityStatus": "declared",
+      "filename": "pool/main/n/nvidia-jetpack/nvidia-jetpack_6.2.1+b38_arm64.deb",
+      "packageName": "nvidia-jetpack",
+      "architecture": "arm64",
+      "packageVersion": "6.2.1+b38",
+      "evidenceRefs": [
+        "ev:sha256:a110514acd37316dc8481793baed44c1ff854f675ae1c7efc53dcda5a2460fa4"
+      ]
+    },
+    {
+      "id": "deb:sha256:98494de17fc6596475141fa342ab34ce05f6c19d34769cf686628e16398484b7",
+      "name": "libnvinfer-bin",
+      "format": "deb",
+      "digests": {
+        "sha256": "98494de17fc6596475141fa342ab34ce05f6c19d34769cf686628e16398484b7"
+      },
+      "integrityStatus": "declared",
+      "filename": "pool/main/t/tensorrt/libnvinfer-bin_10.3.0.30-1+cuda12.5_arm64.deb",
+      "packageName": "libnvinfer-bin",
+      "architecture": "arm64",
+      "packageVersion": "10.3.0.30-1+cuda12.5",
+      "evidenceRefs": [
+        "ev:sha256:074218d133ee8bb31abbfc74184501196a2e4682cae8f7a1e420554f859a00d2"
+      ]
+    },
+    {
+      "id": "deb:sha256:86bc05dc389a94146c698e175505c7ca6b45d54d87f08865caf39fa92d0771c9",
+      "name": "libnvinfer-vc-plugin-dev",
+      "format": "deb",
+      "digests": {
+        "sha256": "86bc05dc389a94146c698e175505c7ca6b45d54d87f08865caf39fa92d0771c9"
+      },
+      "integrityStatus": "declared",
+      "filename": "pool/main/t/tensorrt/libnvinfer-vc-plugin-dev_10.3.0.30-1+cuda12.5_arm64.deb",
+      "packageName": "libnvinfer-vc-plugin-dev",
+      "architecture": "arm64",
+      "packageVersion": "10.3.0.30-1+cuda12.5",
+      "evidenceRefs": [
+        "ev:sha256:aa613e0fbfe544480e11b39345efff7dad20c185eb5919f31bb22b9a061673bc"
+      ]
+    },
+    {
+      "id": "deb:sha256:2fee755025345a11511e5845d52f3eab3a429e652739b6e15691fd5b98c925e3",
+      "name": "nvidia-tensorrt",
+      "format": "deb",
+      "digests": {
+        "sha256": "2fee755025345a11511e5845d52f3eab3a429e652739b6e15691fd5b98c925e3"
+      },
+      "integrityStatus": "declared",
+      "filename": "pool/main/n/nvidia-tensorrt/nvidia-tensorrt_6.2.1+b38_arm64.deb",
+      "packageName": "nvidia-tensorrt",
+      "architecture": "arm64",
+      "packageVersion": "6.2.1+b38",
+      "evidenceRefs": [
+        "ev:sha256:792921e50d4f0b9e3bb4de81e1487e3adfcfe5fd454f95986286a631a7cdc3c7"
+      ]
+    }
+  ],
+  "repositories": [
+    {
+      "id": "repo:nvidia:jetson:common",
+      "name": "NVIDIA Jetson common",
+      "family": "jetson",
+      "vendor": "nvidia",
+      "component": "common",
+      "baseUrl": "https://repo.download.nvidia.com/jetson/common/",
+      "kind": "apt",
+      "evidenceRefs": [
+        "ev:sha256:c9eb7e727307c99b5723d4a36394a5119f470d32895296fc80e619a8a8156889"
+      ]
+    }
+  ],
+  "repositoryIndexes": [
+    {
+      "id": "index:nvidia:jetson:common:r36.4:main:arm64:sha256:1624dba6de6fb5bd7a0d8d79c128a8dc5021999ffbc0b141816b91571d55f3d8",
+      "repositoryRef": "repo:nvidia:jetson:common",
+      "snapshotRef": "snapshot:nvidia:apt:sha256:1624dba6de6fb5bd7a0d8d79c128a8dc5021999ffbc0b141816b91571d55f3d8",
+      "suite": "r36.4",
+      "component": "main",
+      "architecture": "arm64",
+      "coverage": "partial",
+      "name": "r36.4 main arm64",
+      "evidenceRefs": [
+        "ev:sha256:c9eb7e727307c99b5723d4a36394a5119f470d32895296fc80e619a8a8156889"
+      ]
+    }
+  ],
+  "capabilities": [],
+  "providers": [],
+  "relations": [
+    {
+      "id": "rel:sha256:d9400fbe7b8a45d25e8555eb8c753c93aba76687060e3e48a268032c3770c38c",
+      "subject": "release:nvidia:jetpack:6.2.1:ga",
+      "predicate": "targets_platform",
+      "object": {
+        "ref": "platform:nvidia:l4t:36.4.4"
+      },
+      "basis": "declared",
+      "parseStatus": "parsed",
+      "scope": {
+        "hardwareRefs": [
+          "hw:nvidia:jetson-agx-orin-series",
+          "hw:nvidia:jetson-orin-nx-series",
+          "hw:nvidia:jetson-orin-nano-series"
+        ]
+      },
+      "evidenceRefs": [
+        "ev:sha256:e71732debab0425cee3e65cc078849575f1d680b025a9d63fc5973aa9fae4369"
+      ]
+    },
+    {
+      "id": "rel:sha256:e68ff36832cc65d03880dee7408b67eecab9da51b5bc1c67c0227769271ae0ad",
+      "subject": "dist:nvidia:pytorch:wheel:23.05",
+      "predicate": "supports",
+      "object": {
+        "kind": "releaseSelector",
+        "product": "jetpack",
+        "vendor": "nvidia",
+        "match": "series",
+        "version": "5.1.x",
+        "channel": "ga"
+      },
+      "basis": "declared",
+      "parseStatus": "parsed",
+      "evidenceRefs": [
+        "ev:sha256:a277dd46d6f52f2dd9e57eb88fb20f3022c1aa8f19fab9f66238cceccefc3572"
+      ]
+    },
+    {
+      "id": "rel:sha256:9bd0648005db776a09086c8a6f68c23b789423f750255a99904a22f6f568043d",
+      "subject": "deb:sha256:dd9cb893fbe7f80d2c2348b268f17c8140b18b9dbb674fa8d79facfaa2050c53",
+      "predicate": "listed_in",
+      "object": {
+        "ref": "index:nvidia:jetson:common:r36.4:main:arm64:sha256:1624dba6de6fb5bd7a0d8d79c128a8dc5021999ffbc0b141816b91571d55f3d8"
+      },
+      "basis": "observed",
+      "parseStatus": "parsed",
+      "evidenceRefs": [
+        "ev:sha256:a110514acd37316dc8481793baed44c1ff854f675ae1c7efc53dcda5a2460fa4"
+      ]
+    },
+    {
+      "id": "rel:sha256:02755c4625f4f44e626b2cc5bf9cdfe0e200028c154e1273f57d501009622c2f",
+      "subject": "deb:sha256:dd9cb893fbe7f80d2c2348b268f17c8140b18b9dbb674fa8d79facfaa2050c53",
+      "predicate": "depends_on",
+      "object": {
+        "kind": "deb",
+        "raw": "nvidia-jetpack-runtime (= 6.2.1+b38), nvidia-jetpack-dev (= 6.2.1+b38)",
+        "groups": [
+          {
+            "anyOf": [
+              {
+                "packageName": "nvidia-jetpack-runtime",
+                "version": "6.2.1+b38",
+                "operator": "="
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "packageName": "nvidia-jetpack-dev",
+                "version": "6.2.1+b38",
+                "operator": "="
+              }
+            ]
+          }
+        ]
+      },
+      "basis": "declared",
+      "parseStatus": "parsed",
+      "evidenceRefs": [
+        "ev:sha256:a110514acd37316dc8481793baed44c1ff854f675ae1c7efc53dcda5a2460fa4"
+      ]
+    },
+    {
+      "id": "rel:sha256:a0eeb6e475e10ee9b6a7b6c5ad4418b7a2ae9dea5adbd42e176b34dff242136b",
+      "subject": "deb:sha256:98494de17fc6596475141fa342ab34ce05f6c19d34769cf686628e16398484b7",
+      "predicate": "listed_in",
+      "object": {
+        "ref": "index:nvidia:jetson:common:r36.4:main:arm64:sha256:1624dba6de6fb5bd7a0d8d79c128a8dc5021999ffbc0b141816b91571d55f3d8"
+      },
+      "basis": "observed",
+      "parseStatus": "parsed",
+      "evidenceRefs": [
+        "ev:sha256:074218d133ee8bb31abbfc74184501196a2e4682cae8f7a1e420554f859a00d2"
+      ]
+    },
+    {
+      "id": "rel:sha256:d815cb4bafb6258261ea8e70b787d91bf2d4e6878c797b34d69f7079500df2af",
+      "subject": "deb:sha256:98494de17fc6596475141fa342ab34ce05f6c19d34769cf686628e16398484b7",
+      "predicate": "depends_on",
+      "object": {
+        "kind": "deb",
+        "raw": "libnvinfer10 (= 10.3.0.30-1+cuda12.5), libnvinfer-lean10 (= 10.3.0.30-1+cuda12.5), libnvinfer-plugin10 (= 10.3.0.30-1+cuda12.5), libnvinfer-vc-plugin10 (= 10.3.0.30-1+cuda12.5), libnvinfer-dispatch10 (= 10.3.0.30-1+cuda12.5), libnvonnxparsers10 (= 10.3.0.30-1+cuda12.5)",
+        "groups": [
+          {
+            "anyOf": [
+              {
+                "packageName": "libnvinfer10",
+                "version": "10.3.0.30-1+cuda12.5",
+                "operator": "="
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "packageName": "libnvinfer-lean10",
+                "version": "10.3.0.30-1+cuda12.5",
+                "operator": "="
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "packageName": "libnvinfer-plugin10",
+                "version": "10.3.0.30-1+cuda12.5",
+                "operator": "="
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "packageName": "libnvinfer-vc-plugin10",
+                "version": "10.3.0.30-1+cuda12.5",
+                "operator": "="
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "packageName": "libnvinfer-dispatch10",
+                "version": "10.3.0.30-1+cuda12.5",
+                "operator": "="
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "packageName": "libnvonnxparsers10",
+                "version": "10.3.0.30-1+cuda12.5",
+                "operator": "="
+              }
+            ]
+          }
+        ]
+      },
+      "basis": "declared",
+      "parseStatus": "parsed",
+      "evidenceRefs": [
+        "ev:sha256:074218d133ee8bb31abbfc74184501196a2e4682cae8f7a1e420554f859a00d2"
+      ]
+    },
+    {
+      "id": "rel:sha256:b4e04b062e66e4b1fb57616e307f7cdc3c930bc4d901de03d08a3b33b7bb5166",
+      "subject": "deb:sha256:86bc05dc389a94146c698e175505c7ca6b45d54d87f08865caf39fa92d0771c9",
+      "predicate": "listed_in",
+      "object": {
+        "ref": "index:nvidia:jetson:common:r36.4:main:arm64:sha256:1624dba6de6fb5bd7a0d8d79c128a8dc5021999ffbc0b141816b91571d55f3d8"
+      },
+      "basis": "observed",
+      "parseStatus": "parsed",
+      "evidenceRefs": [
+        "ev:sha256:aa613e0fbfe544480e11b39345efff7dad20c185eb5919f31bb22b9a061673bc"
+      ]
+    },
+    {
+      "id": "rel:sha256:a3191040dabc389499818b69aec487e7ae8995f5e6f8938ac1c6ecbbc05ad2e4",
+      "subject": "deb:sha256:86bc05dc389a94146c698e175505c7ca6b45d54d87f08865caf39fa92d0771c9",
+      "predicate": "depends_on",
+      "object": {
+        "kind": "deb",
+        "raw": "libnvinfer-headers-plugin-dev (= 10.3.0.30-1+cuda12.5), libnvinfer-lean-dev (= 10.3.0.30-1+cuda12.5) | libnvinfer-dispatch-dev (= 10.3.0.30-1+cuda12.5), libnvinfer-vc-plugin10 (= 10.3.0.30-1+cuda12.5)",
+        "groups": [
+          {
+            "anyOf": [
+              {
+                "packageName": "libnvinfer-headers-plugin-dev",
+                "version": "10.3.0.30-1+cuda12.5",
+                "operator": "="
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "packageName": "libnvinfer-lean-dev",
+                "version": "10.3.0.30-1+cuda12.5",
+                "operator": "="
+              },
+              {
+                "packageName": "libnvinfer-dispatch-dev",
+                "version": "10.3.0.30-1+cuda12.5",
+                "operator": "="
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "packageName": "libnvinfer-vc-plugin10",
+                "version": "10.3.0.30-1+cuda12.5",
+                "operator": "="
+              }
+            ]
+          }
+        ]
+      },
+      "basis": "declared",
+      "parseStatus": "parsed",
+      "evidenceRefs": [
+        "ev:sha256:aa613e0fbfe544480e11b39345efff7dad20c185eb5919f31bb22b9a061673bc"
+      ]
+    },
+    {
+      "id": "rel:sha256:398142964c5a83ef2b4758bb283a8f7e38c6138b0508b45040154b4d4ebb479e",
+      "subject": "deb:sha256:2fee755025345a11511e5845d52f3eab3a429e652739b6e15691fd5b98c925e3",
+      "predicate": "listed_in",
+      "object": {
+        "ref": "index:nvidia:jetson:common:r36.4:main:arm64:sha256:1624dba6de6fb5bd7a0d8d79c128a8dc5021999ffbc0b141816b91571d55f3d8"
+      },
+      "basis": "observed",
+      "parseStatus": "parsed",
+      "evidenceRefs": [
+        "ev:sha256:792921e50d4f0b9e3bb4de81e1487e3adfcfe5fd454f95986286a631a7cdc3c7"
+      ]
+    },
+    {
+      "id": "rel:sha256:6bab6f5173917ef65475ffeb6cca439d170b88f586add16766fc7f06495d6e38",
+      "subject": "deb:sha256:2fee755025345a11511e5845d52f3eab3a429e652739b6e15691fd5b98c925e3",
+      "predicate": "depends_on",
+      "object": {
+        "kind": "deb",
+        "raw": "tensorrt-libs (= 10.3.0.30-1+cuda12.5)",
+        "groups": [
+          {
+            "anyOf": [
+              {
+                "packageName": "tensorrt-libs",
+                "version": "10.3.0.30-1+cuda12.5",
+                "operator": "="
+              }
+            ]
+          }
+        ]
+      },
+      "basis": "declared",
+      "parseStatus": "parsed",
+      "evidenceRefs": [
+        "ev:sha256:792921e50d4f0b9e3bb4de81e1487e3adfcfe5fd454f95986286a631a7cdc3c7"
+      ]
+    },
+    {
+      "id": "rel:sha256:8d4c3c6e3c3c23fe82ad442697197eb983ecf166f34edcdd2b776a1a6ab8aae8",
+      "subject": "deb:sha256:2fee755025345a11511e5845d52f3eab3a429e652739b6e15691fd5b98c925e3",
+      "predicate": "conflicts_with",
+      "object": {
+        "kind": "deb",
+        "raw": "libnvinfer-plugin6, libnvinfer-plugin7, libnvinfer6, libnvinfer7, libnvonnxparsers6, libnvonnxparsers7, libnvparsers6, libnvparsers7, python-libnvinfer",
+        "groups": [
+          {
+            "anyOf": [
+              {
+                "packageName": "libnvinfer-plugin6"
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "packageName": "libnvinfer-plugin7"
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "packageName": "libnvinfer6"
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "packageName": "libnvinfer7"
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "packageName": "libnvonnxparsers6"
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "packageName": "libnvonnxparsers7"
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "packageName": "libnvparsers6"
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "packageName": "libnvparsers7"
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "packageName": "python-libnvinfer"
+              }
+            ]
+          }
+        ]
+      },
+      "basis": "declared",
+      "parseStatus": "parsed",
+      "evidenceRefs": [
+        "ev:sha256:792921e50d4f0b9e3bb4de81e1487e3adfcfe5fd454f95986286a631a7cdc3c7"
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "id": "source:jetanvil:registry-0.1",
+      "name": "JetAnvil Registry 0.1",
+      "kind": "baseline",
+      "url": "urn:jetanvil:baseline:registry-0.1"
+    },
+    {
+      "id": "source:nvidia:archive",
+      "name": "NVIDIA archive",
+      "kind": "archive",
+      "url": "https://developer.nvidia.com/embedded/jetpack-archive"
+    },
+    {
+      "id": "source:nvidia:torch",
+      "name": "NVIDIA torch",
+      "kind": "compatibility",
+      "url": "https://docs.nvidia.com/deeplearning/frameworks/install-pytorch-jetson-platform-release-notes/pytorch-jetson-rel.html"
+    },
+    {
+      "id": "source:nvidia:apt",
+      "name": "NVIDIA apt",
+      "kind": "apt",
+      "url": "https://repo.download.nvidia.com/jetson/common/dists/r36.4/main/binary-arm64/Packages.gz"
+    }
+  ],
+  "sourceSnapshots": [
+    {
+      "id": "snapshot:jetanvil:registry-0.1:sha256:82ebeaa6db5b35b6a37c1f3064fd957d558f2f8a5a88f485ea61b8d537462728",
+      "sourceRef": "source:jetanvil:registry-0.1",
+      "sha256": "82ebeaa6db5b35b6a37c1f3064fd957d558f2f8a5a88f485ea61b8d537462728",
+      "signatureStatus": "unverified"
+    },
+    {
+      "id": "snapshot:nvidia:archive:sha256:e1dbfadd95873a99e30cf67b86461be5b7962f6a13183a90a0524edc4d0e260a",
+      "sourceRef": "source:nvidia:archive",
+      "sha256": "e1dbfadd95873a99e30cf67b86461be5b7962f6a13183a90a0524edc4d0e260a",
+      "signatureStatus": "unverified"
+    },
+    {
+      "id": "snapshot:nvidia:torch:sha256:6331bb3f76c3ec3dbc7cdd885db529504a6772154f739c72bd3a7f23a97f4e12",
+      "sourceRef": "source:nvidia:torch",
+      "sha256": "6331bb3f76c3ec3dbc7cdd885db529504a6772154f739c72bd3a7f23a97f4e12",
+      "signatureStatus": "unverified"
+    },
+    {
+      "id": "snapshot:nvidia:apt:sha256:1624dba6de6fb5bd7a0d8d79c128a8dc5021999ffbc0b141816b91571d55f3d8",
+      "sourceRef": "source:nvidia:apt",
+      "sha256": "1624dba6de6fb5bd7a0d8d79c128a8dc5021999ffbc0b141816b91571d55f3d8",
+      "signatureStatus": "unverified"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev:sha256:e71732debab0425cee3e65cc078849575f1d680b025a9d63fc5973aa9fae4369",
+      "snapshotRef": "snapshot:jetanvil:registry-0.1:sha256:82ebeaa6db5b35b6a37c1f3064fd957d558f2f8a5a88f485ea61b8d537462728",
+      "upstreamSnapshotRef": "snapshot:nvidia:archive:sha256:e1dbfadd95873a99e30cf67b86461be5b7962f6a13183a90a0524edc4d0e260a",
+      "locator": {
+        "kind": "jsonPointer",
+        "pointer": "/orin_nano/2"
+      },
+      "raw": {
+        "jetpack": "6.2.1",
+        "l4t": "36.4.4",
+        "hardware": "Jetson AGX Orin Series, Jetson Orin NX Series, Jetson Orin Nano Series"
+      },
+      "parseStatus": "parsed"
+    },
+    {
+      "id": "ev:sha256:a277dd46d6f52f2dd9e57eb88fb20f3022c1aa8f19fab9f66238cceccefc3572",
+      "snapshotRef": "snapshot:jetanvil:registry-0.1:sha256:82ebeaa6db5b35b6a37c1f3064fd957d558f2f8a5a88f485ea61b8d537462728",
+      "upstreamSnapshotRef": "snapshot:nvidia:torch:sha256:6331bb3f76c3ec3dbc7cdd885db529504a6772154f739c72bd3a7f23a97f4e12",
+      "locator": {
+        "kind": "jsonPointer",
+        "pointer": "/pytorch_all/37"
+      },
+      "raw": {
+        "torch": "2.0.0",
+        "container": null,
+        "wheel": "23.05",
+        "jetpack": "5.1.x"
+      },
+      "parseStatus": "parsed"
+    },
+    {
+      "id": "ev:sha256:b8ea9e47842e944497132c6cd0f2b2a45fa3f65a40b7791918e6a8ea9c974f18",
+      "snapshotRef": "snapshot:jetanvil:registry-0.1:sha256:82ebeaa6db5b35b6a37c1f3064fd957d558f2f8a5a88f485ea61b8d537462728",
+      "upstreamSnapshotRef": "snapshot:nvidia:torch:sha256:6331bb3f76c3ec3dbc7cdd885db529504a6772154f739c72bd3a7f23a97f4e12",
+      "locator": {
+        "kind": "jsonPointer",
+        "pointer": "/pytorch_all/0"
+      },
+      "raw": {
+        "torch": null,
+        "container": "26.12",
+        "wheel": "-",
+        "jetpack": "7.1"
+      },
+      "parseStatus": "parsed"
+    },
+    {
+      "id": "ev:sha256:5b410ecd1ccbb2c54d0dfef9d980f1a199eda54646c9680a862caacf30957a24",
+      "snapshotRef": "snapshot:jetanvil:registry-0.1:sha256:82ebeaa6db5b35b6a37c1f3064fd957d558f2f8a5a88f485ea61b8d537462728",
+      "upstreamSnapshotRef": "snapshot:nvidia:torch:sha256:6331bb3f76c3ec3dbc7cdd885db529504a6772154f739c72bd3a7f23a97f4e12",
+      "locator": {
+        "kind": "jsonPointer",
+        "pointer": "/pytorch_all/42/wheel"
+      },
+      "raw": "22.09, 22,10",
+      "parseStatus": "partial",
+      "unparsedFragments": [
+        "22,10"
+      ]
+    },
+    {
+      "id": "ev:sha256:c9eb7e727307c99b5723d4a36394a5119f470d32895296fc80e619a8a8156889",
+      "snapshotRef": "snapshot:jetanvil:registry-0.1:sha256:82ebeaa6db5b35b6a37c1f3064fd957d558f2f8a5a88f485ea61b8d537462728",
+      "upstreamSnapshotRef": "snapshot:nvidia:apt:sha256:1624dba6de6fb5bd7a0d8d79c128a8dc5021999ffbc0b141816b91571d55f3d8",
+      "locator": {
+        "kind": "jsonPointer",
+        "pointer": "/sources/apt"
+      },
+      "raw": {
+        "url": "https://repo.download.nvidia.com/jetson/common/dists/r36.4/main/binary-arm64/Packages.gz",
+        "sha256": "1624dba6de6fb5bd7a0d8d79c128a8dc5021999ffbc0b141816b91571d55f3d8"
+      },
+      "parseStatus": "parsed"
+    },
+    {
+      "id": "ev:sha256:a110514acd37316dc8481793baed44c1ff854f675ae1c7efc53dcda5a2460fa4",
+      "snapshotRef": "snapshot:jetanvil:registry-0.1:sha256:82ebeaa6db5b35b6a37c1f3064fd957d558f2f8a5a88f485ea61b8d537462728",
+      "upstreamSnapshotRef": "snapshot:nvidia:apt:sha256:1624dba6de6fb5bd7a0d8d79c128a8dc5021999ffbc0b141816b91571d55f3d8",
+      "locator": {
+        "kind": "jsonPointer",
+        "pointer": "/common_arm64/30"
+      },
+      "raw": {
+        "Package": "nvidia-jetpack",
+        "Version": "6.2.1+b38",
+        "Architecture": "arm64",
+        "Depends": "nvidia-jetpack-runtime (= 6.2.1+b38), nvidia-jetpack-dev (= 6.2.1+b38)",
+        "Filename": "pool/main/n/nvidia-jetpack/nvidia-jetpack_6.2.1+b38_arm64.deb",
+        "SHA256": "dd9cb893fbe7f80d2c2348b268f17c8140b18b9dbb674fa8d79facfaa2050c53"
+      },
+      "parseStatus": "parsed"
+    },
+    {
+      "id": "ev:sha256:074218d133ee8bb31abbfc74184501196a2e4682cae8f7a1e420554f859a00d2",
+      "snapshotRef": "snapshot:jetanvil:registry-0.1:sha256:82ebeaa6db5b35b6a37c1f3064fd957d558f2f8a5a88f485ea61b8d537462728",
+      "upstreamSnapshotRef": "snapshot:nvidia:apt:sha256:1624dba6de6fb5bd7a0d8d79c128a8dc5021999ffbc0b141816b91571d55f3d8",
+      "locator": {
+        "kind": "jsonPointer",
+        "pointer": "/common_arm64/10"
+      },
+      "raw": {
+        "Package": "libnvinfer-bin",
+        "Version": "10.3.0.30-1+cuda12.5",
+        "Architecture": "arm64",
+        "Depends": "libnvinfer10 (= 10.3.0.30-1+cuda12.5), libnvinfer-lean10 (= 10.3.0.30-1+cuda12.5), libnvinfer-plugin10 (= 10.3.0.30-1+cuda12.5), libnvinfer-vc-plugin10 (= 10.3.0.30-1+cuda12.5), libnvinfer-dispatch10 (= 10.3.0.30-1+cuda12.5), libnvonnxparsers10 (= 10.3.0.30-1+cuda12.5)",
+        "Filename": "pool/main/t/tensorrt/libnvinfer-bin_10.3.0.30-1+cuda12.5_arm64.deb",
+        "SHA256": "98494de17fc6596475141fa342ab34ce05f6c19d34769cf686628e16398484b7"
+      },
+      "parseStatus": "parsed"
+    },
+    {
+      "id": "ev:sha256:aa613e0fbfe544480e11b39345efff7dad20c185eb5919f31bb22b9a061673bc",
+      "snapshotRef": "snapshot:jetanvil:registry-0.1:sha256:82ebeaa6db5b35b6a37c1f3064fd957d558f2f8a5a88f485ea61b8d537462728",
+      "upstreamSnapshotRef": "snapshot:nvidia:apt:sha256:1624dba6de6fb5bd7a0d8d79c128a8dc5021999ffbc0b141816b91571d55f3d8",
+      "locator": {
+        "kind": "jsonPointer",
+        "pointer": "/common_arm64/21"
+      },
+      "raw": {
+        "Package": "libnvinfer-vc-plugin-dev",
+        "Version": "10.3.0.30-1+cuda12.5",
+        "Architecture": "arm64",
+        "Depends": "libnvinfer-headers-plugin-dev (= 10.3.0.30-1+cuda12.5), libnvinfer-lean-dev (= 10.3.0.30-1+cuda12.5) | libnvinfer-dispatch-dev (= 10.3.0.30-1+cuda12.5), libnvinfer-vc-plugin10 (= 10.3.0.30-1+cuda12.5)",
+        "Filename": "pool/main/t/tensorrt/libnvinfer-vc-plugin-dev_10.3.0.30-1+cuda12.5_arm64.deb",
+        "SHA256": "86bc05dc389a94146c698e175505c7ca6b45d54d87f08865caf39fa92d0771c9"
+      },
+      "parseStatus": "parsed"
+    },
+    {
+      "id": "ev:sha256:792921e50d4f0b9e3bb4de81e1487e3adfcfe5fd454f95986286a631a7cdc3c7",
+      "snapshotRef": "snapshot:jetanvil:registry-0.1:sha256:82ebeaa6db5b35b6a37c1f3064fd957d558f2f8a5a88f485ea61b8d537462728",
+      "upstreamSnapshotRef": "snapshot:nvidia:apt:sha256:1624dba6de6fb5bd7a0d8d79c128a8dc5021999ffbc0b141816b91571d55f3d8",
+      "locator": {
+        "kind": "jsonPointer",
+        "pointer": "/common_arm64/39"
+      },
+      "raw": {
+        "Package": "nvidia-tensorrt",
+        "Version": "6.2.1+b38",
+        "Architecture": "arm64",
+        "Depends": "tensorrt-libs (= 10.3.0.30-1+cuda12.5)",
+        "Conflicts": "libnvinfer-plugin6, libnvinfer-plugin7, libnvinfer6, libnvinfer7, libnvonnxparsers6, libnvonnxparsers7, libnvparsers6, libnvparsers7, python-libnvinfer",
+        "Filename": "pool/main/n/nvidia-tensorrt/nvidia-tensorrt_6.2.1+b38_arm64.deb",
+        "SHA256": "2fee755025345a11511e5845d52f3eab3a429e652739b6e15691fd5b98c925e3"
+      },
+      "parseStatus": "parsed"
+    }
+  ],
+  "verifications": []
+}

@@ -1,0 +1,296 @@
+import * as vscode from "vscode";
+import type { Execution, ExecutionStatus, TaskStatus } from "@jetanvil/controller";
+import type { TaskName } from "@jetanvil/core";
+import { scenarioLabels, type ViewState } from "./protocol.ts";
+
+const tasks: Record<TaskName, [string, string, string]> = {
+  configure: ["Configure", "Validate YAML", "settings"],
+  prepare: ["Prepare", "Resolve packages", "cloud-download"],
+  build: ["Build", "Build engine", "tools"],
+  deploy: ["Deploy", "Stage artifacts", "cloud-upload"],
+  run: ["Run", "Launch app", "play"],
+  verify: ["Verify", "Check deployment", "checklist"],
+};
+
+const statusLabels: Record<TaskStatus | ExecutionStatus, string> = {
+  pending: "Pending",
+  running: "Running",
+  canceling: "Canceling",
+  succeeded: "Succeeded",
+  failed: "Failed",
+  skipped: "Skipped",
+  blocked: "Blocked",
+  canceled: "Canceled",
+};
+
+function executionLabel(execution: Execution): string {
+  const step = execution.tasks.find((t) => t.status === "running");
+  const label = statusLabels[execution.status];
+  return step ? label + " · " + tasks[step.id][0] : label;
+}
+
+function sourceName({ source, preview }: ViewState): string {
+  switch (source.kind) {
+    case "none":
+      return "Unbound";
+    case "simulation":
+      return "Simulated";
+    case "runner":
+      return source.deviceId === "local" ? "Local observation" : "Simulated Orin Nano";
+    case "imported":
+      return preview?.device?.source === "simulated" ? "Imported simulation" : "Imported";
+  }
+}
+
+function item(
+  id: string,
+  label: string,
+  icon: string,
+  description: string,
+  command?: string,
+  args?: string[],
+  tooltip?: string,
+): vscode.TreeItem {
+  return {
+    id,
+    label,
+    description,
+    tooltip,
+    iconPath: new vscode.ThemeIcon(icon),
+    command: command ? { command: "jetanvil." + command, title: label, arguments: args } : undefined,
+  };
+}
+
+function projectRows(state: ViewState) {
+  const { environment, environments, issues, project, dirty } = state;
+  const config = item("yaml", "jetanvil.yaml", "file-code", dirty ? "Unsaved" : "", "openYaml");
+  if (issues?.length) {
+    return [
+      config,
+      item(
+        "issues",
+        "Configuration error",
+        "error",
+        String(issues.length),
+        "openYaml",
+        [],
+        issues[0]?.message,
+      ),
+    ];
+  }
+  return [
+    item("project", project, "project", "Workspace", "plan"),
+    config,
+    ...environments.map((name) => {
+      const active = name === environment;
+      return item(
+        "env:" + name,
+        name,
+        active ? "circle-filled" : "circle-outline",
+        active ? "Active" : "",
+        "selectEnvironment",
+        [name],
+        state.environmentDetails?.[name],
+      );
+    }),
+  ];
+}
+
+function taskRows({ available, requested, preview, execution, project, environment }: ViewState) {
+  const active =
+    execution?.project === project &&
+    execution.environment === environment &&
+    execution.requested.join() === requested.join()
+      ? execution
+      : undefined;
+  // Submit just the clicked task. Adding its parents as explicit requests changes Core's phase selection.
+  const rows = available.map((task) => {
+    const [title, description, icon] = tasks[task];
+    const step = active?.tasks.find((t) => t.id === task);
+    return item(
+      task,
+      title,
+      step?.status === "running" ? "sync~spin" : icon,
+      step ? statusLabels[step.status] : requested.includes(task) ? "Selected" : description,
+      "preview",
+      [task],
+      `Preview ${title} and its prerequisites.` +
+        (step ? " Local rehearsal · " + statusLabels[step.status] : ""),
+    );
+  });
+  if (preview?.plan.configuration.inference?.engine === "existing") {
+    rows.push(item("existing", "Use existing engine", "info", "No build step"));
+  }
+  return rows;
+}
+
+function targetRows(state: ViewState) {
+  const { source, preview } = state;
+  const detail =
+    source.kind === "simulation"
+      ? scenarioLabels[source.scenario]
+      : source.kind === "imported"
+        ? source.label
+        : source.kind === "runner"
+          ? "Read-only"
+          : "Select inputs";
+  const rows = [
+    item(
+      "source",
+      sourceName(state),
+      "arrow-swap",
+      detail,
+      "selectSource",
+      [],
+      "Choose a simulation or import a device inventory. No device connection is required.",
+    ),
+    item("discover", "Discover Devices", "search", state.discovery?.busy ? "Working…" : "", "discover"),
+    item("inspector", "Device Inspector", "circuit-board", preview?.report?.architecture ?? "", "device"),
+  ];
+  for (const candidate of state.discovery?.devices ?? []) {
+    rows.push(
+      item(
+        "candidate:" + candidate.id,
+        candidate.label,
+        "server",
+        candidate.architecture +
+          (source.kind === "runner" && source.deviceId === candidate.id ? " · Selected" : ""),
+        "inspect",
+        [candidate.id],
+        "Read-only inspection · " +
+          (candidate.id === "local" ? "VS Code workspace host" : "Simulated sample"),
+      ),
+    );
+  }
+  const match = preview?.report?.environments.find((env) => env.name === state.environment);
+  if (match)
+    rows.push(
+      item(
+        "match",
+        match.matched ? "Matched" : "Blocked",
+        match.matched ? "pass" : "warning",
+        match.matched ? match.install + " new · " + match.reuse + " reused" : "Inspect issues",
+        "device",
+        [],
+        match.diagnostics[0],
+      ),
+    );
+  const device = preview?.device;
+  if (device?.deviceId && source.kind !== "runner")
+    rows.push(item("device", device.deviceId, "server", "Device ID"));
+  // These are project constraints. An imported inventory may describe a different target.
+  const env = preview?.plan.configuration.environment;
+  if (env) {
+    const { hardwareRef, releaseRef, platformRef, architecture, mode } = env.target;
+    const hardware = hardwareRef.replace(/^hw:nvidia:/, "");
+    const release = releaseRef
+      .replace(/^release:nvidia:jetpack:/, "")
+      .replace(/:ga$/, "")
+      .replace(":", " ");
+    const platform = platformRef.replace(/^platform:nvidia:l4t:/, "");
+    rows.push(
+      item("hardware", hardware, "circuit-board", "Project target", "configuration"),
+      item("release", "JetPack " + release, "package", "L4T " + platform, "configuration"),
+      item("architecture", architecture, "chip", mode, "configuration"),
+    );
+    if (env.minMemoryMiB)
+      rows.push(item("memory", "Minimum memory", "layers", env.minMemoryMiB + " MiB", "configuration"));
+  }
+  return rows;
+}
+
+function inspectRows({ preview, loading, error, execution }: ViewState) {
+  const plan = preview?.plan;
+  const resolution = plan?.resolution;
+  const status = loading ? "Analyzing" : error ? "Error" : !plan ? "" : plan.ok ? "Preview" : "Blocked";
+  return [
+    item("plan", "Task Plan", "tasklist", status, "plan"),
+    item(
+      "dependencies",
+      "Dependencies",
+      "list-tree",
+      resolution?.ok ? `${resolution.install.length} new · ${resolution.reuse.length} reused` : "",
+      "dependencies",
+    ),
+    item("configuration", "Configuration Sources", "references", "", "configuration"),
+    item("logs", "Execution Log", "output", execution ? executionLabel(execution) : "", "showLogs"),
+  ];
+}
+
+export async function pickEnvironment(state: ViewState): Promise<string | undefined> {
+  const choices = state.environments.map((name) => ({
+    label: name,
+    description: name === state.environment ? "Active" : undefined,
+    detail: state.environmentDetails?.[name],
+  }));
+  const choice = await vscode.window.showQuickPick(choices, {
+    title: "JetAnvil · Switch Environment",
+    placeHolder: "Filter by environment or target",
+    matchOnDetail: true,
+  });
+  return choice?.label;
+}
+
+const sections = { project: projectRows, tasks: taskRows, target: targetRows, inspect: inspectRows };
+
+export class NativeViews {
+  readonly #changed = new vscode.EventEmitter<void>();
+  readonly #status = vscode.window.createStatusBarItem(
+    "jetanvil.environment",
+    vscode.StatusBarAlignment.Left,
+    30,
+  );
+  #state?: ViewState;
+
+  constructor(context: vscode.ExtensionContext) {
+    this.#status.name = "JetAnvil Environment";
+    context.subscriptions.push(this.#changed, this.#status);
+    for (const [view, rows] of Object.entries(sections)) {
+      context.subscriptions.push(
+        vscode.window.registerTreeDataProvider<vscode.TreeItem>("jetanvil." + view, {
+          onDidChangeTreeData: this.#changed.event,
+          getTreeItem: (row) => row,
+          getChildren: (parent) => {
+            if (parent || !this.#state) return [];
+            if (view !== "project" && this.#state.issues?.length) return [];
+            return rows(this.#state);
+          },
+        }),
+      );
+    }
+  }
+
+  update(state: ViewState | undefined): void {
+    this.#state = state;
+    this.#changed.fire();
+    if (!state) {
+      this.#status.command = undefined;
+      this.#status.hide();
+      return;
+    }
+    const execution = state.execution;
+    if (state.discovery?.busy) {
+      this.#status.command = "jetanvil.cancelProbe";
+      this.#status.text =
+        "$(sync~spin) JetAnvil · " +
+        (state.discovery.busy === "inspect" ? "Inspecting device" : "Discovering devices");
+      this.#status.tooltip = "Cancel the read-only device probe";
+    } else if (execution?.status === "running" || execution?.status === "canceling") {
+      this.#status.command = "jetanvil.showLogs";
+      this.#status.text = `$(sync~spin) JetAnvil · ${execution.environment} · ${executionLabel(execution)}`;
+      this.#status.tooltip = "Show local rehearsal logs for " + execution.project;
+    } else if (state.issues?.length) {
+      this.#status.command = "jetanvil.openYaml";
+      this.#status.text = "$(error) JetAnvil · Configuration error";
+      this.#status.tooltip = "Open jetanvil.yaml to inspect configuration errors.";
+    } else {
+      this.#status.command = "jetanvil.selectEnvironment";
+      this.#status.text = `$(circuit-board) JetAnvil · ${state.environment} · ${sourceName(state)}`;
+      this.#status.tooltip =
+        state.source.kind === "runner"
+          ? state.project + " · Switch environment\nRead-only snapshot"
+          : `${state.project} · Switch environment\nNo device connected`;
+    }
+    this.#status.show();
+  }
+}

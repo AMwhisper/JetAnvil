@@ -1,0 +1,255 @@
+{
+  "schemaVersion": 2,
+  "metadata": {
+    "snapshotId": "registry:sha256:67085962e9422508b6f9ac375bc17202ec020aa4899b629dcad452dbfd23a0bc",
+    "generatedAt": "2026-01-01T00:00:00Z",
+    "generatorVersion": "fixture-1",
+    "normalizationVersion": "1",
+    "description": "Synthetic catalog. No software was downloaded and no hardware test was performed."
+  },
+  "hardware": [],
+  "platforms": [],
+  "releases": [],
+  "stacks": [
+    {
+      "id": "stack:example:sdk:custom:1.0.0",
+      "name": "Example SDK",
+      "vendor": "example",
+      "key": "sdk",
+      "profile": "custom",
+      "version": "1.0.0",
+      "definition": {
+        "kind": "componentSet",
+        "componentRefs": [
+          "wheel:sha256:bbb68ecbd15edb4a4129b6e6cb02c242ce9426e111ea102b0dde3f7b5cdaba43",
+          "oci:sha256:65bce4850505a856d08d8ec30a65f849f27a3517e6e85ffd13eaa569273d4f85"
+        ]
+      },
+      "evidenceRefs": [
+        "ev:sha256:b038c07625d165debcc4c03c9edae0057fab86c468c8d7c6ee921692bb37194c"
+      ]
+    }
+  ],
+  "software": [
+    {
+      "id": "software:example:echo",
+      "name": "Example Echo",
+      "vendor": "example",
+      "key": "echo",
+      "category": "tool",
+      "evidenceRefs": [
+        "ev:sha256:b038c07625d165debcc4c03c9edae0057fab86c468c8d7c6ee921692bb37194c"
+      ]
+    }
+  ],
+  "builds": [
+    {
+      "id": "build:example:echo:1.0.0",
+      "name": "Example Echo 1.0.0",
+      "softwareRef": "software:example:echo",
+      "versionRaw": "1.0.0",
+      "versionScheme": "pep440",
+      "evidenceRefs": [
+        "ev:sha256:b038c07625d165debcc4c03c9edae0057fab86c468c8d7c6ee921692bb37194c"
+      ]
+    }
+  ],
+  "distributions": [
+    {
+      "id": "dist:example:echo:wheel:1.0.0",
+      "name": "Example Echo wheel",
+      "publisher": "example",
+      "softwareRef": "software:example:echo",
+      "buildRef": "build:example:echo:1.0.0",
+      "channel": "wheel",
+      "releaseLabel": "1.0.0",
+      "evidenceRefs": [
+        "ev:sha256:b038c07625d165debcc4c03c9edae0057fab86c468c8d7c6ee921692bb37194c"
+      ]
+    },
+    {
+      "id": "dist:example:echo:container:1.0.0",
+      "name": "Example Echo container",
+      "publisher": "example",
+      "softwareRef": "software:example:echo",
+      "buildRef": "build:example:echo:1.0.0",
+      "channel": "container",
+      "releaseLabel": "1.0.0",
+      "evidenceRefs": [
+        "ev:sha256:b038c07625d165debcc4c03c9edae0057fab86c468c8d7c6ee921692bb37194c"
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "wheel:sha256:bbb68ecbd15edb4a4129b6e6cb02c242ce9426e111ea102b0dde3f7b5cdaba43",
+      "name": "Example Echo wheel",
+      "format": "wheel",
+      "digests": {
+        "sha256": "bbb68ecbd15edb4a4129b6e6cb02c242ce9426e111ea102b0dde3f7b5cdaba43"
+      },
+      "integrityStatus": "declared",
+      "distributionRef": "dist:example:echo:wheel:1.0.0",
+      "filename": "example_echo-1.0.0-py3-none-any.whl",
+      "pythonTag": "py3",
+      "abiTag": "none",
+      "platformTag": "any",
+      "evidenceRefs": [
+        "ev:sha256:b038c07625d165debcc4c03c9edae0057fab86c468c8d7c6ee921692bb37194c"
+      ]
+    },
+    {
+      "id": "oci:sha256:65bce4850505a856d08d8ec30a65f849f27a3517e6e85ffd13eaa569273d4f85",
+      "name": "Example Echo container",
+      "format": "oci",
+      "digests": {
+        "sha256": "65bce4850505a856d08d8ec30a65f849f27a3517e6e85ffd13eaa569273d4f85"
+      },
+      "integrityStatus": "declared",
+      "distributionRef": "dist:example:echo:container:1.0.0",
+      "image": "registry.example.invalid/echo",
+      "tag": "1.0.0",
+      "architecture": "arm64",
+      "evidenceRefs": [
+        "ev:sha256:b038c07625d165debcc4c03c9edae0057fab86c468c8d7c6ee921692bb37194c"
+      ]
+    }
+  ],
+  "repositories": [],
+  "repositoryIndexes": [],
+  "capabilities": [
+    {
+      "id": "example.echo",
+      "name": "Echo",
+      "description": "Return the input text.",
+      "evidenceRefs": [
+        "ev:sha256:b038c07625d165debcc4c03c9edae0057fab86c468c8d7c6ee921692bb37194c"
+      ]
+    }
+  ],
+  "providers": [
+    {
+      "id": "provider:example:echo-container",
+      "name": "Example Echo container",
+      "vendor": "example",
+      "key": "echo-container",
+      "kind": "container",
+      "adapter": "example.echo",
+      "artifactRef": "oci:sha256:65bce4850505a856d08d8ec30a65f849f27a3517e6e85ffd13eaa569273d4f85",
+      "buildRef": "build:example:echo:1.0.0",
+      "evidenceRefs": [
+        "ev:sha256:b038c07625d165debcc4c03c9edae0057fab86c468c8d7c6ee921692bb37194c"
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "id": "rel:sha256:6e120185aeb892296a69398f0986634c9cc018c064e6249cc321a381bb7b9136",
+      "subject": "provider:example:echo-container",
+      "predicate": "provides",
+      "object": {
+        "ref": "example.echo"
+      },
+      "scope": {
+        "modes": [
+          "container"
+        ],
+        "architectures": [
+          "arm64"
+        ]
+      },
+      "basis": "verified",
+      "parseStatus": "parsed",
+      "evidenceRefs": [
+        "ev:sha256:b038c07625d165debcc4c03c9edae0057fab86c468c8d7c6ee921692bb37194c",
+        "ev:sha256:ce927db9996818e6b4e854bb89e6b2e901fd8c3a50d29b974ce0f4431d5fd777"
+      ],
+      "verificationRefs": [
+        "verification:sha256:7dc097d504003679c2ee1001ed5d1ccb1ad743b00639495de7a47483f56d3d77"
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "id": "source:example:catalog",
+      "name": "Example synthetic catalog",
+      "kind": "catalog",
+      "url": "urn:example:catalog:1"
+    }
+  ],
+  "sourceSnapshots": [
+    {
+      "id": "snapshot:example:catalog:sha256:2ee8c7ea9175ac63261eeb9256555eba3b2041d054f2b4cce2898ba6977f66fe",
+      "sourceRef": "source:example:catalog",
+      "sha256": "2ee8c7ea9175ac63261eeb9256555eba3b2041d054f2b4cce2898ba6977f66fe",
+      "signatureStatus": "unverified"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev:sha256:b038c07625d165debcc4c03c9edae0057fab86c468c8d7c6ee921692bb37194c",
+      "snapshotRef": "snapshot:example:catalog:sha256:2ee8c7ea9175ac63261eeb9256555eba3b2041d054f2b4cce2898ba6977f66fe",
+      "locator": {
+        "kind": "jsonPointer",
+        "pointer": "/catalog"
+      },
+      "raw": {
+        "product": "Example Echo",
+        "version": "1.0.0",
+        "wheel": {
+          "filename": "example_echo-1.0.0-py3-none-any.whl",
+          "sha256": "bbb68ecbd15edb4a4129b6e6cb02c242ce9426e111ea102b0dde3f7b5cdaba43"
+        },
+        "container": {
+          "image": "registry.example.invalid/echo",
+          "tag": "1.0.0",
+          "architecture": "arm64",
+          "sha256": "65bce4850505a856d08d8ec30a65f849f27a3517e6e85ffd13eaa569273d4f85"
+        },
+        "bundle": "Example SDK",
+        "capability": "example.echo",
+        "provider": "echo-container"
+      },
+      "parseStatus": "parsed"
+    },
+    {
+      "id": "ev:sha256:ce927db9996818e6b4e854bb89e6b2e901fd8c3a50d29b974ce0f4431d5fd777",
+      "snapshotRef": "snapshot:example:catalog:sha256:2ee8c7ea9175ac63261eeb9256555eba3b2041d054f2b4cce2898ba6977f66fe",
+      "locator": {
+        "kind": "jsonPointer",
+        "pointer": "/checks~1~0simulated"
+      },
+      "raw": {
+        "simulated": true,
+        "provider": "echo-container",
+        "capability": "example.echo",
+        "architecture": "arm64",
+        "mode": "container",
+        "checkedAt": "2026-01-01T00:00:00Z",
+        "result": "pass"
+      },
+      "parseStatus": "parsed"
+    }
+  ],
+  "verifications": [
+    {
+      "id": "verification:sha256:7dc097d504003679c2ee1001ed5d1ccb1ad743b00639495de7a47483f56d3d77",
+      "subjectRef": "rel:sha256:6e120185aeb892296a69398f0986634c9cc018c064e6249cc321a381bb7b9136",
+      "method": "execution",
+      "result": "pass",
+      "checkedAt": "2026-01-01T00:00:00Z",
+      "scope": {
+        "modes": [
+          "container"
+        ],
+        "architectures": [
+          "arm64"
+        ]
+      },
+      "evidenceRefs": [
+        "ev:sha256:ce927db9996818e6b4e854bb89e6b2e901fd8c3a50d29b974ce0f4431d5fd777"
+      ],
+      "note": "Simulated result for this contract fixture only."
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "JetAnvil: build extension",
+      "type": "npm",
+      "script": "vscode:build",
+      "problemMatcher": "$tsc",
+      "options": {
+        "env": {
+          "JETANVIL_DEBUG": "1"
+        }
+      }
+    }
+  ]
+}

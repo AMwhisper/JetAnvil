@@ -1,0 +1,1868 @@
+{
+  "formatVersion": 1,
+  "provides": {
+    "aufs-dev, linux-kernel-headers": [
+      {
+        "packageName": "aufs-dev"
+      },
+      {
+        "packageName": "linux-kernel-headers"
+      }
+    ],
+    "binutils-gold, elf-binutils": [
+      {
+        "packageName": "binutils-gold"
+      },
+      {
+        "packageName": "elf-binutils"
+      }
+    ],
+    "c++-compiler, c++abi2-dev": [
+      {
+        "packageName": "c++-compiler"
+      },
+      {
+        "packageName": "c++abi2-dev"
+      }
+    ],
+    "c++-compiler, g++-aarch64-linux-gnu (= 4:11.2.0-1ubuntu1)": [
+      {
+        "packageName": "c++-compiler"
+      },
+      {
+        "packageName": "g++-aarch64-linux-gnu",
+        "version": "4:11.2.0-1ubuntu1"
+      }
+    ],
+    "c-compiler": [
+      {
+        "packageName": "c-compiler"
+      }
+    ],
+    "c-compiler, gcc-aarch64-linux-gnu (= 4:11.2.0-1ubuntu1)": [
+      {
+        "packageName": "c-compiler"
+      },
+      {
+        "packageName": "gcc-aarch64-linux-gnu",
+        "version": "4:11.2.0-1ubuntu1"
+      }
+    ],
+    "cuda-cub-12-6, cuda-thrust-12-6": [
+      {
+        "packageName": "cuda-cub-12-6"
+      },
+      {
+        "packageName": "cuda-thrust-12-6"
+      }
+    ],
+    "dbus-bin (= 1.12.20-2ubuntu4), dbus-daemon (= 1.12.20-2ubuntu4), dbus-session-bus-common (= 1.12.20-2ubuntu4), dbus-system-bus (= 1.12.20-2ubuntu4), dbus-system-bus-common (= 1.12.20-2ubuntu4), default-dbus-system-bus": [
+      {
+        "packageName": "dbus-bin",
+        "version": "1.12.20-2ubuntu4"
+      },
+      {
+        "packageName": "dbus-daemon",
+        "version": "1.12.20-2ubuntu4"
+      },
+      {
+        "packageName": "dbus-session-bus-common",
+        "version": "1.12.20-2ubuntu4"
+      },
+      {
+        "packageName": "dbus-system-bus",
+        "version": "1.12.20-2ubuntu4"
+      },
+      {
+        "packageName": "dbus-system-bus-common",
+        "version": "1.12.20-2ubuntu4"
+      },
+      {
+        "packageName": "default-dbus-system-bus"
+      }
+    ],
+    "dbus-session-bus": [
+      {
+        "packageName": "dbus-session-bus"
+      }
+    ],
+    "dbus-session-bus, default-dbus-session-bus": [
+      {
+        "packageName": "dbus-session-bus"
+      },
+      {
+        "packageName": "default-dbus-session-bus"
+      }
+    ],
+    "dbus-system-bus": [
+      {
+        "packageName": "dbus-system-bus"
+      }
+    ],
+    "debconf-2.0": [
+      {
+        "packageName": "debconf-2.0"
+      }
+    ],
+    "default-logind (= 249.11-0ubuntu3), logind (= 249.11-0ubuntu3)": [
+      {
+        "packageName": "default-logind",
+        "version": "249.11-0ubuntu3"
+      },
+      {
+        "packageName": "logind",
+        "version": "249.11-0ubuntu3"
+      }
+    ],
+    "gds-tools": [
+      {
+        "packageName": "gds-tools"
+      }
+    ],
+    "gnome-icon-theme-symbolic": [
+      {
+        "packageName": "gnome-icon-theme-symbolic"
+      }
+    ],
+    "gsettings-backend": [
+      {
+        "packageName": "gsettings-backend"
+      }
+    ],
+    "gtk2.0-binver-2.10.0": [
+      {
+        "packageName": "gtk2.0-binver-2.10.0"
+      }
+    ],
+    "gtk3-binver-3.0.0": [
+      {
+        "packageName": "gtk3-binver-3.0.0"
+      }
+    ],
+    "hardlink": [
+      {
+        "packageName": "hardlink"
+      }
+    ],
+    "libansicolor-perl (= 5.01), libarchive-tar-perl (= 2.38), libattribute-handlers-perl (= 1.01), libautodie-perl (= 2.34), libcompress-raw-bzip2-perl (= 2.101), libcompress-raw-zlib-perl (= 2.101), libcompress-zlib-perl (= 2.102), libcpan-meta-perl (= 2.150010), libcpan-meta-requirements-perl (= 2.140), libcpan-meta-yaml-perl (= 0.018), libdigest-md5-perl (= 2.58), libdigest-perl (= 1.19), libdigest-sha-perl (= 6.02), libencode-perl (= 3.08), libexperimental-perl (= 0.024), libextutils-cbuilder-perl (= 0.280236), libextutils-command-perl (= 7.62), libextutils-install-perl (= 2.20), libextutils-parsexs-perl (= 3.430000), libfile-spec-perl (= 3.8000), libhttp-tiny-perl (= 0.076), libi18n-langtags-perl (= 0.45), libio-compress-base-perl (= 2.102), libio-compress-bzip2-perl (= 2.102), libio-compress-perl (= 2.102), libio-compress-zlib-perl (= 2.102), libio-zlib-perl (= 1.11), libjson-pp-perl (= 4.06000), liblocale-maketext-perl (= 1.29), liblocale-maketext-simple-perl (= 0.21.01), libmath-bigint-perl (= 1.999818), libmath-complex-perl (= 1.5902), libmime-base64-perl (= 3.16), libmodule-corelist-perl (= 5.20210520), libmodule-load-conditional-perl (= 0.74), libmodule-load-perl (= 0.36), libmodule-metadata-perl (= 1.000037), libnet-perl (= 1:3.13), libnet-ping-perl (= 2.74), libparams-check-perl (= 0.38), libparent-perl (= 0.238), libparse-cpan-meta-perl (= 2.150010), libperl-ostype-perl (= 1.010), libpod-escapes-perl (= 1.07), libpod-simple-perl (= 3.42), libstorable-perl (= 3.23), libsys-syslog-perl (= 0.36), libtest-harness-perl (= 3.43), libtest-simple-perl (= 1.302183), libtest-tester-perl (= 1.302183), libtest-use-ok-perl (= 1.302183), libthread-queue-perl (= 3.14), libthreads-perl (= 2.26), libthreads-shared-perl (= 1.62), libtime-hires-perl (= 1.9767), libtime-local-perl (= 1.3000), libtime-piece-perl (= 1.3401), libunicode-collate-perl (= 1.29), libversion-perl (= 1:0.9928), libversion-requirements-perl, podlators-perl (= 4.14)": [
+      {
+        "packageName": "libansicolor-perl",
+        "version": "5.01"
+      },
+      {
+        "packageName": "libarchive-tar-perl",
+        "version": "2.38"
+      },
+      {
+        "packageName": "libattribute-handlers-perl",
+        "version": "1.01"
+      },
+      {
+        "packageName": "libautodie-perl",
+        "version": "2.34"
+      },
+      {
+        "packageName": "libcompress-raw-bzip2-perl",
+        "version": "2.101"
+      },
+      {
+        "packageName": "libcompress-raw-zlib-perl",
+        "version": "2.101"
+      },
+      {
+        "packageName": "libcompress-zlib-perl",
+        "version": "2.102"
+      },
+      {
+        "packageName": "libcpan-meta-perl",
+        "version": "2.150010"
+      },
+      {
+        "packageName": "libcpan-meta-requirements-perl",
+        "version": "2.140"
+      },
+      {
+        "packageName": "libcpan-meta-yaml-perl",
+        "version": "0.018"
+      },
+      {
+        "packageName": "libdigest-md5-perl",
+        "version": "2.58"
+      },
+      {
+        "packageName": "libdigest-perl",
+        "version": "1.19"
+      },
+      {
+        "packageName": "libdigest-sha-perl",
+        "version": "6.02"
+      },
+      {
+        "packageName": "libencode-perl",
+        "version": "3.08"
+      },
+      {
+        "packageName": "libexperimental-perl",
+        "version": "0.024"
+      },
+      {
+        "packageName": "libextutils-cbuilder-perl",
+        "version": "0.280236"
+      },
+      {
+        "packageName": "libextutils-command-perl",
+        "version": "7.62"
+      },
+      {
+        "packageName": "libextutils-install-perl",
+        "version": "2.20"
+      },
+      {
+        "packageName": "libextutils-parsexs-perl",
+        "version": "3.430000"
+      },
+      {
+        "packageName": "libfile-spec-perl",
+        "version": "3.8000"
+      },
+      {
+        "packageName": "libhttp-tiny-perl",
+        "version": "0.076"
+      },
+      {
+        "packageName": "libi18n-langtags-perl",
+        "version": "0.45"
+      },
+      {
+        "packageName": "libio-compress-base-perl",
+        "version": "2.102"
+      },
+      {
+        "packageName": "libio-compress-bzip2-perl",
+        "version": "2.102"
+      },
+      {
+        "packageName": "libio-compress-perl",
+        "version": "2.102"
+      },
+      {
+        "packageName": "libio-compress-zlib-perl",
+        "version": "2.102"
+      },
+      {
+        "packageName": "libio-zlib-perl",
+        "version": "1.11"
+      },
+      {
+        "packageName": "libjson-pp-perl",
+        "version": "4.06000"
+      },
+      {
+        "packageName": "liblocale-maketext-perl",
+        "version": "1.29"
+      },
+      {
+        "packageName": "liblocale-maketext-simple-perl",
+        "version": "0.21.01"
+      },
+      {
+        "packageName": "libmath-bigint-perl",
+        "version": "1.999818"
+      },
+      {
+        "packageName": "libmath-complex-perl",
+        "version": "1.5902"
+      },
+      {
+        "packageName": "libmime-base64-perl",
+        "version": "3.16"
+      },
+      {
+        "packageName": "libmodule-corelist-perl",
+        "version": "5.20210520"
+      },
+      {
+        "packageName": "libmodule-load-conditional-perl",
+        "version": "0.74"
+      },
+      {
+        "packageName": "libmodule-load-perl",
+        "version": "0.36"
+      },
+      {
+        "packageName": "libmodule-metadata-perl",
+        "version": "1.000037"
+      },
+      {
+        "packageName": "libnet-perl",
+        "version": "1:3.13"
+      },
+      {
+        "packageName": "libnet-ping-perl",
+        "version": "2.74"
+      },
+      {
+        "packageName": "libparams-check-perl",
+        "version": "0.38"
+      },
+      {
+        "packageName": "libparent-perl",
+        "version": "0.238"
+      },
+      {
+        "packageName": "libparse-cpan-meta-perl",
+        "version": "2.150010"
+      },
+      {
+        "packageName": "libperl-ostype-perl",
+        "version": "1.010"
+      },
+      {
+        "packageName": "libpod-escapes-perl",
+        "version": "1.07"
+      },
+      {
+        "packageName": "libpod-simple-perl",
+        "version": "3.42"
+      },
+      {
+        "packageName": "libstorable-perl",
+        "version": "3.23"
+      },
+      {
+        "packageName": "libsys-syslog-perl",
+        "version": "0.36"
+      },
+      {
+        "packageName": "libtest-harness-perl",
+        "version": "3.43"
+      },
+      {
+        "packageName": "libtest-simple-perl",
+        "version": "1.302183"
+      },
+      {
+        "packageName": "libtest-tester-perl",
+        "version": "1.302183"
+      },
+      {
+        "packageName": "libtest-use-ok-perl",
+        "version": "1.302183"
+      },
+      {
+        "packageName": "libthread-queue-perl",
+        "version": "3.14"
+      },
+      {
+        "packageName": "libthreads-perl",
+        "version": "2.26"
+      },
+      {
+        "packageName": "libthreads-shared-perl",
+        "version": "1.62"
+      },
+      {
+        "packageName": "libtime-hires-perl",
+        "version": "1.9767"
+      },
+      {
+        "packageName": "libtime-local-perl",
+        "version": "1.3000"
+      },
+      {
+        "packageName": "libtime-piece-perl",
+        "version": "1.3401"
+      },
+      {
+        "packageName": "libunicode-collate-perl",
+        "version": "1.29"
+      },
+      {
+        "packageName": "libversion-perl",
+        "version": "1:0.9928"
+      },
+      {
+        "packageName": "libversion-requirements-perl"
+      },
+      {
+        "packageName": "podlators-perl",
+        "version": "4.14"
+      }
+    ],
+    "libasound2": [
+      {
+        "packageName": "libasound2"
+      }
+    ],
+    "libavcodec58 (= 7:4.4.1-3ubuntu5)": [
+      {
+        "packageName": "libavcodec58",
+        "version": "7:4.4.1-3ubuntu5"
+      }
+    ],
+    "libavformat58 (= 7:4.4.1-3ubuntu5)": [
+      {
+        "packageName": "libavformat58",
+        "version": "7:4.4.1-3ubuntu5"
+      }
+    ],
+    "libc-dev": [
+      {
+        "packageName": "libc-dev"
+      }
+    ],
+    "libc6-lse": [
+      {
+        "packageName": "libc6-lse"
+      }
+    ],
+    "libcomerr2 (= 1.46.5-2ubuntu1)": [
+      {
+        "packageName": "libcomerr2",
+        "version": "1.46.5-2ubuntu1"
+      }
+    ],
+    "libcrypt1-dev": [
+      {
+        "packageName": "libcrypt1-dev"
+      }
+    ],
+    "libcublas.so.12 (= 12.6.1.4)": [
+      {
+        "packageName": "libcublas.so.12",
+        "version": "12.6.1.4"
+      }
+    ],
+    "libcublas.so.12-dev (= 12.6.1.4)": [
+      {
+        "packageName": "libcublas.so.12-dev",
+        "version": "12.6.1.4"
+      }
+    ],
+    "libcuda.so.12-dev (= 12.6.68)": [
+      {
+        "packageName": "libcuda.so.12-dev",
+        "version": "12.6.68"
+      }
+    ],
+    "libcudart.so.12 (= 12.6.68)": [
+      {
+        "packageName": "libcudart.so.12",
+        "version": "12.6.68"
+      }
+    ],
+    "libcudart.so.12-dev (= 12.6.68)": [
+      {
+        "packageName": "libcudart.so.12-dev",
+        "version": "12.6.68"
+      }
+    ],
+    "libcudla.so.1 (= 12.6.68)": [
+      {
+        "packageName": "libcudla.so.1",
+        "version": "12.6.68"
+      }
+    ],
+    "libcudla.so.1-dev (= 12.6.68)": [
+      {
+        "packageName": "libcudla.so.1-dev",
+        "version": "12.6.68"
+      }
+    ],
+    "libcudnn9": [
+      {
+        "packageName": "libcudnn9"
+      }
+    ],
+    "libcudnn9-dev": [
+      {
+        "packageName": "libcudnn9-dev"
+      }
+    ],
+    "libcudnn9-static": [
+      {
+        "packageName": "libcudnn9-static"
+      }
+    ],
+    "libcufft.so.11 (= 11.2.6.59)": [
+      {
+        "packageName": "libcufft.so.11",
+        "version": "11.2.6.59"
+      }
+    ],
+    "libcufft.so.11-dev (= 11.2.6.59)": [
+      {
+        "packageName": "libcufft.so.11-dev",
+        "version": "11.2.6.59"
+      }
+    ],
+    "libcufile.so.0-dev (= 1.11.1.6)": [
+      {
+        "packageName": "libcufile.so.0-dev",
+        "version": "1.11.1.6"
+      }
+    ],
+    "libcufile0": [
+      {
+        "packageName": "libcufile0"
+      }
+    ],
+    "libcupti.so.12 (= 12.6.68)": [
+      {
+        "packageName": "libcupti.so.12",
+        "version": "12.6.68"
+      }
+    ],
+    "libcupti.so.12-dev (= 12.6.68)": [
+      {
+        "packageName": "libcupti.so.12-dev",
+        "version": "12.6.68"
+      }
+    ],
+    "libcurand.so.10 (= 10.3.7.68)": [
+      {
+        "packageName": "libcurand.so.10",
+        "version": "10.3.7.68"
+      }
+    ],
+    "libcurand.so.10-dev (= 10.3.7.68)": [
+      {
+        "packageName": "libcurand.so.10-dev",
+        "version": "10.3.7.68"
+      }
+    ],
+    "libcusolver.so.11 (= 11.6.4.69)": [
+      {
+        "packageName": "libcusolver.so.11",
+        "version": "11.6.4.69"
+      }
+    ],
+    "libcusolver.so.11-dev (= 11.6.4.69)": [
+      {
+        "packageName": "libcusolver.so.11-dev",
+        "version": "11.6.4.69"
+      }
+    ],
+    "libcusparse.so.12 (= 12.5.3.3)": [
+      {
+        "packageName": "libcusparse.so.12",
+        "version": "12.5.3.3"
+      }
+    ],
+    "libcusparse.so.12-dev (= 12.5.3.3)": [
+      {
+        "packageName": "libcusparse.so.12-dev",
+        "version": "12.5.3.3"
+      }
+    ],
+    "libegl-vendor": [
+      {
+        "packageName": "libegl-vendor"
+      }
+    ],
+    "libexpat-dev": [
+      {
+        "packageName": "libexpat-dev"
+      }
+    ],
+    "libffi8ubuntu1 (= 3.4.2-4)": [
+      {
+        "packageName": "libffi8ubuntu1",
+        "version": "3.4.2-4"
+      }
+    ],
+    "libfile-path-perl (= 2.18), libfile-temp-perl (= 0.2311), libio-socket-ip-perl (= 0.41), libscalar-list-utils-perl (= 1:1.55), libsocket-perl (= 2.031), libxsloader-perl (= 0.30), perlapi-5.34.0": [
+      {
+        "packageName": "libfile-path-perl",
+        "version": "2.18"
+      },
+      {
+        "packageName": "libfile-temp-perl",
+        "version": "0.2311"
+      },
+      {
+        "packageName": "libio-socket-ip-perl",
+        "version": "0.41"
+      },
+      {
+        "packageName": "libscalar-list-utils-perl",
+        "version": "1:1.55"
+      },
+      {
+        "packageName": "libsocket-perl",
+        "version": "2.031"
+      },
+      {
+        "packageName": "libxsloader-perl",
+        "version": "0.30"
+      },
+      {
+        "packageName": "perlapi-5.34.0"
+      }
+    ],
+    "libfontconfig": [
+      {
+        "packageName": "libfontconfig"
+      }
+    ],
+    "libgcc1 (= 1:12-20220319-1ubuntu1)": [
+      {
+        "packageName": "libgcc1",
+        "version": "1:12-20220319-1ubuntu1"
+      }
+    ],
+    "libglx-vendor": [
+      {
+        "packageName": "libglx-vendor"
+      }
+    ],
+    "libgraphite2-2.0.0": [
+      {
+        "packageName": "libgraphite2-2.0.0"
+      }
+    ],
+    "libnpp.so.12 (= 12.3.1.54)": [
+      {
+        "packageName": "libnpp.so.12",
+        "version": "12.3.1.54"
+      }
+    ],
+    "libnpp.so.12-dev (= 12.3.1.54)": [
+      {
+        "packageName": "libnpp.so.12-dev",
+        "version": "12.3.1.54"
+      }
+    ],
+    "libnvJitLink.so.12 (= 12.6.68)": [
+      {
+        "packageName": "libnvJitLink.so.12",
+        "version": "12.6.68"
+      }
+    ],
+    "libnvJitLink.so.12-dev (= 12.6.68)": [
+      {
+        "packageName": "libnvJitLink.so.12-dev",
+        "version": "12.6.68"
+      }
+    ],
+    "libnvfatbin.so.12 (= 12.6.68)": [
+      {
+        "packageName": "libnvfatbin.so.12",
+        "version": "12.6.68"
+      }
+    ],
+    "libnvfatbin.so.12-dev (= 12.6.68)": [
+      {
+        "packageName": "libnvfatbin.so.12-dev",
+        "version": "12.6.68"
+      }
+    ],
+    "libnvrtc.so.12.6 (= 12.6.68)": [
+      {
+        "packageName": "libnvrtc.so.12.6",
+        "version": "12.6.68"
+      }
+    ],
+    "libnvrtc.so.12.6-dev (= 12.6.68)": [
+      {
+        "packageName": "libnvrtc.so.12.6-dev",
+        "version": "12.6.68"
+      }
+    ],
+    "libopencl-1.1-1, libopencl-1.2-1, libopencl-2.0-1, libopencl-2.1-1, libopencl-2.2-1, libopencl-3.0-1, libopencl1": [
+      {
+        "packageName": "libopencl-1.1-1"
+      },
+      {
+        "packageName": "libopencl-1.2-1"
+      },
+      {
+        "packageName": "libopencl-2.0-1"
+      },
+      {
+        "packageName": "libopencl-2.1-1"
+      },
+      {
+        "packageName": "libopencl-2.2-1"
+      },
+      {
+        "packageName": "libopencl-3.0-1"
+      },
+      {
+        "packageName": "libopencl1"
+      }
+    ],
+    "libopencv-dev, libopencv-calib3d-dev, libopencv-core-dev, libopencv-dnn-dev, libopencv-features2d-dev, libopencv-flann-dev, libopencv-gapi-dev, libopencv-highgui-dev, libopencv-imgcodecs-dev, libopencv-imgproc-dev, libopencv-ml-dev, libopencv-objdetect-dev, libopencv-photo-dev, libopencv-stitching-dev, libopencv-ts-dev, libopencv-video-dev, libopencv-videoio-dev": [
+      {
+        "packageName": "libopencv-dev"
+      },
+      {
+        "packageName": "libopencv-calib3d-dev"
+      },
+      {
+        "packageName": "libopencv-core-dev"
+      },
+      {
+        "packageName": "libopencv-dnn-dev"
+      },
+      {
+        "packageName": "libopencv-features2d-dev"
+      },
+      {
+        "packageName": "libopencv-flann-dev"
+      },
+      {
+        "packageName": "libopencv-gapi-dev"
+      },
+      {
+        "packageName": "libopencv-highgui-dev"
+      },
+      {
+        "packageName": "libopencv-imgcodecs-dev"
+      },
+      {
+        "packageName": "libopencv-imgproc-dev"
+      },
+      {
+        "packageName": "libopencv-ml-dev"
+      },
+      {
+        "packageName": "libopencv-objdetect-dev"
+      },
+      {
+        "packageName": "libopencv-photo-dev"
+      },
+      {
+        "packageName": "libopencv-stitching-dev"
+      },
+      {
+        "packageName": "libopencv-ts-dev"
+      },
+      {
+        "packageName": "libopencv-video-dev"
+      },
+      {
+        "packageName": "libopencv-videoio-dev"
+      }
+    ],
+    "libpam-mkhomedir, libpam-motd, libpam-umask": [
+      {
+        "packageName": "libpam-mkhomedir"
+      },
+      {
+        "packageName": "libpam-motd"
+      },
+      {
+        "packageName": "libpam-umask"
+      }
+    ],
+    "libstdc++-dev": [
+      {
+        "packageName": "libstdc++-dev"
+      }
+    ],
+    "libva-driver-abi-1.0, libva-driver-abi-1.1, libva-driver-abi-1.10, libva-driver-abi-1.11, libva-driver-abi-1.12, libva-driver-abi-1.13, libva-driver-abi-1.14, libva-driver-abi-1.2, libva-driver-abi-1.3, libva-driver-abi-1.4, libva-driver-abi-1.5, libva-driver-abi-1.6, libva-driver-abi-1.7, libva-driver-abi-1.8, libva-driver-abi-1.9": [
+      {
+        "packageName": "libva-driver-abi-1.0"
+      },
+      {
+        "packageName": "libva-driver-abi-1.1"
+      },
+      {
+        "packageName": "libva-driver-abi-1.10"
+      },
+      {
+        "packageName": "libva-driver-abi-1.11"
+      },
+      {
+        "packageName": "libva-driver-abi-1.12"
+      },
+      {
+        "packageName": "libva-driver-abi-1.13"
+      },
+      {
+        "packageName": "libva-driver-abi-1.14"
+      },
+      {
+        "packageName": "libva-driver-abi-1.2"
+      },
+      {
+        "packageName": "libva-driver-abi-1.3"
+      },
+      {
+        "packageName": "libva-driver-abi-1.4"
+      },
+      {
+        "packageName": "libva-driver-abi-1.5"
+      },
+      {
+        "packageName": "libva-driver-abi-1.6"
+      },
+      {
+        "packageName": "libva-driver-abi-1.7"
+      },
+      {
+        "packageName": "libva-driver-abi-1.8"
+      },
+      {
+        "packageName": "libva-driver-abi-1.9"
+      }
+    ],
+    "libwayland-egl1-mesa": [
+      {
+        "packageName": "libwayland-egl1-mesa"
+      }
+    ],
+    "libz-dev": [
+      {
+        "packageName": "libz-dev"
+      }
+    ],
+    "libz1": [
+      {
+        "packageName": "libz1"
+      }
+    ],
+    "lzma": [
+      {
+        "packageName": "lzma"
+      }
+    ],
+    "make (= 4.3-4.1build1)": [
+      {
+        "packageName": "make",
+        "version": "4.3-4.1build1"
+      }
+    ],
+    "nsight-compute": [
+      {
+        "packageName": "nsight-compute"
+      }
+    ],
+    "nsight-systems": [
+      {
+        "packageName": "nsight-systems"
+      }
+    ],
+    "opencv-data, libopencv-calib3d4.0, libopencv-core4.0, libopencv-dnn4.0, libopencv-features2d4.0, libopencv-flann4.0, libopencv-gapi4.0, libopencv-highgui4.0, libopencv-imgcodecs4.0, libopencv-imgproc4.0, libopencv-ml4.0, libopencv-objdetect4.0, libopencv-photo4.0, libopencv-stitching4.0, libopencv-ts4.0, libopencv-video4.0, libopencv-videoio4.0": [
+      {
+        "packageName": "opencv-data"
+      },
+      {
+        "packageName": "libopencv-calib3d4.0"
+      },
+      {
+        "packageName": "libopencv-core4.0"
+      },
+      {
+        "packageName": "libopencv-dnn4.0"
+      },
+      {
+        "packageName": "libopencv-features2d4.0"
+      },
+      {
+        "packageName": "libopencv-flann4.0"
+      },
+      {
+        "packageName": "libopencv-gapi4.0"
+      },
+      {
+        "packageName": "libopencv-highgui4.0"
+      },
+      {
+        "packageName": "libopencv-imgcodecs4.0"
+      },
+      {
+        "packageName": "libopencv-imgproc4.0"
+      },
+      {
+        "packageName": "libopencv-ml4.0"
+      },
+      {
+        "packageName": "libopencv-objdetect4.0"
+      },
+      {
+        "packageName": "libopencv-photo4.0"
+      },
+      {
+        "packageName": "libopencv-stitching4.0"
+      },
+      {
+        "packageName": "libopencv-ts4.0"
+      },
+      {
+        "packageName": "libopencv-video4.0"
+      },
+      {
+        "packageName": "libopencv-videoio4.0"
+      }
+    ],
+    "perl-modules": [
+      {
+        "packageName": "perl-modules"
+      }
+    ],
+    "python-opencv": [
+      {
+        "packageName": "python-opencv"
+      }
+    ],
+    "python3-profiler": [
+      {
+        "packageName": "python3-profiler"
+      }
+    ],
+    "python3.10-distutils": [
+      {
+        "packageName": "python3.10-distutils"
+      }
+    ],
+    "python3.10-lib2to3": [
+      {
+        "packageName": "python3.10-lib2to3"
+      }
+    ],
+    "python3.10-talloc": [
+      {
+        "packageName": "python3.10-talloc"
+      }
+    ],
+    "run-mailcap": [
+      {
+        "packageName": "run-mailcap"
+      }
+    ],
+    "systemd-sysusers (= 249.11-0ubuntu3), systemd-tmpfiles (= 249.11-0ubuntu3)": [
+      {
+        "packageName": "systemd-sysusers",
+        "version": "249.11-0ubuntu3"
+      },
+      {
+        "packageName": "systemd-tmpfiles",
+        "version": "249.11-0ubuntu3"
+      }
+    ],
+    "x11proto-core-dev (= 2021.5-1), x11proto-dri2-dev (= 2021.5-1), x11proto-fonts-dev (= 2021.5-1), x11proto-gl-dev (= 2021.5-1), x11proto-input-dev (= 2021.5-1), x11proto-kb-dev (= 2021.5-1), x11proto-present-dev (= 2021.5-1), x11proto-randr-dev (= 2021.5-1), x11proto-record-dev (= 2021.5-1), x11proto-render-dev (= 2021.5-1), x11proto-scrnsaver-dev (= 2021.5-1), x11proto-video-dev (= 2021.5-1), x11proto-xext-dev (= 2021.5-1), x11proto-xf86dga-dev (= 2021.5-1), x11proto-xf86dri-dev (= 2021.5-1), x11proto-xf86vidmode-dev (= 2021.5-1), x11proto-xinerama-dev (= 2021.5-1)": [
+      {
+        "packageName": "x11proto-core-dev",
+        "version": "2021.5-1"
+      },
+      {
+        "packageName": "x11proto-dri2-dev",
+        "version": "2021.5-1"
+      },
+      {
+        "packageName": "x11proto-fonts-dev",
+        "version": "2021.5-1"
+      },
+      {
+        "packageName": "x11proto-gl-dev",
+        "version": "2021.5-1"
+      },
+      {
+        "packageName": "x11proto-input-dev",
+        "version": "2021.5-1"
+      },
+      {
+        "packageName": "x11proto-kb-dev",
+        "version": "2021.5-1"
+      },
+      {
+        "packageName": "x11proto-present-dev",
+        "version": "2021.5-1"
+      },
+      {
+        "packageName": "x11proto-randr-dev",
+        "version": "2021.5-1"
+      },
+      {
+        "packageName": "x11proto-record-dev",
+        "version": "2021.5-1"
+      },
+      {
+        "packageName": "x11proto-render-dev",
+        "version": "2021.5-1"
+      },
+      {
+        "packageName": "x11proto-scrnsaver-dev",
+        "version": "2021.5-1"
+      },
+      {
+        "packageName": "x11proto-video-dev",
+        "version": "2021.5-1"
+      },
+      {
+        "packageName": "x11proto-xext-dev",
+        "version": "2021.5-1"
+      },
+      {
+        "packageName": "x11proto-xf86dga-dev",
+        "version": "2021.5-1"
+      },
+      {
+        "packageName": "x11proto-xf86dri-dev",
+        "version": "2021.5-1"
+      },
+      {
+        "packageName": "x11proto-xf86vidmode-dev",
+        "version": "2021.5-1"
+      },
+      {
+        "packageName": "x11proto-xinerama-dev",
+        "version": "2021.5-1"
+      }
+    ]
+  },
+  "ranks": {
+    "0.0": 4,
+    "0.0.0~20120605": 5,
+    "0.0.17": 7,
+    "0.0.2+dfsg-3": 6,
+    "0.018": 78,
+    "0.024": 84,
+    "0.024-5": 86,
+    "0.076": 108,
+    "0.0~r122": 2,
+    "0.0~r130": 3,
+    "0.1": 8,
+    "0.1-15build1": 9,
+    "0.1.0": 10,
+    "0.1.1-4ubuntu1": 11,
+    "0.1.10": 17,
+    "0.1.25": 18,
+    "0.1.29-1build1": 19,
+    "0.1.3": 12,
+    "0.1.3-2": 13,
+    "0.1.3-4build2": 14,
+    "0.1.5": 15,
+    "0.1.5-1": 16,
+    "0.10.0-1ubuntu2": 66,
+    "0.10.2~": 67,
+    "0.10.3": 68,
+    "0.105-12~": 111,
+    "0.11.0-1build1": 70,
+    "0.11.0-4~": 71,
+    "0.11.0~": 69,
+    "0.11.12": 73,
+    "0.11.5-1": 72,
+    "0.122ubuntu3": 112,
+    "0.126": 113,
+    "0.142": 114,
+    "0.15": 74,
+    "0.15-2build4": 75,
+    "0.15.28~": 76,
+    "0.17-2": 77,
+    "0.186-1build1": 115,
+    "0.19": 79,
+    "0.19.7": 80,
+    "0.2": 20,
+    "0.2.0": 21,
+    "0.2.1": 22,
+    "0.2.13-2": 24,
+    "0.2.3": 23,
+    "0.2.35": 25,
+    "0.2.35-19": 26,
+    "0.21.01": 81,
+    "0.22.10": 82,
+    "0.23.18.1": 83,
+    "0.2311": 118,
+    "0.238": 116,
+    "0.24-2build1": 85,
+    "0.24.0-6build1": 87,
+    "0.261ubuntu1": 117,
+    "0.280236": 121,
+    "0.29": 88,
+    "0.3": 27,
+    "0.3.0": 28,
+    "0.3.10": 30,
+    "0.3.12.1": 31,
+    "0.3.9-1build3": 29,
+    "0.30": 89,
+    "0.30.0": 90,
+    "0.36": 91,
+    "0.38": 92,
+    "0.4-1build2": 32,
+    "0.4.0": 33,
+    "0.4.0-1build2": 34,
+    "0.4.0-1build3": 35,
+    "0.4.0-2": 36,
+    "0.4.0-2build2": 37,
+    "0.4.1-1.1build2": 38,
+    "0.4.18": 39,
+    "0.40.0-1build4": 93,
+    "0.40.0-3": 94,
+    "0.40.0-3.1~": 95,
+    "0.41": 96,
+    "0.42-3": 97,
+    "0.42-5.1": 98,
+    "0.45": 99,
+    "0.5": 40,
+    "0.5.0": 41,
+    "0.5.3-2~": 42,
+    "0.5.5": 43,
+    "0.50.17-13": 100,
+    "0.51-2": 101,
+    "0.51.0-4": 102,
+    "0.51.4-11": 103,
+    "0.52.21": 104,
+    "0.52.21-5ubuntu2": 105,
+    "0.6.0": 44,
+    "0.6.1-1": 45,
+    "0.6.16": 47,
+    "0.6.3-2": 46,
+    "0.67.0-1": 106,
+    "0.6704+dfsg-2": 119,
+    "0.7.5+dfsg-2": 48,
+    "0.7.6+": 49,
+    "0.7.9": 50,
+    "0.7.9-2.2build3": 51,
+    "0.74": 107,
+    "0.8": 52,
+    "0.8-5ubuntu5": 53,
+    "0.8.0": 54,
+    "0.8.17~": 58,
+    "0.8.4-2": 56,
+    "0.8.4~": 55,
+    "0.8.8+dfsg-4~": 57,
+    "0.9.2-1": 60,
+    "0.9.2-3~": 61,
+    "0.9.24-1build2": 65,
+    "0.9.6-2build1": 62,
+    "0.9.7": 63,
+    "0.9.9": 64,
+    "0.96": 109,
+    "0.99.7.1": 110,
+    "0.9999": 120,
+    "0.9b-20020814-1": 59,
+    "0~20171227": 0,
+    "0~20171227-0.3": 1,
+    "1.0": 122,
+    "1.0-1": 123,
+    "1.0.1": 124,
+    "1.0.1-3": 125,
+    "1.0.1-6": 126,
+    "1.0.18": 136,
+    "1.0.18-1build2": 137,
+    "1.0.19-1": 138,
+    "1.0.2": 127,
+    "1.0.24.2-5": 139,
+    "1.0.3": 128,
+    "1.0.3-1": 129,
+    "1.0.3-2": 130,
+    "1.0.4-1build1": 131,
+    "1.0.6": 132,
+    "1.0.8-2ubuntu3": 133,
+    "1.0.8-5build1": 134,
+    "1.0.9-2build6": 135,
+    "1.000037": 297,
+    "1.01": 140,
+    "1.010": 233,
+    "1.07": 218,
+    "1.1": 140,
+    "1.1-1~": 141,
+    "1.1-7~": 142,
+    "1.1.0": 143,
+    "1.1.0-1": 145,
+    "1.1.0-1~": 144,
+    "1.1.1": 146,
+    "1.1.1+dfsg.1-15ubuntu4": 147,
+    "1.1.2": 148,
+    "1.1.2-1": 149,
+    "1.1.30~": 153,
+    "1.1.4-0.1~": 150,
+    "1.1.70+dfsg1-2": 154,
+    "1.1.8": 151,
+    "1.1.8-1build3": 152,
+    "1.1.90+svn722-1ubuntu6": 155,
+    "1.10-2": 234,
+    "1.10-8.2": 235,
+    "1.10.0": 236,
+    "1.10.0-1": 237,
+    "1.11": 238,
+    "1.11.0-2ubuntu2": 239,
+    "1.11.1": 240,
+    "1.11.1.6": 241,
+    "1.11.1.6-1": 242,
+    "1.12": 243,
+    "1.12.10": 244,
+    "1.12.20-2ubuntu4": 245,
+    "1.13": 247,
+    "1.13-1.2": 248,
+    "1.13.1": 249,
+    "1.13.20": 251,
+    "1.13.2~dfsg-2": 250,
+    "1.13~alpha1-1": 246,
+    "1.14": 252,
+    "1.14-3ubuntu3": 253,
+    "1.14.0": 254,
+    "1.14.2": 255,
+    "1.14.2-1": 256,
+    "1.14.26": 257,
+    "1.14.91": 258,
+    "1.15.0": 260,
+    "1.15.1": 261,
+    "1.15.12": 264,
+    "1.15.4": 262,
+    "1.15.6~": 263,
+    "1.15~beta1": 259,
+    "1.16": 265,
+    "1.16.0-5ubuntu2": 266,
+    "1.16.1": 267,
+    "1.16.2": 268,
+    "1.16.2-1": 269,
+    "1.17": 270,
+    "1.17.11": 271,
+    "1.17.17": 272,
+    "1.18-3": 274,
+    "1.18-3build1": 275,
+    "1.18.11": 276,
+    "1.18~": 273,
+    "1.19": 277,
+    "1.19.2-2": 278,
+    "1.2-2.1": 158,
+    "1.2.0": 159,
+    "1.2.1": 160,
+    "1.2.1-2build1": 161,
+    "1.2.1-4.3": 162,
+    "1.2.131.2": 168,
+    "1.2.2": 163,
+    "1.2.2-2": 164,
+    "1.2.4": 165,
+    "1.2.6.1-1ubuntu1": 166,
+    "1.2.9+dfsg-6.1": 167,
+    "1.20.0": 279,
+    "1.20.0-1": 280,
+    "1.20.1-1": 281,
+    "1.20.1-1ubuntu2": 282,
+    "1.21.1ubuntu2": 283,
+    "1.23-1": 284,
+    "1.25.3-1.1ubuntu2~": 285,
+    "1.27": 286,
+    "1.28-1": 287,
+    "1.28.0": 288,
+    "1.28.3": 289,
+    "1.29": 290,
+    "1.29.3-1build1": 291,
+    "1.2~beta3-1": 156,
+    "1.2~rc1.2-1.1ubuntu3": 157,
+    "1.3": 169,
+    "1.3-1build4": 170,
+    "1.3-9ubuntu2": 171,
+    "1.3.0-1": 172,
+    "1.3.0-2build2": 173,
+    "1.3.0-6": 174,
+    "1.3.1": 175,
+    "1.3.1-0.1build2": 176,
+    "1.3.14-1build2": 184,
+    "1.3.2": 177,
+    "1.3.2-2build1": 178,
+    "1.3.2-2build2": 179,
+    "1.3.204.1-2": 186,
+    "1.3.22": 185,
+    "1.3.3-1": 181,
+    "1.3.3-1~": 180,
+    "1.3.5-0ubuntu3": 182,
+    "1.3.7-1build2": 183,
+    "1.30.1-6": 292,
+    "1.3000": 313,
+    "1.302183": 317,
+    "1.32.0": 293,
+    "1.34+dfsg-1build3": 294,
+    "1.3401": 314,
+    "1.35-3": 295,
+    "1.36+u20200211.f2c61c1~dfsg-2~": 296,
+    "1.37.0+dfsg-1.1": 298,
+    "1.4-3build2": 187,
+    "1.4.0": 188,
+    "1.4.0-1": 189,
+    "1.4.0-10": 190,
+    "1.4.0-11ubuntu2": 191,
+    "1.4.2": 192,
+    "1.4.2-0ubuntu6": 193,
+    "1.4.2-1": 194,
+    "1.4.3": 196,
+    "1.4.3~": 195,
+    "1.4.4-4": 198,
+    "1.4.4~": 197,
+    "1.4.5-2build1": 199,
+    "1.4.6-1": 200,
+    "1.4.8+dfsg-3build1": 201,
+    "1.42": 299,
+    "1.43-3": 300,
+    "1.43.9": 301,
+    "1.43.9-1~": 302,
+    "1.44.0": 303,
+    "1.44.7": 304,
+    "1.45.5": 305,
+    "1.46.5-2ubuntu1": 306,
+    "1.5-7~": 202,
+    "1.5.0-3~": 204,
+    "1.5.1-2": 205,
+    "1.5.10-1": 208,
+    "1.5.19": 209,
+    "1.5.61": 210,
+    "1.5.79ubuntu1": 211,
+    "1.5.9": 206,
+    "1.5.9+dfsg-2": 207,
+    "1.50.6+ds-2": 307,
+    "1.52": 308,
+    "1.5902": 315,
+    "1.5r6": 203,
+    "1.6": 212,
+    "1.6.1-2ubuntu3": 213,
+    "1.6.2-1": 214,
+    "1.6.37-3build5": 216,
+    "1.6.4-6.1": 215,
+    "1.60": 309,
+    "1.62": 310,
+    "1.62.0-4~": 311,
+    "1.7.0": 219,
+    "1.7~b": 217,
+    "1.8": 221,
+    "1.8.0": 222,
+    "1.8.0-2~": 223,
+    "1.8.3": 224,
+    "1.8.7-1ubuntu5": 225,
+    "1.83~": 312,
+    "1.8~rc2": 220,
+    "1.9.0": 226,
+    "1.9.10-2~": 230,
+    "1.9.14": 231,
+    "1.9.16-1~": 232,
+    "1.9.2": 227,
+    "1.9.3-2build2": 228,
+    "1.9.4-3ubuntu3": 229,
+    "1.9767": 316,
+    "1.999818": 318,
+    "10-20200321-1~": 665,
+    "10.10.1~": 669,
+    "10.2019031300": 672,
+    "10.22": 670,
+    "10.3.0.30-1+cuda12.5": 666,
+    "10.3.7.68": 667,
+    "10.3.7.68-1": 668,
+    "10.39-3build1": 671,
+    "11": 673,
+    "11.1.0ubuntu4": 674,
+    "11.2.0-11": 676,
+    "11.2.0-19ubuntu1": 677,
+    "11.2.0-1~": 675,
+    "11.2.6.59": 678,
+    "11.2.6.59-1": 679,
+    "11.6.4.69": 680,
+    "11.6.4.69-1": 681,
+    "12": 682,
+    "12-20220319-1ubuntu1": 683,
+    "12.3.1.54": 684,
+    "12.3.1.54-1": 685,
+    "12.5.3.3": 686,
+    "12.5.3.3-1": 687,
+    "12.6-34622040.0": 688,
+    "12.6.1.4": 689,
+    "12.6.1.4-1": 690,
+    "12.6.11": 691,
+    "12.6.11-1": 692,
+    "12.6.37": 693,
+    "12.6.37-1": 694,
+    "12.6.68": 695,
+    "12.6.68-1": 696,
+    "12.9ubuntu3": 697,
+    "14.2-2": 698,
+    "17.10.2": 699,
+    "18.0.5-0": 700,
+    "183": 720,
+    "19.3.0~rc6-1": 701,
+    "196": 721,
+    "1:0.2.2": 743,
+    "1:0.4.25": 746,
+    "1:0.4.32-2": 747,
+    "1:0.4.5": 744,
+    "1:0.4.5-1build2": 745,
+    "1:0.9.10-1build4": 748,
+    "1:0.9.git20170910-1": 749,
+    "1:0.9928": 750,
+    "1:1.0.0-1": 751,
+    "1:1.0.4-7": 752,
+    "1:1.0.9": 753,
+    "1:1.0.9-1build5": 754,
+    "1:1.07.4-11": 772,
+    "1:1.1": 755,
+    "1:1.1.3-0ubuntu5": 756,
+    "1:1.1.4": 757,
+    "1:1.1.4-1build3": 758,
+    "1:1.1.5-2build2": 759,
+    "1:1.11-1.1": 773,
+    "1:1.2.0": 760,
+    "1:1.2.0-2build4": 761,
+    "1:1.2.0.2": 762,
+    "1:1.2.11": 767,
+    "1:1.2.11.dfsg-2ubuntu9": 768,
+    "1:1.2.2": 763,
+    "1:1.2.2.3": 764,
+    "1:1.2.3.3": 765,
+    "1:1.2.8-7": 766,
+    "1:1.3.1-1": 769,
+    "1:1.4.18.1~dfsg-1": 770,
+    "1:1.5": 771,
+    "1:1.55": 774,
+    "1:12-20220319-1ubuntu1": 800,
+    "1:13.0.1-2ubuntu2": 801,
+    "1:2.10": 778,
+    "1:2.2.1": 775,
+    "1:2.24-9~": 779,
+    "1:2.33": 780,
+    "1:2.4.44": 776,
+    "1:2.44-1build3": 781,
+    "1:2.5.1-1build1": 777,
+    "1:2.95.3": 782,
+    "1:3.0.7-1build1": 783,
+    "1:3.1-81-2": 784,
+    "1:3.13": 788,
+    "1:3.3.9-2": 785,
+    "1:3.5.0": 786,
+    "1:3.6.0-7ubuntu1": 787,
+    "1:4.1.0": 789,
+    "1:4.3.0": 790,
+    "1:4.4.0": 791,
+    "1:4.4.10-10ubuntu4": 792,
+    "1:4.4.27-1": 793,
+    "1:4.8.1-2ubuntu2": 794,
+    "1:6.0.0-1": 795,
+    "1:7.4.2": 796,
+    "1:7.7+23ubuntu2": 797,
+    "1:8.0.6-1.1build1": 798,
+    "1:8.2p1-4": 799,
+    "2.0": 319,
+    "2.0.0": 321,
+    "2.0.0~rc3": 320,
+    "2.0.1": 322,
+    "2.0.11": 326,
+    "2.0.14-3ubuntu2": 327,
+    "2.0.2-1": 323,
+    "2.0.3": 324,
+    "2.0.5": 325,
+    "2.004.1-4": 361,
+    "2.031": 443,
+    "2.1": 329,
+    "2.1-2": 330,
+    "2.1-3.1build3": 331,
+    "2.1.0": 332,
+    "2.1.0-1": 333,
+    "2.1.13-2~": 338,
+    "2.1.2-0ubuntu1": 334,
+    "2.1.23-1": 339,
+    "2.1.27+dfsg2": 340,
+    "2.1.27+dfsg2-3ubuntu1": 341,
+    "2.1.3-1": 335,
+    "2.1.5-1": 336,
+    "2.1.5-2~": 337,
+    "2.10.14-3~": 400,
+    "2.10.8.1-3": 399,
+    "2.101": 486,
+    "2.102": 487,
+    "2.11-20080614-0": 401,
+    "2.11.0": 402,
+    "2.11.1+dfsg-1build1": 403,
+    "2.12.0": 405,
+    "2.12.6": 406,
+    "2.12~rc1-2build2": 404,
+    "2.13": 407,
+    "2.13-0ubuntu6": 408,
+    "2.13.0": 409,
+    "2.13.1-1.1build3": 410,
+    "2.13.1-4.2ubuntu5": 411,
+    "2.14.0": 412,
+    "2.14.0-1": 413,
+    "2.14.0.1": 414,
+    "2.14.4": 415,
+    "2.140": 488,
+    "2.150010": 490,
+    "2.16": 416,
+    "2.17": 417,
+    "2.17.2": 418,
+    "2.17.92-0ubuntu1": 419,
+    "2.18": 420,
+    "2.1~beta3": 328,
+    "2.2.0": 342,
+    "2.2.1": 343,
+    "2.2.11~dfsg1-3": 346,
+    "2.2.14-3": 347,
+    "2.2.23": 348,
+    "2.2.4": 344,
+    "2.2.7.1-3~": 345,
+    "2.20": 421,
+    "2.20-1": 422,
+    "2.20.0": 423,
+    "2.20.1": 424,
+    "2.22.0": 425,
+    "2.22.1": 426,
+    "2.23.5-2": 427,
+    "2.24": 428,
+    "2.24.30-2": 429,
+    "2.24.33-2ubuntu2": 430,
+    "2.25": 431,
+    "2.26": 432,
+    "2.27": 433,
+    "2.27-8": 434,
+    "2.27.1": 435,
+    "2.27200-2": 489,
+    "2.28": 436,
+    "2.28.0-4": 437,
+    "2.29": 438,
+    "2.29-4": 439,
+    "2.29-6": 440,
+    "2.29.1-3.1~": 441,
+    "2.3.0": 350,
+    "2.3.1": 352,
+    "2.3.1-1": 353,
+    "2.3.1~": 351,
+    "2.3.2-2build1": 355,
+    "2.3.2-5build4": 356,
+    "2.3.2~": 354,
+    "2.3.3-2build1": 358,
+    "2.3.3~": 357,
+    "2.30": 442,
+    "2.31-4": 444,
+    "2.31.1": 445,
+    "2.31.8": 446,
+    "2.32": 447,
+    "2.33": 448,
+    "2.33-1": 449,
+    "2.33.50.20191128-1~": 450,
+    "2.34": 451,
+    "2.35": 453,
+    "2.35-0ubuntu3": 454,
+    "2.35.1": 455,
+    "2.35.2-7~": 456,
+    "2.35.9": 457,
+    "2.35~": 452,
+    "2.36": 458,
+    "2.36.0-3build1": 460,
+    "2.36.0~": 459,
+    "2.37-2build1": 461,
+    "2.37.2": 462,
+    "2.37.2-4ubuntu3": 463,
+    "2.38": 464,
+    "2.38-3ubuntu1": 465,
+    "2.38.0-3": 466,
+    "2.3~b6": 349,
+    "2.4.0-6": 359,
+    "2.4.1": 360,
+    "2.4.105": 374,
+    "2.4.108": 375,
+    "2.4.109": 376,
+    "2.4.110-1ubuntu1": 377,
+    "2.4.16": 366,
+    "2.4.19-1": 367,
+    "2.4.1op1-1ubuntu4": 362,
+    "2.4.2-38": 363,
+    "2.4.25-3": 368,
+    "2.4.31": 369,
+    "2.4.5-2~": 364,
+    "2.4.60": 370,
+    "2.4.66": 371,
+    "2.4.7-1": 365,
+    "2.4.75": 372,
+    "2.4.89": 373,
+    "2.40.0": 467,
+    "2.40.0+dfsg-6~": 468,
+    "2.41.1": 469,
+    "2.42.8+dfsg-1": 470,
+    "2.44.0-3": 471,
+    "2.5.1-2build2": 378,
+    "2.5.11+dfsg-1~exp1ubuntu3": 382,
+    "2.5.3": 379,
+    "2.5.3-2ubuntu2": 380,
+    "2.5.4": 381,
+    "2.50.0": 472,
+    "2.52.5+dfsg-3": 473,
+    "2.55.2": 474,
+    "2.57.2": 475,
+    "2.58": 476,
+    "2.59.0": 477,
+    "2.6": 383,
+    "2.6.0": 384,
+    "2.62": 478,
+    "2.62.0": 479,
+    "2.67.3": 480,
+    "2.7": 385,
+    "2.7.4": 386,
+    "2.7.4-1ubuntu3": 387,
+    "2.7.6-7build2": 388,
+    "2.7.6.dfsg-2": 389,
+    "2.70.0": 482,
+    "2.70.0~": 481,
+    "2.72.0-3~": 483,
+    "2.72.1-1": 484,
+    "2.74": 485,
+    "2.8+nmu3": 390,
+    "2.8.1": 391,
+    "2.8.3-1": 392,
+    "2.8.5-2": 393,
+    "2.8.94": 394,
+    "2.9.0": 395,
+    "2.9.1": 396,
+    "2.9.13+dfsg-1build1": 397,
+    "2.9.90": 398,
+    "20.04.1-1": 702,
+    "20.10-0ubuntu2": 703,
+    "2009-12": 726,
+    "20120503-10build1": 739,
+    "2018.07.06-4": 728,
+    "2018.3": 727,
+    "20180621-3.1": 740,
+    "2019.2-1": 729,
+    "2020.3-1ubuntu2": 730,
+    "20200910-1": 741,
+    "20201225-1build1": 742,
+    "2021.5-1": 731,
+    "2021.5-7ubuntu2": 732,
+    "2021.5.0": 733,
+    "2021.5.0-7ubuntu2": 734,
+    "2024.2.0.0": 735,
+    "2024.3.1.2": 736,
+    "2024.3.1.2-1": 737,
+    "2024.5.4.34-245434855735v0": 738,
+    "22.0.1-1ubuntu2": 704,
+    "230": 722,
+    "24": 705,
+    "243": 723,
+    "247~": 724,
+    "249.11-0ubuntu3": 725,
+    "29-1ubuntu1": 706,
+    "29-4build1": 707,
+    "2:0.163.3060+git5db6aa6": 802,
+    "2:0.163.3060+git5db6aa6-2build1": 803,
+    "2:1.02.175-2.1ubuntu4": 810,
+    "2:1.02.97": 807,
+    "2:1.1.4": 804,
+    "2:1.1.4-3": 805,
+    "2:1.2.3-1build4": 806,
+    "2:1.2.99.4": 808,
+    "2:1.2.99.901": 809,
+    "2:1.3.4-1build1": 811,
+    "2:1.3.7-1": 812,
+    "2:1.4.1": 813,
+    "2:1.4.3": 814,
+    "2:1.4.99.1": 815,
+    "2:1.5.0": 816,
+    "2:1.5.2-1build1": 817,
+    "2:1.6.0": 818,
+    "2:1.7.0-2": 819,
+    "2:1.7.5": 820,
+    "2:1.7.5-1": 821,
+    "2:1.8-1build1": 822,
+    "2:2.1.0": 824,
+    "2:2.4": 825,
+    "2:2.4.1~": 826,
+    "2:2.4.2-0ubuntu1": 827,
+    "2:2.4.3-1ubuntu1": 828,
+    "2:2018.3": 842,
+    "2:2~": 823,
+    "2:3.13.4-2": 830,
+    "2:3.6.1-2": 829,
+    "2:3.68.2-0ubuntu1": 831,
+    "2:4.0.3+dfsg1": 832,
+    "2:4.0.9": 833,
+    "2:4.11.0+dfsg-1~": 835,
+    "2:4.15.5~dfsg-0ubuntu5": 836,
+    "2:4.24": 837,
+    "2:4.32-3build1": 838,
+    "2:4.7.0~": 834,
+    "2:6.2.1+dfsg": 839,
+    "2:6.2.1+dfsg-3ubuntu1": 840,
+    "2:8.39-13build5": 841,
+    "3.0": 491,
+    "3.0.0~~alpha1": 492,
+    "3.0.2-0ubuntu1": 493,
+    "3.0.3-3": 494,
+    "3.0.4-2ubuntu2": 495,
+    "3.0.7-1": 496,
+    "3.0043": 567,
+    "3.03-11": 508,
+    "3.08": 536,
+    "3.1-20210910-1build1": 498,
+    "3.1.0": 499,
+    "3.1.1-2": 500,
+    "3.1.3": 501,
+    "3.10": 545,
+    "3.10.0": 547,
+    "3.10.0~b1": 546,
+    "3.10.1-0~": 548,
+    "3.10.4-0ubuntu1": 549,
+    "3.10.4-0ubuntu2": 550,
+    "3.10.4-1~": 551,
+    "3.10.4-3": 552,
+    "3.100": 571,
+    "3.100-3build2": 572,
+    "3.10~": 544,
+    "3.11": 553,
+    "3.118ubuntu5": 573,
+    "3.12.0-4": 554,
+    "3.13~": 555,
+    "3.14": 556,
+    "3.14.0": 557,
+    "3.16": 558,
+    "3.18.0-2~": 559,
+    "3.187~": 574,
+    "3.1~": 497,
+    "3.2": 502,
+    "3.2.0": 503,
+    "3.2.4": 504,
+    "3.20.6-1": 560,
+    "3.22.2": 561,
+    "3.23": 562,
+    "3.24.30-3~": 563,
+    "3.24.33-1ubuntu1": 564,
+    "3.3": 505,
+    "3.3-1build1": 506,
+    "3.3-1build2": 507,
+    "3.3.0-1": 509,
+    "3.3.1": 510,
+    "3.3.1-2": 511,
+    "3.37.2-2": 565,
+    "3.4": 512,
+    "3.4.2-1": 513,
+    "3.4.2-4": 514,
+    "3.42": 566,
+    "3.43": 567,
+    "3.430000": 576,
+    "3.5": 515,
+    "3.5-2": 516,
+    "3.5.0-1": 517,
+    "3.5.9": 518,
+    "3.6": 519,
+    "3.6.0+dfsg+~3.5.13-1": 520,
+    "3.6.1+dfsg-1": 521,
+    "3.6.4-2": 523,
+    "3.6.4~rc1-2": 522,
+    "3.6.5-2": 526,
+    "3.6.5~rc1-1": 524,
+    "3.6.5~rc1-3": 525,
+    "3.65": 568,
+    "3.66": 569,
+    "3.7.0": 530,
+    "3.7.0~a3-3": 528,
+    "3.7.0~b2-2": 529,
+    "3.7.2": 531,
+    "3.7.3": 532,
+    "3.7.3-1build2": 533,
+    "3.7.3-4ubuntu1": 534,
+    "3.7.7-1+b1": 535,
+    "3.70+nmu1ubuntu1": 570,
+    "3.7~": 527,
+    "3.8.0-1": 538,
+    "3.8.0-2": 539,
+    "3.8.0~b2-5": 537,
+    "3.8.2-1+b1": 540,
+    "3.8000": 575,
+    "3.9.10-2~": 543,
+    "3.9.2-1~": 541,
+    "3.9.9-1~": 542,
+    "36.0": 708,
+    "36.2.0": 709,
+    "36.3.0": 710,
+    "36.4-0": 711,
+    "36.4.4-20250616085344": 712,
+    "36.5-0": 713,
+    "37.0": 714,
+    "4.0": 577,
+    "4.0.0": 579,
+    "4.0.0~alpha17~git20110724.dfsg1-1": 578,
+    "4.0.1+dfsg": 580,
+    "4.0.3": 581,
+    "4.06000": 605,
+    "4.1.0-3build3": 582,
+    "4.1.1": 583,
+    "4.1.4-3": 584,
+    "4.13a.dfsg.1-2": 601,
+    "4.14": 602,
+    "4.18.0-4build1": 603,
+    "4.2": 585,
+    "4.2-build2010-5ubuntu9": 586,
+    "4.3": 587,
+    "4.3-3": 588,
+    "4.3-4.1build1": 589,
+    "4.3.0-6": 590,
+    "4.3.2-1": 591,
+    "4.3.4-2": 592,
+    "4.3.6-1": 593,
+    "4.4-1~": 594,
+    "4.4.6-4": 595,
+    "4.41": 604,
+    "4.5": 596,
+    "4.5.3-2": 597,
+    "4.8.0-1-g6371ee1": 598,
+    "4.9": 599,
+    "4.9.0-1": 600,
+    "40.0-3~": 715,
+    "41.0-1ubuntu1": 716,
+    "4:10.2": 843,
+    "4:11.2.0-1ubuntu1": 844,
+    "5": 607,
+    "5.0-11": 608,
+    "5.01": 609,
+    "5.01-1": 610,
+    "5.1.116~dfsg": 614,
+    "5.1.1alpha+20110809": 611,
+    "5.1.1alpha+20110809-3~": 612,
+    "5.1.1alpha+20120614": 613,
+    "5.15.0-25.25": 622,
+    "5.2": 615,
+    "5.2.2": 616,
+    "5.2.5-2ubuntu1": 617,
+    "5.20.1-3": 624,
+    "5.20.1-3~": 623,
+    "5.20210520": 633,
+    "5.22.0~": 625,
+    "5.24.0~": 626,
+    "5.26.1-3": 627,
+    "5.26.2-5": 628,
+    "5.3.128~dfsg-2": 619,
+    "5.3.28+dfsg1-0.8ubuntu3": 618,
+    "5.34.0-1": 630,
+    "5.34.0-3ubuntu1": 631,
+    "5.34.0~": 629,
+    "5.4-2.4": 620,
+    "5.5.0-1.1": 621,
+    "5.91": 632,
+    "5~": 606,
+    "6": 634,
+    "6.0": 635,
+    "6.0.0-1+cuda12.5": 636,
+    "6.0.1~": 637,
+    "6.02": 641,
+    "6.1": 638,
+    "6.1+b123": 639,
+    "6.1.0.dfsg.1-8": 640,
+    "6.2+b77": 642,
+    "6.2.1+b38": 643,
+    "6.3-2": 644,
+    "6.8-4build1": 645,
+    "63.1-5": 717,
+    "7": 646,
+    "7.0.0": 648,
+    "7.0~beta": 647,
+    "7.5.0-4": 649,
+    "7.5.0-6~": 650,
+    "7.62": 652,
+    "7.7+5": 651,
+    "70.1-1~": 718,
+    "70.1-2": 719,
+    "7:4.4": 845,
+    "7:4.4.1-3ubuntu5": 846,
+    "8.1.2-1": 656,
+    "8.3.0-27": 657,
+    "8.32-4.1ubuntu1": 660,
+    "8.4.0-2~": 658,
+    "8.6.0-1+cuda12.5": 659,
+    "8c": 653,
+    "8c-2ubuntu10": 655,
+    "8c-2ubuntu5": 654,
+    "9.2.1-26": 661,
+    "9.22-1": 664,
+    "9.3.0-5~": 662,
+    "9.3.0.75-1": 663
+  },
+  "snapshotId": "registry:sha256:975b10a91f0106f9a170d2ac60abb2cce11334c27b6f29671ea6ec20b118b4b6"
+}
