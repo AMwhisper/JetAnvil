@@ -20,7 +20,7 @@ FINGERPRINT = "a" * 64
 
 def config(env, path="models/yolov8.onnx", precision="fp16"):
     effective = {"environment": {"name": env, "target": {"architecture": "arm64", "jetpack": "6.2.1"}},
-                 "model": {"format": "onnx", "path": path},
+                 "model": {"format": "onnx", "path": path, "inputShape": [1, 3, 640, 640]},
                  "inference": {"engine": "build" if env == DEV else "existing", "backend": "tensorrt",
                                "precision": precision, "plugins": False}}
     text = json.dumps({"version": 1, "environment": env, "project": "yolov8", "configuration": effective})

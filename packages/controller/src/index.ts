@@ -13,3 +13,9 @@ export {
 export type { ArtifactRole, Artifact, ArtifactPlan } from "./artifacts.ts";
 export { FileTransport, type ArtifactSource, type TransferProgress } from "./transport.ts";
 export { executeEngine, type EngineRequest, type EngineResult, type EngineLog } from "./engine.ts";
+export {
+  executeDeployment,
+  type DeploymentRequest,
+  type DeploymentResult,
+  type InferenceSummary,
+} from "./deployment.ts";

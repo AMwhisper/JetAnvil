@@ -1,6 +1,32 @@
 import { basename, relative } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import {
+  FileTransport,
+  type EngineRequest,
+  type SSHConnection,
+  type WorkspaceParams,
+} from "@jetanvil/controller";
 import type { ArtifactRole, ArtifactSource, ArtifactPlan } from "@jetanvil/controller";
 import type { ArtifactView, ViewState } from "./protocol.ts";
+
+export type EngineWork = {
+  request: EngineRequest;
+  local: { target: WorkspaceParams; sources: ArtifactSource[] };
+};
+
+// Reuse checks the parent's synchronized files. An unrelated local release
+// application must never silently replace the one bound to the build receipt.
+export async function recheckInputs(
+  client: SSHConnection,
+  root: string,
+  work: EngineWork,
+  signal: AbortSignal,
+) {
+  const { local, request } = work;
+  const fresh = await new FileTransport(client, root).preview(local.target, local.sources, signal);
+  if (!fresh.current || !isDeepStrictEqual(fresh.files, request.files))
+    throw new Error("Artifacts changed. Preview and sync the source files again.");
+}
 
 /** Only host-supplied defaults and explicit native picker selections are eligible.
  * The transport re-opens each path relative to its pinned project directory. */

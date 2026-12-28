@@ -1,5 +1,6 @@
 import type { DeviceId, DeviceReport, ViewMessage, ViewState } from "../src/protocol.ts";
 import { ArtifactSync } from "./artifacts.tsx";
+import { RemoteDeployment } from "./deployment.tsx";
 import { RemoteEngine } from "./engine.tsx";
 import { isActive } from "./execution.tsx";
 import { bytes, Chevron, Field } from "./ui.tsx";
@@ -19,6 +20,7 @@ const operations = {
   workspace: "Checking remote workspace…",
   artifacts: "Processing artifacts…",
   engine: "Processing remote engine…",
+  deployment: "Processing remote deployment…",
 };
 
 export function DiscoveryControl({ state, send }: Props) {
@@ -151,6 +153,7 @@ function EnvironmentMatches({ state, send, report }: Props & { report: DeviceRep
       <div className="box">
         {report.environments.map(({ name, matched, stagingOnly, diagnostics, install, reuse }) => {
           const active = name === state.environment;
+          const checked = stagingOnly && active && checkedDeployment(state);
           return (
             <div className="device-match" key={name}>
               {active ? (
@@ -168,9 +171,23 @@ function EnvironmentMatches({ state, send, report }: Props & { report: DeviceRep
                 </button>
               )}
               <span
-                className={matched ? "status succeeded" : stagingOnly ? "status warning" : "status failed"}
+                className={
+                  matched || checked === "native"
+                    ? "status succeeded"
+                    : stagingOnly
+                      ? "status warning"
+                      : "status failed"
+                }
               >
-                {matched ? "Matched" : stagingOnly ? "Staging only" : "Blocked"}
+                {matched
+                  ? "Matched"
+                  : checked
+                    ? checked === "native"
+                      ? "Checked"
+                      : "Simulated"
+                    : stagingOnly
+                      ? "Check required"
+                      : "Blocked"}
               </span>
               {install !== undefined && reuse !== undefined && (
                 <div className="package-delta">
@@ -184,7 +201,10 @@ function EnvironmentMatches({ state, send, report }: Props & { report: DeviceRep
               )}
               {diagnostics.length > 0 && (
                 <div className="device-diagnostics">
-                  <div>{diagnostics[0]}</div>
+                  <div>
+                    {checked && "At inspection · "}
+                    {diagnostics[0]}
+                  </div>
                   {diagnostics.length > 1 && (
                     <details>
                       <summary className="planned">
@@ -337,6 +357,21 @@ function Connection({ state, send }: Props) {
   );
 }
 
+function checkedDeployment({ ssh, environment, dirty, discovery, source }: ViewState) {
+  if (
+    !dirty &&
+    discovery?.allowed &&
+    ssh?.connected &&
+    ssh.host &&
+    source.kind === "runner" &&
+    source.sshHost === ssh.host &&
+    ssh.workspace?.state === "ready" &&
+    ssh.workspace.environment === environment &&
+    ssh.deployment?.completed.includes("check")
+  )
+    return ssh.deployment.mode;
+}
+
 function RemoteFolder({ state, send }: Props) {
   const { ssh, discovery, source, environment } = state;
   if (
@@ -388,9 +423,9 @@ function RemoteFolder({ state, send }: Props) {
             </details>
           )}
           {ssh.workspaceHint && <p className="muted">{ssh.workspaceHint}</p>}
-          {match?.stagingOnly && (
+          {match?.stagingOnly && !checkedDeployment(state) && (
             <p className="warning">
-              You can sync files. Deployment stays blocked until engine compatibility is verified.
+              You can sync files. Check compatibility with the application before deployment.
             </p>
           )}
           {canPrepare && (
@@ -414,6 +449,15 @@ function RemoteFolder({ state, send }: Props) {
       )}
       {ready && canStage && !state.dirty && ssh.engine && (
         <RemoteEngine engine={ssh.engine} host={ssh.host} busy={busy} send={send} />
+      )}
+      {ready && canStage && !state.dirty && ssh.deployment && (
+        <RemoteDeployment
+          deployment={ssh.deployment}
+          environment={environment}
+          host={ssh.host}
+          busy={busy}
+          send={send}
+        />
       )}
     </>
   );

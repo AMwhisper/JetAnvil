@@ -366,6 +366,103 @@ async function testedEngine(api, commandName, operation) {
   return value;
 }
 
+const deploymentCommands = ["checkCompatibility", "deployApplication", "runInference", "verifyResult"];
+async function testDeployment(api, source) {
+  const { environment, ssh } = api.getState();
+  const folder = join(engineFolder(ssh.workspace), "deploy");
+  const view = () => api.getState().ssh.deployment;
+  const before = wire();
+  assert.equal(view().source, source);
+  assert.equal(view().sourceEnvironment, source === "reuse" ? dev : environment);
+  assert.deepEqual(view().actions, ["check"]);
+  assert.equal(view().engineSha256, ssh.engine.job.result.sha256);
+  for (const name of deploymentCommands.slice(1)) assert.equal(await command(name), undefined);
+  const act = async (name, operation) => {
+    const answer = await command(name, { mode: "native", command: "ignored", runId: "wrong" });
+    assert(answer, JSON.stringify({ state: view(), error: api.getState().discovery.error }));
+    assert.equal(answer.operation, operation);
+    assert.equal(answer.mode, "simulation");
+    assert.equal(answer.fingerprint, view().fingerprint);
+    assert.equal(answer.engineSha256, view().engineSha256);
+    assert.equal(answer.applicationSha256, view().applicationSha256);
+    assert.equal(answer.compatible, true);
+    assert.equal(view().job.status, "succeeded");
+    assert.deepEqual(view().job.result, answer);
+    assert.equal(wire(), before);
+    return answer;
+  };
+  await act("checkCompatibility", "check");
+  assert(existsSync(join(folder, "compatibility.json")));
+  assert.deepEqual(view().actions, ["check", "deploy"]);
+  assert.equal(await command("runInference"), undefined);
+  const active = await act("deployApplication", "deploy");
+  const record = readFileSync(join(folder, "active.json"), "utf8");
+  assert(record.includes(active.fingerprint));
+  for (const sha of [active.engineSha256, active.applicationSha256]) {
+    const file = join(folder, "objects", sha);
+    assert.equal(digest(readFileSync(file)), sha);
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+  }
+  assert.equal((await act("deployApplication", "deploy")).cached, true);
+  assert.equal(readFileSync(join(folder, "active.json"), "utf8"), record);
+  assert.equal(await command("verifyResult"), undefined);
+  const latest = join(folder, "latest.json");
+  if (source === "build" && !ssh.artifacts.sample) {
+    const pending = command("runInference");
+    await waitFor(
+      () =>
+        view().job?.operation === "run" &&
+        view().job.status === "running" &&
+        view().job.logs.some((l) => l.stream === "stdout"),
+      "live inference stdout",
+      5,
+    );
+    assert.equal(await command("selectEnvironment", release), undefined);
+    assert.equal(await command("runInference"), undefined);
+    assert.equal(await command("engineBuild"), undefined);
+    assert.equal(await command("cancelProbe"), true);
+    await pending;
+    assert.equal(view().job.status, "canceled");
+    assert.equal(JSON.parse(readFileSync(latest, "utf8")).summary, undefined);
+    assert.equal(await command("verifyResult"), undefined);
+    checks.push(
+      "Live remote inference · cancellation leaves no success, duplicate and environment change rejected",
+    );
+  }
+  const run = await act("runInference", "run");
+  assert.equal(run.cached, false);
+  assert.match(run.runId, /^[a-f0-9]{32}$/);
+  const bytes = readFileSync(latest);
+  assert.equal(run.resultSha256, digest(bytes));
+  const result = JSON.parse(bytes);
+  assert.equal(result.runId, run.runId);
+  assert.deepEqual(result.summary, run.summary);
+  assert.deepEqual(run.summary, { frames: 1, detections: 2, maxScore: 0.875, latencyMs: 1.5 });
+  const verified = await act("verifyResult", "verify");
+  assert.equal(verified.runId, run.runId);
+  assert.equal(verified.resultSha256, run.resultSha256);
+  assert.deepEqual(verified.summary, run.summary);
+  assert.deepEqual(view().completed, ["check", "deploy", "run", "verify"]);
+  assert.equal(api.getState().canExecute, false);
+  assert.equal(wire(), before);
+  checks.push(
+    environment +
+      " · " +
+      source +
+      " · simulated compatibility, remote pair, cached deploy, single frame and independently verified SHA-256",
+  );
+  if (source === "build" && !ssh.artifacts.sample) {
+    // Leave valid canonical JSON but alter an otherwise plausible reported result.
+    writeFileSync(latest, bytes.toString().replace('"detections":2', '"detections":3'));
+    assert.equal(await command("verifyResult"), undefined);
+    assert.equal(view().job.status, "failed");
+    assert.deepEqual(view().actions, ["check"]);
+    assert.equal(await command("runInference"), undefined);
+    writeFileSync(latest, bytes);
+    checks.push("Modified inference summary rejected, prior success cleared");
+  }
+}
+
 async function testRemoteBuild(api, prepared) {
   const job = () => api.getState().ssh.engine?.job;
   assert.deepEqual(api.getState().ssh.engine.actions, ["build"]);
@@ -400,6 +497,7 @@ async function testRemoteBuild(api, prepared) {
   assert.equal(cached.fingerprint, built.fingerprint);
   assert.equal(readFileSync(receipt, "utf8"), published);
   checks.push("Development FP16 simulation · actual output SHA-256, receipt and repeat cache hit checked");
+  await testDeployment(api, "build");
   return built;
 }
 
@@ -416,9 +514,9 @@ async function testRemoteReuse(api, built) {
   assert.equal(reused.fingerprint, built.fingerprint);
   assert(!existsSync(inputs));
   assert.equal(api.getState().canExecute, false);
-  checks.push(
-    "Release reuse · identical development bytes, no rebuild or file upload, deployment still blocked",
-  );
+  await testDeployment(api, "reuse");
+  assert(!existsSync(inputs));
+  checks.push("Release reuse · deployed parent pair without a release upload or rebuild");
 }
 
 async function inspectProjectTransfers(api) {
@@ -475,11 +573,13 @@ async function inspectProjectTransfers(api) {
       const existing = await testedEngine(api, "engineVerify", "verify");
       assert.equal(existing.sha256, digest(readFileSync(join(project, artifactPaths.engine))));
       assert.notEqual(existing.sha256, built.sha256);
+      await testDeployment(api, "verify");
       assert.equal(api.getState().preview.device.engine, "unknown");
-      checks.push("Externally uploaded Engine digest checked independently, no compatibility claim");
+      checks.push("External release results scoped to the uploaded pair, device observation unchanged");
     }
   }
   await command("sshDisconnect");
+  assert.equal(api.getState().ssh.deployment, undefined);
   assert.equal(api.getState().ssh.artifacts, undefined);
   const beforeReconnect = wire();
   await command("sshReconnect");
@@ -491,6 +591,7 @@ async function inspectProjectTransfers(api) {
     assert.equal(recheck.current, true);
     assert.deepEqual(recheck.needed, []);
     if (env === dev) {
+      assert.equal(await command("runInference"), undefined);
       const hit = await testedEngine(api, "engineBuild", "build");
       assert.equal(hit.cached, true);
       assert.equal(hit.sha256, built.sha256);
@@ -505,6 +606,8 @@ async function inspectProjectTransfers(api) {
   const changed = readFileSync(model);
   changed[1] ^= 0xff;
   writeFileSync(model, changed);
+  assert.equal(await command("checkCompatibility"), undefined);
+  assert.match(api.getState().ssh.deployment.job.error, /changed/);
   assert.equal(await command("engineBuild"), undefined);
   assert.equal(api.getState().ssh.engine.job.status, "failed");
   assert.equal(wire(), beforeReconnect);
@@ -535,12 +638,12 @@ async function inspectSSH(api) {
     assert.equal(await command("sshConnect"), undefined);
     assert.equal(await command("sshReconnect"), undefined);
     assert.equal(await command("workspacePrepare"), undefined);
-    for (const action of ["engineBuild", "engineReuse", "engineVerify"])
+    for (const action of ["engineBuild", "engineReuse", "engineVerify", ...deploymentCommands])
       assert.equal(await command(action), undefined);
     assert.equal(await command("artifactPreview"), undefined);
     assert.equal(await command("artifactSync"), undefined);
     assert.equal(api.getState().ssh.connected, false);
-    checks.push("Restricted Mode · SSH, workspace writes and engine execution denied");
+    checks.push("Restricted Mode · SSH, workspace writes, deployment and inference denied");
     return;
   }
   if (!expected.ssh) return;
@@ -565,7 +668,7 @@ async function inspectSSH(api) {
     assert(!host.ok);
     assert(state.preview.report.environments.every((e) => !e.matched));
     assert.equal(await command("workspacePrepare"), undefined);
-    for (const action of ["engineBuild", "engineReuse", "engineVerify"])
+    for (const action of ["engineBuild", "engineReuse", "engineVerify", ...deploymentCommands])
       assert.equal(await command(action), undefined);
     assert.equal(await command("artifactPreview"), undefined);
     assert.equal(await command("artifactSync"), undefined);
@@ -606,6 +709,10 @@ async function inspectSSH(api) {
     assert.deepEqual(checked, { ...prepared, changed: false });
     assert.deepEqual(await command("workspacePrepare"), checked);
     assert.equal(api.getState().ssh.artifacts.sample, true);
+    if (env === release) {
+      await testedEngine(api, "engineReuse", "reuse");
+      await testDeployment(api, "reuse");
+    }
     const demo = await command("artifactPreview");
     assert(demo, api.getState().ssh.artifacts?.error);
     const roles = env === dev ? ["model", "application"] : ["application", "engine"];
@@ -616,6 +723,10 @@ async function inspectSSH(api) {
     );
     assert.deepEqual((await command("artifactSync")).uploaded, roles);
     assert.equal((await command("artifactPreview")).current, true);
+    if (env === dev) {
+      await testedEngine(api, "engineBuild", "build");
+      await testDeployment(api, "build");
+    }
     checks.push(
       env +
         " SSH sample · " +

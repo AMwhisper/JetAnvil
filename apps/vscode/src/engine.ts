@@ -1,26 +1,15 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { buildFingerprint } from "@jetanvil/core";
-import {
-  executeEngine,
-  FileTransport,
-  type ArtifactSource,
-  type EngineLog,
-  type EngineRequest,
-  type EngineResult,
-  type SSHConnection,
-  type WorkspaceParams,
-} from "@jetanvil/controller";
+import { executeEngine, type EngineLog, type EngineResult, type SSHConnection } from "@jetanvil/controller";
 import { workspaceParams } from "./remote.ts";
+import { DeploymentSession } from "./deployment.ts";
+import { recheckInputs, type EngineWork } from "./artifacts.ts";
 import type { EngineOperation, EngineView, ViewState } from "./protocol.ts";
 
 type SSH = NonNullable<ViewState["ssh"]>;
 type Job = NonNullable<EngineView["job"]>;
-type Work = {
-  request: EngineRequest;
-  local: { target: WorkspaceParams; sources: ArtifactSource[] };
-};
-type SuccessfulBuild = Work & {
+type SuccessfulBuild = EngineWork & {
   host: string;
   recipe: ReturnType<typeof recipe>;
   result: EngineResult;
@@ -47,15 +36,17 @@ function buildBlocker(state: ViewState, simulation: boolean) {
 /** One session per SSH observation. A local reference is only a candidate:
  * the Runner rechecks the remote receipt and actual Engine before reuse. */
 export class EngineSession {
+  readonly deployment = new DeploymentSession();
   private readonly builds = new Map<string, SuccessfulBuild>();
   private job?: Job;
 
   reset() {
-    this.job = undefined;
+    this.clear();
     this.builds.clear();
   }
 
   clear(environment?: string) {
+    this.deployment.clear();
     this.job = undefined;
     if (environment) this.builds.delete(environment);
   }
@@ -110,7 +101,7 @@ export class EngineSession {
     return view;
   }
 
-  prepare(uri: string, state: ViewState, ssh: SSH, operation: EngineOperation): Work | undefined {
+  prepare(uri: string, state: ViewState, ssh: SSH, operation: EngineOperation): EngineWork | undefined {
     const view = this.view(state, ssh);
     if (!view?.actions.includes(operation) || !state.preview || state.source.kind !== "runner") return;
     const target = workspaceParams(uri, state, false);
@@ -152,22 +143,19 @@ export class EngineSession {
     client: SSHConnection,
     root: string,
     state: ViewState,
-    work: Work,
+    work: EngineWork,
     signal: AbortSignal,
     publish: (line?: EngineLog) => void,
   ) {
-    const { request, local } = work;
+    const { request } = work;
+    this.deployment.clear();
     const { operation, environment } = request;
     if (operation === "build") this.builds.delete(environment);
     const job: Job = { operation, status: "running", logs: [], dropped: 0 };
     this.job = job;
     publish();
     try {
-      // Rehash local input bytes and check the corresponding remote manifest
-      // before executing. No changed file is uploaded by an engine task.
-      const fresh = await new FileTransport(client, root).preview(local.target, local.sources, signal);
-      if (!fresh.current || !isDeepStrictEqual(fresh.files, request.files))
-        throw new Error("Artifacts changed. Preview and sync the source files again.");
+      await recheckInputs(client, root, work, signal);
       const result = await executeEngine(client, request, signal, (line) => {
         if (this.job !== job) return;
         if (job.logs.length >= 200) {
@@ -178,6 +166,7 @@ export class EngineSession {
         publish(line);
       });
       if (this.job !== job) return;
+      this.deployment.bind(state, work, result);
       job.status = "succeeded";
       job.result = result;
       if (operation === "build" && state.source.kind === "runner" && state.source.sshHost)

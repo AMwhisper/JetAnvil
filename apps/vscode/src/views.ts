@@ -213,6 +213,32 @@ function targetRows(state: ViewState) {
             rows.push(item("engineVerify", "Verify Uploaded Engine", "verified", "SHA-256", "engineVerify"));
         }
       }
+      const deployment = state.ssh.deployment;
+      if (deployment) {
+        const { job, mode, actions } = deployment;
+        rows.push(
+          item(
+            "deployment",
+            "Remote Deployment",
+            "rocket",
+            job ? statusLabels[job.status] : mode === "simulation" ? "Simulation" : "Native",
+            "device",
+            [],
+            job?.error ?? deployment.hint,
+          ),
+        );
+        if (!state.discovery?.busy) {
+          for (const [op, id, label, icon] of [
+            ["check", "checkCompatibility", "Check Compatibility", "verified"],
+            ["deploy", "deployApplication", "Deploy Application", "cloud-upload"],
+            ["run", "runInference", "Run Inference", "play"],
+            ["verify", "verifyResult", "Verify Result", "checklist"],
+          ] as const) {
+            if (actions.includes(op))
+              rows.push(item(id, label, icon, deployment.completed.includes(op) ? "Succeeded" : "", id));
+          }
+        }
+      }
     } else {
       rows.push(item("ssh", "Connect via SSH", "remote", "", "sshConnect"));
       if (state.ssh?.host)
@@ -372,6 +398,7 @@ export class NativeViews {
           workspace: "Remote workspace",
           artifacts: "Checking artifacts",
           engine: "Remote engine task",
+          deployment: "Remote deployment task",
         }[state.discovery.busy];
       this.#status.tooltip = "Cancel the device operation";
     } else if (execution?.status === "running" || execution?.status === "canceling") {

@@ -153,6 +153,20 @@ export class PreviewService {
         )
       : {};
     const preview: Preview = { plan, explanations, fields: fields(yaml, entry), lineage: entry.lineage };
+    if (binding.kind === "runner" && binding.sshHost && context && entry.inference) {
+      // A release can only be checked before its Engine has been loaded.
+      // Resolve the runtime closure separately, leaving the original device
+      // observation and the task preview (including blocked steps) untouched.
+      const runtime = context.resolver.resolve(
+        {
+          ...entry.environment,
+          needs: entry.environment.needs.filter((n) => n.phase === "deploy" || n.phase === "run"),
+          requireExistingEngine: false,
+        },
+        context.device,
+      );
+      if (runtime.ok) preview.runtimePlan = runtime;
+    }
     if (report) preview.report = report;
     if (context) {
       preview.device = {

@@ -321,7 +321,45 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 .engine-result .ssh-path { display: block; margin-block: 4px; }
 .engine-result details { font-size: .94em; }
 .engine-result summary { width: fit-content; }
-.remote-engine .console { margin-top: 10px; }
-.remote-engine .log-tail { height: auto; max-height: min(35vh, 280px); }
-.remote-engine .log-row { grid-template-columns: 6ch minmax(0,1fr); gap: 1.6ch; }
-.remote-engine .log-row .output { grid-column: 2; }
+.remote-output { margin-top: 10px; }
+.remote-output .log-tail { height: auto; max-height: min(35vh, 280px); }
+.remote-output .log-row { grid-template-columns: 6ch minmax(0,1fr); gap: 1.6ch; }
+.remote-output .log-row .output { grid-column: 2; }
+
+/* SSH deployment steps and one-frame inference result. */
+.deployment-panel { overflow: hidden; }
+.deployment-inputs { padding: 9px 13px 0; }
+.deployment-inputs details, .inference-result .field { font-size: .94em; }
+.deployment-inputs details[open] { width: 100%; }
+.deployment-inputs summary { width: fit-content; }
+.deployment-panel .scope, .deployment-hint { margin: 6px 13px 9px; }
+.deployment-steps {
+  display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 1px;
+  background: var(--line); border-top: 1px solid var(--line); list-style: none;
+  margin: 0; padding: 0;
+}
+.deployment-steps li { background: var(--canvas); }
+.deployment-steps button {
+  display: grid; grid-template-columns: auto 1fr; gap: 0 9px; align-items: center;
+  padding: 9px 11px; text-align: start; border-radius: 0; width: 100%; height: 100%;
+}
+.deployment-steps button[aria-current] { background: var(--tint); box-shadow: inset 0 2px var(--link); }
+.deployment-steps button:enabled:hover { color: var(--link); background: var(--hover); }
+.deployment-steps button:disabled { opacity: 1; }
+.deployment-steps button:disabled > span:nth-child(2) { color: var(--muted); }
+.deployment-steps small { font-size: .91em; }
+.step-index {
+  grid-row: span 2; border: 1px solid currentColor; border-radius: 50%;
+  width: 22px; height: 22px; display: grid; place-items: center; font-size: .95em;
+}
+.inference-result, .deployment-error { border-top: 1px solid var(--line); padding: 9px 13px; }
+.inference-result .device-facts { padding: 8px 0; }
+.inference-result .device-facts dd { font-size: 1.15em; font-weight: 600; }
+@media (max-width: 850px) {
+  .deployment-steps { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+@media (max-width: 480px) {
+  .deployment-steps { grid-template-columns: 1fr; }
+  .deployment-steps button { grid-template-columns: auto minmax(0,1fr) auto; padding-block: 7px; }
+  .step-index { grid-row: 1; }
+}

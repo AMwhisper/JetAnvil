@@ -6,10 +6,12 @@ import type {
   EngineLog,
   EngineRequest,
   EngineResult,
+  DeploymentRequest,
+  DeploymentResult,
   TransferProgress,
 } from "@jetanvil/controller";
 import type { Explanation, LifecyclePlan, TaskName, ProjectIssue, Device } from "@jetanvil/core";
-import type { DeviceReport } from "@jetanvil/core";
+import type { DeviceReport, Plan } from "@jetanvil/core";
 export type { DeviceReport };
 
 export type DeviceId = "local" | "orin-sample";
@@ -28,6 +30,26 @@ export type EngineView = {
     error?: string;
   };
 };
+export type DeploymentOperation = DeploymentRequest["operation"];
+export type DeploymentView = {
+  mode: EngineRequest["mode"];
+  actions: DeploymentOperation[];
+  hint?: string;
+  source?: EngineOperation;
+  sourceEnvironment?: string;
+  applicationSha256?: string;
+  engineSha256?: string;
+  fingerprint?: string;
+  completed: DeploymentOperation[];
+  job?: {
+    operation: DeploymentOperation;
+    status: "running" | "succeeded" | "failed" | "canceled";
+    logs: EngineLog[];
+    dropped: number;
+    result?: DeploymentResult;
+    error?: string;
+  };
+};
 export type ArtifactView = {
   sample: boolean;
   sources: ArtifactSource[];
@@ -36,7 +58,7 @@ export type ArtifactView = {
   error?: string;
 };
 export type Discovery = {
-  busy?: "discover" | "inspect" | "connect" | "workspace" | "artifacts" | "engine";
+  busy?: "discover" | "inspect" | "connect" | "workspace" | "artifacts" | "engine" | "deployment";
   devices: { id: DeviceId; label: string; architecture: string; model?: string }[];
   error?: string;
   allowed: boolean;
@@ -62,6 +84,8 @@ export type Tab = "plan" | "dependencies" | "configuration" | "execution" | "dev
 export type Field = { path: string; value: string; origin?: string; line?: number; column?: number };
 export type Preview = {
   plan: LifecyclePlan;
+  /** Dependency evidence for checking one Engine. Never implies compatibility. */
+  runtimePlan?: Plan;
   report?: DeviceReport;
   explanations: Record<string, Explanation>;
   fields: Field[];
@@ -102,6 +126,7 @@ export type ViewState = {
     canPrepare?: boolean;
     artifacts?: ArtifactView;
     engine?: EngineView;
+    deployment?: DeploymentView;
   };
   tab: Tab;
   dirty: boolean;
@@ -137,6 +162,7 @@ export type ViewMessage =
   | { type: "artifactPreview" }
   | { type: "artifactSync" }
   | { type: "engineTask"; operation: EngineOperation }
+  | { type: "deploymentTask"; operation: DeploymentOperation }
   | { type: "source" }
   | { type: "scenario"; scenario: Scenario }
   | { type: "tasks"; tasks: TaskName[] }

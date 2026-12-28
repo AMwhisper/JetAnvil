@@ -76,7 +76,8 @@ export class WorkspacePanel {
       if (
         !full &&
         ((state.discovery?.busy === "artifacts" && state.ssh?.artifacts?.progress) ||
-          (state.discovery?.busy === "engine" && state.ssh?.engine?.job)) &&
+          (state.discovery?.busy === "engine" && state.ssh?.engine?.job) ||
+          (state.discovery?.busy === "deployment" && state.ssh?.deployment?.job)) &&
         previous?.revision === revision &&
         previous.tab === state.tab &&
         previous.preview === state.preview

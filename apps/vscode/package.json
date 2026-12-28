@@ -1,8 +1,8 @@
 {
   "name": "jetanvil",
   "displayName": "JetAnvil",
-  "description": "Inspect Jetson over SSH, sync verified artifacts and build or reuse TensorRT engines with live logs.",
-  "version": "0.2.12",
+  "description": "Build TensorRT engines, check compatibility, deploy applications and verify remote inference over SSH on Jetson.",
+  "version": "0.2.13",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -279,6 +279,34 @@
         "title": "Verify Uploaded Engine",
         "icon": "$(verified)",
         "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.engineVerify"
+      },
+      {
+        "command": "jetanvil.checkCompatibility",
+        "category": "JetAnvil",
+        "title": "Check Engine Compatibility",
+        "icon": "$(verified)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.checkCompatibility"
+      },
+      {
+        "command": "jetanvil.deployApplication",
+        "category": "JetAnvil",
+        "title": "Deploy Application",
+        "icon": "$(cloud-upload)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.deployApplication"
+      },
+      {
+        "command": "jetanvil.runInference",
+        "category": "JetAnvil",
+        "title": "Run Remote Inference",
+        "icon": "$(play)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.runInference"
+      },
+      {
+        "command": "jetanvil.verifyResult",
+        "category": "JetAnvil",
+        "title": "Verify Inference Result",
+        "icon": "$(checklist)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.verifyResult"
       }
     ],
     "viewsContainers": {

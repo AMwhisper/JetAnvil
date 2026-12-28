@@ -8,6 +8,7 @@ import { initialView, Inputs } from "../src/model.ts";
 import { PreviewService } from "../src/preview.ts";
 import type {
   ArtifactView,
+  DeploymentView,
   DeviceReport,
   Discovery,
   EngineView,
@@ -591,8 +592,8 @@ it("permits staging files while keeping engine compatibility visibly unresolved"
     { matched: false, stagingOnly: true, diagnostics: ["Engine not yet verified."] },
   );
   const page = render({ ...state, preview: { ...state.preview!, report } });
-  expect(page).toContain("Staging only");
-  expect(page).toContain("Deployment stays blocked");
+  expect(page).toContain("Check required");
+  expect(page).toContain("Check compatibility with the application");
   expect(page).toContain("Preview changes");
 });
 
@@ -713,4 +714,156 @@ it("shows verified result metadata only after success and keeps failures and can
   expect(canceled).toContain("Build · Canceled");
   expect(canceled).not.toContain("SHA-256 verified");
   expect(canceled).not.toContain('class="stop"');
+});
+
+const deployCandidate: DeploymentView = {
+  source: "reuse",
+  sourceEnvironment: dev,
+  mode: "simulation",
+  completed: [],
+  actions: ["check"],
+  engineSha256: "5".repeat(64),
+  applicationSha256: "6".repeat(64),
+  fingerprint: "7".repeat(64),
+};
+
+function withDeployment(changes: Partial<DeploymentView> = {}): ViewState {
+  const deployment = { ...deployCandidate, ...changes };
+  const state = withEngine(
+    { mode: deployment.mode, actions: ["reuse", "verify"], sourceEnvironment: dev },
+    release,
+  );
+  return {
+    ...state,
+    ssh: { ...state.ssh!, deployment },
+    discovery: { ...discovery, busy: deployment.job?.status === "running" ? "deployment" : undefined },
+  };
+}
+
+const deployResult = {
+  mode: "simulation",
+  operation: "verify",
+  engineSha256: deployCandidate.engineSha256!,
+  applicationSha256: deployCandidate.applicationSha256!,
+  fingerprint: deployCandidate.fingerprint!,
+  compatible: true,
+  cached: false,
+  runId: "f".repeat(32),
+  resultSha256: "8".repeat(64),
+  summary: { frames: 1, detections: 0, latencyMs: 3.25, maxScore: 0 },
+} as const;
+
+it("shows the selected engine and parent application, and gates repeated deployment steps independently", () => {
+  const page = render(withDeployment());
+  expect(page).toContain("Remote deployment");
+  expect(page).toContain("Reused engine");
+  expect(page).toContain("Application from <code>" + dev + "</code>");
+  expect(page).toContain("never executes the uploaded application");
+  expect(page).toContain(deployResult.applicationSha256);
+  expect(page).toContain(deployResult.engineSha256);
+  expect(page).toContain(deployResult.fingerprint);
+  expect(page).toMatch(/<button aria-current="step"[^>]*>[^<]*<span[^>]*>1<\/span><span>Check compatibility/);
+  expect(page.match(/disabled="" aria-describedby="deployment-scope"/g)).toHaveLength(3);
+  const repeat = render(
+    withDeployment({ completed: ["check", "deploy"], actions: ["check", "deploy", "run"] }),
+  );
+  expect(repeat.match(/disabled="" aria-describedby="deployment-scope"/g)).toHaveLength(1);
+  expect(repeat).toContain("Run inference");
+  expect(repeat).toContain("Verify result");
+  expect(repeat).not.toContain("Result verified");
+  const blocked = render(withDeployment({ actions: [], hint: "Verify the runtime providers." }));
+  expect(blocked).toContain("Verify the runtime providers.");
+  expect(blocked.match(/disabled="" aria-describedby="deployment-scope"/g)).toHaveLength(4);
+  const state = withDeployment();
+  expect(render({ ...state, dirty: true })).not.toContain("Remote deployment");
+  expect(render({ ...state, environment: dev })).not.toContain("Remote deployment");
+  expect(render({ ...state, discovery: { allowed: false, devices: [] } })).not.toContain("Remote deployment");
+});
+
+it("separates native compatibility from an external engine digest and keeps initial inspection evidence", () => {
+  const state = withDeployment({
+    mode: "native",
+    source: "verify",
+    sourceEnvironment: release,
+    actions: ["check", "deploy"],
+    completed: ["check"],
+  });
+  const report = structuredClone(state.preview!.report!);
+  Object.assign(
+    report.environments.find((e) => e.name === release)!,
+    { matched: false, stagingOnly: true, diagnostics: ["Engine was unknown."] },
+  );
+  const page = render({ ...state, preview: { ...state.preview!, report } });
+  expect(page).toContain("Uploaded engine");
+  expect(page).toContain("asks for confirmation");
+  expect(page).toContain("YOLOv8 tensor shapes");
+  expect(page).toContain("Checked");
+  expect(page).toContain("At inspection · Engine was unknown.");
+  expect(page).not.toContain("Check required");
+  expect(page).not.toContain("Deployment stays blocked");
+});
+
+it("keeps deployment logs and cancellation distinct from engine actions and hides stale successful results", () => {
+  for (const status of ["running", "failed", "canceled"] as const) {
+    const page = render(
+      withDeployment({
+        actions: ["check", "deploy", "run"],
+        completed: ["check", "deploy"],
+        job: {
+          operation: "run",
+          status,
+          logs: engineJob.logs,
+          dropped: 1,
+          result: deployResult,
+          error: status === "failed" ? "<b>run failed</b>" : undefined,
+        },
+      }),
+    );
+    expect(page).toContain('aria-label="Deployment log"');
+    expect(page).toContain("1 earlier line omitted");
+    expect(page).toContain("&lt;script&gt;");
+    expect(page).not.toContain(deployResult.runId);
+    if (status === "running") {
+      expect(page).toContain("Run inference · Running");
+      expect(page).toContain("Cancel");
+      expect(page).toMatch(/disabled=""[^>]*>Reuse engine/);
+      expect(page).toMatch(/disabled="">Preview changes/);
+    } else {
+      expect(page).not.toContain('class="stop"');
+      if (status === "failed") expect(page).toContain("&lt;b&gt;run failed&lt;/b&gt;");
+    }
+  }
+});
+
+it("reports one synthetic frame, preserves zero scores and distinguishes running from result verification", () => {
+  for (const operation of ["run", "verify"] as const) {
+    const actions: DeploymentView["actions"] = ["check", "deploy", "run", "verify"];
+    const page = render(
+      withDeployment({
+        actions,
+        completed: operation === "run" ? actions.slice(0, 3) : actions,
+        job: {
+          operation,
+          status: "succeeded",
+          logs: [],
+          dropped: 0,
+          result: { ...deployResult, operation },
+        },
+      }),
+    );
+    for (const text of [
+      "Simulated inference",
+      "1 synthetic frame",
+      "Detections</dt><dd>0",
+      "3.25 ms",
+      "Max score</dt><dd>0",
+      deployResult.runId,
+      deployResult.resultSha256,
+    ])
+      expect(page).toContain(text);
+    if (operation === "run") {
+      expect(page).toContain("Awaiting verification");
+      expect(page).not.toContain("Result verified");
+    } else expect(page).toContain("Result verified");
+  }
 });

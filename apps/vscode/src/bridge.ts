@@ -53,6 +53,12 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
         return { type, operation };
       break;
     }
+    case "deploymentTask": {
+      const { operation } = raw as Record<string, unknown>;
+      if (operation === "check" || operation === "deploy" || operation === "run" || operation === "verify")
+        return { type, operation };
+      break;
+    }
     case "environment":
       if (name === undefined) return { type };
       if (typeof name === "string" && name.length > 0 && name.length <= 256) return { type, name };

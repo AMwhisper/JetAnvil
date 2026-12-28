@@ -62,7 +62,7 @@ export function RemoteEngine({ engine, host, busy, send }: Props) {
     reuse: (
       <>
         Copy and verify the engine from <code>{sourceEnvironment ?? "the build environment"}</code> on this
-        host without recompiling.
+        host without recompiling. Deployment uses that environment’s application.
       </>
     ),
     verify: "Check the uploaded engine’s SHA-256 only. A match does not confirm runtime compatibility.",
@@ -112,15 +112,16 @@ export function RemoteEngine({ engine, host, busy, send }: Props) {
       <div className="scope" id="engine-scope">
         {simulated ? (
           <>
-            Simulation uses files on <code>{host}</code>. Simulated engines cannot run inference.
+            Simulation uses files on <code>{host}</code>. Simulated engines cannot run inference. The Runner
+            generates sample results.
           </>
         ) : (
           <>
-            Use only trusted files on <code>{host}</code>. These actions do not run inference.
+            Use only trusted files on <code>{host}</code>. Engine preparation does not run inference.
           </>
         )}
       </div>
-      {job && <Console job={job} send={send} />}
+      {job && <Console job={job} label="Engine" send={send} />}
     </section>
   );
 }

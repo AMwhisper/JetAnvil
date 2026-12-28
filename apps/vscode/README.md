@@ -1,6 +1,6 @@
 # JetAnvil for VS Code
 
-Inspect Jetson over SSH or on the workspace host, compare package changes, sync verified artifacts and build TensorRT FP16 engines on a remote device. JetAnvil bundles a JetPack 6.2.1 registry snapshot, Debian package facts, and a YOLOv8 ONNX example for Orin Nano 8GB with TensorRT FP16. Desktop VS Code 1.150 or later provides the runtime for planning and rehearsal.
+Inspect Jetson over SSH or on the workspace host, compare package changes, sync verified artifacts and deploy a TensorRT FP16 application for single-frame inference. JetAnvil bundles a JetPack 6.2.1 registry snapshot, Debian package facts, and a YOLOv8 ONNX example for Orin Nano 8GB with TensorRT FP16. Desktop VS Code 1.150 or later provides the runtime for planning and rehearsal.
 
 ## Connect to a remote device
 
@@ -8,7 +8,7 @@ Inspect Jetson over SSH or on the workspace host, compare package changes, sync 
 2. Use a public key or an agent and a previously verified host key. Verify the fingerprint through a trusted channel before adding a new host to known_hosts. JetAnvil does not accept unknown keys, prompt for passwords, forward the agent or open tunnels. Use a direct connection. Optional **User** settings are `jetanvil.ssh.defaultHost` and `jetanvil.ssh.configFile` (absolute path to a trusted configuration). JetAnvil remembers the last successful endpoint in workspace state. Reconnect is manual.
 3. In **Device**, inspect **SSH host** for actual measurements or **Orin Nano 8GB sample** for **Simulated over SSH**. The sample starts with 39 release packages installed. Development needs 6 more. Release needs 0 more. Switch environments under **Environment match**, then select **Inspect dependencies**.
 4. **Check status** compares the configuration digest without uploading the configuration. **Prepare workspace** or **Update workspace** writes the effective configuration, including model path, and a manifest under `~/.jetanvil/workspaces/<project-key>/<environment>/` on the selected SSH host. This is a real write even with the sample. Preparing a workspace uploads no project files. Artifact sync is a separate action. Review the selected host, environment and configuration first.
-5. **Disconnect** ends the session. **Reconnect** and inspect again to check both workspaces. If a write is interrupted, check its status before retrying. A **Ready** workspace confirms configuration integrity only. SSH deployment, package installation and inference are outside this release.
+5. **Disconnect** ends the session. **Reconnect** and inspect again to check both workspaces. If a write is interrupted, check its status before retrying. A **Ready** workspace confirms configuration integrity only. Deployment and inference require separate actions. JetAnvil does not install packages.
 
 When VS Code Remote SSH already hosts the extension on the target, **Local host** inspects that machine. **Connect via SSH** starts a separate connection from the extension host.
 
@@ -30,7 +30,18 @@ Select nonempty regular files up to 8 GiB each, outside hidden folders and witho
 4. In the same session, switch to **orin-nano-release** and prepare its workspace. **Reuse engine** verifies the parent build and copies its engine to the release workspace on the same host. No local engine file or release upload is required. After a reconnect, inspect the device, preview the development inputs and run the development build again to revalidate the remote cache.
 5. For an independently supplied release engine, sync it with the application and use **Verify digest**. This checks the uploaded file independently of the development build. Neither action runs inference or confirms runtime compatibility.
 
-Remote builds use `trtexec --fp16 --skipInference` and keep verified output in `build/<sha256>.engine` with a receipt at `build/engine.json`. Simulation and native receipts are separate by mode. A native job is limited to 30 minutes. Only use trusted models and devices. JetAnvil never executes the uploaded application.
+Remote builds use `trtexec --fp16 --skipInference` and keep verified output in `build/<sha256>.engine` with a receipt at `build/engine.json`. Simulation and native receipts are separate by mode. A native job is limited to 30 minutes. Only use trusted models and devices. Building and reusing engines do not execute the uploaded application.
+
+## Deploy and verify inference
+
+After an engine build, reuse or digest check, open **Device → Remote deployment**. The same commands are available in **Target**. With **Orin Nano 8GB sample**, the Runner writes real workspace files, uses a fixed test process and reports simulated metrics. It never executes the uploaded application in simulation.
+
+1. **Check compatibility** binds the result to one application, engine and target. A native check **executes the uploaded application** to load the engine. Confirm the host, environment and both digests. Use only trusted files. The application runs with your SSH account permissions.
+2. **Deploy application** copies and verifies both files before activating the pair. **Reuse engine** selects the parent application too. To deploy a separate release pair, sync the application and external engine, then select **Verify digest** first.
+3. **Run inference** invokes the confirmed application on one synthetic frame. Follow the live log, use **Cancel** to stop, or select **Open Output**. A run produces an ID, detection count, maximum score, latency and SHA-256 of the result record.
+4. **Verify result** reads the active files and latest remote record again. **Result verified** confirms integrity and agreement with the run. This is a functional check. It cannot measure model accuracy or production throughput.
+
+The bundled example uses static YOLOv8 input [1, 3, 640, 640]. Native execution requires a Linux ARM64 ELF application implementing JetAnvil's version 1 application protocol, verified runtime providers and an executable workspace filesystem. See `examples/yolov8-tensorrt/native/main.cpp` and `docs/vscode/deployment.md` in the source repository. Reconnects, refreshed observations, input changes and environment switches clear the candidate. Select and check the pair again before running.
 
 ## Inspect a local device
 

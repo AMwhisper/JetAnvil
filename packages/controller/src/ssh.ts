@@ -14,7 +14,9 @@ import {
   type ArtifactRole,
 } from "./artifacts.ts";
 import type { DeviceCandidate } from "./runner.ts";
-import { engineMethods, runJob, type EngineLog, type EngineRequest } from "./engine.ts";
+import { engineJob, type EngineRequest } from "./engine.ts";
+import { deploymentJob, type DeploymentRequest } from "./deployment.ts";
+import { runJob, jobMethods, type Job, type JobKind, type JobLog, type JobMethod } from "./jobs.ts";
 
 export type SSHProfile = { host: string; port?: number; configFile?: string };
 export type WorkspaceParams = { projectKey: string; environment: string; sha256: string; config?: string };
@@ -33,14 +35,14 @@ type Method =
   | "device.discover"
   | "device.inspect"
   | (typeof artifactMethods)[number]
-  | (typeof engineMethods)[number];
+  | JobMethod;
 const required = [
   "device.discover",
   "device.inspect",
   "workspace.status",
   "workspace.prepare",
   ...artifactMethods,
-  ...engineMethods,
+  ...jobMethods,
 ];
 const outgoingLimit = 512 * 1024;
 const incomingLimit = 8 * 1024 * 1024;
@@ -51,6 +53,8 @@ const rpcReasons: Record<number, string> = {
   [-32006]: "Remote filesystem needs O_TMPFILE support and /proc for artifact staging.",
   [-32007]: "Remote engine job rejected. Check the workspace, artifacts and engine source.",
   [-32008]: "TensorRT trtexec is unavailable on the remote device. Check the native installation.",
+  [-32009]: "Remote deployment rejected. Check the active workspace, engine and application.",
+  [-32010]: "Unsupported native application or runtime. Check the Jetson target and application interface.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
@@ -182,7 +186,7 @@ function handshake(value: unknown) {
     !methods.every(label) ||
     !required.every((method) => methods.includes(method))
   )
-    throw new Error("SSH Runner lacks required device, workspace, artifact or engine methods.");
+    throw new Error("SSH Runner lacks required device, workspace, artifact, engine or deployment methods.");
 }
 
 function candidates(value: unknown): DeviceCandidate[] {
@@ -282,7 +286,7 @@ export class SSHConnection {
   #active?: Pending;
   #chunks: Buffer[] = [];
   #bytes = 0;
-  #engine = false;
+  #job?: JobKind;
 
   constructor(runnerDirectory: string, profile: SSHProfile, onClose?: (message: string) => void) {
     if (!isAbsolute(runnerDirectory) || runnerDirectory.includes("\0"))
@@ -404,20 +408,34 @@ export class SSHConnection {
     });
   }
 
-  async executeEngine(input: EngineRequest, signal: AbortSignal, onLog?: (log: EngineLog) => void) {
+  executeEngine(input: EngineRequest, signal: AbortSignal, onLog?: (log: JobLog) => void) {
+    return this.#execute(engineJob, input, signal, onLog);
+  }
+
+  executeDeployment(input: DeploymentRequest, signal: AbortSignal, onLog?: (log: JobLog) => void) {
+    return this.#execute(deploymentJob, input, signal, onLog);
+  }
+
+  async #execute<Input extends object, Result extends object>(
+    job: Job<Input, Result>,
+    input: Input,
+    signal: AbortSignal,
+    onLog?: (log: JobLog) => void,
+  ): Promise<Result> {
     if (!this.connected) throw new Error("Connect to the SSH host first.");
-    if (this.#engine || this.#active || this.#queue.length)
+    if (this.#job || this.#active || this.#queue.length)
       throw new Error("Another SSH operation is in progress.");
-    this.#engine = true;
+    this.#job = job.kind;
     try {
       return await runJob(
         (method, params, decode) => this.#request(method, params, decode),
+        job,
         input,
         signal,
         onLog,
       );
     } finally {
-      this.#engine = false;
+      this.#job = undefined;
     }
   }
 
@@ -442,8 +460,9 @@ export class SSHConnection {
     signal?: AbortSignal,
   ): Promise<T> {
     if (signal?.aborted) throw canceled();
-    if (this.#engine && !method.startsWith("engine.")) throw new Error("A remote engine job is in progress.");
-    if (this.#engine && this.#error) throw this.#error;
+    if (this.#job && !method.startsWith(this.#job + "."))
+      throw new Error("A remote " + this.#job + " job is in progress.");
+    if (this.#job && this.#error) throw this.#error;
     if (method !== "initialize" && !this.connected) throw new Error("Connect to the SSH host first.");
     const id = this.#next++;
     const line = frame({ jsonrpc: "2.0", id, method, params });
@@ -531,7 +550,8 @@ export class SSHConnection {
       if (
         active.method === "initialize" ||
         active.method === "artifact.abort" ||
-        active.method === "engine.cancel"
+        active.method === "engine.cancel" ||
+        active.method === "deployment.cancel"
       )
         return this.#fail(new Error(reason));
       active.reject(active.method.startsWith("artifact.") ? new ArtifactRejected(reason) : new Error(reason));
@@ -573,14 +593,14 @@ export class SSHConnection {
     clearTimeout(this.#forceTimer);
     let error = this.#error ?? new Error(disconnectReason(this.#stderr, code));
     if (
-      this.#engine ||
+      this.#job ||
       this.#active?.method === "workspace.prepare" ||
       this.#active?.method === "artifact.commit"
     ) {
       const uncertain = new Error(
         error.message +
-          (this.#engine
-            ? " Remote engine state is unknown. Check the workspace before retrying."
+          (this.#job
+            ? " Remote " + this.#job + " state is unknown. Check the workspace before retrying."
             : " Remote workspace state is unknown. Check its status before retrying."),
       );
       uncertain.name = error.name;

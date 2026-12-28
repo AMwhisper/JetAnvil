@@ -257,7 +257,16 @@ function Inspector({ state, send, preview }: Props & { preview: Preview }) {
     <>
       {!plan.ok && (
         <section role="alert" className="notice blocked">
-          <strong>Plan blocked</strong>
+          <strong>{state.ssh?.deployment ? "Plan blocked at inspection" : "Plan blocked"}</strong>
+          {state.ssh?.deployment && plan.diagnostics.some((d) => d.code === "engine") && (
+            <p>
+              This preview uses the original device inspection. See{" "}
+              <button className="link" onClick={() => select("device")}>
+                Remote deployment
+              </button>{" "}
+              for the compatibility check of the selected engine and application.
+            </p>
+          )}
           {plan.diagnostics.map((d, i) => (
             <div key={i}>
               {d.code === "engine" && (

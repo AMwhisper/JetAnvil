@@ -23,6 +23,7 @@ import type {
   DeviceId,
   Discovery,
   EngineOperation,
+  DeploymentOperation,
   Tab,
   ViewMessage,
   ViewState,
@@ -146,6 +147,10 @@ class Workspace {
     register("engineBuild", () => this.engineTask("build"));
     register("engineReuse", () => this.engineTask("reuse"));
     register("engineVerify", () => this.engineTask("verify"));
+    register("checkCompatibility", () => this.deploymentTask("check"));
+    register("deployApplication", () => this.deploymentTask("deploy"));
+    register("runInference", () => this.deploymentTask("run"));
+    register("verifyResult", () => this.deploymentTask("verify"));
     register("openExample", () => this.load(example, true));
     register("selectProject", async () => {
       if (this.controller.activeId) return;
@@ -223,7 +228,7 @@ class Workspace {
     void commands.executeCommand("setContext", "jetanvil.canPrepareWorkspace", false);
     void commands.executeCommand("setContext", "jetanvil.artifactReady", false);
     void commands.executeCommand("setContext", "jetanvil.canSync", false);
-    this.setEngineCommands([]);
+    this.setRemoteCommands([], []);
     this.views.update(undefined);
     this.setControls(false, false);
     this.diagnostics.clear();
@@ -266,13 +271,20 @@ class Workspace {
     this.enabled = enabled;
   }
 
-  private setEngineCommands(actions: EngineOperation[]) {
+  private setRemoteCommands(actions: EngineOperation[], deployment: DeploymentOperation[]) {
     for (const op of ["build", "reuse", "verify"] as const)
       void commands.executeCommand(
         "setContext",
         "jetanvil.engine" + op[0]!.toUpperCase() + op.slice(1),
         actions.includes(op),
       );
+    for (const [op, id] of [
+      ["check", "checkCompatibility"],
+      ["deploy", "deployApplication"],
+      ["run", "runInference"],
+      ["verify", "verifyResult"],
+    ] as const)
+      void commands.executeCommand("setContext", "jetanvil." + id, deployment.includes(op));
   }
 
   private publish(state: ViewState, updateTree = true) {
@@ -292,10 +304,11 @@ class Workspace {
     if (demo || this.uri?.scheme === "file") {
       ssh.artifacts = this.artifacts.view(state, ssh, demo);
       ssh.engine = this.engines.view(state, ssh);
+      ssh.deployment = this.engines.deployment.view(state, ssh);
     }
     this.current = { ...state, canExecute, executionHint: hint, discovery, ssh };
     if (updateTree) {
-      this.setEngineCommands(ssh.engine?.actions ?? []);
+      this.setRemoteCommands(ssh.engine?.actions ?? [], ssh.deployment?.actions ?? []);
       void commands.executeCommand("setContext", "jetanvil.sshConnected", ssh.connected);
       void commands.executeCommand("setContext", "jetanvil.artifactReady", !!ssh.artifacts);
       void commands.executeCommand(
@@ -595,7 +608,7 @@ class Workspace {
     if (reply && this.revision === reply.revision) return structuredClone(reply.result);
   }
 
-  private async engineTask(operation: EngineOperation) {
+  private remoteTaskContext() {
     const state = this.current;
     const file = this.uri;
     const client = this.remote.client;
@@ -608,13 +621,80 @@ class Workspace {
       this.controller.activeId ||
       this.stopped ||
       state.revision !== this.revision ||
-      !state.ssh?.engine?.actions.includes(operation)
+      workspace.textDocuments.some((d) => same(file, d.uri) && d.isDirty)
     )
       return;
     const demo = same(file, example);
     if (!demo && file.scheme !== "file") return;
     const ssh = this.remote.view(state, true);
     ssh.artifacts = this.artifacts.view(state, ssh, demo);
+    ssh.engine = this.engines.view(state, ssh);
+    const root = demo ? this.context.asAbsolutePath("dist/demo") : dirname(file.fsPath);
+    return { state, file, client, root, ssh };
+  }
+
+  private async deploymentTask(operation: DeploymentOperation) {
+    const context = this.remoteTaskContext();
+    if (!context || !context.state.ssh?.deployment?.actions.includes(operation)) return;
+    const { state, file, client, root, ssh } = context;
+    const deployment = this.engines.deployment;
+    const work = deployment.prepare(file.toString(), state, ssh, operation);
+    if (!work) return;
+    const { engine, engineSha256 } = work.request;
+    if (engine.mode === "native" && (operation === "check" || operation === "run")) {
+      const action = operation === "check" ? "Check Compatibility" : "Run Inference";
+      const app = work.candidate.work.local.sources.find((f) => f.role === "application")!;
+      const confirmation = await window.showWarningMessage(
+        "Execute " + app.path + " on " + ssh.host + "?",
+        {
+          modal: true,
+          detail:
+            "This runs the uploaded application with your SSH account permissions. Only proceed if you trust the application and engine.\n\nEnvironment: " +
+            state.environment +
+            "\nSource: " +
+            (engine.source?.environment ?? engine.environment) +
+            "\nApplication SHA-256: " +
+            work.candidate.applicationSha256 +
+            "\nEngine SHA-256: " +
+            engineSha256,
+        },
+        action,
+      );
+      if (
+        confirmation !== action ||
+        !workspace.isTrusted ||
+        this.revision !== state.revision ||
+        this.remote.client !== client ||
+        workspace.textDocuments.some((d) => same(file, d.uri) && d.isDirty)
+      )
+        return;
+    }
+    const tag = [state.environment, engine.mode, operation].join(" · ");
+    this.output.appendLine(tag + " · Checking deployment inputs");
+    const reply = await this.deviceOperation("deployment", async (signal) => {
+      const result = await deployment.run(client, root, work, signal, (line) => {
+        if (this.stopped || !this.current || this.remote.client !== client) return;
+        if (line) this.output.appendLine(tag + " [" + line.sequence + " " + line.stream + "] " + line.text);
+        this.publish(this.current, !line);
+      });
+      const job = deployment.view(state, ssh)?.job;
+      if (job && !this.stopped && this.remote.client === client)
+        this.output.appendLine(
+          tag +
+            " · " +
+            job.status +
+            " · " +
+            (result ? (result.resultSha256 ?? result.fingerprint) : (job.error ?? "")),
+        );
+      return result;
+    });
+    if (reply?.revision === this.revision) return structuredClone(reply.result);
+  }
+
+  private async engineTask(operation: EngineOperation) {
+    const context = this.remoteTaskContext();
+    if (!context || !context.state.ssh?.engine?.actions.includes(operation)) return;
+    const { state, file, client, root, ssh } = context;
     const work = this.engines.prepare(file.toString(), state, ssh, operation);
     if (!work) return;
     if (operation === "build" && work.request.mode === "native") {
@@ -639,7 +719,6 @@ class Workspace {
       workspace.textDocuments.some((d) => same(file, d.uri) && d.isDirty)
     )
       return;
-    const root = demo ? this.context.asAbsolutePath("dist/demo") : dirname(file.fsPath);
     const tag = [state.environment, work.request.mode, operation].join(" · ");
     this.output.appendLine(tag + " · Checking synchronized inputs");
     const reply = await this.deviceOperation("engine", async (signal) => {
@@ -956,6 +1035,8 @@ class Workspace {
         return this.transfer(false);
       case "artifactSync":
         return this.transfer(true);
+      case "deploymentTask":
+        return this.deploymentTask(m.operation);
       case "engineTask":
         return this.engineTask(m.operation);
       case "discover":

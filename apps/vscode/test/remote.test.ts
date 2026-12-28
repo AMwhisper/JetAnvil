@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { buildFingerprint, parseProject, type TaskName } from "@jetanvil/core";
+import { buildFingerprint, deployFingerprint, parseProject, type TaskName } from "@jetanvil/core";
 import { expect, it } from "vitest";
 import { EngineSession } from "../src/engine.ts";
 import { parseMessage } from "../src/bridge.ts";
@@ -345,4 +345,117 @@ it("never runs engine tasks against a stale, dirty, unprepared or different work
     "application",
     "engine",
   ]);
+});
+
+it("accepts only reviewed deployment intents at the live revision", () => {
+  const data = {
+    type: "deploymentTask",
+    revision: 7,
+    mode: "native",
+    runId: "forged",
+    path: "/tmp/target",
+    args: ["--run"],
+    fingerprint: "forged",
+    engine: { mode: "native" },
+  };
+  for (const operation of ["check", "deploy", "run", "verify"]) {
+    expect(parseMessage({ ...data, operation }, 7)).toStrictEqual({ type: data.type, operation });
+    expect(parseMessage({ ...data, operation }, 8)).toBeUndefined();
+  }
+  for (const operation of ["execute", "start", "build", "cancel", null, ["deploy"]])
+    expect(parseMessage({ ...data, operation }, 7)).toBeUndefined();
+});
+
+function deploymentFixture(state: ViewState) {
+  const engines = new EngineSession();
+  const ssh = engineSSH(state);
+  const original = engines.prepare(uri, state, ssh, "verify")!;
+  const external = original.request.files[1]!;
+  const result = {
+    operation: original.request.operation,
+    mode: original.request.mode,
+    fingerprint: original.request.fingerprint,
+    cached: false,
+    sha256: external.sha256,
+    size: external.size,
+    path: "inputs/objects/" + external.sha256,
+  };
+  ssh.engine = engines.view(state, ssh);
+  engines.deployment.bind(state, original, result);
+  return { engines, ssh, deployment: engines.deployment, original, result };
+}
+
+it("resolves native release runtime providers before checking one pair, preserving original observation", () => {
+  const state = inspected(release, "prepare", "local");
+  const { ssh, deployment, original, result } = deploymentFixture(state);
+  const runtime = state.preview!.runtimePlan!;
+  expect(runtime.install).toHaveLength(0);
+  expect(runtime.capabilities.every((c) => c.fileState === "digest-match")).toBe(true);
+  expect(runtime.capabilities.some((c) => c.capability === "tensorrt.engine.build")).toBe(false);
+  const expected = deployFingerprint(
+    parseProject(yaml).environments.get(release)!,
+    runtime,
+    result.sha256,
+    original.request.files[0]!.sha256,
+    "local",
+  );
+  expect(deployment.view(state, ssh)).toMatchObject({
+    actions: ["check"],
+    completed: [],
+    mode: "native",
+    fingerprint: expected,
+  });
+  expect(state.preview!.device!.engine).toBe("unknown");
+  expect(state.preview!.plan.ok).toBe(false);
+  expect(deployment.prepare(uri, state, ssh, "check")!.request).toStrictEqual({
+    operation: "check",
+    engine: original.request,
+    engineSize: result.size,
+    engineSha256: result.sha256,
+    fingerprint: expected,
+  });
+  for (const op of ["run", "deploy", "verify"] as const)
+    expect(deployment.prepare(uri, state, ssh, op)).toBeUndefined();
+  runtime.capabilities[0]!.fileState = "unmeasured";
+  deployment.bind(state, original, result);
+  expect(deployment.view(state, ssh)?.actions).toEqual([]);
+  expect(deployment.view(state, ssh)?.hint).toMatch(/runtime providers/);
+});
+
+it("invalidates deployment candidates across hosts, environments, projects, modes and engine changes", () => {
+  const state = inspected(release);
+  const { engines, ssh, deployment } = deploymentFixture(state);
+  expect(deployment.prepare(uri, state, ssh, "check")).toBeDefined();
+  expect(deployment.prepare(uri + ".other", state, ssh, "check")).toBeUndefined();
+  for (const variant of [
+    { ...ssh, connected: false },
+    { ...ssh, host: "other" },
+    { ...ssh, canPrepare: false },
+    { ...ssh, engine: { ...ssh.engine!, mode: "native" as const } },
+    { ...ssh, workspace: { ...ssh.workspace!, sha256: "0".repeat(64) } },
+  ])
+    expect(deployment.prepare(uri, state, variant, "check")).toBeUndefined();
+  expect(deployment.view(inspected(dev), ssh)).toBeUndefined();
+  expect(deployment.view({ ...state, dirty: true }, ssh)).toBeUndefined();
+  engines.clear();
+  expect(deployment.view(state, ssh)).toBeUndefined();
+});
+
+it("binds deployment to the actual application, engine and static input shape", () => {
+  const state = structuredClone(inspected(release));
+  const { ssh, deployment, original, result } = deploymentFixture(state);
+  const fingerprint = () => deployment.view(state, ssh)?.fingerprint;
+  const first = fingerprint();
+  original.request.files[0]!.sha256 = "d".repeat(64);
+  deployment.bind(state, original, result);
+  expect(fingerprint()).not.toBe(first);
+  const changed = fingerprint();
+  original.request.files[1]!.sha256 = "e".repeat(64);
+  deployment.bind(state, original, { ...result, sha256: "e".repeat(64) });
+  expect(fingerprint()).not.toBe(changed);
+  const model = state.preview!.plan.configuration.model!;
+  state.preview!.plan.configuration.model = { ...model, inputShape: [1, 3, 320, 320] };
+  deployment.bind(state, original, result);
+  expect(deployment.view(state, ssh)?.hint).toMatch(/640/);
+  expect(deployment.view(state, ssh)?.actions).toEqual([]);
 });

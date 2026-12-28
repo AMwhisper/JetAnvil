@@ -1,5 +1,7 @@
 # P2.12 · Remote Execution & TensorRT Engine Build Foundation
 
+> 本页保留 P2.12 的构建与复用步骤。P2.13 新增独立的[兼容性检查、部署和推理操作](deployment.md)。
+
 以 [YOLOv8 示例](../../examples/yolov8-tensorrt/jetanvil.yaml) 为例，开发环境在 SSH 主机上从 ONNX 构建 TensorRT FP16 Engine，发布环境复用同一主机上的已验证产物。构建、复用和外部文件校验各有独立按钮。**Project Tasks → Build** 仍用于预览，**Run rehearsal** 仍是本地演练。
 
 ## 在 Ubuntu 上验证两个环境
@@ -27,7 +29,7 @@ code --install-extension ./dist/jetanvil-0.2.12.vsix
 
 打开含有 `jetanvil.yaml` 的真实项目，选择 **SSH host → Inspect**。示例使用独立 ONNX 文件 `models/yolov8.onnx` 和应用 `bin/yolov8-onnx`。建议用与示例一致的静态输入 `[1, 3, 640, 640]`。本版不传输 ONNX 外部权重，不设置动态形状范围，不加载自定义插件。只对受信任的模型和设备执行构建。
 
-- **Environment match** 需通过目标和依赖检查。内存依据 Linux 报告的 MiB 判断，示例要求 8192 MiB。若设备报告较低，在自己的项目中根据实际内存需求核对 `minMemoryMiB`。不要把样本当作真机观测。
+- **Environment match** 需通过目标和依赖检查。示例要求 8192 MiB。能识别模块容量时按标称内存判断，否则使用 Linux 报告的内存值。不要把样本当作真机观测。
 - **Inspect dependencies** 中开发环境必须没有待安装的软件包，且 `tensorrt.engine.build` 所选 `trtexec` 文件与 Registry 的 SHA-256 匹配。样本中开发环境还需 6 个软件包，发布环境新增 0 个。扩展不会安装软件。补齐依赖后用 **Refresh** 重新探测。
 - 准备开发工作区并同步文件，点击 **Build FP16 engine** 或 **Target → Build Remote Engine**。核对确认框内的主机、环境与 ONNX 摘要，确认 **Build Engine**。原生任务不满足条件时会停止，不会自动改用模拟模式。
 

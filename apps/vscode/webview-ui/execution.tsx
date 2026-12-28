@@ -86,13 +86,20 @@ function diagnostic(task: TaskExecution, error?: string) {
   return [exit, duplicate ? undefined : reason].filter(Boolean).join(" · ");
 }
 
-type ConsoleProps = { send: Send } & ({ execution: Execution } | { job: NonNullable<EngineView["job"]> });
+type ConsoleProps = { send: Send } & (
+  | { execution: Execution }
+  | {
+      job: Pick<NonNullable<EngineView["job"]>, "logs" | "dropped" | "status">;
+      label: "Engine" | "Deployment";
+    }
+);
 
 export function Console(props: ConsoleProps) {
   const [follow, setFollow] = useState(true);
   const [filter, setFilter] = useState<LogLine["stream"] | "all">("all");
   const viewport = useRef<HTMLDivElement>(null);
   const remote = "job" in props;
+  const logLabel = remote ? props.label + " log" : "Execution log";
   const logs = remote ? props.job.logs : props.execution.logs;
   const droppedLogs = remote ? props.job.dropped : props.execution.droppedLogs;
   const active = remote ? props.job.status === "running" : isActive(props.execution);
@@ -103,11 +110,14 @@ export function Console(props: ConsoleProps) {
     if (follow && node) node.scrollTop = node.scrollHeight;
   }, [follow, filter, latest]);
   return (
-    <section className="box console" aria-label={remote ? "Remote engine output" : "Local process output"}>
+    <section
+      className={remote ? "box console remote-output" : "box console"}
+      aria-label={remote ? "Remote " + props.label.toLowerCase() + " output" : "Local process output"}
+    >
       <div className="row console-tools">
         <strong>
           {remote ? (
-            "Engine log"
+            logLabel
           ) : (
             <>
               Log <span className="muted">· UTC</span>
@@ -150,7 +160,7 @@ export function Console(props: ConsoleProps) {
         className="log-tail"
         tabIndex={0}
         role="log"
-        aria-label={remote ? "Engine log" : "Execution log"}
+        aria-label={logLabel}
         aria-relevant="additions"
         onScroll={(event) => {
           const el = event.currentTarget;
