@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -61,6 +62,10 @@ const sshConfig = process.env.JETANVIL_SSH_TEST_CONFIG;
 const dir = (name) => join(temp, name);
 function prepareSmoke() {
   mkdirSync(dir("workspace"));
+  cpSync(join(root, "examples/workspace"), dir("lab"), {
+    recursive: true,
+    filter: (source) => !source.endsWith(".ts"),
+  });
   copyFileSync(join(example, "jetanvil.yaml"), dir("workspace/jetanvil.yaml"));
   if (sshConfig && !restricted) {
     // Exercise staging on a project which cannot inherit the example's

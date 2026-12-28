@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=../../../contracts/project/v2.schema.json
+version: 2
+project:
+  id: "5089967c-2e48-4dc1-8cf6-a5a220b8f834"
+  name: metrics
+adapters:
+  ros2: { mode: workspace, sourceDirectory: src }
+  cmake: {}
+interfaces:
+  provides:
+    metric: { kind: ros2, name: metrics_interfaces.msg.Metric, version: "1.0.0" }
+target:
+  hardware: jetson-orin-nano-series
+  jetpack: "6.2.1"
+  l4t: "36.4.4"
+files:
+  groups:
+    source:
+      include: ["src/**"]
+      required: true
+build: { system: colcon }
+isolation:
+  python: { mode: isolated }
+  ros2: { mode: overlay }
+dependencies:
+  build:
+    - { kind: ros2, name: ament_cmake }
+    - { kind: ros2, name: rosidl_default_generators }
+  run:
+    - { kind: ros2, name: rosidl_default_runtime }
+  verify:
+    - { kind: python, name: packaging, version: ">=24" }

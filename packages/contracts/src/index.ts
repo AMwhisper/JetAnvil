@@ -1,11 +1,55 @@
 import { Ajv2020, type ErrorObject } from "ajv/dist/2020.js";
 import formats from "ajv-formats";
+import projectV2Schema from "../../../contracts/project/v2.schema.json" with { type: "json" };
+import workspaceSchema from "../../../contracts/workspace/v1.schema.json" with { type: "json" };
+import localSchema from "../../../contracts/local/v1.schema.json" with { type: "json" };
+import lockSchema from "../../../contracts/lock/v1.schema.json" with { type: "json" };
+import type { ProjectV2 } from "./project-v2.generated.js";
+import type { WorkspaceV1 } from "./workspace.generated.js";
+import type { LocalSettingsV1 } from "./local.generated.js";
+import type { LockV1 } from "./lock.generated.js";
 import projectSchema from "../../../contracts/project/v1.schema.json" with { type: "json" };
 import schema from "../../../contracts/registry/v2.schema.json" with { type: "json" };
 import type { ProjectV1 } from "./project.generated.js";
 import type { RegistryV2 } from "./registry.generated.js";
 
 export type * from "./project.generated.js";
+export type {
+  ProjectV2,
+  ProjectMetadataV2,
+  SingleProjectV2,
+  MultiProjectV2,
+  Adapters,
+  ProjectInterfaces,
+  InterfaceSpec,
+  EnvironmentPatchV2,
+  NamedEnvironmentV2,
+  TargetV2,
+  FileSelection,
+  FileGroup,
+  Dependencies,
+  PackageRequirement,
+  ModelMap,
+  ModelResource,
+  InferenceV2,
+  BuildOptions,
+  DeploymentOptions,
+  RuntimeOptions,
+  DebugOptions,
+  ProjectTasks,
+  ProjectTask,
+  IsolationPolicy,
+  LockPolicy,
+} from "./project-v2.generated.js";
+export type {
+  WorkspaceV1,
+  WorkspaceMember,
+  DeviceSlot,
+  WorkspaceProfile,
+  InterfaceBinding,
+} from "./workspace.generated.js";
+export type * from "./local.generated.js";
+export type * from "./lock.generated.js";
 export type * from "./registry.generated.js";
 
 const ajv = new Ajv2020({ strict: true, allErrors: true, ownProperties: true });
@@ -48,7 +92,7 @@ export function validateRegistryStructure(input: unknown): RegistryCheck {
   };
 }
 
-function projectIssues(errors: ErrorObject[]) {
+function projectIssues(errors: ErrorObject[], kind = "project") {
   // Only capability entries have a union inside either project form. Retain
   // field errors from the relevant branch instead of generic oneOf failures.
   const unions = new Map<string, number>();
@@ -74,7 +118,7 @@ function projectIssues(errors: ErrorObject[]) {
         : instancePath + "/" + member.replaceAll("~", "~0").replaceAll("/", "~1");
     if (reported.has(path)) return [];
     reported.add(path);
-    if (keyword === "additionalProperties") message = "Unknown project field";
+    if (keyword === "additionalProperties") message = `Unknown ${kind} field`;
     if (keyword === "const") message = "Expected " + JSON.stringify(params.allowedValue);
     if (keyword === "enum") message = "Expected one of " + params.allowedValues.join(", ");
     if (schemaPath.includes("/EnvironmentName/")) message = "Invalid or reserved environment name";
@@ -99,3 +143,32 @@ export function validateProjectStructure(input: unknown): ProjectCheck {
     return { ok: false, issues: [{ path: "", message: "Invalid canonical JSON input" }] };
   return { ok: true, value: input };
 }
+
+/** Closed, independent contracts. Never infer the document kind from version alone. */
+export type StructureCheck<T> =
+  { ok: true; value: T } | { ok: false; issues: { path: string; message: string }[] };
+function validator<T>(schema: object, kind: string) {
+  const check = ajv.compile<T>(schema);
+  return (input: unknown): StructureCheck<T> => {
+    if (!check(input)) return { ok: false, issues: projectIssues(check.errors ?? [], kind) };
+    if (!canonicalInput(input))
+      return { ok: false, issues: [{ path: "", message: "Invalid canonical JSON input" }] };
+    return { ok: true, value: input };
+  };
+}
+
+ajv.addSchema(projectV2Schema);
+const singleV2 = validator<ProjectV2>({ $ref: projectV2Schema.$id + "#/$defs/SingleProjectV2" }, "project");
+const multiV2 = validator<ProjectV2>({ $ref: projectV2Schema.$id + "#/$defs/MultiProjectV2" }, "project");
+export function validateProjectV2Structure(input: unknown): StructureCheck<ProjectV2> {
+  return (
+    input !== null &&
+      typeof input === "object" &&
+      ["environments", "defaults", "defaultEnvironment"].some((key) => Object.hasOwn(input, key))
+      ? multiV2
+      : singleV2
+  )(input);
+}
+export const validateWorkspaceStructure = validator<WorkspaceV1>(workspaceSchema, "workspace");
+export const validateLocalSettingsStructure = validator<LocalSettingsV1>(localSchema, "local settings");
+export const validateLockStructure = validator<LockV1>(lockSchema, "lock");

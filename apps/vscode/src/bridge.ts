@@ -77,6 +77,10 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
         return { type, operation };
       break;
     }
+    case "member":
+    case "profile":
+      if (typeof name === "string" && /^[a-z][a-z0-9_-]{0,63}$/.test(name)) return { type, name };
+      break;
     case "environment":
       if (name === undefined) return { type };
       if (typeof name === "string" && name.length > 0 && name.length <= 256) return { type, name };

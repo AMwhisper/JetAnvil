@@ -153,7 +153,30 @@ export type PreviewRequest = {
 };
 export type PreviewReply = { id: number; result: Preview } | { id: number; error: string };
 
+export type FoundationView = {
+  projectId: string;
+  workspace?: string;
+  profile?: string;
+  profiles: string[];
+  device?: string;
+  alias?: string;
+  members: { alias: string; name: string; environment: string }[];
+  adapters: string[];
+  bindings: { consumer: string; provider?: string; status: string; candidates: string[] }[];
+  pending: string[];
+  dependencies: { key: string; status: string; reason: string; requirements: string[] }[];
+  isolation: string[];
+  lock: string;
+  files?: {
+    selected: { path: string; size: number; groups: string[] }[];
+    excluded: { path: string; reason: string }[];
+    totalBytes: number;
+    count: number;
+    excludedCount: number;
+  };
+};
 export type ViewState = {
+  foundation?: FoundationView;
   revision: number;
   project: string;
   environment: string;
@@ -198,6 +221,7 @@ export type HostMessage =
     };
 export type ViewMessage =
   | { type: "ready" }
+  | { type: "member" | "profile"; name: string }
   | { type: "execute" }
   | { type: "cancel"; id: string }
   | { type: "showLogs" }

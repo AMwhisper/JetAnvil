@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef } from "react";
 import type { Preview, Scenario, Tab, ViewMessage, ViewState } from "../src/protocol.ts";
 import { scenarioLabels } from "../src/protocol.ts";
 import { Dependencies } from "./dependencies.tsx";
+import { Foundation } from "./foundation.tsx";
 import { DeviceInspector, DiscoveryControl, deviceLabel } from "./device.tsx";
 import { Metrics, Timeline } from "./plan.tsx";
 import { isActive, RunControl, RunInspector } from "./execution.tsx";
@@ -306,6 +307,14 @@ function Inspector({ state, send, preview }: Props & { preview: Preview }) {
 }
 
 export function Workspace({ state, send }: Props) {
+  return state.foundation ? (
+    <Foundation state={state} view={state.foundation} send={send} />
+  ) : (
+    <LegacyWorkspace state={state} send={send} />
+  );
+}
+
+function LegacyWorkspace({ state, send }: Props) {
   const { loading, preview, error, issues, revision } = state;
   // DeviceInspector remounts for each operation. Keep the selected clip here so
   // progress, tab switches and temporarily hidden deployments preserve the user's scroll.

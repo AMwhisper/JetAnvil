@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=../../contracts/workspace/v1.schema.json
+version: 1
+workspace:
+  id: "2345a8b4-0146-494a-bc40-72d09dd14e64"
+  name: metrics-lab
+  displayName: Metrics lab
+projects:
+  dashboard:
+    projectId: "9b94dc8d-0553-4bc9-870a-7c0a0010e41b"
+    path: dashboard
+  metrics:
+    projectId: "5089967c-2e48-4dc1-8cf6-a5a220b8f834"
+    path: metrics
+devices:
+  edge:
+    displayName: Orin Nano 8GB
+    target: { hardware: jetson-orin-nano-series, minMemoryMiB: 8192 }
+defaultProfile: development
+profiles:
+  development:
+    device: edge
+    members: { dashboard: orin-nano-dev, metrics: default }
+  release:
+    device: edge
+    members: { dashboard: orin-nano-release, metrics: default }
+  interfaces-only:
+    members: { metrics: default }
+bindings:
+  - consumer: dashboard.metric
+    provider: metrics.metric

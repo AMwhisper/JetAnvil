@@ -9,7 +9,7 @@ export function readProject(file: string | URL, plugins?: boolean) {
   return parseProject(text, { plugins });
 }
 
-function readFacts(facts?: string): unknown {
+export function readFacts(facts?: string): unknown {
   if (facts) {
     // Additional versions are supplied by the caller's local libapt preprocessing step.
     return JSON.parse(readFileSync(facts, "utf8"));
@@ -24,8 +24,11 @@ function readFacts(facts?: string): unknown {
   return JSON.parse(bytes.toString("utf8"));
 }
 
-export function readResolver(facts?: string) {
+export function readRegistry() {
   const path = new URL("../../data/snapshots/registry-v2-jetpack-6.2.1.json", import.meta.url);
-  const registry = new Registry(JSON.parse(readFileSync(path, "utf8")), snapshotId);
-  return new Resolver(registry, readFacts(facts));
+  return new Registry(JSON.parse(readFileSync(path, "utf8")), snapshotId);
+}
+
+export function readResolver(facts?: string) {
+  return new Resolver(readRegistry(), readFacts(facts));
 }

@@ -2,7 +2,22 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-Version 0.2.16 supports remote builds and deployment for the YOLOv8 ONNX and TensorRT FP16 workflow. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
+Version 0.2.17 adds Project v2 and multi-project workspace previews. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
+
+## Preview a multi-project workspace
+
+1. In a trusted Ubuntu workspace, run **JetAnvil: Open JetAnvil Workspace** in the Command Palette. The extension looks for `jetanvil.workspace.yaml` at a workspace root or beside the VS Code workspace file. If none is present, select `examples/workspace/jetanvil.workspace.yaml` from the source checkout. The preview opens in the current window.
+2. Use **JetAnvil: Switch Workspace Profile** to compare `development`, `release` and `interfaces-only`. The first two select a Python dashboard and a ROS 2 interface package. The last reads only the interface project. Each profile fixes its members' environments. Without profiles you can change each member's environment separately.
+3. Use **JetAnvil: Switch Workspace Project** or select a project in the sidebar. Review **Interface bindings**, **Workspace dependencies**, **Isolation plan** and **File preview**. **Resolved** confirms interface declarations match. **Isolated** means incompatible Python requirements can use independent environments. Both installations still require verification. The sample release intentionally requires a frozen lock that has yet to be generated.
+4. Use **Refresh preview** after changing source files or local settings. Machine-specific project locations and device identifiers can be read from `~/.jetanvil/settings.json` on the extension host. Use a `file:///` directory URI for project locations. A project outside the workspace folder needs confirmation unless it is an open workspace root.
+
+## Import existing projects
+
+Run **JetAnvil: Import Existing Projects** and select one or more project roots. The extension inspects source files and manifests without running project scripts. Python and ROS 2 metadata inspection uses the host's `/usr/bin/python3` 3.10 or later. Review warnings and dependency evidence in **Output → JetAnvil** and inspect the proposed YAML in a read-only editor.
+
+Choose **Create File** for each file you want to save. For multiple projects, choose a directory for the workspace manifest and review it separately. Canceling a later prompt keeps any files you have already approved. Existing v2 files are reused. Existing v1 files get an upgrade preview only. Preserve the original v1 file for deployments.
+
+Project v2 previews do not connect to a device, install packages, create virtual environments, transfer files or run tasks. The remaining sections describe the existing v1 example workflow.
 
 ## Connect to a remote device
 

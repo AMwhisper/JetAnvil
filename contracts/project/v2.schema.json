@@ -1,0 +1,859 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:jetanvil:project:v2",
+  "title": "ProjectV2",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/SingleProjectV2"
+    },
+    {
+      "$ref": "#/$defs/MultiProjectV2"
+    }
+  ],
+  "$defs": {
+    "SingleProjectV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "project"],
+      "properties": {
+        "version": {
+          "const": 2
+        },
+        "project": {
+          "$ref": "#/$defs/ProjectMetadataV2"
+        },
+        "adapters": {
+          "$ref": "#/$defs/Adapters"
+        },
+        "interfaces": {
+          "$ref": "#/$defs/ProjectInterfaces"
+        },
+        "environment": {
+          "$ref": "#/$defs/EnvironmentName"
+        },
+        "target": {
+          "$ref": "#/$defs/TargetV2"
+        },
+        "files": {
+          "$ref": "#/$defs/FileSelection"
+        },
+        "dependencies": {
+          "$ref": "#/$defs/Dependencies"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/PhaseCapabilities"
+        },
+        "models": {
+          "$ref": "#/$defs/ModelMap"
+        },
+        "inference": {
+          "$ref": "#/$defs/InferenceV2"
+        },
+        "build": {
+          "$ref": "#/$defs/BuildOptions"
+        },
+        "deployment": {
+          "$ref": "#/$defs/DeploymentOptions"
+        },
+        "runtime": {
+          "$ref": "#/$defs/RuntimeOptions"
+        },
+        "debug": {
+          "$ref": "#/$defs/DebugOptions"
+        },
+        "tasks": {
+          "$ref": "#/$defs/ProjectTasks"
+        },
+        "isolation": {
+          "$ref": "#/$defs/IsolationPolicy"
+        },
+        "lock": {
+          "$ref": "#/$defs/LockPolicy"
+        }
+      }
+    },
+    "MultiProjectV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "project", "environments"],
+      "properties": {
+        "version": {
+          "const": 2
+        },
+        "project": {
+          "$ref": "#/$defs/ProjectMetadataV2"
+        },
+        "adapters": {
+          "$ref": "#/$defs/Adapters"
+        },
+        "interfaces": {
+          "$ref": "#/$defs/ProjectInterfaces"
+        },
+        "defaultEnvironment": {
+          "$ref": "#/$defs/EnvironmentName"
+        },
+        "defaults": {
+          "$ref": "#/$defs/EnvironmentPatchV2"
+        },
+        "environments": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/EnvironmentName"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/NamedEnvironmentV2"
+          },
+          "minProperties": 1
+        }
+      }
+    },
+    "EnvironmentPatchV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/TargetV2"
+        },
+        "files": {
+          "$ref": "#/$defs/FileSelection"
+        },
+        "dependencies": {
+          "$ref": "#/$defs/Dependencies"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/PhaseCapabilities"
+        },
+        "models": {
+          "$ref": "#/$defs/ModelMap"
+        },
+        "inference": {
+          "$ref": "#/$defs/InferenceV2"
+        },
+        "build": {
+          "$ref": "#/$defs/BuildOptions"
+        },
+        "deployment": {
+          "$ref": "#/$defs/DeploymentOptions"
+        },
+        "runtime": {
+          "$ref": "#/$defs/RuntimeOptions"
+        },
+        "debug": {
+          "$ref": "#/$defs/DebugOptions"
+        },
+        "tasks": {
+          "$ref": "#/$defs/ProjectTasks"
+        },
+        "isolation": {
+          "$ref": "#/$defs/IsolationPolicy"
+        },
+        "lock": {
+          "$ref": "#/$defs/LockPolicy"
+        }
+      }
+    },
+    "NamedEnvironmentV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "extends": {
+          "$ref": "#/$defs/EnvironmentName"
+        },
+        "target": {
+          "$ref": "#/$defs/TargetV2"
+        },
+        "files": {
+          "$ref": "#/$defs/FileSelection"
+        },
+        "dependencies": {
+          "$ref": "#/$defs/Dependencies"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/PhaseCapabilities"
+        },
+        "models": {
+          "$ref": "#/$defs/ModelMap"
+        },
+        "inference": {
+          "$ref": "#/$defs/InferenceV2"
+        },
+        "build": {
+          "$ref": "#/$defs/BuildOptions"
+        },
+        "deployment": {
+          "$ref": "#/$defs/DeploymentOptions"
+        },
+        "runtime": {
+          "$ref": "#/$defs/RuntimeOptions"
+        },
+        "debug": {
+          "$ref": "#/$defs/DebugOptions"
+        },
+        "tasks": {
+          "$ref": "#/$defs/ProjectTasks"
+        },
+        "isolation": {
+          "$ref": "#/$defs/IsolationPolicy"
+        },
+        "lock": {
+          "$ref": "#/$defs/LockPolicy"
+        }
+      }
+    },
+    "ProjectMetadataV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+        },
+        "name": {
+          "$ref": "#/$defs/TextValue"
+        },
+        "displayName": {
+          "$ref": "#/$defs/TextValue"
+        },
+        "version": {
+          "$ref": "#/$defs/TextValue"
+        },
+        "description": {
+          "$ref": "#/$defs/TextValue"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TextValue"
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "Adapters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "generic": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {}
+        },
+        "python": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "packaging": {
+              "enum": ["setuptools", "pyproject", "pip"]
+            },
+            "discovery": {
+              "enum": ["enabled", "disabled"]
+            }
+          }
+        },
+        "ros2": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "enum": ["client", "workspace"]
+            },
+            "sourceDirectory": {
+              "$ref": "#/$defs/RelativePath"
+            }
+          }
+        },
+        "cmake": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "discovery": {
+              "enum": ["enabled", "disabled"]
+            }
+          }
+        },
+        "cuda": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {}
+        },
+        "ai": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {}
+        }
+      }
+    },
+    "ProjectInterfaces": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provides": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/EnvironmentName"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/InterfaceSpec"
+          }
+        },
+        "requires": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/EnvironmentName"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/InterfaceSpec"
+          }
+        }
+      }
+    },
+    "InterfaceSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name"],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/TextValue"
+        },
+        "name": {
+          "$ref": "#/$defs/TextValue"
+        },
+        "version": {
+          "$ref": "#/$defs/TextValue"
+        }
+      }
+    },
+    "TargetV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hardware": {
+          "$ref": "#/$defs/ProjectKey"
+        },
+        "jetpack": {
+          "$ref": "#/$defs/TargetVersion"
+        },
+        "l4t": {
+          "$ref": "#/$defs/TargetVersion"
+        },
+        "channel": {
+          "enum": ["ga", "dp", "beta", "rc"]
+        },
+        "architecture": {
+          "enum": ["arm64", "amd64"]
+        },
+        "mode": {
+          "enum": ["native", "container"]
+        },
+        "minMemoryMiB": {
+          "$ref": "#/$defs/PositiveInteger"
+        },
+        "os": {
+          "$ref": "#/$defs/TextValue"
+        },
+        "osVersion": {
+          "$ref": "#/$defs/TextValue"
+        },
+        "rosDistribution": {
+          "$ref": "#/$defs/EnvironmentName"
+        }
+      }
+    },
+    "FileSelection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "groups": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/EnvironmentName"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/FileGroup"
+          }
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RelativePath"
+          }
+        },
+        "followSymlinks": {
+          "type": "boolean"
+        },
+        "useGitIgnore": {
+          "type": "boolean"
+        }
+      }
+    },
+    "FileGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["include"],
+      "properties": {
+        "include": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RelativePath"
+          },
+          "minItems": 1
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RelativePath"
+          }
+        },
+        "required": {
+          "type": "boolean"
+        }
+      }
+    },
+    "Dependencies": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "build": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PackageRequirement"
+          }
+        },
+        "deploy": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PackageRequirement"
+          }
+        },
+        "run": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PackageRequirement"
+          }
+        },
+        "verify": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PackageRequirement"
+          }
+        }
+      }
+    },
+    "PackageRequirement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name"],
+      "properties": {
+        "kind": {
+          "enum": ["python", "apt", "library", "ros2", "tool", "sdk"]
+        },
+        "name": {
+          "$ref": "#/$defs/TextValue"
+        },
+        "version": {
+          "$ref": "#/$defs/TextValue"
+        }
+      }
+    },
+    "ModelMap": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/EnvironmentName"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/ModelResource"
+      }
+    },
+    "ModelResource": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/RelativePath"
+        },
+        "format": {
+          "enum": ["onnx", "pytorch", "tensorrt", "tflite", "gguf", "safetensors", "custom"]
+        },
+        "opset": {
+          "$ref": "#/$defs/PositiveInteger"
+        },
+        "inputShape": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/PositiveInteger"
+          }
+        }
+      }
+    },
+    "InferenceV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "backend": {
+          "$ref": "#/$defs/TextValue"
+        },
+        "precision": {
+          "enum": ["fp16", "fp32", "int8"]
+        },
+        "engine": {
+          "enum": ["build", "existing"]
+        },
+        "plugins": {
+          "type": "boolean"
+        },
+        "model": {
+          "$ref": "#/$defs/EnvironmentName"
+        }
+      }
+    },
+    "BuildOptions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "system": {
+          "enum": ["none", "python", "cmake", "colcon", "custom"]
+        },
+        "location": {
+          "enum": ["local", "target"]
+        },
+        "directory": {
+          "$ref": "#/$defs/RelativePath"
+        },
+        "profile": {
+          "$ref": "#/$defs/TextValue"
+        },
+        "options": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*(?![\\s\\S])",
+            "not": {
+              "enum": ["__proto__", "prototype", "constructor"]
+            }
+          },
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "number"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "DeploymentOptions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": ["managed", "direct", "container"]
+        },
+        "directory": {
+          "$ref": "#/$defs/DeploymentPath"
+        },
+        "layout": {
+          "enum": ["preserve", "flat"]
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EnvironmentName"
+          },
+          "uniqueItems": true
+        },
+        "retention": {
+          "$ref": "#/$defs/PositiveInteger"
+        }
+      }
+    },
+    "RuntimeOptions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": ["python", "binary", "ros2", "service", "custom"]
+        },
+        "entry": {
+          "$ref": "#/$defs/TextValue"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cwd": {
+          "$ref": "#/$defs/RelativePath"
+        },
+        "env": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*(?![\\s\\S])",
+            "not": {
+              "enum": ["__proto__", "prototype", "constructor"]
+            }
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "terminal": {
+          "type": "boolean"
+        },
+        "restart": {
+          "enum": ["never", "on-failure", "always"]
+        }
+      }
+    },
+    "DebugOptions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "$ref": "#/$defs/TextValue"
+        },
+        "mode": {
+          "enum": ["launch", "attach"]
+        },
+        "terminal": {
+          "type": "boolean"
+        },
+        "sourceMap": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*(?![\\s\\S])",
+            "not": {
+              "enum": ["__proto__", "prototype", "constructor"]
+            }
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/TextValue"
+          }
+        },
+        "web": {
+          "type": "boolean"
+        },
+        "desktop": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ProjectTasks": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/EnvironmentName"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/ProjectTask"
+      }
+    },
+    "ProjectTask": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "$ref": "#/$defs/TextValue"
+        },
+        "type": {
+          "$ref": "#/$defs/TextValue"
+        },
+        "dependsOn": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EnvironmentName"
+          },
+          "uniqueItems": true
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RelativePath"
+          }
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RelativePath"
+          }
+        },
+        "location": {
+          "enum": ["local", "target"]
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "IsolationPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "strategy": {
+          "enum": ["auto", "native", "container"]
+        },
+        "python": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "enum": ["auto", "isolated", "system-site", "system"]
+            },
+            "interpreter": {
+              "$ref": "#/$defs/TextValue"
+            }
+          }
+        },
+        "native": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "enum": ["auto", "shared", "private"]
+            }
+          }
+        },
+        "ros2": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "enum": ["auto", "overlay", "system"]
+            }
+          }
+        },
+        "container": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "policy": {
+              "enum": ["disabled", "suggest", "allowed"]
+            }
+          }
+        },
+        "system": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "allowChanges": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "LockPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": ["automatic", "frozen", "update"]
+        }
+      }
+    },
+    "TextValue": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^(?=.*\\S)[^\\x00-\\x1f\\x7f]+(?![\\s\\S])"
+    },
+    "RelativePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)(?!.*\\/$)(?!\\s)(?!.*\\s$)[^:\\\\\\x00-\\x1f\\x7f]+(?![\\s\\S])"
+    },
+    "DeploymentPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)(?!.*\\/$)(?!\\s)(?!.*\\s$)[^:\\\\\\x00-\\x1f\\x7f]+(?![\\s\\S])"
+    },
+    "EnvironmentName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*(?![\\s\\S])",
+      "maxLength": 64,
+      "not": {
+        "enum": ["constructor", "prototype"]
+      }
+    },
+    "TargetVersion": {
+      "type": "string",
+      "pattern": "^[0-9]+(?:[.][0-9]+)+(?![\\s\\S])"
+    },
+    "PositiveInteger": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "PhaseCapabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "build": {
+          "$ref": "#/$defs/CapabilityList"
+        },
+        "deploy": {
+          "$ref": "#/$defs/CapabilityList"
+        },
+        "run": {
+          "$ref": "#/$defs/CapabilityList"
+        },
+        "verify": {
+          "$ref": "#/$defs/CapabilityList"
+        }
+      }
+    },
+    "CapabilityList": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CapabilitySpec"
+      }
+    },
+    "CapabilityKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*(?:[.][a-z][a-z0-9_-]*)+(?![\\s\\S])"
+    },
+    "CapabilitySpec": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/CapabilityKey"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["capability"],
+          "properties": {
+            "capability": {
+              "$ref": "#/$defs/CapabilityKey"
+            },
+            "precision": {
+              "$ref": "#/$defs/ProjectKey"
+            }
+          }
+        }
+      ]
+    },
+    "ProjectKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*(?![\\s\\S])"
+    }
+  }
+}

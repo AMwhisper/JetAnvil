@@ -12,7 +12,7 @@ export async function textFile(uri: vscode.Uri, limit: number) {
 }
 
 export async function findProjects() {
-  const files = await vscode.workspace.findFiles("**/jetanvil.yaml", "**/{.git,.venv,node_modules,dist}/**");
+  const files = await vscode.workspace.findFiles("**/jetanvil.yaml", "**/{.git,.venv,node_modules,dist,build,install,log}/**");
   return files.sort(
     (a, b) => a.path.split("/").length - b.path.split("/").length || a.toString().localeCompare(b.toString()),
   );

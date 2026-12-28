@@ -4,14 +4,17 @@
 
 **JetAnvil 是面向 NVIDIA Jetson 系列设备的开源远程开发平台。** 在 Ubuntu 工作站上，你可以用 VS Code 检查设备环境，了解哪些依赖可以复用、哪些需要补齐，再决定是否向设备写入文件。
 
-**当前版本为 P2.16（VS Code 扩展 0.2.16）。** 普通软件工程可以直接声明运行依赖，无需 AI 模型。AI 应用目前支持在 Orin Nano 8GB 上从 YOLOv8 ONNX 构建 TensorRT FP16 Engine、部署应用并验证推理结果。
+**P2.17 · Project & Workspace Foundation（VS Code 扩展 0.2.17）** 引入 `jetanvil.yaml` v2 和多工程工作区。在同一个窗口里检查 Python、ROS 2 和 CMake 工程，切换开发与发布组合，核对共享接口、文件清单和依赖冲突。现有 v1 工程仍可使用原有流程，包括在 Orin Nano 8GB 上从 YOLOv8 ONNX 构建 TensorRT FP16 Engine、部署应用和验证推理。
 
-[普通软件工程](#普通软件工程无需模型) · [VS Code 快速体验](#在-vs-code-里离线试用) · [开发路线](#开发路线) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
+[多工程快速体验](#在本机检查两个工程) · [普通软件工程](#普通软件工程无需模型) · [VS Code 离线安装](#在-vs-code-里离线试用) · [开发路线](#开发路线) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
 
 ## 当前可以做什么
 
-| 目标 | P2.16 已支持 |
+| 目标 | P2.17 已支持 |
 | --- | --- |
+| 导入已有工程 | 静态检查源码和清单，预览 v2 配置，确认后创建新文件。已有 v1 文件保持原样 |
+| 检查多工程工作区 | 按 Profile 选择各工程的环境，检查 UUID、接口绑定、目标约束和文件筛选结果 |
+| 分析依赖冲突 | 比较选中工程的 Python 数值版本约束，查看隔离建议。CLI 可对 Registry 能完整求解的原生 ARM64 Debian 依赖生成和校验锁文件 |
 | 了解设备环境 | 只读探测本机或 SSH 主机，核对 JetPack、L4T、已安装的软件包和运行库文件 |
 | 规划依赖 | 在 `jetanvil.yaml` 中声明所需能力，按环境计算最小增量依赖并解释选择原因 |
 | 预览任务 | 查看任务依赖、构建指纹和跳过原因。可在本机用示例数据演练 |
@@ -20,9 +23,24 @@
 
 以 VS Code 内置的 **Release packages installed** 场景为例，模拟设备已安装 39 个发布依赖。开发环境需要新增 6 个包，发布环境新增 0 个。**求解只生成计划，JetAnvil 当前不会自动安装或更新系统软件包。**
 
+## 在本机检查两个工程
+
+在 Ubuntu 工作站的仓库根目录使用 Node.js 24 或 26。首次安装开发依赖需要网络或本地缓存，之后可以离线试用。静态提取 Python 和 ROS 2 元数据需要系统 `/usr/bin/python3` 3.10+。无需安装 ROS 2、连接 Jetson 或准备模型。
+
+```sh
+npm ci
+npm run --silent inspect
+npm run --silent inspect -- --workspace examples/workspace/jetanvil.workspace.yaml --profile release
+npm run --silent inspect -- --discover examples/workspace/dashboard
+```
+
+[示例工作区](examples/workspace/jetanvil.workspace.yaml)包含 [Python 仪表盘](examples/workspace/dashboard/jetanvil.yaml)和 [ROS 2 接口工程](examples/workspace/metrics/jetanvil.yaml)。默认 `development` 组合会选中仪表盘的 2 个文件和接口工程的 3 个文件。切换到 `release` 后，仪表盘改用 `orin-nano-release`，接口工程仍用 `default`。最后一条命令显示导入预览，保留原配置。
+
+在 JSON 中查看 `bindings` 和 `dependencies`。`dashboard.metric` 的 `resolved` 表示已匹配 `metrics.metric`。两个工程对 `packaging` 的版本要求互斥，`Isolated` 表示可分别管理。当前只预览方案，不创建虚拟环境、不安装依赖，也不执行通用工程的远程部署或回滚。详见[工作区与文件筛选](docs/core/workspace.md)和[依赖锁定与隔离](docs/core/lock.md)。
+
 ## 普通软件工程无需模型
 
-假设你在开发一个使用 CUDA 运行库的命令行工具。只需声明目标平台和运行所需的能力。完整示例见 [examples/cuda-tool/jetanvil.yaml](examples/cuda-tool/jetanvil.yaml)。
+假设你在开发一个使用 CUDA 运行库的命令行工具。[原有 v1 示例](examples/cuda-tool/jetanvil.yaml)只声明目标平台和所需能力。[v2 示例](examples/cuda-tool-v2/jetanvil.yaml)增加了持久工程 UUID 和适配器。两种格式均受支持。
 
 ```yaml
 version: 1
@@ -36,10 +54,10 @@ capabilities:
   run: [cuda.runtime]
 ```
 
-在仓库根目录使用 Node.js 24 或 26 执行以下命令。首次安装开发依赖需要网络或本地缓存，之后可以离线运行，无需 Jetson。
+安装开发依赖后，先检查 v2 工程，再使用原有 v1 命令查看任务和选择依据。
 
 ```sh
-npm ci
+npm run --silent inspect -- --project examples/cuda-tool-v2/jetanvil.yaml
 npm run plan -- --project examples/cuda-tool/jetanvil.yaml --task prepare
 npm run demo -- --project examples/cuda-tool/jetanvil.yaml --why cuda-cudart-12-6
 ```
@@ -55,11 +73,17 @@ npm run demo -- --project examples/cuda-tool/jetanvil.yaml --why cuda-cudart-12-
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。已有 VSIX 时，使用 **Extensions → … → Install from VSIX…** 选择安装包，或使用下面的校验和安装命令。若从源码构建，先在仓库根目录用 Node.js 24 或 26 运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.16.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.16.vsix
+(cd dist && sha256sum -c jetanvil-0.2.17.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.17.vsix
 ```
 
-安装后，打开命令面板执行 **JetAnvil: Open YOLOv8 Example**，即可在当前窗口查看计划。想先体验完整的模拟部署与实时预览，可以使用下方的独立演示窗口。
+安装后，可以在当前受信任的 VS Code 窗口中完成多工程预览。
+
+1. 在命令面板执行 **JetAnvil: Open JetAnvil Workspace**。如果出现文件选择框，选择 `examples/workspace/jetanvil.workspace.yaml`。也可以用 VS Code 打开仓库中的 [Multi-root 示例](examples/workspace/metrics-lab.code-workspace)。
+2. 执行 **JetAnvil: Switch Workspace Project** 切换成员，在 **File preview** 检查文件，在 **Interface bindings** 核对接口。用 **JetAnvil: Switch Workspace Profile** 切换到 `release`。打开 `dashboard` 后可看到冻结模式的缺锁提示。示例工程仍有未求解的依赖，不能生成完整锁文件。
+3. 要导入自己的目录，执行 **JetAnvil: Import Existing Projects**。逐一审阅候选配置后，只有点击 **Create File** 才会创建新文件。v1 迁移仅显示预览。
+
+要体验原有的部署流程，执行 **JetAnvil: Open YOLOv8 Example** 查看任务计划。下方的独立演示窗口可用于完整模拟部署与实时预览。
 
 ### 在工作站体验实时流
 
@@ -116,14 +140,12 @@ code --install-extension ./dist/jetanvil-0.2.16.vsix
 
 ## 开发路线
 
-P2.17 正在设计 `jetanvil.yaml` v2，让 Python 数据采集服务、C++ 工具、ROS 2 工作区和 AI 应用共用一套工程配置。P2.18 计划支持多文件部署，将程序、脚本、配置和可选的模型一起同步到用户指定的目录。
+P2.18 计划将文件预览扩展到多文件传输，支持把程序、脚本、配置和可选模型一起同步到用户指定的目录。
 
-以下是后续规划，尚未在 0.2.16 中提供。
-
-| 方向 | 计划支持 |
+| 方向 | 后续计划 |
 | --- | --- |
-| 通用工程 | Project Schema v2、Python 和 C/C++ 工程、ROS 2 工作区分析、多文件清单与目录同步 |
-| 包管理 | 识别系统包、Python 包和外部运行库，预览冲突与变更，用户确认后安装或更新 |
+| 通用工程 | 根据已确认的文件清单传输和部署，扩展构建与运行适配器 |
+| 包管理 | 扩大软件源覆盖，创建隔离环境，在确认后安装或更新软件包 |
 | 远程开发与调试 | 在 VS Code 中打开远程终端、浏览远程文件、附加调试器，按需访问远程桌面或 Web 应用 |
 | 部署与运维 | 在同一设备上区分多个工程、环境和运行实例，支持自定义目录、后台服务、版本切换与回滚 |
 | 独立设备监控 | 在没有推理任务时查看 CPU、GPU、频率、内存、温度和功耗，按设备能力展示 |
@@ -131,9 +153,10 @@ P2.17 正在设计 `jetanvil.yaml` v2，让 Python 数据采集服务、C++ 工�
 
 ## 架构
 
-[VS Code 扩展](apps/vscode)与命令行示例共用 [TypeScript Core](packages/core/src/index.ts)，对同一份配置、设备清单和 Registry 快照生成一致的依赖解释和任务计划。
+[VS Code 扩展](apps/vscode)与命令行示例共用 [TypeScript Core](packages/core/src/index.ts) 的配置、工作区和依赖分析逻辑。
 
 - [Python Registry](python/registry) 整理软件包、版本和文件证据，生成可离线核验的[快照](data/snapshots/registry-v2-jetpack-6.2.1.json)。
+- [Discovery](packages/discovery/src/index.ts) 在工作区宿主机静态收集工程证据，生成配置草案和文件清单。
 - [Core](packages/core/src/index.ts) 展开环境配置，将所需能力（Capability）匹配到具体实现（Provider），求解依赖并预览任务。
 - [Controller](packages/controller/src/index.ts) 管理连接、文件传输、任务调度和日志。
 - [Runner](python/runner/runner.py) 在目标端按需启动，探测设备、管理工作区并执行明确请求的操作。
@@ -233,7 +256,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 
 没有 python3-apt 时可以单独运行 `.venv/bin/python -m pytest -q python/registry/tests tests/integration/test_mapping.py`。此时个别 Debian 单元测试会跳过。全量集成测试要求 Debian 解析器，缺少它会明确失败。运行 pytest 时请确认 PATH 中使用受支持的 Node，缺少 Node 24+ 时会跳过跨语言对照。
 
-[Registry Schema v2](contracts/registry/v2.schema.json) 定义快照结构，[Project Schema v1](contracts/project/v1.schema.json) 定义项目配置结构。更新后运行 `npm run generate`，再运行以上测试。npm test 也检查生成类型是否过期。TypeScript 的 `validateRegistryStructure` 和 `validateProjectStructure` 接收已解码对象，返回带类型的数据或带路径的错误。Registry 发布前还需 Python 的图语义检查。
+[Registry v2](contracts/registry/v2.schema.json) 定义快照结构。项目配置支持 [Project v1](contracts/project/v1.schema.json) 和 [Project v2](contracts/project/v2.schema.json)。[Workspace v1](contracts/workspace/v1.schema.json)、[Local Settings v1](contracts/local/v1.schema.json) 和 [Lock v1](contracts/lock/v1.schema.json) 各自维护版本。修改契约后运行 `npm run generate`，再运行以上测试。`npm test` 会检查生成类型是否过期。[TypeScript 验证器](packages/contracts/src/index.ts)接受已解码对象，返回带类型的数据或带路径的错误。Registry 发布前还需 Python 的图语义检查。
 
 ## 阅读顺序
 
@@ -259,6 +282,8 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 | [P2.14 图片推理与可视化](docs/vscode/images.md) · [原生程序](examples/yolov8-tensorrt/native/main.cpp) | 图片预览与传输、交互检测框、类别与置信度、延迟和估算 FPS |
 | [P2.15 视频推理与实时监控](docs/vscode/video.md) · [视频样例](examples/yolov8-tensorrt/videos/coffee-pan.mp4) | 连续帧、实时检测画面、端到端 FPS、主机 GPU、内存和温度 |
 | [P2.16 摄像头与 RTSP 实时流](docs/vscode/live.md) | 目标主机采集、最新帧预览、限帧、重连和运行记录校验 |
+| [P2.17 工程与工作区](docs/core/workspace.md) · [离线检查入口](examples/workspace/inspect.ts) | 导入预览、v1 兼容、文件筛选、Profile、设备槽位与共享接口 |
+| [P2.17 锁文件与隔离](docs/core/lock.md) | 依赖冲突、环境指纹、锁文件生成与校验、更新和回滚预览 |
 | [共享样本](fixtures/registry/README.md) | 原始数据摘录、虚构验证记录、反例 |
 | [Python 迁移程序](python/registry/src/jetanvil_registry/migration) · [TypeScript contracts](packages/contracts) | 从原始字节生成和校验，跨语言复算快照身份 |
 

@@ -9,6 +9,7 @@
     "generate": "npm run generate -w @jetanvil/contracts",
     "typecheck": "npm run typecheck --workspaces",
     "test": "npm test --workspaces",
+    "inspect": "node examples/workspace/inspect.ts",
     "demo": "node examples/yolov8-tensorrt/resolve.ts",
     "plan": "node examples/yolov8-tensorrt/lifecycle.ts",
     "vscode:build": "npm run build -w ./apps/vscode",

@@ -58,7 +58,7 @@ function overlay(base: Layer, patch: EnvironmentPatch, path: string, name?: stri
   return { patch: fields, origins, lineage: name ? [...base.lineage, name] : [] };
 }
 
-function expand(config: ProjectV1, fail: Fail) {
+export function expandProjectV1(config: ProjectV1, fail: Fail) {
   const start: Layer = { patch: {}, origins: {}, lineage: [] };
   const layers = new Map<string, Layer>();
   if (!("environments" in config)) {
@@ -253,7 +253,7 @@ export function parseProject(text: string, options: { plugins?: boolean } = {}):
   const fail: Fail = (code, path, message) => {
     throw new ProjectConfigError([{ code, path, message, ...locate(path) }]);
   };
-  const { layers, defaultEnvironment, multi } = expand(checked.value, fail);
+  const { layers, defaultEnvironment, multi } = expandProjectV1(checked.value, fail);
   const environments = readonlyIndex(
     [...layers.keys()]
       .sort()

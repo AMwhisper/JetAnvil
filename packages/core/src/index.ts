@@ -23,3 +23,24 @@ export {
 } from "./lifecycle.ts";
 export type { Observation, ProviderObservation, DeviceReport } from "./observation.ts";
 export { parseObservation, assessObservation } from "./observation.ts";
+export {
+  parseProjectDocument,
+  parseProjectV2,
+  upgradeProjectV1,
+  environmentKey,
+  type ProjectDocument,
+  type ExpandedEnvironment,
+} from "./project-document.ts";
+export {
+  analyzeDependencies,
+  isolationPlan,
+  environmentFingerprint,
+  planRevision,
+  type EnvironmentRequest,
+  type DependencyAssessment,
+  type EnvironmentEvidence,
+  type ReleaseRevision,
+  type RevisionCheck,
+} from "./isolation.ts";
+export { generateLock, parseLock, checkLock } from "./lock.ts";
+export { parseWorkspace, parseLocalSettings, selectWorkspaceProfile, resolveWorkspace } from "./workspace.ts";

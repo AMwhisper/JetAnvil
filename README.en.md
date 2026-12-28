@@ -4,14 +4,17 @@
 
 **JetAnvil is an open-source remote development platform for NVIDIA Jetson.** From an Ubuntu workstation, use VS Code to inspect a device, see which dependencies it can reuse and review what would change before writing files to it.
 
-**P2.16 ships with VS Code extension 0.2.16.** General software projects can declare runtime requirements without an AI model. For AI applications, JetAnvil supports building TensorRT FP16 engines from YOLOv8 ONNX on Orin Nano 8GB, deploying the application and verifying inference results.
+**P2.17 · Project & Workspace Foundation (VS Code extension 0.2.17)** introduces `jetanvil.yaml` v2 and multi-project workspaces. Inspect Python, ROS 2 and CMake projects in one window. Switch profiles and review shared interfaces, file selections and dependency conflicts. Existing v1 projects retain their workflows, including building TensorRT FP16 engines from YOLOv8 ONNX on Orin Nano 8GB, deploying the application and verifying inference results.
 
-[General software projects](#plan-a-project-without-an-ai-model) · [VS Code quick start](#try-the-vs-code-extension-offline) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
+[Multi-project quick start](#inspect-two-projects-locally) · [General software projects](#plan-a-project-without-an-ai-model) · [Offline VS Code installation](#try-the-vs-code-extension-offline) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
 
 ## What works today
 
-| Goal | Available in P2.16 |
+| Goal | Available in P2.17 |
 | --- | --- |
+| Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
+| Check a workspace | Select project environments by profile and verify UUIDs, interface bindings, target constraints and file selections |
+| Assess dependency conflicts | Compare numeric Python version constraints and review isolation suggestions. The CLI can create and verify locks for native ARM64 Debian dependencies that the Registry resolver can fully resolve |
 | Inspect a device | Read JetPack, L4T, installed packages and runtime library evidence on the workspace host or over SSH |
 | Plan dependencies | Declare capabilities in `jetanvil.yaml`, resolve the smallest set of additions for each environment and explain the selections |
 | Preview tasks | Inspect prerequisites, build fingerprints and reasons to skip work. Rehearse locally with sample data |
@@ -20,9 +23,24 @@
 
 In the **Release packages installed** scenario in VS Code, the simulated device already has 39 release dependencies. Development needs six more packages on that device. Release needs none. **The resolver produces a plan. JetAnvil does not install or upgrade system packages automatically.**
 
+## Inspect two projects locally
+
+Use Node.js 24 or 26 from the repository root on Ubuntu. The initial install needs network access or a populated package cache. You can then work offline. Python and ROS 2 metadata extraction uses system `/usr/bin/python3` 3.10+. No ROS 2 installation, Jetson or model is required.
+
+```sh
+npm ci
+npm run --silent inspect
+npm run --silent inspect -- --workspace examples/workspace/jetanvil.workspace.yaml --profile release
+npm run --silent inspect -- --discover examples/workspace/dashboard
+```
+
+The [sample workspace](examples/workspace/jetanvil.workspace.yaml) combines a [Python dashboard](examples/workspace/dashboard/jetanvil.yaml) and a [ROS 2 interface project](examples/workspace/metrics/jetanvil.yaml). The default `development` profile selects two files for the dashboard and three for the interface project. Switching to `release` selects `orin-nano-release` for the dashboard and keeps `default` for the interface project. The last command previews the import and leaves existing files intact.
+
+Check `bindings` and `dependencies` in the JSON output. The `resolved` status connects `dashboard.metric` to `metrics.metric`. The projects require disjoint versions of `packaging`. The `Isolated` status means they can use separate environments. This preview does not create virtual environments, install packages, deploy general projects or roll back releases. See [workspace and file selection](docs/core/workspace.md) and [dependency locking and isolation](docs/core/lock.md).
+
 ## Plan a project without an AI model
 
-Suppose you are building a command-line tool that uses the CUDA runtime. Specify the target and the capability the tool needs. This is the [complete example configuration](examples/cuda-tool/jetanvil.yaml).
+A command-line utility that uses CUDA can declare its target and required capability using the [original v1 example](examples/cuda-tool/jetanvil.yaml). The [v2 example](examples/cuda-tool-v2/jetanvil.yaml) adds a persistent project UUID and an adapter. Both formats remain supported.
 
 ```yaml
 version: 1
@@ -36,10 +54,10 @@ capabilities:
   run: [cuda.runtime]
 ```
 
-Run these commands from the repository root with Node.js 24 or 26. The first install requires network access or a populated package cache. The examples then run offline without a Jetson.
+After installing development dependencies, inspect the v2 project and use the original v1 commands to review tasks and package selection.
 
 ```sh
-npm ci
+npm run --silent inspect -- --project examples/cuda-tool-v2/jetanvil.yaml
 npm run plan -- --project examples/cuda-tool/jetanvil.yaml --task prepare
 npm run demo -- --project examples/cuda-tool/jetanvil.yaml --why cuda-cudart-12-6
 ```
@@ -55,11 +73,17 @@ Projects that declare only capabilities currently support configuration checks a
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. To build from source, use Node.js 24 or 26 and run `npm ci` and `npm run vsix` from the repository root. Git does not include the generated `dist/` directory. If you already have the VSIX, use **Extensions → … → Install from VSIX…** or verify and install it from the command line.
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.16.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.16.vsix
+(cd dist && sha256sum -c jetanvil-0.2.17.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.17.vsix
 ```
 
-Choose **JetAnvil: Open YOLOv8 Example** from the Command Palette to preview a plan in the current window. For a complete simulated deployment and live preview, try the isolated demo below.
+After installation, try a multi-project preview in your current trusted VS Code window.
+
+1. Run **JetAnvil: Open JetAnvil Workspace** from the Command Palette. If prompted, select `examples/workspace/jetanvil.workspace.yaml`. You can also open the [multi-root example](examples/workspace/metrics-lab.code-workspace) in VS Code.
+2. Run **JetAnvil: Switch Workspace Project** and examine **File preview** and **Interface bindings**. Use **JetAnvil: Switch Workspace Profile** to choose `release`. Open `dashboard` to see the frozen release environment flag its missing lock. Unresolved dependencies prevent this sample from generating a complete lock.
+3. For your own folders, choose **JetAnvil: Import Existing Projects**. Review each proposal and select **Create File** to write a new configuration. Upgrades from v1 are preview-only.
+
+For the earlier deployment workflow, run **JetAnvil: Open YOLOv8 Example** to review the task plan. The isolated demo below opens a separate window for a simulated deployment and live preview.
 
 ### Try a live stream on the workstation
 
@@ -116,14 +140,12 @@ Select **Change input → Release packages installed** and choose **Run + Verify
 
 ## Roadmap
 
-The P2.17 design for `jetanvil.yaml` v2 gives Python data collection services, C++ utilities, ROS 2 workspaces and AI applications a common project format. P2.18 is planned to support multi-file deployment so you can sync programs, scripts, configuration files and optional models together to a directory of your choice.
-
-The following features are planned for future milestones and are not available in 0.2.16.
+P2.18 is planned to extend file previews to multi-file transfers, so you can sync programs, scripts, configuration files and optional models together to a directory of your choice.
 
 | Area | Planned work |
 | --- | --- |
-| General projects | Project Schema v2, Python and C/C++ projects, ROS 2 workspace inspection, multi-file manifests and directory sync |
-| Package management | Identify system packages, Python distributions and external libraries, preview conflicts and apply approved installs or upgrades |
+| General projects | Transfer and deploy approved file selections and extend build and runtime adapters |
+| Package management | Expand package source coverage, create isolated environments and apply approved installs and upgrades |
 | Remote development and debugging | Open a remote terminal in VS Code, browse remote files, attach a debugger and access remote desktops or web applications |
 | Deployment and operations | Distinguish projects, environments and running instances on one device, choose installation paths, manage services and roll back releases |
 | Independent monitoring | Track CPU and GPU activity, clock rates, memory, temperature and power without an inference job, where the device supports them |
@@ -131,9 +153,10 @@ The following features are planned for future milestones and are not available i
 
 ## Architecture
 
-The [VS Code extension](apps/vscode) and command-line examples share the [TypeScript Core](packages/core/src/index.ts). Given the same project, device inventory and registry snapshot, both produce the same dependency explanations and task plans.
+The [VS Code extension](apps/vscode) and command-line examples use the same [TypeScript Core](packages/core/src/index.ts) for configuration, workspace checks and dependency analysis.
 
 - The [Python Registry](python/registry) collects package, version and file evidence into a verifiable [offline snapshot](data/snapshots/registry-v2-jetpack-6.2.1.json).
+- [Discovery](packages/discovery/src/index.ts) inspects projects statically on the workspace host and produces configuration drafts and file previews.
 - [Core](packages/core/src/index.ts) resolves environment inheritance, maps each required capability to a provider, solves dependencies and previews tasks.
 - The [Controller](packages/controller/src/index.ts) manages connections, file transfer, scheduling and logs.
 - The [Runner](python/runner/runner.py) starts on demand on the target, inspects devices, manages workspaces and performs explicitly requested operations.
@@ -241,7 +264,7 @@ In an Ubuntu graphical session, run `npm run vsix` and `npm run vscode:ssh-smoke
 
 Without `python3-apt`, run `.venv/bin/python -m pytest -q python/registry/tests tests/integration/test_mapping.py` for a subset. Some Debian unit tests will skip. The full integration suite fails if the Debian parser is unavailable. Keep a supported Node.js version on `PATH` when running pytest. Cross-language checks skip without Node.js 24 or later.
 
-[Registry Schema v2](contracts/registry/v2.schema.json) defines snapshots. [Project Schema v1](contracts/project/v1.schema.json) defines project configurations. After changing either schema, run `npm run generate` and repeat the tests. The npm suite checks generated types for drift. In TypeScript, `validateRegistryStructure` and `validateProjectStructure` accept decoded objects and return typed data or errors with paths. Registry publication also requires Python graph validation.
+[Registry v2](contracts/registry/v2.schema.json) defines snapshots. Project configurations support both [Project v1](contracts/project/v1.schema.json) and [Project v2](contracts/project/v2.schema.json). [Workspace v1](contracts/workspace/v1.schema.json), [Local Settings v1](contracts/local/v1.schema.json) and [Lock v1](contracts/lock/v1.schema.json) have independent versions. After changing a contract, run `npm run generate` and repeat the tests. The npm suite checks generated types for drift. [TypeScript validators](packages/contracts/src/index.ts) accept decoded objects and return typed data or errors with paths. Registry publication also requires Python graph validation.
 
 ## Documentation
 
@@ -267,6 +290,8 @@ Start with the [VS Code user guide](apps/vscode/README.md) in English. Most desi
 | [P2.14 image inference](docs/vscode/images.md) · [Native application](examples/yolov8-tensorrt/native/main.cpp) | Image preview and transfer, interactive boxes, classes, confidence, latency and estimated FPS |
 | [P2.15 video and monitoring](docs/vscode/video.md) · [Video sample](examples/yolov8-tensorrt/videos/coffee-pan.mp4) | Continuous inference, live detections, end-to-end FPS, host GPU, memory and temperature |
 | [P2.16 camera and RTSP streams](docs/vscode/live.md) | Capture on the target, latest-frame preview, rate limits, reconnection and run verification |
+| [P2.17 projects and workspaces](docs/core/workspace.md) · [Offline inspection CLI](examples/workspace/inspect.ts) | Import previews, v1 compatibility, file selection, profiles, device slots and shared interfaces |
+| [P2.17 locks and isolation](docs/core/lock.md) | Conflicts, environment fingerprints, lock creation and verification, update and rollback previews |
 | [Shared fixtures](fixtures/registry/README.md) | Original excerpts, synthetic records and negative cases |
 | [Python migration](python/registry/src/jetanvil_registry/migration) · [TypeScript contracts](packages/contracts) | Generation and validation from source bytes, cross-language snapshot identity checks |
 

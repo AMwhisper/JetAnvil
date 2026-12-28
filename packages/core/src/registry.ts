@@ -42,7 +42,7 @@ const byId = (a: Row, b: Row) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 // RFC 8785 on the contracts package's strict JSON domain. Build object text directly
 // so that integer-like keys in raw evidence are also ordered by UTF-16 code units.
-function canonical(value: unknown): string {
+export function canonical(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
   const entries = Object.keys(value)

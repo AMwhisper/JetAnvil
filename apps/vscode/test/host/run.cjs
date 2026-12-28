@@ -1,7 +1,15 @@
 // VS Code loads this driver in development mode; JetAnvil must be a normal installed extension.
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
-const { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } = require("node:fs");
+const {
+  cpSync,
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  existsSync,
+  statSync,
+  unlinkSync,
+} = require("node:fs");
 const { dirname, join } = require("node:path");
 const vscode = require("vscode");
 const expected = require("./expected.json");
@@ -1272,6 +1280,58 @@ async function test() {
   assert.match(yamlEditor.document.lineAt(35).text, /engine: existing/);
   assert.equal(yamlEditor.document.isDirty, false);
   checks.push("release source navigation to YAML line 36");
+  if (!expected.restricted) {
+    cpSync(join(dirname(__dirname), "lab"), join(dirname(__dirname), "workspace"), { recursive: true });
+    await command("openWorkspace");
+    await waitFor(() => api.getState()?.foundation, "Project v2 workspace");
+    let view = api.getState();
+    assert.equal(view.foundation.profile, "development");
+    assert.equal(view.foundation.members.length, 2);
+    assert.equal(view.foundation.alias, "dashboard");
+    assert.equal(view.foundation.bindings[0].status, "resolved");
+    assert.ok(view.foundation.dependencies.some((x) => x.status === "Isolated"));
+    assert.equal(view.foundation.files.count, 2);
+    assert.equal(view.canExecute, false);
+    assert.equal(view.preview, undefined);
+    await command("switchProfile", "release");
+    assert.equal(api.getState().environment, release);
+    await command("selectMember", "metrics");
+    assert.equal(api.getState().environment, "default");
+    await command("switchProfile", "interfaces-only");
+    view = api.getState();
+    assert.equal(view.foundation.alias, "metrics");
+    assert.equal(view.foundation.members.length, 1);
+    assert.equal(view.foundation.bindings.length, 0);
+    assert.equal(view.foundation.files.count, 3);
+    await command("selectMember", "dashboard");
+    assert.equal(api.getState().foundation.alias, "metrics");
+    checks.push("Project v2, interface review, isolated requirements and all three workspace profiles");
+    const root = join(dirname(__dirname), "workspace");
+    const manifest = join(root, "jetanvil.workspace.yaml");
+    const metrics = join(root, "metrics", "jetanvil.yaml");
+    const contents = readFileSync(metrics);
+    await command("switchProfile", "development");
+    await command("selectMember", "dashboard");
+    unlinkSync(metrics);
+    await waitFor(() => api.getState()?.issues?.length && !api.getState().foundation, "deleted member");
+    writeFileSync(metrics, contents);
+    await waitFor(() => api.getState()?.foundation?.bindings[0]?.status === "resolved", "restored member");
+    writeFileSync(
+      manifest,
+      readFileSync(manifest, "utf8").replace(/defaultProfile:[\s\S]*?bindings:/, "bindings:"),
+    );
+    await waitFor(() => api.getState()?.issues?.length, "removed profile");
+    await command("openWorkspace");
+    assert.equal(api.getState().foundation.profile, undefined);
+    await command("selectEnvironment", release);
+    assert.equal(api.getState().environment, release);
+    await command("selectMember", "metrics");
+    assert.equal(api.getState().foundation.members[0].environment, release);
+    await command("selectMember", "dashboard");
+    assert.equal(api.getState().environment, release);
+    assert.ok(api.getState().foundation.pending.some((x) => x.includes("Frozen")));
+    checks.push("member removal and recovery, unprofiled environment selection across projects");
+  }
 }
 
 exports.activate = () => {};

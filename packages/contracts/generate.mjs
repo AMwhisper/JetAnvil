@@ -1,13 +1,17 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { compile } from "json-schema-to-typescript";
 
-for (const [kind, version] of [
+for (const [kind, version, output = kind] of [
   ["registry", "v2"],
   ["project", "v1"],
+  ["project", "v2", "project-v2"],
+  ["workspace", "v1"],
+  ["local", "v1"],
+  ["lock", "v1"],
 ]) {
   const path = `contracts/${kind}/${version}.schema.json`;
   const source = new URL(`../../${path}`, import.meta.url);
-  const destination = new URL(`./src/${kind}.generated.ts`, import.meta.url);
+  const destination = new URL(`./src/${output}.generated.ts`, import.meta.url);
   const schema = JSON.parse(await readFile(source, "utf8"));
 
   // Runtime-only conditionals become open index signatures in json2ts.

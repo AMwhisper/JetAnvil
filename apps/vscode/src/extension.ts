@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import {
   Controller,
   FileTransport,
@@ -8,7 +8,14 @@ import {
   type TransferProgress,
   type Execution,
 } from "@jetanvil/controller";
-import { parseProject, ProjectConfigError, taskNames, type TaskName } from "@jetanvil/core";
+import {
+  parseProject,
+  parseProjectV2,
+  readYaml,
+  ProjectConfigError,
+  taskNames,
+  type TaskName,
+} from "@jetanvil/core";
 import { isDeviceId, isScenario, isSelection, isTask } from "./bridge.ts";
 import { ArtifactSelection, pickedSource, transferBytes } from "./artifacts.ts";
 import { DiscoveryService } from "./discovery.ts";
@@ -16,6 +23,15 @@ import { pickCapture, pickStreamFps } from "./camera.ts";
 import { loadVideo } from "./video.ts";
 import { loadImage } from "./image.ts";
 import { EngineSession } from "./engine.ts";
+import {
+  ImportWizard,
+  findWorkspace,
+  pickWorkspace,
+  loadCatalog,
+  foundationView,
+  type Catalog,
+  type Selection,
+} from "./foundation.ts";
 import { PreviewClient } from "./client.ts";
 import { example, findProjects, markIssue, pickProject, pickSource, same, textFile } from "./files.ts";
 import { executionHint, initialView, Inputs } from "./model.ts";
@@ -47,6 +63,9 @@ class Workspace {
   private readonly diagnostics = vscode.languages.createDiagnosticCollection("jetanvil");
   private readonly output = window.createOutputChannel("JetAnvil");
   private uri?: vscode.Uri;
+  private selection?: Selection;
+  private readonly approvedRoots = new Set<string>();
+  private readonly wizard: ImportWizard;
   private yaml?: string;
   private inputs = new Inputs();
   private revision = 0;
@@ -72,6 +91,7 @@ class Workspace {
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.views = new NativeViews(context);
+    this.wizard = new ImportWizard(context, this.output);
     this.panel = new WorkspacePanel(
       context.extensionUri,
       (m) => void this.safe(() => this.receive(m)),
@@ -96,12 +116,17 @@ class Workspace {
         workspace.getConfiguration("jetanvil.ssh").inspect<string>("defaultHost")?.globalValue,
       );
     const changes = workspace.createFileSystemWatcher("**/jetanvil.yaml");
+    const manifests = workspace.createFileSystemWatcher("**/{jetanvil.workspace.yaml,jetanvil.lock}");
     context.subscriptions.push(
       this.client,
       this.panel,
       this.diagnostics,
       this.output,
       changes,
+      manifests,
+      manifests.onDidChange((uri) => this.changed(uri)),
+      manifests.onDidCreate((uri) => this.changed(uri)),
+      manifests.onDidDelete((uri) => this.changed(uri)),
       {
         dispose: () => {
           void this.stop();
@@ -120,7 +145,8 @@ class Workspace {
       changes.onDidChange((uri) => this.changed(uri)),
       changes.onDidCreate((uri) => (this.uri ? this.changed(uri) : void this.safe(() => this.discover()))),
       changes.onDidDelete((uri) => {
-        if (same(this.uri, uri)) void this.safe(() => this.discover());
+        if (this.selection) this.changed(uri);
+        else if (same(this.uri, uri)) void this.safe(() => this.discover());
       }),
       workspace.onDidChangeWorkspaceFolders(() => void this.safe(() => this.discover())),
       workspace.onDidGrantWorkspaceTrust(() => {
@@ -148,6 +174,19 @@ class Workspace {
         }),
       );
     };
+    register("importProject", async () => {
+      if (this.controller.activeId) return;
+      const result = await this.wizard.run();
+      if (result?.workspace) return this.openGroup({ path: result.workspace });
+      if (result?.project) return this.load(result.project, true);
+    });
+    register("openWorkspace", async () => {
+      if (this.controller.activeId) return;
+      const file = (await findWorkspace())?.fsPath ?? (await pickWorkspace());
+      if (file) return this.openGroup({ path: file });
+    });
+    register("switchProfile", (arg) => this.switchProfile(typeof arg === "string" ? arg : undefined));
+    register("selectMember", (arg) => this.chooseMember(typeof arg === "string" ? arg : undefined));
     register("execute", () => this.execute());
     register("cancel", () => this.cancel());
     register("showLogs", () => this.output.show(true));
@@ -248,6 +287,41 @@ class Workspace {
     return textFile(vscode.Uri.joinPath(this.context.extensionUri, "dist/data/jetanvil.yaml"), configLimit);
   }
 
+  private async openGroup(selection: Selection, open = true) {
+    if (this.controller.activeId || !workspace.isTrusted) return;
+    const stamp = this.revision;
+    const catalog = await loadCatalog(selection, this.approvedRoots);
+    if (stamp !== this.revision) return;
+    const selected =
+      catalog.plan.members.find((m) => m.alias === selection.alias) ?? catalog.plan.members[0]!;
+    const root = catalog.roots.get(selected.alias)!;
+    return this.load(
+      vscode.Uri.file(join(root, "jetanvil.yaml")),
+      open,
+      { ...selection, alias: selected.alias, profile: catalog.plan.profile },
+      catalog,
+    );
+  }
+
+  private async switchProfile(name?: string) {
+    const previous = this.selection;
+    const view = this.current?.foundation;
+    if (!previous || !view?.profiles.length) return;
+    const profile =
+      name ?? (await window.showQuickPick(view.profiles, { title: "JetAnvil · Switch Workspace Profile" }));
+    if (!profile || previous !== this.selection || !view.profiles.includes(profile)) return;
+    return this.openGroup({ ...previous, profile });
+  }
+
+  private async chooseMember(name?: string) {
+    const previous = this.selection;
+    const choices = this.current?.foundation?.members.map((x) => x.alias);
+    if (!previous || !choices) return;
+    const alias = name ?? (await window.showQuickPick(choices, { title: "JetAnvil · Switch Project" }));
+    if (!alias || previous !== this.selection || !choices.includes(alias)) return;
+    return this.openGroup({ ...previous, alias });
+  }
+
   async discover() {
     if (same(this.uri, example)) return;
     if (this.controller.activeId) {
@@ -255,6 +329,11 @@ class Workspace {
       return;
     }
     const stamp = this.revision;
+    if (workspace.isTrusted && !this.uri) {
+      const file = await findWorkspace();
+      if (stamp !== this.revision) return;
+      if (file) return this.openGroup({ path: file.fsPath }, false);
+    }
     const files = await findProjects();
     if (stamp !== this.revision) return;
     const last = this.context.workspaceState.get<string>("project");
@@ -264,6 +343,7 @@ class Workspace {
     if (file) return this.load(file);
     this.invalidate();
     this.uri = undefined;
+    this.selection = undefined;
     this.current = undefined;
     this.panel.dispose();
     const closed = this.remote.close();
@@ -282,7 +362,7 @@ class Workspace {
     await closed;
   }
 
-  private async load(file: vscode.Uri, open = false) {
+  private async load(file: vscode.Uri, open = false, selection?: Selection, catalog?: Catalog) {
     if (this.controller.activeId) return;
     const demo = same(file, example);
     this.invalidate();
@@ -291,6 +371,7 @@ class Workspace {
     this.engines.reset();
     this.diagnostics.clear();
     this.uri = file;
+    this.selection = selection;
     this.yaml = undefined;
     this.current = undefined;
     this.candidates = [];
@@ -299,7 +380,7 @@ class Workspace {
     if (demo) this.inputs.set("", { kind: "simulation", scenario: "after-release" });
     else void this.context.workspaceState.update("project", file.toString());
     if (open) this.panel.show();
-    return this.refresh(demo ? ["deploy"] : ["configure"], undefined, "plan");
+    return this.refresh(demo ? ["deploy"] : ["configure"], undefined, "plan", catalog);
   }
 
   private invalidate() {
@@ -1023,7 +1104,15 @@ class Workspace {
   }
 
   private changed(uri: vscode.Uri) {
-    if (!same(this.uri, uri)) return;
+    if (!same(this.uri, uri)) {
+      const groupChange =
+        this.selection && (this.selection.path === uri.fsPath || uri.path.endsWith("/jetanvil.yaml"));
+      const lockChange =
+        this.current?.foundation &&
+        this.uri &&
+        uri.fsPath === join(dirname(this.uri.fsPath), "jetanvil.lock");
+      if (!groupChange && !lockChange) return;
+    }
     if (this.controller.activeId) {
       this.reload = true;
       return;
@@ -1037,6 +1126,7 @@ class Workspace {
     tasks = this.current?.requested ?? ["configure"],
     name = this.current?.environment,
     tab: Tab = this.current?.tab ?? "plan",
+    catalog?: Catalog,
   ) {
     if (this.controller.activeId) return;
     const file = this.uri;
@@ -1056,6 +1146,45 @@ class Workspace {
         this.artifacts.clear(true);
       }
       this.yaml = yaml;
+      const input = readYaml(yaml).value;
+      if (
+        this.selection ||
+        (input && typeof input === "object" && "version" in input && input.version === 2)
+      ) {
+        const project = parseProjectV2(yaml);
+        const selection = this.selection;
+        if (selection && !catalog) catalog = await loadCatalog(selection, this.approvedRoots);
+        if (revision !== this.revision) return;
+        const chosen = catalog?.plan.members.find((m) => m.alias === selection?.alias);
+        if (
+          selection &&
+          (!chosen ||
+            chosen.project.id !== project.id ||
+            join(catalog!.roots.get(chosen.alias)!, "jetanvil.yaml") !== file.fsPath)
+        )
+          throw Error("Project membership changed. Reopen the workspace to review the updated selection.");
+        const last = name || this.context.workspaceState.get<string>(envKey(file));
+        const env =
+          chosen?.environment.name ??
+          (last && project.environments.has(last) ? last : project.defaultEnvironment);
+        const foundation = await foundationView(file, project, env, catalog);
+        if (revision !== this.revision) return;
+        this.diagnostics.delete(file);
+        this.publish({
+          revision,
+          project: project.name,
+          environment: env,
+          environments: [...project.environments.keys()],
+          source: { kind: "none" },
+          available: [],
+          requested: [],
+          tab,
+          dirty,
+          loading: false,
+          foundation,
+        });
+        return;
+      }
       const project = parseProject(yaml);
       const selected =
         name || (!same(file, example) ? this.context.workspaceState.get<string>(envKey(file)) : undefined);
@@ -1139,10 +1268,14 @@ class Workspace {
     if (this.controller.activeId) return;
     const state = this.current;
     if (!state || !this.uri) return this.discoverIfNeeded();
+    if (state.foundation?.profile) return this.switchProfile().then(() => undefined);
     const selected = name ?? (await pickEnvironment(state));
     if (!selected || state.revision !== this.revision) return;
     if (!state.environments.includes(selected)) throw new Error("Unknown environment " + selected);
-    if (!same(this.uri, example)) void this.context.workspaceState.update(envKey(this.uri), selected);
+    if (this.selection && state.foundation) {
+      const environments = new Map(this.selection.environments).set(state.foundation.projectId, selected);
+      this.selection = { ...this.selection, environments };
+    } else if (!same(this.uri, example)) void this.context.workspaceState.update(envKey(this.uri), selected);
     const result = await this.refresh(state.requested, selected);
     if (result && state.requested.includes("build") && !result.requested.includes("build"))
       void window.showInformationMessage(
@@ -1155,7 +1288,7 @@ class Workspace {
     if (this.controller.activeId) return;
     const state = this.current;
     if (!state) return this.discoverIfNeeded();
-    if (!state.environment) return this.show("configuration");
+    if (state.foundation || !state.environment) return this.show("configuration");
     const choice = binding ?? (await pickSource(this.inputs.get(state.environment)));
     if (!choice || state.revision !== this.revision) return;
     this.engines.reset();
@@ -1171,7 +1304,7 @@ class Workspace {
     if (this.controller.activeId) return;
     const state = this.current;
     if (!state) return this.discoverIfNeeded();
-    if (!state.environment) return this.show("configuration");
+    if (state.foundation || !state.environment) return this.show("configuration");
     if (!tasks) {
       const choices = state.available.map((id) => ({
         label: id[0]!.toUpperCase() + id.slice(1),
@@ -1219,6 +1352,9 @@ class Workspace {
 
   private receive(m: ViewMessage): unknown {
     if (this.current?.revision !== this.revision) return;
+    if (m.type === "member") return this.chooseMember(m.name);
+    if (m.type === "profile") return this.switchProfile(m.name);
+    if (this.current.foundation && !["tab", "environment", "refresh", "openYaml"].includes(m.type)) return;
     if (m.type === "liveInput") return this.liveInput(m.action);
     if (this.probe && !["tab", "cancelProbe", "showLogs"].includes(m.type)) return;
     switch (m.type) {

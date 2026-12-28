@@ -10,5 +10,5 @@
     "noUncheckedIndexedAccess": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src", "test", "../../examples/yolov8-tensorrt/*.ts"]
+  "include": ["src", "test", "../../examples/yolov8-tensorrt/*.ts", "../../examples/workspace/*.ts"]
 }

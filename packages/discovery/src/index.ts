@@ -1,0 +1,199 @@
+import { basename, dirname, extname, posix } from "node:path";
+import type {
+  Adapters,
+  Dependencies,
+  InterfaceSpec,
+  ModelResource,
+  PackageRequirement,
+  SingleProjectV2,
+} from "@jetanvil/contracts";
+import { inspectMetadata } from "./metadata.ts";
+import { scan, type FilePreview } from "./files.ts";
+
+export { previewFiles, type FilePreview, type DiscoveryIssue } from "./files.ts";
+
+export interface DependencyEvidence extends PackageRequirement {
+  source: string;
+  line: number;
+  phase: keyof Dependencies;
+  confidence: "declared" | "detected" | "suggested" | "historical";
+}
+
+export interface DiscoveryReport {
+  name: string;
+  adapters: (keyof Adapters)[];
+  packages: { name: string; path: string; buildType: string }[];
+  models: { path: string; format: NonNullable<ModelResource["format"]> }[];
+  dependencies: DependencyEvidence[];
+  interfaces: (InterfaceSpec & { role: "requires" | "provides"; source: string })[];
+  issues: FilePreview["issues"];
+  files: FilePreview;
+}
+
+const formats = new Map<string, NonNullable<ModelResource["format"]>>([
+  [".pt", "pytorch"],
+  [".pth", "pytorch"],
+  [".onnx", "onnx"],
+  [".engine", "tensorrt"],
+  [".plan", "tensorrt"],
+  [".gguf", "gguf"],
+  [".tflite", "tflite"],
+  [".safetensors", "safetensors"],
+]);
+
+export async function discoverProject(root: string): Promise<DiscoveryReport> {
+  const { files, documents, name } = await scan(root, {}, true);
+  const report: DiscoveryReport = {
+    name,
+    files,
+    issues: [...files.issues],
+    adapters: [],
+    packages: [],
+    models: [],
+    dependencies: [],
+    interfaces: [],
+  };
+  const adapters = new Set<keyof Adapters>();
+  const local = new Set<string>();
+  const sources: Record<string, string> = Object.create(null);
+  const candidates = new Set(files.selected.map((f) => f.path));
+  for (const { path } of files.selected) {
+    const format = formats.get(extname(path).toLowerCase());
+    if (format) {
+      adapters.add("ai");
+      report.models.push({ path, format });
+    }
+    if (/\.(cu|cuh)$/i.test(path)) adapters.add("cuda");
+    if (basename(path) === "package.xml") adapters.add("ros2");
+    if (basename(path) === "CMakeLists.txt") adapters.add("cmake");
+    if (path.endsWith(".py"))
+      local.add(basename(path) === "__init__.py" ? basename(dirname(path)) : basename(path, ".py"));
+    if (/\.py$|^(pyproject\.toml|requirements[^/]*\.txt)$/.test(basename(path))) adapters.add("python");
+    const text = documents.get(path);
+    if (text === undefined) continue;
+    if (basename(path) === "MANIFEST.in") {
+      for (const [line, raw] of text.split("\n").entries()) {
+        const file = /^\s*include\s+([a-zA-Z0-9_./-]+)\s*$/.exec(raw)?.[1];
+        if (file && !candidates.has(posix.join(dirname(path), file)))
+          report.issues.push({ path, message: "Missing or excluded include at line " + (line + 1) });
+      }
+    } else if (basename(path) === "CMakeLists.txt") {
+      for (const [line, raw] of text.split("\n").entries()) {
+        const found = /^\s*find_package\s*\(\s*([\w.-]+)/i.exec(raw);
+        if (found) {
+          report.dependencies.push({
+            kind: "library",
+            name: found[1]!,
+            source: path,
+            line: line + 1,
+            confidence: "detected",
+            phase: "build",
+          });
+          if (/^(cuda|cudatoolkit)$/i.test(found[1]!)) adapters.add("cuda");
+        }
+      }
+    } else sources[path] = text;
+  }
+  if (Object.keys(sources).length) {
+    try {
+      const parsed = await inspectMetadata(sources, [...local]);
+      report.dependencies.push(...parsed.dependencies);
+      report.packages = parsed.packages;
+      report.interfaces = parsed.interfaces;
+      report.issues.push(...parsed.issues);
+    } catch {
+      report.issues.push({
+        path: ".",
+        message: "Source inspection unavailable. Check /usr/bin/python3 (3.10+) and review dependencies.",
+      });
+    }
+  }
+  if (report.dependencies.some((d) => d.kind === "ros2")) adapters.add("ros2");
+  const packages = new Map<string, string>();
+  const seen = new Set<string>();
+  for (const pkg of report.packages) {
+    if (seen.has(pkg.name))
+      report.issues.push({ path: pkg.path, message: "Duplicate ROS package " + pkg.name });
+    seen.add(pkg.name);
+    packages.set(dirname(pkg.path), pkg.name);
+  }
+  for (const { path } of files.selected) {
+    const pkg = packages.get(dirname(dirname(path)));
+    const match = /(?:^|\/)(msg|srv|action)\/(\w+)\.\1$/.exec(path);
+    if (pkg && match)
+      report.interfaces.push({
+        role: "provides",
+        kind: "ros2",
+        name: [pkg, match[1], match[2]].join("."),
+        source: path,
+      });
+  }
+  // Historical binary names are hints, never dependency declarations.
+  const oldAbi = new Set<string>();
+  for (const { path } of files.excluded) {
+    const version = /\.cpython-(\d)(\d+)-.*\.so$/.exec(path);
+    if (version && !oldAbi.has(version[0]!)) {
+      oldAbi.add(version[0]!);
+      report.issues.push({
+        path,
+        message: "Excluded historical Python " + version[1] + "." + version[2] + " binary. Check target ABI.",
+      });
+    }
+  }
+  report.adapters = adapters.size ? [...adapters].sort() : ["generic"];
+  return report;
+}
+
+// Generate a reviewable object only. The caller owns confirmation and writing.
+export function draftProject(report: DiscoveryReport, id: string): SingleProjectV2 {
+  const adapters: Adapters = Object.fromEntries(report.adapters.map((a) => [a, {}]));
+  const has = (file: string) => report.files.selected.some(({ path }) => path === file);
+  if (adapters.python) {
+    const packaging = has("pyproject.toml")
+      ? "pyproject"
+      : has("setup.py")
+        ? "setuptools"
+        : has("requirements.txt")
+          ? "pip"
+          : undefined;
+    if (packaging) adapters.python.packaging = packaging;
+  }
+  const workspace = report.packages.some((p) => p.path.startsWith("src/"));
+  if (adapters.ros2)
+    adapters.ros2 = workspace
+      ? { mode: "workspace", sourceDirectory: "src" }
+      : { mode: report.packages.length ? "workspace" : "client" };
+  const include: [string, ...string[]] = workspace ? ["src/**"] : ["**/*"];
+  const project: SingleProjectV2 = {
+    version: 2,
+    project: { name: report.name, id },
+    adapters,
+    files: { groups: { source: { include } } },
+  };
+  const dependencies: Dependencies = {};
+  const localPackages = new Set(report.packages.map((p) => p.name));
+  const seen = new Set<string>();
+  for (const { phase, kind, name, version, confidence } of report.dependencies) {
+    const key = JSON.stringify([phase, kind, name, version]);
+    if (confidence !== "declared" || (kind === "ros2" && localPackages.has(name)) || seen.has(key)) continue;
+    seen.add(key);
+    const values = (dependencies[phase] ??= []);
+    values.push({ kind, name, ...(version ? { version } : {}) });
+  }
+  if (Object.keys(dependencies).length) project.dependencies = dependencies;
+  seen.clear();
+  for (const role of ["provides", "requires"] as const) {
+    let size = 0;
+    for (const item of report.interfaces) {
+      const { kind, name } = item;
+      const key = JSON.stringify([kind, name]);
+      if (item.role !== role || seen.has(key)) continue;
+      seen.add(key);
+      const items = ((project.interfaces ??= {})[role] ??= {});
+      items["interface-" + ++size] = { kind, name };
+    }
+  }
+  if (report.models.length)
+    project.models = Object.fromEntries(report.models.map((m, i) => ["model-" + (i + 1), m]));
+  return project;
+}

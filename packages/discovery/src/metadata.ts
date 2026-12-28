@@ -1,0 +1,159 @@
+import { spawn } from "node:child_process";
+import type { DiscoveryReport } from "./index.ts";
+
+// Keep this trusted helper in the extension bundle. The isolated interpreter
+// receives bounded text via stdin. No project paths, imports or setup calls run.
+const parser = String.raw`
+import ast, json, re, resource, sys, xml.etree.ElementTree as ET
+resource.setrlimit(resource.RLIMIT_CPU, (6,6))
+resource.setrlimit(resource.RLIMIT_AS, (256*1024**2,256*1024**2))
+try:
+    import tomllib
+except ImportError:
+    tomllib = None
+
+data = json.load(sys.stdin)
+out = dict(dependencies=[], packages=[], interfaces=[], issues=[])
+def issue(message):
+    out["issues"].append(dict(path=path, message=message))
+
+def dependency(kind, name, phase, line, confidence="declared", version=None):
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._+-]*", name):
+        issue("Unrecognized package name. Review the manifest.")
+        return
+    item = dict(kind=kind, name=name, phase=phase, source=path, line=line, confidence=confidence)
+    if version:
+        item["version"] = version
+    out["dependencies"].append(item)
+
+def requirement(raw, line, phase="run"):
+    # Complex requirements, markers and URLs must not be silently flattened.
+    value = re.fullmatch(r"([\w.-]+)(.*)", raw.strip(), re.ASCII)
+    spec = value[2].strip() if value else ""
+    if value and (not spec or all(re.fullmatch(r"(?:===|==|!=|~=|>=|<=|>|<)\s*[\w.*+!-]+",part.strip(),re.ASCII) for part in spec.split(","))):
+        dependency("python", value[1], phase, line, version=spec)
+    else:
+        issue("Review unsupported Python requirement at line " + str(line))
+
+def python_file(text):
+    tree = ast.parse(text)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and path.endswith("setup.py") and getattr(node.func,"id",getattr(node.func,"attr","")) == "setup":
+            for kw in node.keywords:
+                if kw.arg == "install_requires":
+                    if not isinstance(kw.value, (ast.List, ast.Tuple)):
+                        issue("Dynamic install_requires needs review.")
+                        continue
+                    for part in kw.value.elts:
+                        if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                            requirement(part.value, part.lineno)
+                        else:
+                            issue("Dynamic install_requires item needs review.")
+                elif kw.arg is None:
+                    issue("Dynamic setup arguments need review.")
+        if isinstance(node, ast.Import):
+            imports = [mod.name for mod in node.names]
+        elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+            imports = [node.module]
+            if node.module.endswith((".msg",".srv",".action")):
+                for symbol in node.names:
+                    if symbol.name != "*":
+                        out["interfaces"].append(dict(role="requires",kind="ros2",name=node.module+"."+symbol.name,source=path))
+        else:
+            continue
+        for mod in imports:
+            name = mod.split(".")[0]
+            if name in sys.stdlib_module_names or name in local:
+                continue
+            kind = "ros2" if name=="rclpy" or mod.endswith((".msg",".srv",".action")) else "python"
+            dependency(kind, name, "run", node.lineno, "detected")
+
+def manifest(text):
+    if re.search(r"<!DOCTYPE|<!ENTITY",text,re.I):
+        raise ValueError()
+    root = ET.fromstring(text)
+    name = root.findtext("name","").strip()
+    if root.tag != "package" or not re.fullmatch("[a-zA-Z][a-zA-Z0-9_-]*",name):
+        raise ValueError()
+    out["packages"].append(dict(name=name,path=path,buildType=root.findtext("export/build_type","unknown").strip()))
+    phases = {"exec_depend":["run"], "depend":["build","run"], "build_depend":["build"], "build_export_depend":["build"], "buildtool_depend":["build"], "test_depend":["verify"]}
+    for child in root:
+        if child.tag not in phases or not child.text:
+            continue
+        conditional = bool(child.attrib)
+        if conditional:
+            issue("Review versioned or conditional ROS dependency.")
+        for phase in phases[child.tag]:
+            dependency("ros2",child.text.strip(),phase,line_of("<"+child.tag), "detected" if conditional else "declared")
+
+def line_of(value):
+    return text.count("\n",0,max(0,text.find(value))) + 1
+
+def pyproject(text):
+    if tomllib:
+        config = tomllib.loads(text)
+        if "dependencies" in config.get("project",{}).get("dynamic",[]):
+            issue("Dynamic dependencies need review.")
+        for table, field, phase in [("project","dependencies","run"),("build-system","requires","build")]:
+            values = config.get(table,{}).get(field,[])
+            if not isinstance(values,list):
+                raise ValueError()
+            for raw in values:
+                requirement(raw,line_of(raw),phase)
+        return
+    # Python 3.10 has no stdlib TOML reader. Accept only simple literal arrays
+    # as suggestions and surface the limitation in the preview.
+    issue("Python 3.10 detected. Review TOML dependencies or use Python 3.11+ for full TOML parsing.")
+    for section in re.finditer(r"^\s*\[(project|build-system)\][ \t]*$(.*?)(?=^\[|\Z)",text,re.M|re.S):
+        key,phase=("dependencies","run") if section[1]=="project" else ("requires","build")
+        match=re.search(r"^\s*"+key+r"\s*=\s*(\[[^\]]*\])",section[2],re.M)
+        if match:
+            for raw in ast.literal_eval(match[1]):
+                requirement(raw,line_of(raw),phase)
+
+local = set(data["local"])
+for path,text in data["files"].items():
+    try:
+        if path.endswith(".py"):
+            python_file(text)
+        elif path.endswith("package.xml"):
+            manifest(text)
+        elif path.endswith("pyproject.toml"):
+            pyproject(text)
+        else:
+            for line,raw in enumerate(text.splitlines(),1):
+                raw = raw.split("#",1)[0].strip()
+                if raw:
+                    requirement(raw,line)
+    except (ValueError, SyntaxError, ET.ParseError, TypeError, AttributeError, RecursionError):
+        issue("Cannot statically parse this source. Review manually.")
+print(json.dumps(out))
+`;
+
+export function inspectMetadata(files: Record<string, string>, local: string[]) {
+  type Evidence = Pick<DiscoveryReport, "dependencies" | "packages" | "interfaces" | "issues">;
+  return new Promise<Evidence>((resolve, reject) => {
+    const child = spawn("/usr/bin/python3", ["-I", "-B", "-S", "-c", parser], {
+      cwd: "/",
+      env: { LANG: "C.UTF-8" },
+      stdio: ["pipe", "pipe", "ignore"],
+      timeout: 10000,
+    });
+    let output = "";
+    child.on("error", reject);
+    child.stdin.on("error", reject);
+    child.stdout.setEncoding("utf8").on("data", (text: string) => {
+      output += text;
+      if (output.length > 4 * 1024 * 1024) child.kill();
+    });
+    child.on("close", (code) => {
+      if (code !== 0) return reject(new Error("Static inspection failed"));
+      try {
+        resolve(JSON.parse(output));
+      } catch (error) {
+        reject(error);
+      }
+    });
+    child.stdin.end(JSON.stringify({ files, local }));
+  });
+}

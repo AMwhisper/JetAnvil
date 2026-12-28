@@ -493,3 +493,42 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
   .host-telemetry .video-trend { height: 24px; }
   .video-toolbar .controls { gap: 6px 10px; }
 }
+
+/* Read-only project and workspace review */
+.foundation label { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.foundation select { min-width: 0; }
+.foundation .warnings ul { margin: 4px 0 0; padding-inline-start: 17px; color: var(--fg); }
+.foundation-members {
+  display: flex; flex-wrap: wrap; gap: 1px; overflow: hidden; margin-top: 16px;
+  background: var(--line);
+}
+.foundation-members button {
+  display: grid; align-content: start; text-align: start; flex: 1 1 13em;
+  border-radius: 0; padding: 8px 12px; background: var(--canvas);
+}
+.foundation-members button:enabled:hover {
+  background: linear-gradient(var(--hover),var(--hover)),var(--canvas);
+}
+.foundation-members button[aria-pressed=true] {
+  background: linear-gradient(var(--tint),var(--tint)),var(--canvas);
+  box-shadow: inset 2px 0 var(--link); color: var(--link);
+}
+.foundation-policy, .foundation-files, .foundation-list { margin: 0; list-style: none; padding: 0; }
+.foundation-policy { display: flex; flex-wrap: wrap; gap: 6px; }
+.foundation-policy li { padding: 2px 7px; border-radius: 4px; border: 1px solid var(--line); }
+.foundation-list li, .foundation-empty, .foundation-excluded summary { padding: 8px 12px; }
+.foundation-list li + li, .foundation-excluded { border-top: 1px solid var(--line); }
+.foundation-list li > .row { margin-bottom: 3px; }
+.foundation-files { overflow-y: auto; overscroll-behavior: contain; max-height: 23em; }
+.foundation-files li {
+  display: grid; grid-template-columns: minmax(0, 1fr) 22% minmax(9ch, auto);
+  align-items: start; gap: 2px 12px; padding: 5px 12px;
+}
+.foundation-files li span:last-child { text-align: end; font-variant-numeric: tabular-nums; }
+.foundation-files li:hover { background: var(--hover); }
+.foundation-excluded li { grid-template-columns: minmax(0, 1fr) 32%; }
+@media (max-width: 540px) {
+  .foundation-files li { grid-template-columns: minmax(0, 1fr) auto; }
+  .foundation-files li code { grid-column: 1 / -1; }
+  .foundation-excluded li span:last-child { text-align: start; }
+}

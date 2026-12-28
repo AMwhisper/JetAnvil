@@ -80,6 +80,36 @@ function projectRows(state: ViewState) {
       ),
     ];
   }
+  const f = state.foundation;
+  if (f) {
+    return [
+      item("project", f.workspace ?? project, "project", f.workspace ? "Workspace" : "Project v2", "plan"),
+      ...(f.profile ? [item("profile", f.profile, "layers", "Profile", "switchProfile")] : []),
+      ...f.members.map((m) =>
+        item(
+          "member:" + m.alias,
+          m.name,
+          m.alias === f.alias ? "circle-filled" : "circle-outline",
+          m.environment,
+          "selectMember",
+          [m.alias],
+        ),
+      ),
+      config,
+      ...(!f.profile
+        ? environments.map((name) =>
+            item(
+              "env:" + name,
+              name,
+              name === environment ? "circle-filled" : "circle-outline",
+              name === environment ? "Active" : "",
+              "selectEnvironment",
+              [name],
+            ),
+          )
+        : []),
+    ];
+  }
   return [
     item("project", project, "project", "Workspace", "plan"),
     config,
@@ -98,7 +128,19 @@ function projectRows(state: ViewState) {
   ];
 }
 
-function taskRows({ available, requested, preview, execution, project, environment }: ViewState) {
+function taskRows({ available, requested, preview, execution, project, environment, foundation }: ViewState) {
+  if (foundation)
+    return [
+      item("preview", "Review Project", "open-preview", "Preview only", "plan"),
+      item(
+        "files",
+        "File Selection",
+        "files",
+        foundation.files ? foundation.files.count + " selected" : "Requires trust",
+        "plan",
+      ),
+      item("deps", "Dependency Review", "list-tree", String(foundation.dependencies.length), "dependencies"),
+    ];
   const active =
     execution?.project === project &&
     execution.environment === environment &&
@@ -127,6 +169,12 @@ function taskRows({ available, requested, preview, execution, project, environme
 }
 
 function targetRows(state: ViewState) {
+  const f = state.foundation;
+  if (f)
+    return [
+      item("slot", f.device ?? "Unbound", "device-desktop", "Logical target", "plan"),
+      ...f.isolation.map((name, i) => item("policy:" + i, name, "shield", "", "configuration")),
+    ];
   const { source, preview } = state;
   const detail =
     source.kind === "simulation"
@@ -353,7 +401,13 @@ function targetRows(state: ViewState) {
   return rows;
 }
 
-function inspectRows({ preview, loading, error, execution }: ViewState) {
+function inspectRows({ preview, loading, error, execution, foundation }: ViewState) {
+  if (foundation)
+    return [
+      item("workspace", "Workspace Overview", "project", foundation.pending.length + " pending", "plan"),
+      item("lock", "Dependency Lock", "lock", foundation.lock, "dependencies"),
+      item("interfaces", "Interfaces", "references", String(foundation.bindings.length), "configuration"),
+    ];
   const plan = preview?.plan;
   const resolution = plan?.resolution;
   const status = loading ? "Analyzing" : error ? "Error" : !plan ? "" : plan.ok ? "Preview" : "Blocked";
@@ -459,6 +513,15 @@ export class NativeViews {
       this.#status.command = "jetanvil.showLogs";
       this.#status.text = `$(sync~spin) JetAnvil · ${execution.environment} · ${executionLabel(execution)}`;
       this.#status.tooltip = "Show local rehearsal logs for " + execution.project;
+    } else if (state.foundation) {
+      this.#status.command = state.foundation.profile
+        ? "jetanvil.switchProfile"
+        : "jetanvil.selectEnvironment";
+      this.#status.text =
+        "$(project) JetAnvil · " + (state.foundation.profile ?? state.environment) + " · Preview";
+      this.#status.tooltip = state.foundation.profile
+        ? "Switch workspace profile"
+        : "Switch project environment";
     } else if (state.issues?.length) {
       this.#status.command = "jetanvil.openYaml";
       this.#status.text = "$(error) JetAnvil · Configuration error";

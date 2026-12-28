@@ -1,0 +1,252 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:jetanvil:lock:v1",
+  "title": "LockV1",
+  "description": "Portable project dependency resolutions. Map keys are IDs. Installation state belongs in device receipts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "lockVersion",
+    "projectId",
+    "generator",
+    "sources",
+    "targets",
+    "packages",
+    "artifacts",
+    "resolutions",
+    "integrity"
+  ],
+  "properties": {
+    "lockVersion": { "const": 1 },
+    "projectId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "generator": { "$ref": "#/$defs/LockGenerator" },
+    "sources": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/LockRef" },
+      "additionalProperties": { "$ref": "#/$defs/LockSource" }
+    },
+    "targets": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/LockRef" },
+      "additionalProperties": { "$ref": "#/$defs/LockTarget" }
+    },
+    "packages": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/LockRef" },
+      "additionalProperties": { "$ref": "#/$defs/LockPackage" }
+    },
+    "artifacts": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/LockRef" },
+      "additionalProperties": { "$ref": "#/$defs/LockArtifact" }
+    },
+    "resolutions": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/LockRef" },
+      "additionalProperties": { "$ref": "#/$defs/LockResolution" }
+    },
+    "integrity": {
+      "description": "Digest of the canonical document with the entire integrity member omitted.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["algorithm", "digest"],
+      "properties": {
+        "algorithm": { "const": "sha256" },
+        "digest": { "$ref": "#/$defs/LockDigest" }
+      }
+    }
+  },
+  "$defs": {
+    "LockRef": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:+@~-]*$",
+      "not": { "enum": ["constructor", "prototype"] }
+    },
+    "LockRefs": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/LockRef" } },
+    "LockText": { "type": "string", "maxLength": 512, "pattern": "^[^\\s\\u0000-\\u001f\\u007f]+$" },
+    "LockDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "LockPhase": { "enum": ["build", "deploy", "run", "verify"] },
+    "LockVersionString": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)+$" },
+    "LockUrl": {
+      "description": "Credential-free source URL without query strings or fragments.",
+      "type": "string",
+      "pattern": "^https?://[a-zA-Z0-9.-]+(?::[0-9]+)?(?:/[^\\s?#\\\\]*)?$"
+    },
+    "LockGenerator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "resolverVersion", "normalizationVersion"],
+      "properties": {
+        "name": { "$ref": "#/$defs/LockRef" },
+        "version": { "$ref": "#/$defs/LockText" },
+        "resolverVersion": { "$ref": "#/$defs/LockText" },
+        "normalizationVersion": { "const": 1 },
+        "adapterVersions": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/LockRef" },
+          "additionalProperties": { "$ref": "#/$defs/LockText" }
+        }
+      }
+    },
+    "LockSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["registry", "deb", "python", "ros2", "sdk"] },
+        "url": { "$ref": "#/$defs/LockUrl" },
+        "snapshotId": { "$ref": "#/$defs/LockRef" }
+      },
+      "allOf": [
+        {
+          "if": { "not": { "required": ["url"], "properties": { "url": {} } } },
+          "then": { "required": ["snapshotId"], "properties": { "snapshotId": {} } }
+        }
+      ]
+    },
+    "LockTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hardware", "jetpack", "l4t", "architecture", "executionMode"],
+      "properties": {
+        "hardware": { "$ref": "#/$defs/LockRef" },
+        "architecture": { "$ref": "#/$defs/LockRef" },
+        "jetpack": { "$ref": "#/$defs/LockVersionString" },
+        "channel": { "enum": ["ga", "dp", "beta", "rc"] },
+        "l4t": { "$ref": "#/$defs/LockVersionString" },
+        "executionMode": { "enum": ["native", "container"] },
+        "os": { "$ref": "#/$defs/LockRef" },
+        "osVersion": { "$ref": "#/$defs/LockText" },
+        "pythonImplementation": { "$ref": "#/$defs/LockRef" },
+        "pythonVersion": { "$ref": "#/$defs/LockVersionString" },
+        "pythonAbi": { "$ref": "#/$defs/LockRef" },
+        "rosDistribution": { "$ref": "#/$defs/LockRef" }
+      }
+    },
+    "LockPackage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ecosystem", "name", "version", "sourceRef", "artifactRefs"],
+      "properties": {
+        "ecosystem": { "enum": ["deb", "python", "ros2", "library", "sdk", "tool"] },
+        "name": { "$ref": "#/$defs/LockRef" },
+        "version": { "type": "string", "maxLength": 512, "pattern": "^[a-zA-Z0-9][a-zA-Z0-9.+!~:_-]*$" },
+        "architecture": { "$ref": "#/$defs/LockRef" },
+        "sourceRef": { "$ref": "#/$defs/LockRef" },
+        "artifactRefs": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/LockRef" }
+        },
+        "provides": { "$ref": "#/$defs/LockRefs" },
+        "conflicts": { "$ref": "#/$defs/LockRefs" },
+        "requiresPython": { "$ref": "#/$defs/LockText" },
+        "abi": { "$ref": "#/$defs/LockRef" }
+      }
+    },
+    "LockArtifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["filename", "type", "sourceRef", "sha256", "size"],
+      "properties": {
+        "filename": { "type": "string", "pattern": "^(?!\\.{1,2}$)[^/\\\\:\\u0000-\\u001f\\u007f\\s]+$" },
+        "type": { "enum": ["wheel", "deb", "archive", "binary"] },
+        "sourceRef": { "$ref": "#/$defs/LockRef" },
+        "url": { "$ref": "#/$defs/LockUrl" },
+        "sha256": { "$ref": "#/$defs/LockDigest" },
+        "size": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "platformTags": { "$ref": "#/$defs/LockRefs" },
+        "signatureRef": { "$ref": "#/$defs/LockRef" }
+      }
+    },
+    "LockIsolation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["strategy"],
+      "properties": {
+        "strategy": { "enum": ["native", "container"] },
+        "python": { "enum": ["isolated", "system-site", "system"] },
+        "native": { "enum": ["private", "shared"] },
+        "ros2": { "enum": ["overlay", "system"] },
+        "imageDigest": { "$ref": "#/$defs/LockDigest" }
+      }
+    },
+    "LockProvider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["phase", "capability", "providerId", "packageRef", "requested"],
+      "properties": {
+        "phase": { "$ref": "#/$defs/LockPhase" },
+        "capability": { "$ref": "#/$defs/LockRef" },
+        "precision": { "$ref": "#/$defs/LockRef" },
+        "providerId": { "$ref": "#/$defs/LockRef" },
+        "packageRef": { "$ref": "#/$defs/LockRef" },
+        "requested": { "type": "boolean" },
+        "fileSha256": { "$ref": "#/$defs/LockDigest" }
+      }
+    },
+    "LockEdge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["parentRef", "childRef", "kind"],
+      "properties": {
+        "parentRef": { "$ref": "#/$defs/LockRef" },
+        "childRef": { "$ref": "#/$defs/LockRef" },
+        "kind": { "enum": ["depends_on", "pre_depends_on"] },
+        "relationId": { "$ref": "#/$defs/LockRef" },
+        "group": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "LockResolution": {
+      "description": "Selected graph for one environment and target. Dependencies can differ across resolutions of the same package.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "environment",
+        "targetRef",
+        "requirementsDigest",
+        "isolation",
+        "roots",
+        "providers",
+        "packageRefs",
+        "dependencies",
+        "digest"
+      ],
+      "properties": {
+        "environment": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9_-]*$",
+          "not": { "enum": ["constructor", "prototype"] }
+        },
+        "targetRef": { "$ref": "#/$defs/LockRef" },
+        "requirementsDigest": { "$ref": "#/$defs/LockDigest" },
+        "isolation": { "$ref": "#/$defs/LockIsolation" },
+        "roots": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "build": { "$ref": "#/$defs/LockRefs" },
+            "deploy": { "$ref": "#/$defs/LockRefs" },
+            "run": { "$ref": "#/$defs/LockRefs" },
+            "verify": { "$ref": "#/$defs/LockRefs" }
+          }
+        },
+        "providers": { "type": "array", "items": { "$ref": "#/$defs/LockProvider" } },
+        "packageRefs": { "$ref": "#/$defs/LockRefs" },
+        "dependencies": { "type": "array", "items": { "$ref": "#/$defs/LockEdge" } },
+        "sharedRequirements": { "$ref": "#/$defs/LockRefs" },
+        "externalRequirements": { "$ref": "#/$defs/LockRefs" },
+        "digest": { "$ref": "#/$defs/LockDigest" }
+      }
+    }
+  }
+}

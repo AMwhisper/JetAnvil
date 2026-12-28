@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=../../../contracts/project/v2.schema.json
+version: 2
+project:
+  id: "9b94dc8d-0553-4bc9-870a-7c0a0010e41b"
+  name: sample-dashboard
+  displayName: Metrics dashboard
+adapters:
+  python: { packaging: pyproject }
+  ros2: { mode: client }
+interfaces:
+  requires:
+    metric: { kind: ros2, name: metrics_interfaces.msg.Metric, version: "1.0.0" }
+defaultEnvironment: orin-nano-dev
+defaults:
+  target:
+    hardware: jetson-orin-nano-series
+    jetpack: "6.2.1"
+    l4t: "36.4.4"
+    architecture: arm64
+  files:
+    groups:
+      source:
+        include: ["src/**/*.py", "pyproject.toml"]
+        required: true
+  isolation:
+    python: { mode: isolated }
+    system: { allowChanges: false }
+  dependencies:
+    run:
+      - { kind: python, name: packaging, version: ">=23,<24" }
+environments:
+  orin-nano-dev:
+    debug: { terminal: true }
+  orin-nano-release:
+    extends: orin-nano-dev
+    debug: { terminal: false }
+    lock: { mode: frozen }

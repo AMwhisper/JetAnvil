@@ -101,7 +101,7 @@ const notices = [
 for (const name of [...modules].sort()) {
   const folder = path.resolve("../../node_modules", name);
   const { version } = JSON.parse(await readFile(path.join(folder, "package.json"), "utf8"));
-  const license = await readFile(path.join(folder, "LICENSE"), "utf8");
+  const license = await readFile(path.join(folder, name === "ignore" ? "LICENSE-MIT" : "LICENSE"), "utf8");
   notices.push(name + " " + version + "\n\n" + license);
 }
 await writeFile("dist/THIRD_PARTY_NOTICES.txt", notices.join("\n\n"));

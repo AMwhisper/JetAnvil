@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:jetanvil:workspace:v1",
+  "title": "WorkspaceV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "workspace", "projects"],
+  "properties": {
+    "version": { "const": 1 },
+    "workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "$ref": "#/$defs/UUID" },
+        "name": { "$ref": "#/$defs/NonBlank" },
+        "displayName": { "$ref": "#/$defs/NonBlank" },
+        "description": { "$ref": "#/$defs/NonBlank" }
+      }
+    },
+    "projects": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/Key" },
+      "additionalProperties": { "$ref": "#/$defs/WorkspaceMember" }
+    },
+    "devices": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/Key" },
+      "additionalProperties": { "$ref": "#/$defs/DeviceSlot" }
+    },
+    "profiles": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/Key" },
+      "additionalProperties": { "$ref": "#/$defs/WorkspaceProfile" }
+    },
+    "defaultProfile": { "$ref": "#/$defs/Key" },
+    "bindings": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/InterfaceBinding" }
+    }
+  },
+  "$defs": {
+    "WorkspaceMember": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId"],
+      "properties": {
+        "projectId": { "$ref": "#/$defs/UUID" },
+        "path": {
+          "description": "Project directory relative to the workspace document. Confirm external roots before reading them.",
+          "type": "string",
+          "maxLength": 4096,
+          "pattern": "^(?![~/\\s])(?!.*\\s$)[^/\\\\:\\u0000-\\u001f\\u007f*?$]+(?:/[^/\\\\:\\u0000-\\u001f\\u007f*?$]+)*(?![\\s\\S])"
+        },
+        "displayName": { "$ref": "#/$defs/NonBlank" },
+        "enabled": { "type": "boolean" }
+      }
+    },
+    "DeviceSlot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "displayName": { "$ref": "#/$defs/NonBlank" },
+        "target": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "hardware": { "$ref": "#/$defs/Key" },
+            "jetpack": { "$ref": "#/$defs/TargetVersion" },
+            "l4t": { "$ref": "#/$defs/TargetVersion" },
+            "channel": { "enum": ["ga", "dp", "beta", "rc"] },
+            "architecture": { "enum": ["arm64", "amd64"] },
+            "mode": { "enum": ["native", "container"] },
+            "minMemoryMiB": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+          }
+        }
+      }
+    },
+    "WorkspaceProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["members"],
+      "properties": {
+        "displayName": { "$ref": "#/$defs/NonBlank" },
+        "device": { "$ref": "#/$defs/Key" },
+        "members": {
+          "description": "Only these project aliases take part. Each value names an environment in that project.",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/Key" },
+          "additionalProperties": { "$ref": "#/$defs/Key" }
+        }
+      }
+    },
+    "InterfaceBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["consumer", "provider"],
+      "properties": {
+        "consumer": { "$ref": "#/$defs/Endpoint" },
+        "provider": { "$ref": "#/$defs/Endpoint" }
+      }
+    },
+    "Endpoint": {
+      "description": "Member alias and interface key joined by a dot.",
+      "type": "string",
+      "pattern": "^(?!(?:constructor|prototype)\\.)[a-z][a-z0-9_-]{0,63}\\.(?!(?:constructor|prototype)$)[a-z][a-z0-9_-]{0,63}(?![\\s\\S])"
+    },
+    "UUID": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "Key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*(?![\\s\\S])",
+      "maxLength": 64,
+      "not": { "enum": ["constructor", "prototype"] }
+    },
+    "TargetVersion": {
+      "type": "string",
+      "pattern": "^[0-9]+(?:\\.[0-9]+)+(?![\\s\\S])"
+    },
+    "NonBlank": {
+      "type": "string",
+      "pattern": "\\S"
+    }
+  }
+}
