@@ -29,6 +29,23 @@ const dev = "orin-nano-dev";
 const release = "orin-nano-release";
 const checks = [];
 
+// The terminal may receive keyboard focus. The active editor *tab*, file and
+// both ends of this reversed selection must survive the remote operation.
+async function editSource(file) {
+  const editor = await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: false });
+  const selection = new vscode.Selection(editor.document.positionAt(19), editor.document.positionAt(3));
+  assert(selection.isReversed);
+  editor.selection = selection;
+  const activeFile = () => vscode.window.tabGroups.activeTabGroup.activeTab?.input?.uri?.fsPath;
+  await waitFor(() => activeFile() === file, "local source editor tab");
+  return (action) => {
+    assert.equal(activeFile(), file, action + " switched editor tabs");
+    const visible = vscode.window.visibleTextEditors.find((e) => e.document.uri.fsPath === file);
+    assert(visible?.selection.anchor.isEqual(selection.anchor), action + " lost the selection anchor");
+    assert(visible.selection.active.isEqual(selection.active), action + " moved the cursor");
+  };
+}
+
 async function inspectWorkspace(api) {
   await waitFor(() => api.getState()?.preview, "workspace configuration preview");
   assert.equal(api.getState().environment, dev);
@@ -1206,13 +1223,19 @@ async function test() {
   assert.equal(dirname(extension.extensionPath), join(dirname(__dirname), "extensions"));
   assert.equal(extension.packageJSON.version, expected.version);
   const api = await extension.activate();
-  const titles = {
+  const legacy = {
     "jetanvil.project": "Project and Environments",
     "jetanvil.tasks": "Project Tasks",
     "jetanvil.target": "Target",
     "jetanvil.inspect": "Inspect",
   };
-  assert.deepEqual(api.getViewTitles(), titles);
+  const titles = {
+    "jetanvil.target": "Device",
+    "jetanvil.project": "Projects",
+    "jetanvil.tasks": "Project Actions",
+    "jetanvil.inspect": "Advanced",
+  };
+  assert.deepEqual(api.getViewTitles(), expected.counts ? titles : legacy);
   assert.deepEqual(
     Object.fromEntries(extension.packageJSON.contributes.views.jetanvil.map((v) => [v.id, v.name])),
     titles,
@@ -1221,7 +1244,8 @@ async function test() {
   const registered = new Set(await vscode.commands.getCommands(true));
   for (const { command: id } of extension.packageJSON.contributes.commands) assert(registered.has(id), id);
   checks.push("installed extension commands");
-  if (expected.counts) return require("./projects.cjs")({ api, command, checks, waitFor, expected });
+  if (expected.counts)
+    return require("./projects.cjs")({ api, command, checks, waitFor, expected, editSource });
   await inspectWorkspace(api);
   await inspectProjectTransfers(api);
 
@@ -1317,6 +1341,8 @@ async function test() {
     }
     await command("openWorkspace");
     await waitFor(() => api.getState()?.foundation, "Project v2 workspace");
+    assert.deepEqual(api.getViewTitles(), titles);
+    const kept = await editSource(join(root, "dashboard", "src", "dashboard.py"));
     let view = api.getState();
     assert.equal(view.foundation.profile, "development");
     assert.equal(view.foundation.members.length, 2);
@@ -1328,8 +1354,10 @@ async function test() {
     assert.equal(view.preview, undefined);
     await command("switchProfile", "release");
     assert.equal(api.getState().environment, release);
+    kept("Switch profile");
     await command("selectMember", "metrics");
     assert.equal(api.getState().environment, "default");
+    kept("Select another project");
     await command("switchProfile", "interfaces-only");
     view = api.getState();
     assert.equal(view.foundation.alias, "metrics");
@@ -1338,7 +1366,10 @@ async function test() {
     assert.equal(view.foundation.files.count, 3);
     await command("selectMember", "dashboard");
     assert.equal(api.getState().foundation.alias, "metrics");
-    checks.push("Project v2, interface review, isolated requirements and all three workspace profiles");
+    kept("Switch profile with a different project list");
+    checks.push(
+      "Project v2, interface review, isolated requirements and all three workspace profiles preserved the local source and selection",
+    );
     const metrics = join(root, "metrics", "jetanvil.yaml");
     const contents = readFileSync(metrics);
     await command("switchProfile", "development");
@@ -1367,6 +1398,7 @@ async function test() {
     assert.equal(api.getState().foundation.profile, undefined);
     await command("selectEnvironment", release);
     assert.equal(api.getState().environment, release);
+    kept("Change the unprofiled environment");
     await command("selectMember", "metrics");
     assert.equal(api.getState().foundation.members[0].environment, release);
     await command("selectMember", "dashboard");

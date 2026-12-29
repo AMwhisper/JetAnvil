@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { DeviceExplorer } from "./explorer.tsx";
 import { DependencyList, DependencyStatus } from "./environment.tsx";
 import type { FoundationView, ProjectDeliveryView, ViewMessage, ViewState } from "../src/protocol.ts";
@@ -52,7 +52,9 @@ function FilePreview({ files }: { files: Files }) {
   return (
     <section aria-labelledby="files-title">
       <div className="row device-section">
-        <h2 id="files-title">File preview</h2>
+        <h2 id="files-title" tabIndex={-1}>
+          File preview
+        </h2>
         <span className="muted">
           {files.count} selected · {files.excludedCount} excluded · {fileSize(files.totalBytes)}
         </span>
@@ -373,7 +375,9 @@ function Dependencies({ view }: { view: FoundationView }) {
     <>
       <section aria-labelledby="isolation-title">
         <div className="row device-section">
-          <h2 id="isolation-title">Isolation plan</h2>
+          <h2 id="isolation-title" tabIndex={-1}>
+            Isolation plan
+          </h2>
           <span className="muted">Lock · {view.lock}</span>
         </div>
         <ul className="foundation-policy">
@@ -424,6 +428,26 @@ export function Foundation({ state, view, send }: { state: ViewState; view: Foun
   const { loading, dirty, error, issues, project, environment, environments } = state;
   const disabled = loading || !!state.discovery?.busy;
   const explorer = state.discovery?.allowed && view.explorer;
+  // Advanced commands share an overview. A refresh of the same route should
+  // preserve the reader's current position and keyboard focus.
+  const lastTab = useRef<ViewState["tab"] | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (loading || lastTab.current === state.tab) return;
+    const previous = lastTab.current;
+    lastTab.current = state.tab;
+    if (state.tab === "device") return;
+    const id =
+      state.tab === "configuration"
+        ? "files-title"
+        : state.tab === "dependencies"
+          ? "isolation-title"
+          : undefined;
+    const heading = id && document.getElementById(id);
+    if (heading) {
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView({ block: "start" });
+    } else if (previous) window.scrollTo({ top: 0 });
+  }, [state.tab, loading]);
   if (explorer && state.tab === "device")
     return <DeviceExplorer state={state} explorer={explorer} send={send} />;
   return (

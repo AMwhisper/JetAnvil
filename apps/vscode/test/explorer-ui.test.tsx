@@ -1269,6 +1269,43 @@ const listing: RemoteFilesView = {
   ],
 };
 
+it("targets the active member's file controls or the shared host ports from the sidebar", () => {
+  const tools = { forwarding: { ports: [] } };
+  for (const deviceSection of ["files", "ports"] as const) {
+    const html = render(tools, { deviceSection, deviceSectionRequest: 4 });
+    expect(html).toContain('<details id="device-' + deviceSection + '"');
+    expect(html).toContain("Refresh to load this folder.");
+    expect(html).toContain("No active ports");
+    expect(html).not.toMatch(/Reading folder|Updating ports|notice.*id="device-/);
+  }
+});
+
+it("explains unavailable sidebar tools without exposing stale controls or directories", () => {
+  const files = { deviceSection: "files" as const, deviceSectionRequest: 5 };
+  const ports = { ...files, deviceSection: "ports" as const };
+  const missing = { ...first, releaseId: undefined, integrity: "missing" as const };
+  const absent = render({ rows: [missing], files: listing }, files);
+  expect(absent).toContain("Deploy this project before browsing remote files.");
+  expect(absent).not.toMatch(/archive.tar|<details id="device-files"/);
+  expect(render({ rows: [] }, files)).toContain("Select a workspace project");
+  expect(render({ rows: [{ ...first, directory: undefined }] }, files)).toContain(
+    "Set a deployment directory",
+  );
+  expect(render({ rows: [{ ...missing, integrity: undefined }] }, files)).toContain(
+    "Refresh Device Explorer",
+  );
+  expect(render({}, ports)).toContain("Reconnect via SSH to enable port forwarding.");
+  for (const request of [files, ports]) {
+    const offline = render(
+      { files: listing, forwarding: { ports: [] } },
+      { ...request, ssh: { connected: false } },
+    );
+    expect(offline).toContain('id="device-' + request.deviceSection + '"');
+    expect(offline).toContain("Connect via SSH to");
+    expect(offline).not.toMatch(/archive.tar|Start forwarding/);
+  }
+});
+
 it("browses the current release read-only, even when deployed files changed", () => {
   const html = render({ rows: [{ ...first, integrity: "changed" }], files: listing }, { dirty: true });
   for (const label of [

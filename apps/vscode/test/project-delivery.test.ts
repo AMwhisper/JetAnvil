@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -6,11 +6,57 @@ import { parseProjectV2 } from "@jetanvil/core";
 import type { SSHConnection } from "@jetanvil/controller";
 import { parseMessage } from "../src/bridge.ts";
 import { WorkspaceBuilds } from "../src/project-build.ts";
-import { directoryError, ProjectDelivery } from "../src/project-delivery.ts";
+import { directoryError, deliveryReview, ProjectDelivery } from "../src/project-delivery.ts";
 
 const metadata = { id: "3466e4df-0dca-42cb-8e54-cbbc56efa5b7", name: "metrics" };
 const yaml = JSON.stringify({ version: 2, project: metadata, environment: "dev" });
 const project = parseProjectV2(yaml);
+
+it("opens only selected Python entries and maps flattened release names back to local source", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ja-entry-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, "src"));
+  await writeFile(join(root, "src/main.py"), "pass");
+  await writeFile(join(root, "other.py"), "pass");
+  const delivery = (entry: string, type = "python") => {
+    const text = JSON.stringify({
+      ...JSON.parse(yaml),
+      files: { groups: { code: { include: ["src/*.py"] } } },
+      deployment: { layout: "flat" },
+      runtime: { type, entry },
+    });
+    return new ProjectDelivery(
+      join(root, "jetanvil.yaml"),
+      text,
+      parseProjectV2(text),
+      "dev",
+      undefined,
+      "Not created",
+    );
+  };
+  expect(await delivery("main.py").localEntry()).toBe(join(root, "src/main.py"));
+  await expect(delivery("other.py").localEntry()).rejects.toThrow(/selection/);
+  await expect(delivery("main.py", "binary").localEntry()).rejects.toThrow(/Python/);
+});
+
+it("lists omissions and changed files in the native review without exposing dependency contents", () => {
+  const rows = deliveryReview({
+    directory: "test",
+    projectId: metadata.id,
+    environment: "dev",
+    previous: "b".repeat(64),
+    files: ["reuse", "new"].map((path) => ({ path, size: 6, sha256: "f".repeat(64), executable: false })),
+    removed: ["old"],
+    current: false,
+    untracked: true,
+    needed: [1],
+  });
+  expect(rows).toMatchObject([
+    { label: "Untracked files" },
+    { label: "Omit", description: "old" },
+    { label: "Upload", description: "new", detail: expect.stringContaining("f".repeat(64)) },
+  ]);
+});
 
 it("checks directory overrides in the host and never accepts paths or approvals from the Webview", () => {
   expect(directoryError("")).toBeUndefined();

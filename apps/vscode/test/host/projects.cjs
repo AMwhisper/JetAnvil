@@ -5,7 +5,7 @@ const { createHash } = require("node:crypto");
 const { dirname, join } = require("node:path");
 const vscode = require("vscode");
 
-module.exports = async function testProjects({ api, command, checks, waitFor, expected }) {
+module.exports = async function testProjects({ api, command, checks, waitFor, expected, editSource }) {
   const home = expected.loopbackHome;
   assert.match(home, /\/jetanvil-loopback-[^/]+\/remote-home$/);
   const workspace = join(dirname(__dirname), "workspace");
@@ -20,6 +20,28 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   assert.equal(state().foundation.device, "edge");
   assert.equal(state().foundation.members.length, 2);
   assert.equal(state().ssh.host, "ja-loopback");
+  const entry = expected.debug
+    ? join(workspace, "first", "ja-debug/probe.py")
+    : expected.processes && !expected.services
+      ? join(workspace, "first", "ja-probe/check.py")
+      : undefined;
+  const edit = entry && (() => editSource(entry));
+  const noPanel = () => {
+    assert(!api.isPanelReady());
+    assert(
+      !vscode.window.tabGroups.all.some((group) =>
+        group.tabs.some((tab) => tab.input instanceof vscode.TabInputWebview),
+      ),
+      "Unexpected Webview during a native project operation",
+    );
+  };
+  let kept;
+  if (entry) {
+    noPanel();
+    await command("openEntry");
+    await waitFor(() => vscode.window.activeTextEditor?.document.uri.fsPath === entry, "local Python entry");
+    kept = await edit();
+  }
   assert.equal(await command("projectDeploy"), undefined);
   const registryTest =
     expected.registry && require("./registry.cjs")({ state, command, checks, home, wire, confirm, view });
@@ -35,6 +57,11 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   await command("sshReconnect");
   assert(state().ssh.connected, state().ssh.error);
   assert.equal(state().ssh.host, "ja-loopback");
+  if (kept) {
+    kept("SSH connection");
+    noPanel();
+    checks.push("Open Local Entry and connect over SSH with the local Python editor in place");
+  }
   if (!expected.processes) {
     // Exercise the imported declarations before any file transfer. Never fetch the user's packages.
     await command("deviceExplorer");
@@ -62,6 +89,8 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
       await command("deviceExplorer", { type: "explorer", action: "back", revision: state().revision }),
       true,
     );
+    // The debug suite keeps a hidden panel. The process suite has no panel yet.
+    if (edit) kept = await edit();
   }
   const aptTest = expected.apt && require("./apt.cjs")({ state, command, expected, checks, home, waitFor });
   if (aptTest) await aptTest.check();
@@ -143,12 +172,15 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   const published = {};
   for (const key of ["first", "second"]) {
     await select(key);
+    kept?.("Switch to " + key);
     if (expected.debug && key === "second") {
       await confirm("projectBuild");
       assert.equal(view().build.status, "built", JSON.stringify(view().build));
+      kept("Build C++ from a Python editor");
       checks.push("CMake Debug build for the fixed C++ probe");
     }
     const plan = await preview();
+    kept?.("Preview " + key);
     assert.equal(plan.files.length, expected.counts[key]);
     assert.equal(plan.files.length, plan.needed.length);
     const folder =
@@ -158,8 +190,46 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
     upstream[key] = join(folder, "current");
     assert.equal(existsSync(folder), false, "preview must be read-only");
     published[key] = await deploy(key, plan);
+    kept?.("Deploy " + key);
     assert.equal((await preview()).current, true);
     assert.equal(await command("projectDeploy"), undefined);
+    if (entry && key === "first") {
+      const stamp = String(state().revision);
+      await command("selectMember", key, stamp);
+      await command("selectMember", "second", "0");
+      await command("openEntry", "0");
+      await command("projectPreview", "0");
+      assert.equal(state().foundation.alias, key);
+      assert.equal(String(state().revision), stamp, "stale and redundant clicks must keep the approval");
+      assert(view().plan.current);
+      kept("Ignore obsolete commands");
+      if (expected.processes) {
+        const editor = vscode.window.activeTextEditor;
+        const doc = editor.document;
+        assert.equal(doc.uri.fsPath, entry);
+        const text = doc.getText();
+        assert(await editor.edit((edit) => edit.insert(doc.positionAt(text.length), "# saved locally\n")));
+        assert(await doc.save());
+        await waitFor(() => !view().plan, "source save invalidates the deployment approval");
+        assert.equal((await preview()).needed.length, 1);
+        assert(
+          await editor.edit((edit) =>
+            edit.delete(new vscode.Range(doc.positionAt(text.length), doc.positionAt(doc.getText().length))),
+          ),
+        );
+        assert(await doc.save());
+        await waitFor(() => !view().plan, "save invalidates a pending plan");
+        assert.equal(doc.getText(), text);
+        assert.equal((await preview()).current, true);
+        kept("Editing and saving a source file");
+        checks.push("Saved changes invalidated both verified and pending plans without uploading files");
+      }
+    }
+  }
+  if (kept) {
+    kept("Repeat preview");
+    if (expected.processes) noPanel();
+    checks.push("Both deployments preserved the source tab, cursor and selection across project changes");
   }
   if (aptTest) return aptTest.verify();
   if (registryTest) return registryTest.verify();
@@ -198,6 +268,7 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
       confirm,
       preview,
       upstream,
+      edit,
     });
   const previous = readlinkSync(upstream.first);
   const second = readlinkSync(upstream.second);

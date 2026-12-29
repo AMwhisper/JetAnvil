@@ -49,6 +49,24 @@ export function deliverySummary(plan: ProjectPlan, host: string) {
   };
 }
 
+/** Descriptive Quick Pick rows cannot grant approval. Keep omissions visible even for lock-only releases. */
+export function deliveryReview(plan: ProjectPlan) {
+  return [
+    ...(plan.untracked
+      ? [{ label: "Untracked files", description: "Remain in the previous release only" }]
+      : []),
+    ...plan.removed.map((path) => ({ label: "Omit", description: path })),
+    ...plan.needed.map((index) => {
+      const file = plan.files[index]!;
+      return {
+        label: "Upload",
+        description: file.path,
+        detail: file.size + " bytes · SHA-256 " + file.sha256,
+      };
+    }),
+  ];
+}
+
 /** Keep the approval object in the host. A Webview only receives a display copy. */
 export class ProjectDelivery {
   readonly view: ProjectDeliveryView;
@@ -111,6 +129,21 @@ export class ProjectDelivery {
 
   get release() {
     return this.verified;
+  }
+
+  // Resolve through the deployment selection, including flattened layouts and
+  // approved symlinks. A runtime entry alone never authorizes an arbitrary path.
+  async localEntry() {
+    const runtime = this.settings.runtime;
+    if (runtime?.type !== "python" || !runtime.entry)
+      throw Error("Select a Python project with a runtime entry.");
+    const inputs = await projectInputs(this.root, this.settings);
+    const entry = inputs.find((file) => file.path === runtime.entry);
+    if (!entry)
+      throw Error(
+        "The Python entry is not in the local deployment selection. Check runtime.entry and file groups.",
+      );
+    return join(this.root, entry.source);
   }
 
   /** Never restart a running project on a stale local tree or a different remote release. */

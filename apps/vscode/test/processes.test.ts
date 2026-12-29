@@ -15,12 +15,14 @@ const host = vi.hoisted(() => ({
   terminals: [] as Pseudoterminal[],
 }));
 vi.mock("vscode", () => ({
+  TerminalLocation: { Panel: 1 },
   EventEmitter: class {
     fire = host.output;
     dispose() {}
   },
   window: {
-    createTerminal({ pty }: { pty: Pseudoterminal }) {
+    createTerminal({ pty, location }: { pty: Pseudoterminal; location: number }) {
+      expect(location).toBe(1);
       host.terminals.push(pty);
       return { show: host.show, dispose: host.dispose };
     },
@@ -154,6 +156,7 @@ it("keeps I/O in the terminal and uses UUID plus environment even when labels ar
   const signal = new AbortController().signal;
   const request = processRequest(p, "run");
   const launched = await sessions.launch(client, p.key, "shared", request, signal);
+  expect(host.show).toHaveBeenLastCalledWith(true);
   const term = host.terminals.at(-1)!;
   term.open({ columns: 9999, rows: 0 });
   expect(host.output).toHaveBeenCalledWith("early output");
@@ -169,6 +172,7 @@ it("keeps I/O in the terminal and uses UUID plus environment even when labels ar
   );
   const shell = clientFixture();
   await sessions.launch(shell.client, p.key, "shared", processRequest(p, "shell"), signal);
+  expect(host.show).toHaveBeenLastCalledWith(false);
   term.close();
   await sessions.get(p.key, "app")!.stop();
   expect(handle.stop).toHaveBeenCalledTimes(1);

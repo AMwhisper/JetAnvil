@@ -90,8 +90,14 @@ class ProjectTerminal implements vscode.Pseudoterminal {
     const startup = AbortSignal.any([signal, this.abort.signal]);
     try {
       startup.throwIfAborted();
-      this.terminal = vscode.window.createTerminal({ name: this.label, pty: this, isTransient: true });
-      this.focus();
+      this.terminal = vscode.window.createTerminal({
+        name: this.label,
+        pty: this,
+        isTransient: true,
+        location: vscode.TerminalLocation.Panel,
+      });
+      // Applications can stream output while the user edits. Shells and pdb need input.
+      this.terminal.show(request.mode === "run");
       const handle = await client.startProcess(
         request,
         (text) => {

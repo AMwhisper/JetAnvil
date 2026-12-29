@@ -7,13 +7,13 @@ JetAnvil 0.2.19 在 VS Code 的原生终端中运行 Project v2 已发布的应�
 先安装 [VSIX](../../README.md)，打开仓库根目录并信任窗口。准备一台已核验主机密钥、支持密钥或 SSH agent 登录的 Linux 主机。Ubuntu 工作站可充当目标，示例只需要 Python 标准库。SSH 端需提供 `/usr/bin/python3` 3.10+、交互式伪终端、可用的 `/proc/self/fd` 和 `/proc/self/task/<pid>/children`、子进程收养功能和目录锁。远程 Shell 另需 `/bin/bash`。参见 [SSH 连接](ssh.md)和[文件发布](projects.md)。
 
 1. 在当前窗口执行 **JetAnvil: Open JetAnvil Workspace**，选择 [examples/processes/jetanvil.workspace.yaml](../../examples/processes/jetanvil.workspace.yaml)。如果已打开带其他工作区清单的根目录，命令会优先加载那个清单。
-2. 选择 `clock`，点 **Connect via SSH**，填写已配置的主机别名或 `[user@]host[:port]`。在 **Project deployment** 选择 **Preview changes**，确认仅包含 `main.py`。首次发布选择 **Deploy Files** 并确认。
-3. 在 **Remote processes** 点击 **Start**。复核主机、发布目录、入口和版本号，确认后在终端按 Enter 刷新 UTC 时间和运行时长。
+2. 选择 `clock`，点 **Connect via SSH**，填写已配置的主机别名或 `[user@]host[:port]`。在 **Project Actions** 选择 **Preview Changes**，确认仅包含 `main.py`。首次发布选择 **Deploy Files** 并确认。
+3. 在 **Project Actions** 点击 **Start**。复核主机、发布目录、入口和版本号，确认后在终端按 Enter 刷新 UTC 时间和运行时长。
 4. 保持连接，选中 `counter` 并重复发布和启动。侧栏应显示两个 **Running**。在第二个终端按 Enter 计数，输入 `r` 可归零。两边都可以用 `q` 正常退出。
-5. 点 **Restart** 并确认。观察 `counter` 会话 ID 变化、计数归零。切回 `clock`，点 **Show terminal** 并按 Enter，运行时长应继续增长。可用 **JetAnvil: Manage Remote Sessions** 查看所有仍活跃的应用、调试器和 Shell，即使当前 Profile 未列出它们。
-6. 切回 `counter`，**Stop** 仅停止它的应用。在重新选择成员、切换环境或重连后，先用 **Preview changes** 确认 **Up to date**。选择 **Debug with pdb** 可进入下方调试流程。
+5. 点 **Restart** 并确认。观察 `counter` 会话 ID 变化、计数归零。切回 `clock`，点 **Show Project Terminal** 并按 Enter，运行时长应继续增长。可用 **JetAnvil: Manage Remote Sessions** 查看所有仍活跃的应用、调试器和 Shell，即使当前 Profile 未列出它们。
+6. 切回 `counter`，**Stop** 仅停止它的应用。在重新选择成员、切换环境或重连后，先用 **Preview changes** 确认 **Up to date**。选择 **Advanced → Debug with pdb** 可进入下方调试流程。
 
-**Open remote terminal** 在所选发布版本的文件根目录打开 Bash，无需 `runtime.entry`。它不加载用户的 Bash 启动脚本。可以用 `pwd -P` 检查实际发布目录。**Show remote terminal** 聚焦已有 Shell，**Close shell** 结束它。Shell 和应用使用不同的终端，Shell 内的环境变量不会自动传给应用。Shell 具有该 SSH 账号的文件访问权限，发布目录不是安全沙箱。
+**Project Actions → Remote Terminal** 在所选发布版本的文件根目录打开 Bash，无需 `runtime.entry`。它不加载用户的 Bash 启动脚本。可以用 `pwd -P` 检查实际发布目录。再次点击 **Remote Terminal** 聚焦已有 Shell，**Close shell** 结束它。Shell 和应用使用不同的终端，Shell 内的环境变量不会自动传给应用。Shell 具有该 SSH 账号的文件访问权限，发布目录不是安全沙箱。
 
 从 0.2.36 起，新开的 Bash 在第一行显示 SSH 主机、工程、环境、用户名和当前路径，第二行保留权限标记和输入空间。例子中的 `orin-lab` 是已选择的主机别名，`clock` 是工程名，`default` 是环境。运行 `cd /tmp` 后能看到路径更新。
 

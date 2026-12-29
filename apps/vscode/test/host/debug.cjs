@@ -123,6 +123,13 @@ module.exports = async function ({
     assert(record.session.name.includes(language), record.session.name);
     assert.equal((await stopped(record, 1)).reason, "breakpoint");
     await inspect(record, 3, before);
+    if (alias === "first") {
+      await waitFor(() => {
+        const editor = vscode.window.activeTextEditor;
+        return editor?.document.uri.fsPath === source(alias) && editor.selection.active.line === 2;
+      }, "the Python breakpoint to reveal local line 3");
+      checks.push("The debugger navigated from the open C++ file to the local Python breakpoint");
+    }
     const app = await waitFor(() => row(alias).app?.paused && row(alias).app, alias + " paused in Explorer");
     assert.equal(app.mode, "debug");
     assert.equal(app.status, "running");
@@ -151,6 +158,7 @@ module.exports = async function ({
   }
   try {
     vscode.debug.addBreakpoints(breakpoints);
+    await vscode.window.showTextDocument(vscode.Uri.file(source("second")), { preview: false });
     const python = await launch("first", "Python", 40);
     const cpp = await launch("second", "C++", 7);
     assert.notEqual(python.session.id, cpp.session.id);

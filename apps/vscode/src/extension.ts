@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   Controller,
   FileTransport,
@@ -13,6 +14,7 @@ import {
 import {
   parseProject,
   parseProjectV2,
+  parseWorkspace,
   parseLock,
   checkLock,
   readYaml,
@@ -50,7 +52,7 @@ import {
 import { PreviewClient } from "./client.ts";
 import { inspectProjectRos } from "./ros-workspace.ts";
 import { WorkspaceBuilds } from "./project-build.ts";
-import { ProjectDelivery, directoryError, deliverySummary } from "./project-delivery.ts";
+import { ProjectDelivery, directoryError, deliveryReview, deliverySummary } from "./project-delivery.ts";
 import { example, findProjects, markIssue, pickProject, pickSource, same, textFile } from "./files.ts";
 import { executionHint, initialView, Inputs } from "./model.ts";
 import { ProjectSessions } from "./processes.ts";
@@ -115,6 +117,7 @@ class Workspace {
   private readonly output = window.createOutputChannel("JetAnvil");
   private uri?: vscode.Uri;
   private selection?: Selection;
+  private workspaceConfig?: Catalog["config"];
   private readonly approvedRoots = new Set<string>();
   private readonly directories = new Map<string, string>();
   private readonly builds = new WorkspaceBuilds();
@@ -239,7 +242,7 @@ class Workspace {
       this.output,
       changes,
       manifests,
-      manifests.onDidChange((uri) => this.changed(uri)),
+      manifests.onDidChange((uri) => void this.safe(() => this.diskChanged(uri))),
       manifests.onDidCreate((uri) => this.changed(uri)),
       manifests.onDidDelete((uri) => this.changed(uri)),
       {
@@ -253,7 +256,7 @@ class Workspace {
       workspace.onDidChangeTextDocument((e) => {
         if (e.contentChanges.length) this.changed(e.document.uri);
       }),
-      workspace.onDidSaveTextDocument((d) => this.changed(d.uri)),
+      workspace.onDidSaveTextDocument((d) => this.saved(d.uri)),
       workspace.onDidCloseTextDocument((d) => {
         if (!same(example, d.uri)) this.changed(d.uri);
       }),
@@ -268,9 +271,9 @@ class Workspace {
         if (this.current) this.publish(this.current);
       }),
     );
-    const register = (id: string, handler: (arg?: unknown) => unknown) => {
+    const register = (id: string, handler: (arg?: unknown, stamp?: unknown) => unknown) => {
       context.subscriptions.push(
-        commands.registerCommand("jetanvil." + id, (arg?: unknown) => {
+        commands.registerCommand("jetanvil." + id, (arg?: unknown, stamp?: unknown) => {
           if (
             this.probe &&
             ![
@@ -286,15 +289,21 @@ class Workspace {
             ].includes(id)
           )
             return;
-          return this.safe(() => handler(arg));
+          return this.safe(() => handler(arg, stamp));
         }),
       );
     };
+    // A tree or status-bar click may arrive after the member or release changes.
+    // Command Palette actions always target the current selection.
+    const scoped = (id: string, handler: () => unknown) =>
+      register(id, (stamp) => {
+        if (stamp === undefined || stamp === String(this.revision)) return handler();
+      });
     register("importProject", async () => {
       if (this.controller.activeId) return;
       const result = await this.wizard.run();
       if (result?.workspace) return this.openGroup({ path: result.workspace });
-      if (result?.project) return this.load(result.project, true);
+      if (result?.project) return this.load(result.project);
     });
     register("openWorkspace", async () => {
       if (this.controller.activeId) return;
@@ -302,7 +311,11 @@ class Workspace {
       if (file) return this.openGroup({ path: file });
     });
     register("switchProfile", (arg) => this.switchProfile(typeof arg === "string" ? arg : undefined));
-    register("selectMember", (arg) => this.chooseMember(typeof arg === "string" ? arg : undefined));
+    register("selectMember", (arg, stamp) => {
+      if (stamp === undefined || stamp === String(this.revision))
+        return this.chooseMember(typeof arg === "string" ? arg : undefined);
+    });
+    scoped("openEntry", () => this.openEntry());
     register("execute", () => this.execute());
     register("cancel", () => this.cancel());
     register("showLogs", () => this.output.show(true));
@@ -314,6 +327,8 @@ class Workspace {
     register("sshConnect", () => this.connect(false));
     register("sshReconnect", () => this.connect(true));
     register("sshDisconnect", () => this.disconnect());
+    scoped("remoteFiles", () => this.explorerAction({ type: "explorer", action: "open" }, "files"));
+    scoped("portForwarding", () => this.explorerAction({ type: "explorer", action: "open" }, "ports"));
     register("deviceExplorer", (arg) => {
       if (arg === undefined) return this.explorerAction({ type: "explorer", action: "open" });
       const intent = parseMessage(arg, this.current?.revision);
@@ -334,20 +349,20 @@ class Workspace {
       if (intent?.type === "explorer") return this.explorerAction(intent);
     });
     register("refreshDeviceExplorer", () => this.explorerAction({ type: "explorer", action: "refresh" }));
-    register("projectDirectory", () => this.chooseDirectory());
-    register("projectBuild", () => this.buildProject());
-    register("projectPreview", () => this.publishFiles(false));
-    register("projectDeploy", () => this.publishFiles(true));
-    for (const action of ["start", "debug", "restart", "stop", "focus", "shell", "closeShell"] as const)
-      register("process" + action[0]!.toUpperCase() + action.slice(1), (stamp) => {
-        // Native tree commands may arrive after the user has switched members.
-        if (stamp === undefined || stamp === String(this.revision)) return this.projectAction(action);
+    scoped("projectDirectory", () => this.chooseDirectory());
+    // Legacy callers may supply options here. Ignore all caller-provided paths,
+    // commands and approvals; use only the active project's build and file plan.
+    for (const id of ["projectBuild", "projectPreview"])
+      register(id, (stamp) => {
+        if (typeof stamp !== "string" || stamp === String(this.revision))
+          return id === "projectBuild" ? this.buildProject() : this.publishFiles(false);
       });
+    scoped("projectDeploy", () => this.publishFiles(true));
+    for (const action of ["start", "debug", "restart", "stop", "focus", "shell", "closeShell"] as const)
+      scoped("process" + action[0]!.toUpperCase() + action.slice(1), () => this.projectAction(action));
     for (const action of ["checkDebugpy", "installDebugpy"] as const)
-      register(action, () => this.projectAction(action));
-    register("nativeDebug", (stamp) => {
-      if (stamp === undefined || stamp === String(this.revision)) return this.projectAction("native");
-    });
+      scoped(action, () => this.projectAction(action));
+    scoped("nativeDebug", () => this.projectAction("native"));
     register("processList", () => {
       if (workspace.isTrusted && this.remote.connected) return this.sessions.manage();
     });
@@ -462,7 +477,7 @@ class Workspace {
     return textFile(vscode.Uri.joinPath(this.context.extensionUri, "dist/data/jetanvil.yaml"), configLimit);
   }
 
-  private async openGroup(selection: Selection, open = true) {
+  private async openGroup(selection: Selection) {
     if (this.probe || this.controller.activeId || !workspace.isTrusted) return;
     const stamp = this.revision;
     const catalog = await loadCatalog(selection, this.approvedRoots);
@@ -472,7 +487,7 @@ class Workspace {
     const root = catalog.roots.get(selected.alias)!;
     return this.load(
       vscode.Uri.file(join(root, "jetanvil.yaml")),
-      open,
+      false,
       { ...selection, alias: selected.alias, profile: catalog.plan.profile },
       catalog,
     );
@@ -484,7 +499,13 @@ class Workspace {
     if (!previous || !view?.profiles.length) return;
     const profile =
       name ?? (await window.showQuickPick(view.profiles, { title: "JetAnvil · Switch Workspace Profile" }));
-    if (!profile || previous !== this.selection || !view.profiles.includes(profile)) return;
+    if (
+      !profile ||
+      previous !== this.selection ||
+      profile === previous.profile ||
+      !view.profiles.includes(profile)
+    )
+      return;
     return this.openGroup({ ...previous, profile });
   }
 
@@ -493,7 +514,7 @@ class Workspace {
     const choices = this.current?.foundation?.members.map((x) => x.alias);
     if (!previous || !choices) return;
     const alias = name ?? (await window.showQuickPick(choices, { title: "JetAnvil · Switch Project" }));
-    if (!alias || previous !== this.selection || !choices.includes(alias)) return;
+    if (!alias || previous !== this.selection || alias === previous.alias || !choices.includes(alias)) return;
     return this.openGroup({ ...previous, alias });
   }
 
@@ -507,7 +528,7 @@ class Workspace {
     if (workspace.isTrusted && !this.uri) {
       const file = await findWorkspace();
       if (stamp !== this.revision) return;
-      if (file) return this.openGroup({ path: file.fsPath }, false);
+      if (file) return this.openGroup({ path: file.fsPath });
     }
     const files = await findProjects();
     if (stamp !== this.revision) return;
@@ -522,6 +543,7 @@ class Workspace {
     void this.builds.clear();
     this.uri = undefined;
     this.selection = undefined;
+    this.workspaceConfig = undefined;
     this.current = undefined;
     this.panel.dispose();
     const closed = Promise.allSettled([this.sessions.close(), this.remote.close()]);
@@ -543,7 +565,7 @@ class Workspace {
     await closed;
   }
 
-  private async load(file: vscode.Uri, open = false, selection?: Selection, catalog?: Catalog) {
+  private async load(file: vscode.Uri, showLegacyPlan = false, selection?: Selection, catalog?: Catalog) {
     if (this.controller.activeId) return;
     const demo = same(file, example);
     this.invalidate();
@@ -561,6 +583,7 @@ class Workspace {
     this.diagnostics.clear();
     this.uri = file;
     this.selection = selection;
+    this.workspaceConfig = catalog?.config;
     this.yaml = undefined;
     this.current = undefined;
     if (!this.remote.connected) this.candidates = [];
@@ -568,8 +591,9 @@ class Workspace {
     this.inputs = new Inputs();
     if (demo) this.inputs.set("", { kind: "simulation", scenario: "after-release" });
     else void this.context.workspaceState.update("project", file.toString());
-    if (open) this.panel.show();
-    return this.refresh(demo ? ["deploy"] : ["configure"], undefined, "plan", catalog);
+    const plan = await this.refresh(demo ? ["deploy"] : ["configure"], undefined, "plan", catalog);
+    if (showLegacyPlan && plan && this.uri === file) this.panel.show();
+    return plan;
   }
 
   private invalidate() {
@@ -797,7 +821,8 @@ class Workspace {
     this.probe = { abort, kind };
     this.probeError = undefined;
     void commands.executeCommand("setContext", "jetanvil.probing", true);
-    if (focus) this.panel.show();
+    // Project v2 operations report through native views, Output and terminals.
+    if (focus && !state.foundation) this.panel.show();
     this.publish({ ...state, tab: focus && !state.foundation ? "device" : state.tab, revision });
     try {
       if (this.pendingServices) await this.pendingServices;
@@ -842,6 +867,16 @@ class Workspace {
       else if (kind === "artifacts") this.artifacts.result = { error: issue };
       else this.probeError = issue;
       this.output.appendLine(issue);
+      if (
+        state.foundation &&
+        !abort.signal.aborted &&
+        ["project", "build", "connect", "process"].includes(kind)
+      )
+        void window
+          .showErrorMessage("JetAnvil · " + state.project + " · " + issue, "Show Output")
+          .then((choice) => {
+            if (choice && !this.stopped) this.output.show(true);
+          });
     } finally {
       if (this.probe?.abort === abort) {
         this.probe = undefined;
@@ -2373,7 +2408,7 @@ class Workspace {
     }
   }
 
-  private async explorerAction(intent: ExplorerMessage) {
+  private async explorerAction(intent: ExplorerMessage, section?: ViewState["deviceSection"]) {
     const state = this.current;
     const view = state?.foundation?.explorer;
     if (
@@ -2393,10 +2428,23 @@ class Workspace {
     if (action === "open" || action === "refresh" || action === "select") {
       const entering = state.tab !== "device";
       if (action === "select" && !this.explorer.select(intent.key)) return;
-      if (action === "open" && entering) this.explorer.select();
+      if (action === "open" && (entering || section === "files")) this.explorer.select();
+      const revision = ++this.revision;
       this.panel.show();
-      this.publish({ ...state, tab: "device", revision: ++this.revision });
-      if (entering || action !== "select") await this.refreshExplorer();
+      this.publish({
+        ...state,
+        tab: "device",
+        revision,
+        deviceSection: undefined,
+        deviceSectionRequest: undefined,
+      });
+      if (entering || action !== "select") {
+        const refresh = this.refreshExplorer();
+        const stamp = this.revision;
+        await refresh;
+        if (section && this.revision === stamp && this.current?.tab === "device")
+          this.publish({ ...this.current, deviceSection: section, deviceSectionRequest: revision }, false);
+      }
       return true;
     }
     if (state.tab !== "device") return;
@@ -2469,8 +2517,7 @@ class Workspace {
 
   private readonly notifyDebugpy = () => {
     const state = this.current;
-    if (!this.stopped && state && !state.loading && state.revision === this.revision)
-      this.publish(state, false);
+    if (!this.stopped && state && !state.loading && state.revision === this.revision) this.publish(state);
   };
 
   private async debugpyAction(install: boolean) {
@@ -2558,6 +2605,28 @@ class Workspace {
     return reply?.result;
   }
 
+  private explainLaunch(state: ViewState, delivery: ProjectDelivery) {
+    const problem = state.dirty ? "Save jetanvil.yaml first." : delivery.view.blocked;
+    if (problem) {
+      void window.showWarningMessage("JetAnvil · " + problem);
+      return;
+    }
+    const pending = delivery.pending;
+    const action = pending ? "Deploy Files" : "Preview Changes";
+    const reason = pending ? "Deployment changes need review." : "Verify the active release first.";
+    void window
+      .showInformationMessage("JetAnvil · " + state.project + " · " + reason, action)
+      .then((choice) => {
+        if (
+          choice &&
+          state.revision === this.revision &&
+          delivery === this.delivery &&
+          pending === delivery.pending
+        )
+          void this.safe(() => this.publishFiles(!!pending));
+      });
+  }
+
   private async projectAction(action: ProcessAction) {
     const state = this.current;
     const delivery = this.delivery;
@@ -2588,12 +2657,15 @@ class Workspace {
       session?.focus();
       return;
     }
-    if (!shell && serviceRunning(this.explorer.service(delivery.key)?.view.status)) return;
+    if (!shell && serviceRunning(this.explorer.service(delivery.key)?.view.status)) {
+      void window.showWarningMessage("JetAnvil · Stop the background service in Device Explorer first.");
+      return;
+    }
     const restart = action === "restart";
     if (restart && session?.view.status !== "running") return;
     if (!restart && session && ["running", "starting", "stopping"].includes(session.view.status)) return;
     if (state.dirty || !delivery.release) {
-      this.show("plan");
+      this.explainLaunch(state, delivery);
       return;
     }
     const native = action === "native" || (restart && !!session?.view.native);
@@ -2715,7 +2787,7 @@ class Workspace {
             throw Error("Could not verify debugpy. The original debugger is still running.");
           if (status && status.status !== "ready") {
             void window.showWarningMessage(
-              "JetAnvil · Select Install debugpy in Remote processes before debugging.",
+              "JetAnvil · Select Install debugpy in Project Actions before debugging.",
             );
             return;
           }
@@ -2802,7 +2874,7 @@ class Workspace {
       this.confirming = false;
     }
     if (delivery !== this.delivery || state.revision !== this.revision || !workspace.isTrusted) return;
-    if (this.current?.tab !== "plan") this.show("plan");
+    this.output.show(true);
     const reply = await this.deviceOperation("build", async (signal) => {
       await this.checkMember(delivery, selection);
       signal.throwIfAborted();
@@ -2844,7 +2916,10 @@ class Workspace {
       state.revision !== this.revision
     )
       return;
-    if (!client || !host || delivery.view.blocked) return this.show("plan");
+    if (!client || !host || delivery.view.blocked) {
+      void window.showWarningMessage("JetAnvil · " + (delivery.view.blocked ?? "Connect via SSH first."));
+      return;
+    }
     const selection = this.selection;
     const plan = delivery.pending;
     const tag = [state.project, state.environment, host].join(" · ");
@@ -2853,8 +2928,9 @@ class Workspace {
       this.confirming = true;
       try {
         const option = { label: "Deploy Files", ...deliverySummary(plan, host) };
-        const answer = await window.showQuickPick([option, { label: "Cancel" }], {
+        const answer = await window.showQuickPick([option, { label: "Cancel" }, ...deliveryReview(plan)], {
           title: "JetAnvil · Publish " + state.project + " · " + state.environment + "?",
+          matchOnDescription: true,
           placeHolder: "Switch the active release on this SSH host. Existing processes are left running.",
         });
         if (answer !== option) return;
@@ -2873,11 +2949,14 @@ class Workspace {
     )
       return;
     this.debugpy.clear();
+    this.output.show(true);
+    this.output.appendLine(tag + (write ? " · Deploying files" : " · Checking local and remote files"));
     const reply = await this.deviceOperation("project", async (signal) => {
       await this.checkMember(delivery, selection);
       if (write) await this.prepareTarget(delivery.key, "deploy", signal);
       signal.throwIfAborted();
-      let last = 0;
+      let last = 0,
+        lastTree = 0;
       const result = await delivery.transfer(
         client,
         write,
@@ -2887,20 +2966,28 @@ class Workspace {
           if (now - last < 100 || signal.aborted || !this.current || delivery !== this.delivery) return;
           last = now;
           delivery.view.progress = progress;
-          this.publish(this.current, false);
+          const updateTree = now - lastTree >= 350;
+          if (updateTree) lastTree = now;
+          this.publish(this.current, updateTree);
         },
         this.candidates.find((device) => device.id === "local")?.architecture,
       );
       if (client !== this.remote.client || delivery !== this.delivery)
         throw Error("SSH session changed. Preview changes again.");
       this.explorer.record(result, write);
+      if (!write && !result.current) {
+        for (const row of deliveryReview(result))
+          this.output.appendLine("  " + row.label + " · " + row.description);
+      }
       this.output.appendLine(
         [
           tag,
-          write ? "Published" : "Preview",
+          write ? "Published" : result.current ? "Up to date" : "Preview",
           result.directory + "/current",
           result.files.length + " files",
-          (result.uploaded ?? result.needed).length + " uploads",
+          ...(!write && !result.current
+            ? [deliverySummary(result, host).detail, "Select Deploy Files to review and confirm."]
+            : [(result.uploaded ?? result.needed).length + " uploads"]),
         ].join(" · "),
       );
       return result;
@@ -3402,6 +3489,41 @@ class Workspace {
     }
   }
 
+  private async diskChanged(uri: vscode.Uri) {
+    // Some workspaces deliver create followed by a delayed change for the same
+    // manifest. Do not invalidate a member switch that already read that file.
+    if (this.selection?.path === uri.fsPath && this.workspaceConfig) {
+      const saved = await readManifest(uri.fsPath)
+        .then(parseWorkspace)
+        .catch(() => undefined);
+      if (this.stopped || this.selection?.path !== uri.fsPath) return;
+      if (saved && isDeepStrictEqual(saved, this.workspaceConfig)) return;
+    }
+    this.changed(uri);
+  }
+
+  private saved(uri: vscode.Uri) {
+    this.changed(uri);
+    const delivery = this.delivery;
+    const state = this.current;
+    if (
+      !delivery ||
+      !state?.foundation ||
+      state.loading ||
+      this.probe ||
+      uri.scheme !== "file" ||
+      !uri.fsPath.startsWith(delivery.root + "/") ||
+      !delivery.view.plan ||
+      uri.fsPath === join(delivery.root, "jetanvil.lock")
+    )
+      return;
+    // A new source file can enter the selection too. Invalidate only the active
+    // member's approval and keep running processes pinned to their releases.
+    delivery.clear();
+    this.debugpy.clear();
+    this.publish({ ...state, revision: ++this.revision });
+  }
+
   private changed(uri: vscode.Uri) {
     const lock = this.environments.lockFor(uri.fsPath);
     if (lock && this.current?.foundation) {
@@ -3428,6 +3550,7 @@ class Workspace {
   }
 
   private manifestChanged() {
+    this.workspaceConfig = undefined;
     if (this.controller.activeId) {
       this.reload = true;
       return;
@@ -3471,6 +3594,7 @@ class Workspace {
         if (selection && !catalog) catalog = await loadCatalog(selection, this.approvedRoots);
         if (revision !== this.revision) return;
         const chosen = catalog?.plan.members.find((m) => m.alias === selection?.alias);
+        this.workspaceConfig = catalog?.config;
         if (
           selection &&
           (!chosen ||
@@ -3601,7 +3725,7 @@ class Workspace {
       this.explorer.leave();
     }
     this.panel.show();
-    this.publish({ ...this.current, tab });
+    this.publish({ ...this.current, tab, deviceSection: undefined, deviceSectionRequest: undefined });
     return this.current.preview?.plan;
   }
 
@@ -3674,6 +3798,17 @@ class Workspace {
       return this.setSource(undefined, tasks);
     this.panel.show();
     return this.refresh(tasks, state.environment, "plan");
+  }
+
+  private async openEntry() {
+    const delivery = this.delivery;
+    const revision = this.revision;
+    if (!workspace.isTrusted || !delivery || this.current?.loading) return;
+    const path = await delivery.localEntry();
+    if (this.revision !== revision || this.delivery !== delivery) return;
+    const document = await workspace.openTextDocument(vscode.Uri.file(path));
+    if (this.revision === revision && this.delivery === delivery && workspace.isTrusted)
+      await window.showTextDocument(document, { preview: false });
   }
 
   private async openYaml(path?: string) {

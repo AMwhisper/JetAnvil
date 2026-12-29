@@ -114,6 +114,16 @@ it("distinguishes policy, dependency status, pending evidence and file selection
     expect(html).toContain(text);
 });
 
+it("keeps keyboard focus targets for Advanced within the project overview", () => {
+  const files = render(view, { tab: "configuration" });
+  expect(files).toContain('id="files-title" tabindex="-1">File preview');
+  const review = render(view, { tab: "dependencies" });
+  expect(review).toContain('id="isolation-title" tabindex="-1">Isolation plan');
+  expect(review).toContain("Interface bindings");
+  expect(review).toContain("Workspace dependencies");
+  expect(render({ ...view, files: undefined }, { tab: "configuration" })).not.toContain('id="files-title"');
+});
+
 it("labels truncated file previews with their true totals", () => {
   const html = render({
     ...view,

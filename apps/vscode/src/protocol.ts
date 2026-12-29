@@ -580,6 +580,9 @@ export type FoundationView = {
 };
 export type ViewState = {
   foundation?: FoundationView;
+  deviceSection?: "files" | "ports";
+  /** A sidebar request stays stable across monitor, file and service updates. */
+  deviceSectionRequest?: number;
   revision: number;
   project: string;
   environment: string;

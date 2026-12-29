@@ -14,6 +14,7 @@ module.exports = async function processes({
   confirm,
   preview,
   upstream,
+  edit,
 }) {
   const home = expected.loopbackHome;
   const current = () => api.getState().foundation;
@@ -164,6 +165,7 @@ module.exports = async function processes({
   assert.notEqual(deps("first").directory, installed.directory);
   assert.equal(deps("second").status, "missing");
   assert.equal(await act("back"), true);
+  const starting = await edit();
   const prefixes = {};
   const runs = {};
   for (const key of ["first", "second"]) {
@@ -184,6 +186,7 @@ module.exports = async function processes({
     }
     const run = (runs[key] = await launch("processStart", "run"));
     const report = await phase(key, run.pid, "ready");
+    starting("Start " + key);
     assert.equal(report.version, key === "first" ? "1.0" : "2.0");
     assert.equal(report.prefix, deps(key).directory);
     assert.equal(deps(key).status, "ready");
@@ -294,6 +297,7 @@ module.exports = async function processes({
   );
   assert.equal(await command("processStop", secondRevision), undefined);
   assert(alive(runs.first.pid) && alive(runs.second.pid));
+  const editing = await edit();
   await command("processFocus");
   assert.equal(await terminal("first", "run"), runs.first.term);
   runs.first.term.sendText("ping");
@@ -326,6 +330,7 @@ module.exports = async function processes({
   if (/^[\w .+@-]{1,64}$/.test(project)) assert(rendered.includes(" | " + project.trim() + " · "));
   assert(!JSON.stringify(api.getState()).includes("shell-marker"));
   assert(!JSON.stringify(api.getState()).includes("shell-prompt"));
+  editing("Focus a process terminal and open a remote shell");
   await open();
   assert.equal(row("first").shell.pid, shell.pid);
   assert.equal(await act("shell", "first"), true);
@@ -526,11 +531,13 @@ module.exports = async function processes({
 
   for (const key of ["first", "second"]) {
     const other = key === "first" ? "second" : "first";
+    const kept = await edit();
     await select(key);
     await verify();
     const previous = runs[key];
     const next = (runs[key] = await launch("processRestart", "run"));
     await phase(key, next.pid, "ready");
+    kept("Restart " + key);
     assert(!alive(previous.pid));
     assert.notEqual(next.sessionId, previous.sessionId);
     assert(alive(runs[other].pid));
@@ -540,7 +547,10 @@ module.exports = async function processes({
       assert.equal(row(key).app.status, "stopped");
       assert.equal(row(other).app.status, "running");
       assert.equal(await act("back"), true);
-    } else assert.equal((await command("processStop")).status, "stopped");
+    } else {
+      assert.equal((await command("processStop")).status, "stopped");
+      kept("Stop " + key);
+    }
     assert(!alive(next.pid));
     assert(alive(runs[other].pid));
 
@@ -562,6 +572,7 @@ module.exports = async function processes({
     runs[key] = await launch("processStart", "run");
     await phase(key, runs[key].pid, "ready");
   }
+  checks.push("Local source, cursor and selection retained across Start, Remote Terminal, Restart and Stop");
   // Publish a new release without changing the process that owns the old one.
   const updated = join(__dirname, "../workspace/second/ja-probe/check.py");
   writeFileSync(updated, readFileSync(updated, "utf8") + "\n# new release\n");

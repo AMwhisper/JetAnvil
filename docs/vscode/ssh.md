@@ -13,7 +13,7 @@
 code --install-extension ./dist/jetanvil-0.2.10.vsix
 ```
 
-升级后在原窗口执行 **Developer: Reload Window**。JetAnvil 侧栏的四个标题为 **Project and Environments**、**Project Tasks**、**Target** 和 **Inspect**。扩展会在激活时重新设置标题，沿用既有视图 ID。
+升级后在原窗口执行 **Developer: Reload Window**。Project v2 的侧栏使用 **Device**、**Projects**、**Project Actions** 和 **Advanced**。本页 v1 示例的四个标题为 **Project and Environments**、**Project Tasks**、**Target** 和 **Inspect**。扩展会在激活时重新设置标题，沿用既有视图 ID。
 
 ### 选择连接方式
 

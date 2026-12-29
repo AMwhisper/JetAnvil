@@ -1,4 +1,4 @@
-# 0.2.36 · 在 VS Code 中远程调试 Python 和 C++
+# 0.2.37 · 在 VS Code 中远程调试 Python 和 C++
 
 JetAnvil 用 [VS Code 的调试扩展接口](https://code.visualstudio.com/api/extension-guides/debugger-extension)注册内联适配器。每次确认启动后，扩展为一个工程和环境创建独立的 SSH Runner。Runner 在远端启动 [debugpy](https://github.com/microsoft/debugpy/wiki/Debug-configuration-settings) 或 [LLDB](https://lldb.llvm.org/use/lldbdap.html)，通过标准输入输出转发[调试适配器协议](https://microsoft.github.io/debug-adapter-protocol/specification)。用户无需开放调试端口、设置转发或编写 `launch.json`。
 
@@ -6,7 +6,7 @@ JetAnvil 用 [VS Code 的调试扩展接口](https://code.visualstudio.com/api/e
 
 | 位置 | 要求 |
 | --- | --- |
-| 工作区宿主机 | 受信任的 VS Code 桌面工作区、JetAnvil 0.2.36 和已验证的 OpenSSH 连接。构建示例需 CMake 和 C++ 编译器。使用 Remote SSH 时，工作区宿主机是运行扩展的一端。 |
+| 工作区宿主机 | 受信任的 VS Code 桌面工作区、JetAnvil 0.2.37 和已验证的 OpenSSH 连接。构建示例需 CMake 和 C++ 编译器。使用 Remote SSH 时，工作区宿主机是运行扩展的一端。 |
 | Python 目标 | `runtime.type: python`。优先使用项目虚拟环境或 `/usr/bin/python3` 中可导入的 `debugpy`，也可使用当前 SSH 账号的私有工具。仅在工作站安装 Python 调试扩展无法满足远端依赖。 |
 | C++ 目标 | `runtime.type: binary`。使用适合目标架构且保留调试符号的可执行文件。安装系统提供的 `lldb-dap` 或 `lldb-vscode` 及匹配的 LLDB Server，SSH 账号需有权调试自己启动的子进程。 |
 
@@ -14,7 +14,7 @@ JetAnvil 用 [VS Code 的调试扩展接口](https://code.visualstudio.com/api/e
 
 0.2.36 起，选中 Python 成员并通过 **Preview changes** 核验当前发布，或成功发布后，扩展会通过独立 SSH 通道自动检查。检查使用与调试相同的远端解释器及 `-I -B` 参数，先检查解释器，再验证当前 SSH 账号的私有缓存。它不会下载软件、启动应用或占用应用运行位置。若项目虚拟环境本身尚未准备好，先在 **Python environment** 中安装项目依赖。
 
-1. 在 **Remote processes** 或 **Device Explorer** 中当前已核验的工程下找到 **Python debugger · debugpy**。若为 **Ready**，可直接选择 **Debug in VS Code**。
+1. 在 **Projects** 选择工程。**Project Actions** 会显示当前可用的调试操作。要重新检查，可选 **Advanced → Check debugpy**。在 **Device Explorer** 中也可以查看 **Python debugger · debugpy**。若为 **Ready**，可直接选择 **Debug in VS Code**。
 2. 缺少时点 **Install debugpy** 并核对 SSH 主机、工程和环境。选择 **Install debugpy from PyPI** 会由 SSH 主机从 `files.pythonhosted.org` 下载固定版本。选择 **Install debugpy offline** 则只读取远端 `~/.jetanvil/wheels/debugpy-1.8.20-py2.py3-none-any.whl`。取消选择不会写入。命令面板也提供 **JetAnvil: Install Remote debugpy** 和 **JetAnvil: Check Remote debugpy**。
 3. 两个来源都使用 [PyPI 的 1.8.20 通用 wheel](https://pypi.org/project/debugpy/1.8.20/#files)。Runner 核对长度及 SHA-256 `5be9bed9ae3be00665a06acaa48f8329d2b9632f15fd09f6a9a8c8d9907e54d7`，在私有临时目录试导入后原子写入 `~/.jetanvil/tools/`。当前 SSH 账号下多个工程可复用。每次启动重新校验并临时解包，调试结束后清理。系统 Python、项目环境和 `jetanvil.lock` 不变。
 4. 外部修改后点 **Check again**，缓存损坏时点 **Reinstall debugpy**。安装成功即可调试，无需重新部署。**Start**、**Debug with pdb** 和 Bash 不依赖该工具。若三个按钮同时不可用，检查 **Preview changes**、工程保存状态、设备连接和运行中的服务。

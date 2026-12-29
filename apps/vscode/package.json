@@ -2,8 +2,8 @@
   "name": "jetanvil",
   "license": "MIT",
   "displayName": "JetAnvil",
-  "description": "Build, deploy and debug Python and C++ on Jetson over SSH. Start services together, check health and roll back workspace releases in Device Explorer.",
-  "version": "0.2.36",
+  "description": "Edit local sources, build, deploy and debug Python and C++ on Jetson over SSH. Manage services, health and rollback in Device Explorer.",
+  "version": "0.2.37",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -114,7 +114,7 @@
       {
         "category": "JetAnvil",
         "command": "jetanvil.plan",
-        "title": "Open Task Plan",
+        "title": "Open Project Overview or Task Plan",
         "icon": "$(open-preview)"
       },
       {
@@ -437,6 +437,27 @@
       },
       {
         "category": "JetAnvil",
+        "command": "jetanvil.openEntry",
+        "title": "Open Local Entry",
+        "icon": "$(go-to-file)",
+        "enablement": "!jetanvil.busy && isWorkspaceTrusted && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.remoteFiles",
+        "title": "Open Remote Files",
+        "icon": "$(files)",
+        "enablement": "!jetanvil.busy && isWorkspaceTrusted && jetanvil.projectV2 && jetanvil.sshConnected"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.portForwarding",
+        "title": "Open Port Forwarding",
+        "icon": "$(plug)",
+        "enablement": "!jetanvil.busy && isWorkspaceTrusted && jetanvil.projectV2 && jetanvil.sshConnected"
+      },
+      {
+        "category": "JetAnvil",
         "command": "jetanvil.projectDirectory",
         "title": "Set Project Deployment Directory",
         "icon": "$(folder-opened)",
@@ -565,29 +586,34 @@
     "views": {
       "jetanvil": [
         {
+          "id": "jetanvil.target",
+          "name": "Device",
+          "icon": "resources/jetanvil.svg"
+        },
+        {
           "id": "jetanvil.project",
-          "name": "Project and Environments",
+          "name": "Projects",
           "icon": "resources/jetanvil.svg"
         },
         {
           "id": "jetanvil.tasks",
-          "name": "Project Tasks",
-          "icon": "resources/jetanvil.svg"
-        },
-        {
-          "id": "jetanvil.target",
-          "name": "Target",
+          "name": "Project Actions",
           "icon": "resources/jetanvil.svg"
         },
         {
           "id": "jetanvil.inspect",
-          "name": "Inspect",
+          "name": "Advanced",
           "icon": "resources/jetanvil.svg",
           "visibility": "collapsed"
         }
       ]
     },
     "viewsWelcome": [
+      {
+        "view": "jetanvil.tasks",
+        "when": "jetanvil.projectV2 && !jetanvil.sshConnected",
+        "contents": "Connect under Device to preview changes, deploy and run this project."
+      },
       {
         "view": "jetanvil.project",
         "contents": "Import a folder, open a workspace or explore the Orin Nano example.\n[Import Existing Projects](command:jetanvil.importProject)\n[Open JetAnvil Workspace](command:jetanvil.openWorkspace)\n[Select Project Configuration](command:jetanvil.selectProject)\n[Open YOLOv8 Example](command:jetanvil.openExample)"
@@ -602,12 +628,17 @@
         },
         {
           "command": "jetanvil.openExample",
-          "when": "view == jetanvil.project",
+          "when": "view == jetanvil.project && !jetanvil.projectV2",
           "group": "navigation@1"
         },
         {
+          "command": "jetanvil.openExample",
+          "when": "view == jetanvil.project && jetanvil.projectV2",
+          "group": "workspace@4"
+        },
+        {
           "command": "jetanvil.plan",
-          "when": "view == jetanvil.tasks",
+          "when": "view == jetanvil.tasks && !jetanvil.projectV2",
           "group": "navigation@2"
         },
         {
@@ -616,14 +647,9 @@
           "group": "navigation@3"
         },
         {
-          "command": "jetanvil.deviceExplorer",
-          "when": "view == jetanvil.target && jetanvil.projectV2 && isWorkspaceTrusted",
-          "group": "navigation@0"
-        },
-        {
           "command": "jetanvil.refreshDeviceExplorer",
           "when": "view == jetanvil.target && jetanvil.projectV2 && isWorkspaceTrusted && jetanvil.sshConnected && !jetanvil.busy",
-          "group": "navigation@1"
+          "group": "device@1"
         },
         {
           "command": "jetanvil.selectSource",
@@ -657,7 +683,7 @@
         },
         {
           "command": "jetanvil.sshConnect",
-          "when": "view == jetanvil.target && isWorkspaceTrusted && !jetanvil.busy && !jetanvil.sshConnected",
+          "when": "view == jetanvil.target && isWorkspaceTrusted && !jetanvil.busy && !jetanvil.sshConnected && !jetanvil.projectV2",
           "group": "navigation@2"
         },
         {

@@ -34,7 +34,7 @@ export function PortForwarding({
     send({ type: "forwardPort", action: "start", localPort, remotePort });
   };
   return (
-    <details className="port-forwarding">
+    <details id="device-ports" className="port-forwarding">
       <summary className="row">
         <strong>
           <Chevron /> Port forwarding

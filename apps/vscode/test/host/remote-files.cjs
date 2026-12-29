@@ -62,8 +62,12 @@ module.exports = async function ({ api, command, checks, waitFor, expected, conf
   const list = (alias, root, path = "") => file(alias, "list", { root, path });
   const local = join(dirname(__dirname), "transfer");
   mkdirSync(local);
-  assert.equal(await command("deviceExplorer"), true);
+  await command("remoteFiles");
   await waitFor(() => api.isPanelReady(), "remote files panel");
+  assert.equal(state().tab, "device");
+  assert.equal(state().deviceSection, "files");
+  const filesRequest = state().deviceSectionRequest;
+  assert(Number.isInteger(filesRequest));
   const data = randomBytes(600000);
   const source = join(local, "sensor trace.bin");
   writeFileSync(source, data);
@@ -130,6 +134,12 @@ module.exports = async function ({ api, command, checks, waitFor, expected, conf
     "Both current releases browsed and downloaded. Shared files isolated, SHA-256 verified across multiple chunks, no overwrites or release mutations",
   );
 
+  await command("portForwarding");
+  assert.equal(state().tab, "device");
+  assert.equal(state().deviceSection, "ports");
+  assert.notEqual(state().deviceSectionRequest, filesRequest);
+  assert.deepEqual(ports(), []);
+  checks.push("Remote Files and Port Forwarding shortcuts requested separate Device Explorer sections");
   const occupied = await reserve();
   const localPort = occupied.address().port;
   const start = { type: "forwardPort", action: "start", localPort, remotePort: expected.echoPort };

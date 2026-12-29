@@ -466,6 +466,26 @@ function Logs({
   );
 }
 
+function sectionHint(
+  section: ViewState["deviceSection"],
+  connected: boolean,
+  selected: ExplorerRow | undefined,
+  forwarding: ExplorerView["forwarding"],
+) {
+  if (!section) return;
+  if (!connected)
+    return section === "files"
+      ? "Connect via SSH to browse remote files."
+      : "Connect via SSH to use port forwarding.";
+  if (section === "ports") return forwarding ? undefined : "Reconnect via SSH to enable port forwarding.";
+  if (!selected?.member) return "Select a workspace project to browse remote files.";
+  if (!selected.directory) return "Set a deployment directory for this project to browse remote files.";
+  if (!selected.releaseId)
+    return selected.integrity === "missing"
+      ? "Deploy this project before browsing remote files."
+      : "Refresh Device Explorer to check the deployed release before browsing remote files.";
+}
+
 export function DeviceExplorer({
   state,
   explorer,
@@ -475,7 +495,7 @@ export function DeviceExplorer({
   explorer: ExplorerView;
   send: Send;
 }) {
-  const { ssh, discovery, foundation } = state;
+  const { ssh, discovery, foundation, deviceSection, deviceSectionRequest } = state;
   const connected = !!(ssh?.connected && ssh.host);
   const disabled = !!discovery?.busy || state.loading || (connected && !!explorer.orchestration?.busy);
   const selected = explorer.rows.find((row) => row.key === explorer.selected);
@@ -486,6 +506,16 @@ export function DeviceExplorer({
   ).length;
   const shells = explorer.rows.filter((row) => row.shell?.status === "running").length;
   const error = ssh?.error ?? explorer.error ?? discovery?.error ?? state.error;
+  const hint = sectionHint(deviceSection, connected, selected, explorer.forwarding);
+  useLayoutEffect(() => {
+    if (!deviceSection) return;
+    const section = document.getElementById("device-" + deviceSection);
+    if (section instanceof HTMLDetailsElement) section.open = true;
+    const target = section?.querySelector("summary") ?? section;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "center" });
+    // Use the sidebar request, not the view revision. Refreshes should leave focus alone.
+  }, [deviceSection, deviceSectionRequest]);
   return (
     <main className="explorer">
       <header>
@@ -558,6 +588,11 @@ export function DeviceExplorer({
         {error && (
           <div className="notice blocked" role="alert">
             {error}
+          </div>
+        )}
+        {hint && (
+          <div className="notice" id={"device-" + deviceSection} tabIndex={-1} role="status">
+            {hint}
           </div>
         )}
       </header>

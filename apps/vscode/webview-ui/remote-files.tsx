@@ -29,13 +29,16 @@ export function RemoteFiles({
   const list = (root: Root, path: string) => send({ ...target, action: "list", root, path });
   const count = entries?.length;
   return (
-    <details
-      className="remote-files"
-      onToggle={(event) => {
-        if (event.currentTarget.open && !blocked && !entries && !error) list(root, path);
-      }}
-    >
-      <summary className="row">
+    <details id="device-files" className="remote-files">
+      <summary
+        className="row"
+        onClick={(event) => {
+          // Opening from the sidebar only reveals the controls. A user expanding
+          // the summary (including by keyboard) still requests the initial list.
+          if (!event.currentTarget.parentElement?.hasAttribute("open") && !blocked && !entries && !error)
+            list(root, path);
+        }}
+      >
         <strong>
           <Chevron /> Remote files
         </strong>
