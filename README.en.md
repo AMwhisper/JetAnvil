@@ -146,13 +146,15 @@ runtime:
 
 Keep the VSIX and its `.vsix.sha256` file together in `dist/`. The demo needs system Python 3.10+, `python3-paramiko`, an OpenSSH client and `ffmpeg`. Run `npm run vscode:live` or choose **Tasks: Run Task → JetAnvil: Local live stream**. A separate VS Code window prepares the example over a temporary loopback SSH connection. No board or camera is required.
 
-1. Select **Start stream**. FFmpeg generates a live test pattern. Detections and inference latency are simulated. FPS, skipped frames, reconnects and available host readings come from the running demo.
+1. Select **Start stream**. FFmpeg generates moving color bars and blocks so you can check that frames keep updating. Detections and inference latency are simulated. FPS, skipped frames, reconnects and available host readings come from the running demo.
 2. After the first frame, select **Stop & save → Verify result** to verify the run receipt. **Cancel & discard** stops without a completed result. Closing the demo window removes its temporary workspace.
 3. Try `npm run vscode:live -- --release` for engine reuse or `npm run vscode:live -- --check` to exercise both environments automatically. See the [live stream guide](docs/vscode/live.md) for physical devices.
 
-![Live test pattern with simulated detections, frame rate and measured host readings](docs/vscode/images/live-stream.png)
+### Monitor the sample coffee video
 
-For file input, run `npm run vscode:video` or choose **Tasks: Run Task → JetAnvil: Local video demo**. Select **Run video → Verify result**. Both demos accept `--release` and `--check`. See the [local video demo](docs/vscode/video.md#本机演示).
+Run `npm run vscode:video` or choose **Tasks: Run Task → JetAnvil: Local video demo**. When the coffee clip appears, select **Run video → Verify result**. The screenshot shows simulated detections for the cup and spoon alongside measurements from the Ubuntu host. Both demos accept `--release` and `--check`. See the [local video demo](docs/vscode/video.md#本机演示).
+
+![Coffee video with simulated cup and spoon detections, end-to-end FPS and Ubuntu host readings](docs/vscode/images/video-monitor.png)
 
 <details>
 <summary>Connect, sync, build and deploy manually in VS Code</summary>
@@ -170,8 +172,6 @@ For file input, run `npm run vscode:video` or choose **Tasks: Run Task → JetAn
 The built-in **Demo files** are placeholders. Use **Choose file** in your own project to select actual artifacts. Sync writes the selected files to the SSH host even in simulation. It does not install software or run inference. See [artifact synchronization](docs/vscode/artifacts.md).
 
 For file playback, select **Sample video** or **Choose video**, then **Run video**. The Linux extension host needs `ffmpeg` and `ffprobe`. The 17-frame coffee sample uses moving demo boxes and simulated latency. Missing host metrics appear as **Unavailable**. See [video inference and monitoring](docs/vscode/video.md).
-
-![Video monitor with sample detections, end-to-end FPS and Ubuntu host readings](docs/vscode/images/video-monitor.png)
 
 For an image, the extension host needs system Python and `python3-pil`. Select **Use sample** or **Choose image** for JPEG or PNG, then **Run inference → Verify result** to see timing statistics for five iterations. Native checks and inference execute the uploaded Linux ARM64 application with your SSH account permissions after confirmation. Only use trusted files. The [C++ sample](examples/yolov8-tensorrt/native/main.cpp) handles videos, images and a synthetic black frame. See [image inference](docs/vscode/images.md).
 

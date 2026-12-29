@@ -146,13 +146,15 @@ runtime:
 
 准备好上述 VSIX 和同名 SHA-256 文件，确保已安装系统 Python 3.10+、`python3-paramiko`、OpenSSH 客户端和 `ffmpeg`。在仓库根目录运行 `npm run vscode:live`，或选择 **Tasks: Run Task → JetAnvil: Local live stream**。独立的 VS Code 窗口会通过临时回环 SSH 连接准备内置示例，无需开发板或摄像头。
 
-1. 点击 **Start stream**。测试图在本机实时生成，检测框与推理耗时为模拟值。查看端到端 FPS、跳帧、重连次数和主机实测指标。
+1. 点击 **Start stream**。FFmpeg 会生成动态彩条和色块，用来检查画面是否持续更新。检测框和推理耗时为模拟值，端到端 FPS、跳帧、重连次数和主机指标来自本次运行。
 2. 看到画面后点击 **Stop & save → Verify result** 验证本次运行。**Cancel & discard** 可直接取消。关闭演示窗口会清理临时工作区。
 3. 使用 `npm run vscode:live -- --release` 体验发布环境的 Engine 复用，或用 `npm run vscode:live -- --check` 自动验证两个环境。接入实际设备请看[实时流指南](docs/vscode/live.md)。
 
-![英文实时流监视器显示测试图、模拟检测、帧率与主机读数](docs/vscode/images/live-stream.png)
+### 用咖啡短片体验视频监控
 
-若想试用视频文件，运行 `npm run vscode:video`，或选择 **Tasks: Run Task → JetAnvil: Local video demo**。看到预览后点击 **Run video → Verify result**。两种演示都支持 `--release` 和 `--check`。详见[本机视频演示](docs/vscode/video.md#本机演示)。
+运行 `npm run vscode:video`，或选择 **Tasks: Run Task → JetAnvil: Local video demo**。看到咖啡短片预览后，点击 **Run video → Verify result**。下图中的杯子和勺子检测框是模拟结果，监控曲线显示 Ubuntu 主机的实测数据。实时流和视频演示都支持 `--release` 和 `--check`。详见[本机视频演示](docs/vscode/video.md#本机演示)。
+
+![咖啡短片中的杯子和勺子模拟检测框、端到端 FPS 和 Ubuntu 主机监控曲线](docs/vscode/images/video-monitor.png)
 
 <details>
 <summary>在 VS Code 中手动连接、同步、构建和部署</summary>
@@ -170,8 +172,6 @@ runtime:
 内置示例搭配模拟设备使用标为 **Demo files** 的占位文件。自己的项目可用 **Choose file** 指定实际产物。即使选择了模拟设备，点击同步仍会将所列文件写到已连接的 SSH 主机。传输不会安装软件或执行推理。详见[文件同步与验收指南](docs/vscode/artifacts.md)。
 
 视频文件可用 **Sample video** 预览咖啡短片，或用 **Choose video** 选择文件，然后点击 **Run video**。文件解码需要 Linux 扩展宿主上的 `ffmpeg` 和 `ffprobe`。样例共 17 帧，模拟检测框随画面移动，推理耗时为示例值。主机监控使用实际读数，无法采集的指标显示 **Unavailable**。详见[视频推理与实时监控指南](docs/vscode/video.md)。
-
-![英文视频监视器显示移动的示例框、端到端 FPS 和 Ubuntu 主机实测指标](docs/vscode/images/video-monitor.png)
 
 图片输入需要扩展宿主的系统 Python 和 `python3-pil`。点击 **Use sample** 预览咖啡照片，或用 **Choose image** 选取 JPEG、PNG，再点击 **Run inference → Verify result** 查看五次推理的延迟统计。原生模式在用户确认后执行上传的 Linux ARM64 应用，应用将以 SSH 账号的权限加载 Engine。请只使用可信的应用和 Engine。[C++ 示例](examples/yolov8-tensorrt/native/main.cpp)支持视频、图片和无输入时的全黑测试帧。详见[图片推理与可视化指南](docs/vscode/images.md)。
 
