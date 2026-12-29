@@ -172,3 +172,57 @@ it("registers English rehearsal commands with mutually exclusive action states",
   expect(enabled.get("jetanvil.selectEnvironment")).toBe("!jetanvil.busy");
   expect(enabled.get("jetanvil.preview")).toBe("!jetanvil.busy");
 });
+
+it("opens the inspected project by revision and identity without changing the editing target", () => {
+  const { views, rows } = setup();
+  const current = state();
+  const projectId = "b98ed1a1-ab56-4293-993d-a2efe5717fb9";
+  const key = projectId + "/dev";
+  current.foundation = {
+    projectId,
+    profiles: [],
+    members: [],
+    adapters: [],
+    bindings: [],
+    pending: [],
+    dependencies: [],
+    isolation: [],
+    lock: "Absent",
+    device: "edge",
+    explorer: {
+      selected: key,
+      logKey: key,
+      pinned: false,
+      events: [],
+      rows: [
+        {
+          key,
+          projectId,
+          name: "Clock",
+          environment: "dev",
+          member: true,
+          active: true,
+          app: { mode: "debug", status: "running", releaseId: "a".repeat(64) },
+          releaseId: "b".repeat(64),
+          integrity: "verified",
+        },
+      ],
+    },
+  };
+  views.update(current);
+  const [entry, project] = rows("target");
+  expect(entry).toMatchObject({ label: "Device Explorer", description: "1 environment" });
+  expect(project).toMatchObject({
+    label: "Clock",
+    description: "dev · Debugging · bbbbbbbbbbbb",
+    command: {
+      command: "jetanvil.deviceExplorer",
+      arguments: [{ type: "explorer", action: "select", key, revision: current.revision }],
+    },
+  });
+  views.update({ ...current, discovery: { busy: "explorer", allowed: true, devices: [] } });
+  expect(host.status.text).toContain("Checking project releases");
+  expect(host.status.command).toBe("jetanvil.cancelProbe");
+  views.update({ ...current, foundation: { ...current.foundation, explorer: undefined } });
+  expect(rows("target").some((item) => item.command?.command === "jetanvil.deviceExplorer")).toBe(false);
+});

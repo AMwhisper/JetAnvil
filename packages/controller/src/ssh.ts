@@ -13,7 +13,16 @@ import {
   type Artifact,
   type ArtifactRole,
 } from "./artifacts.ts";
-import { projectMethods, transferProject, type ProjectMethod, type ProjectOperation } from "./project.ts";
+import {
+  destination,
+  inspection,
+  projectMethods,
+  transferProject,
+  type ProjectMethod,
+  type ProjectOperation,
+  type ProjectTarget,
+  type ProjectInspection,
+} from "./project.ts";
 import {
   processMethods,
   startRemoteProcess,
@@ -25,7 +34,15 @@ import {
 import type { DeviceCandidate } from "./runner.ts";
 import { engineJob, type EngineRequest } from "./engine.ts";
 import { deploymentJob, type DeploymentRequest } from "./deployment.ts";
-import { runJob, jobMethods, type JobKind, type JobLog, type JobMethod, type Request } from "./jobs.ts";
+import {
+  fields,
+  runJob,
+  jobMethods,
+  type JobKind,
+  type JobLog,
+  type JobMethod,
+  type Request,
+} from "./jobs.ts";
 import { streamVideo, type VideoFrame, type VideoRequest } from "./video.ts";
 
 export type SSHProfile = { host: string; port?: number; configFile?: string };
@@ -46,6 +63,7 @@ type Method =
   | "initialize"
   | "device.discover"
   | "device.inspect"
+  | "project.inspect"
   | (typeof artifactMethods)[number]
   | JobMethod;
 const required = [
@@ -76,6 +94,8 @@ const rpcReasons: Record<number, string> = {
   [-32016]: "Remote release is missing or has changed. Preview the project again before starting.",
   [-32017]: "A remote process is already running for this project and environment.",
   [-32018]: "Remote process rejected. Check the runtime entry, PTY and launch settings.",
+  [-32019]:
+    "Cannot verify the remote release or read its application lock. Check permissions and /proc/locks.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
@@ -212,6 +232,7 @@ function handshake(value: unknown) {
     );
   return {
     projects: projectMethods.every((method) => methods.includes(method)),
+    inspection: methods.includes("project.inspect"),
     processes: processMethods.every((method) => methods.includes(method)),
   };
 }
@@ -316,6 +337,7 @@ export class SSHConnection {
   #bytes = 0;
   #job?: JobKind | "project";
   #projects = false;
+  #inspection = false;
   #processes = false;
   #terminal = false;
   readonly #sessions = new Map<string, () => Promise<void>>();
@@ -350,6 +372,7 @@ export class SSHConnection {
     child.stdin.write(bundle);
     const capabilities = await this.#request("initialize", { protocolVersion: 1 }, handshake, signal);
     this.#projects = capabilities.projects;
+    this.#inspection = capabilities.inspection;
     this.#processes = capabilities.projects && capabilities.processes;
     if (this.#error || child.exitCode !== null)
       throw this.#error ?? new Error("SSH Runner closed during initialization.");
@@ -440,6 +463,22 @@ export class SSHConnection {
       if (!object(value) || value.aborted !== true)
         throw new Error("SSH Runner did not confirm artifact cleanup.");
     });
+  }
+
+  async inspectProject(input: ProjectTarget, signal?: AbortSignal): Promise<ProjectInspection> {
+    if (!this.connected) throw new Error("Connect to the SSH host first.");
+    if (!this.#inspection) throw new Error("SSH Runner lacks project inspection support.");
+    if (this.#job) throw new Error("Another SSH operation is in progress.");
+    if (!fields(input, ["projectId", "environment", "directory"])) throw new Error("Invalid project target.");
+    const target = destination(input);
+    const result = await this.#request(
+      "project.inspect",
+      target,
+      (value) => inspection(target, value),
+      signal,
+    );
+    if (signal?.aborted) throw canceled();
+    return result;
   }
 
   async transferProject(operation: ProjectOperation) {
@@ -588,7 +627,7 @@ export class SSHConnection {
           // Dropping the parent would stop unrelated PTYs. Drain one reply so
           // transferProject can abort staging with its token, or confirm a commit
           // that was already sent. Keep the normal timeout and response checks.
-          if (this.#sessions.size && method.startsWith("project.")) return;
+          if (method === "project.inspect" || (this.#sessions.size && method.startsWith("project."))) return;
           return this.#fail(canceled());
         }
         const index = this.#queue.indexOf(entry);
@@ -624,6 +663,7 @@ export class SSHConnection {
               "artifact.begin",
               "artifact.commit",
               "project.status",
+              "project.inspect",
               "project.begin",
               "project.commit",
               "process.start",

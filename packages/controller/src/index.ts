@@ -31,6 +31,7 @@ export { validateCaptureSource, type CaptureSource } from "./capture.ts";
 export {
   ProjectTransport,
   type ProjectTarget,
+  type ProjectInspection,
   type ProjectSource,
   type ProjectFile,
   type ProjectProgress,

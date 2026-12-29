@@ -2,8 +2,8 @@
   "name": "jetanvil",
   "license": "MIT",
   "displayName": "JetAnvil",
-  "description": "Deploy independent projects to Jetson over SSH. Run, stop, restart and debug verified releases in VS Code terminals.",
-  "version": "0.2.19",
+  "description": "Manage projects on a Jetson over SSH. Inspect deployed and running releases, view project logs and open independent terminals.",
+  "version": "0.2.20",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -489,6 +489,20 @@
       },
       {
         "category": "JetAnvil",
+        "command": "jetanvil.deviceExplorer",
+        "title": "Open Device Explorer",
+        "icon": "$(server-environment)",
+        "enablement": "isWorkspaceTrusted && jetanvil.projectV2 && !jetanvil.busy"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.refreshDeviceExplorer",
+        "title": "Refresh Device Explorer",
+        "icon": "$(refresh)",
+        "enablement": "isWorkspaceTrusted && jetanvil.projectV2 && jetanvil.sshConnected && !jetanvil.busy"
+      },
+      {
+        "category": "JetAnvil",
         "command": "jetanvil.processList",
         "title": "Manage Remote Sessions",
         "icon": "$(list-tree)",
@@ -558,8 +572,18 @@
           "group": "navigation@3"
         },
         {
+          "command": "jetanvil.deviceExplorer",
+          "when": "view == jetanvil.target && jetanvil.projectV2 && isWorkspaceTrusted",
+          "group": "navigation@0"
+        },
+        {
+          "command": "jetanvil.refreshDeviceExplorer",
+          "when": "view == jetanvil.target && jetanvil.projectV2 && isWorkspaceTrusted && jetanvil.sshConnected && !jetanvil.busy",
+          "group": "navigation@1"
+        },
+        {
           "command": "jetanvil.selectSource",
-          "when": "view == jetanvil.target",
+          "when": "view == jetanvil.target && !jetanvil.projectV2",
           "group": "navigation@4"
         },
         {
@@ -579,7 +603,7 @@
         },
         {
           "command": "jetanvil.discover",
-          "when": "view == jetanvil.target && !jetanvil.busy",
+          "when": "view == jetanvil.target && !jetanvil.busy && !jetanvil.projectV2",
           "group": "navigation@1"
         },
         {

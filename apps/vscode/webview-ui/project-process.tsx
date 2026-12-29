@@ -1,3 +1,4 @@
+import { processPhases as phases } from "../src/protocol.ts";
 import type {
   ProcessAction,
   ProcessView,
@@ -7,16 +8,7 @@ import type {
 } from "../src/protocol.ts";
 import { Chevron } from "./ui.tsx";
 
-const phases = {
-  starting: "Starting",
-  running: "Running",
-  stopping: "Stopping",
-  stopped: "Stopped",
-  exited: "Exited",
-  lost: "Connection lost",
-} satisfies Record<ProcessView["status"], string>;
-
-function phaseTone(session: ProcessView) {
+export function phaseTone(session: ProcessView) {
   switch (session.status) {
     case "lost":
       return "failed";
@@ -69,7 +61,7 @@ function Session({ session, release }: { session?: ProcessView; release?: string
   );
 }
 
-function active(session?: ProcessView) {
+export function active(session?: ProcessView) {
   return session?.status === "running" || session?.status === "starting" || session?.status === "stopping";
 }
 

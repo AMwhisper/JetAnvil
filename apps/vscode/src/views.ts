@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import type { Execution, ExecutionStatus, TaskStatus } from "@jetanvil/controller";
 import type { TaskName } from "@jetanvil/core";
-import { scenarioLabels, type ViewState } from "./protocol.ts";
+import { processPhases, scenarioLabels, type ViewState } from "./protocol.ts";
 
 const tasks: Record<TaskName, [string, string, string]> = {
   configure: ["Configure", "Validate YAML", "settings"],
@@ -50,7 +50,7 @@ function item(
   icon: string,
   description: string,
   command?: string,
-  args?: string[],
+  args?: unknown[],
   tooltip?: string,
 ): vscode.TreeItem {
   return {
@@ -255,6 +255,49 @@ function targetRows(state: ViewState) {
             state.ssh.connected
               ? item("connection", state.ssh.host ?? "SSH", "remote", "Disconnect", "sshDisconnect")
               : item("connection", "Connect via SSH", "remote", state.ssh.host ?? "", "sshConnect"),
+          ]
+        : []),
+      ...(f.explorer
+        ? [
+            item(
+              "explorer",
+              "Device Explorer",
+              "server-environment",
+              f.explorer.rows.length + (f.explorer.rows.length === 1 ? " environment" : " environments"),
+              "deviceExplorer",
+            ),
+            ...f.explorer.rows.map((row) => {
+              const release = row.error
+                ? "Check failed"
+                : row.integrity === "missing"
+                  ? "No release"
+                  : row.integrity === "changed"
+                    ? "Modified"
+                    : row.releaseId?.slice(0, 12);
+              const status =
+                row.app?.status === "running"
+                  ? row.app.mode === "debug"
+                    ? "Debugging"
+                    : "Running"
+                  : row.busy
+                    ? "In use"
+                    : row.app
+                      ? processPhases[row.app.status]
+                      : row.busy === false
+                        ? "Idle"
+                        : undefined;
+              return item(
+                "explorer:" + row.key,
+                row.name,
+                row.active ? "circle-filled" : "circle-outline",
+                [row.environment, status, row.shell?.status === "running" && "Shell", release]
+                  .filter(Boolean)
+                  .join(" · "),
+                "deviceExplorer",
+                [{ type: "explorer", action: "select", key: row.key, revision: state.revision }],
+                row.error ?? row.directory,
+              );
+            }),
           ]
         : []),
       item("slot", f.device ?? "Unbound", "device-desktop", "Logical target", "plan"),
@@ -584,6 +627,7 @@ export class NativeViews {
         "$(sync~spin) JetAnvil · " +
         {
           inspect: "Inspecting device",
+          explorer: "Checking project releases",
           discover: "Discovering devices",
           connect: "Connecting via SSH",
           workspace: "Remote workspace",

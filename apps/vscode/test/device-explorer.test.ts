@@ -1,0 +1,337 @@
+import { fileURLToPath } from "node:url";
+import { expect, it, vi } from "vitest";
+import { inspectWorkspace } from "@jetanvil/discovery/workspace";
+import type { ProjectInspection, ProjectPlan, ProjectTarget, SSHConnection } from "@jetanvil/controller";
+import { parseMessage } from "../src/bridge.ts";
+import { DeviceExplorer } from "../src/device-explorer.ts";
+import type { ProjectSessions } from "../src/processes.ts";
+import { explorerActions, type ProcessView } from "../src/protocol.ts";
+import { SessionLogs } from "../src/session-logs.ts";
+
+const catalog = await inspectWorkspace(
+  fileURLToPath(new URL("../../../examples/processes/jetanvil.workspace.yaml", import.meta.url)),
+);
+const clock = catalog.plan.members.find((member) => member.alias === "clock")!;
+const counter = catalog.plan.members.find((member) => member.alias === "counter")!;
+const key = clock.project.id + "/default";
+const other = counter.project.id + "/default";
+const releaseId = "a".repeat(64);
+const main: ProjectTarget = {
+  projectId: clock.project.id!,
+  environment: "default",
+  directory: ".jetanvil/projects/" + key,
+};
+const plan: ProjectPlan = {
+  ...main,
+  current: true,
+  previous: releaseId,
+  needed: [],
+  removed: [],
+  files: [
+    { path: "main.py", size: 12, sha256: "1".repeat(64), executable: false },
+    { path: "data.json", size: 29, sha256: "2".repeat(64), executable: false },
+  ],
+};
+const verified = (target: ProjectTarget): ProjectInspection => ({
+  ...target,
+  releaseId,
+  files: 2,
+  bytes: 41,
+  integrity: "verified",
+  busy: false,
+});
+
+function fixture() {
+  const logs = new SessionLogs();
+  const apps = new Map<string, ProcessView>();
+  const shells = new Map<string, ProcessView>();
+  const explorer = new DeviceExplorer({
+    logs,
+    keys: () => [...new Set([...apps.keys(), ...shells.keys()])],
+    get(id: string, lane: "app" | "shell") {
+      const view = (lane === "app" ? apps : shells).get(id);
+      return view && { view };
+    },
+  } as unknown as ProjectSessions);
+  const inspectProject = vi.fn<SSHConnection["inspectProject"]>(async (target) => verified(target));
+  const peer = { connected: true, inspectProject };
+  const inspect = (signal = new AbortController().signal) =>
+    explorer.inspect(peer as unknown as SSHConnection, signal);
+  const configure = (overrides = new Map<string, string>()) =>
+    explorer.configure(clock.project, "default", catalog, overrides);
+  configure();
+  const view = () => explorer.view(true, "amd64");
+  const row = (id = key) => view().rows.find((item) => item.key === id)!;
+  return { explorer, apps, shells, logs, peer, inspect, configure, view, row };
+}
+
+function running(): ProcessView {
+  return { mode: "run", status: "running", releaseId: "b".repeat(64), pid: 19, sessionId: "f".repeat(32) };
+}
+
+it("uses host-owned directories for both workspace and standalone projects", async () => {
+  const { explorer, configure, inspect, peer, row, view } = fixture();
+  expect(view()).toMatchObject({ selected: key, logKey: key, pinned: false, architecture: "amd64" });
+  expect(row()).toMatchObject({
+    ...main,
+    key,
+    name: "clock",
+    alias: "clock",
+    active: true,
+    member: true,
+    target: "jetson-orin-nano-series · JetPack 6.2.1",
+  });
+  expect(row(other)).toMatchObject({ active: false, member: true, directory: ".jetanvil/projects/" + other });
+  expect(explorer.select(other)).toBe(true);
+  expect(explorer.select("invalid")).toBe(false);
+  expect(view().selected).toBe(other);
+  expect(row().active).toBe(true);
+  configure(new Map([[other, "/srv/apps/counter"]]));
+  await inspect();
+  expect(peer.inspectProject.mock.calls.map(([target]) => target)).toEqual([
+    main,
+    { projectId: counter.project.id, environment: "default", directory: "/srv/apps/counter" },
+  ]);
+  expect(row(other).releaseId).toBe(releaseId);
+  configure(new Map([[other, "apps/alternate"]]));
+  expect(row(other).releaseId).toBeUndefined();
+  expect(row().releaseId).toBe(releaseId);
+  explorer.configure(clock.project, "default", undefined, new Map());
+  expect(view().rows).toHaveLength(1);
+  expect(view().selected).toBe(key);
+  expect(row().alias).toBeUndefined();
+});
+
+it("skips invalid overrides without inspecting the wrong location or blocking a valid neighbor", async () => {
+  const { configure, peer, inspect, row } = fixture();
+  configure(new Map([[other, "/etc/invalid"]]));
+  await inspect();
+  expect(peer.inspectProject).toHaveBeenCalledExactlyOnceWith(main, expect.any(AbortSignal));
+  expect(row().integrity).toBe("verified");
+  expect(row(other).directory).toBeUndefined();
+  expect(row(other).error).toMatch(/system/);
+});
+
+it("pins the log source independently of the inspected member and revokes output on unpin or leave", () => {
+  const { explorer, logs, apps, view, row } = fixture();
+  const app = running();
+  apps.set(key, app);
+  logs.event(key, "Clock event");
+  logs.event(other, "Counter event");
+  logs.follow(key, app, app.sessionId!);
+  logs.append(app, "Live clock");
+  explorer.togglePin();
+  explorer.select(other);
+  expect(view()).toMatchObject({
+    selected: other,
+    logKey: key,
+    pinned: true,
+    output: ["Live clock"],
+    outputLines: 1,
+  });
+  expect(view().events[0]).toContain("Clock event");
+  expect(row().active).toBe(true);
+  explorer.togglePin();
+  expect(view()).toMatchObject({ selected: other, logKey: other, pinned: false });
+  expect(view().events[0]).toContain("Counter event");
+  expect(logs.read(key).output).toBeUndefined();
+  explorer.select();
+  expect(view().selected).toBe(key);
+  logs.follow(key, app, app.sessionId!);
+  explorer.select(other);
+  expect(logs.read(key).output).toBeUndefined();
+  explorer.select(key);
+  logs.follow(key, app, app.sessionId!);
+  explorer.togglePin();
+  explorer.leave();
+  expect(view().pinned).toBe(false);
+  expect(logs.read(key).output).toBeUndefined();
+});
+
+it("retains hidden sessions for inspection and drops their rows on connection reset", async () => {
+  const { explorer, apps, logs, inspect, view, row } = fixture();
+  const app = running();
+  apps.set(other, app);
+  await inspect();
+  explorer.select(other);
+  logs.follow(other, app, app.sessionId!);
+  logs.append(app, "private\n");
+  explorer.togglePin();
+  explorer.configure(
+    clock.project,
+    "default",
+    { ...catalog, plan: { ...catalog.plan, members: [clock] } },
+    new Map(),
+  );
+  expect(row(other)).toMatchObject({ member: false, active: false, app, releaseId });
+  const offline = explorer.view(false, "amd64");
+  expect(offline.architecture).toBeUndefined();
+  expect(offline.events).toEqual([]);
+  expect(offline.output).toBeUndefined();
+  expect(offline.rows.every((r) => !r.app && !r.releaseId && !r.checkedAt)).toBe(true);
+  explorer.error = "Offline";
+  explorer.reset();
+  expect(view()).toMatchObject({ selected: key, logKey: key, pinned: false });
+  expect(view().rows).toHaveLength(1);
+  expect(view().error).toBeUndefined();
+  expect(row().releaseId).toBeUndefined();
+  expect(logs.read(other).output).toBeUndefined();
+});
+
+it("keeps the running release and terminal separate from a new deployment and discards stale plans", () => {
+  const { explorer, apps, shells, view, row } = fixture();
+  apps.set(key, running());
+  shells.set(key, { ...running(), mode: "shell", pid: 23 });
+  explorer.record({ ...plan, directory: "apps/old" }, true);
+  explorer.record({ ...plan, environment: "dev" }, true);
+  expect(view().events).toHaveLength(0);
+  explorer.record(plan, true);
+  expect(row()).toMatchObject({
+    releaseId,
+    integrity: "verified",
+    bytes: 41,
+    files: 2,
+    app: { pid: 19, releaseId: "b".repeat(64) },
+    shell: { pid: 23 },
+  });
+  expect(view().events.at(-1)).toContain("Deployed aaaaaaaaaaaa");
+  row().app!.pid = 999;
+  expect(row().app!.pid).toBe(19);
+  expect(row(other).releaseId).toBeUndefined();
+  explorer.record({ ...plan, current: false, needed: [1], removed: ["gone"] }, false);
+  expect(row().integrity).toBeUndefined();
+  expect(view().events.at(-1)).toMatch(/Deployment preview · 1 uploads? · 1 removals?/);
+  explorer.record(plan, false);
+  expect(view().events.at(-1)).toContain("Verified aaaaaaaaaaaa");
+  explorer.invalidate(key);
+  expect(row().releaseId).toBeUndefined();
+  expect(row().app?.pid).toBe(19);
+});
+
+it("isolates member failures, clears stale releases and reports changes without duplicating events", async () => {
+  const { inspect, peer, view, row, logs } = fixture();
+  await inspect();
+  await inspect();
+  expect(view().events).toHaveLength(1);
+  peer.inspectProject
+    .mockRejectedValueOnce(Error("Cannot verify release"))
+    .mockImplementationOnce(async (target) => ({
+      ...verified(target),
+      integrity: "changed",
+    }));
+  await inspect();
+  expect(row().error).toBe("Cannot verify release");
+  expect(row().releaseId).toBeUndefined();
+  expect(view().events.at(-1)).toContain("Release check failed");
+  expect(row(other)).toMatchObject({ integrity: "changed", releaseId });
+  expect(logs.read(other).events.at(-1)).toContain("changed");
+  peer.inspectProject.mockResolvedValueOnce({
+    ...main,
+    integrity: "missing",
+    releaseId: null,
+    files: 0,
+    bytes: 0,
+    busy: false,
+  });
+  await inspect();
+  expect(row().error).toBeUndefined();
+  expect(row().integrity).toBe("missing");
+  expect(view().events.at(-1)).toContain("No active release");
+});
+
+it("flags external application locks without turning an exited local process into a foreign owner", async () => {
+  const { inspect, peer, row, apps, shells } = fixture();
+  apps.set(key, running());
+  shells.set(other, { ...running(), mode: "shell" });
+  peer.inspectProject.mockImplementation(async (target) => ({ ...verified(target), busy: true }));
+  await inspect();
+  apps.get(key)!.status = "exited";
+  expect(row().busy).toBe(false);
+  expect(row(other).busy).toBe(true);
+  await inspect();
+  expect(row().busy).toBe(true);
+});
+
+it.each(["cancel", "reset", "reconfigure", "disconnect"] as const)(
+  "rejects late observations after %s without leaking partial results",
+  async (reason) => {
+    const { explorer, peer, inspect, configure, view } = fixture();
+    const pending = Promise.withResolvers<ProjectInspection>();
+    const started = Promise.withResolvers<void>();
+    peer.inspectProject.mockImplementation(async (target) => {
+      if (target.projectId === main.projectId) return verified(target);
+      started.resolve();
+      return pending.promise;
+    });
+    const abort = new AbortController();
+    const operation = inspect(abort.signal);
+    await started.promise;
+    expect(view().rows.every((r) => !r.checkedAt)).toBe(true);
+    if (reason === "cancel") abort.abort(Error("Canceled"));
+    if (reason === "reset") explorer.reset();
+    if (reason === "reconfigure") configure(new Map([[key, "new/path"]]));
+    if (reason === "disconnect") peer.connected = false;
+    pending.resolve(verified(peer.inspectProject.mock.calls[1]![0]));
+    if (reason === "cancel") await expect(operation).rejects.toThrow("Canceled");
+    else await operation;
+    expect(view().events).toEqual([]);
+    expect(view().rows.every((r) => !r.checkedAt)).toBe(true);
+  },
+);
+
+it("propagates SSH failure instead of persisting it as one project's release error", async () => {
+  const { peer, inspect, view } = fixture();
+  peer.inspectProject.mockImplementationOnce(async () => {
+    peer.connected = false;
+    throw Error("Lost SSH");
+  });
+  await expect(inspect()).rejects.toThrow("Lost SSH");
+  expect(view().rows.every((r) => !r.error && !r.checkedAt)).toBe(true);
+});
+
+it("accepts only current explorer intents and strips privilege-bearing fields", () => {
+  for (const action of ["open", "back", "refresh", ...explorerActions]) {
+    const raw = {
+      type: "explorer",
+      action,
+      key,
+      revision: 4,
+      pid: 23,
+      sessionId: "spoofed",
+      directory: "/etc",
+      command: "ignored",
+      confirmed: true,
+    };
+    const expected = ["open", "back", "refresh"].includes(action)
+      ? { type: "explorer", action }
+      : { type: "explorer", action, key };
+    expect(parseMessage(raw, 4)).toEqual(expected);
+    expect(parseMessage(raw, 3)).toBeUndefined();
+    expect(parseMessage(raw, undefined)).toBeUndefined();
+  }
+});
+it("rejects unrecognized actions and malformed or ambiguous project identities", () => {
+  const request = { type: "explorer", action: "stop", revision: 7 };
+  for (const invalid of [
+    null,
+    undefined,
+    23,
+    {},
+    [key],
+    key + "/shell",
+    key + "\n",
+    clock.alias,
+    "../default",
+    clock.project.id + "/A",
+    clock.project.id + "/constructor",
+    clock.project.id + "/prototype",
+    clock.project.id + "/__proto__",
+    clock.project.id + "/" + "a".repeat(65),
+    key.toUpperCase(),
+  ]) {
+    expect(parseMessage({ ...request, key: invalid }, 7)).toBeUndefined();
+  }
+  for (const action of ["exec", "sendText", "launch", "stopAll", "__proto__", true, {}]) {
+    expect(parseMessage({ ...request, key, action }, 7)).toBeUndefined();
+  }
+});

@@ -49,6 +49,7 @@ PROJECT_CHUNK = "project.chunk"
 PROJECT_COMMIT = "project.commit"
 PROJECT_ABORT = "project.abort"
 PROJECT_METHODS = (PROJECT_STATUS, PROJECT_BEGIN, PROJECT_CHUNK, PROJECT_COMMIT, PROJECT_ABORT)
+PROJECT_INSPECT = "project.inspect"
 PROCESS_START = "process.start"
 PROCESS_POLL = "process.poll"
 PROCESS_STOP = "process.stop"
@@ -72,7 +73,7 @@ VIDEO_METHODS = (VIDEO_START, VIDEO_FRAME, VIDEO_POLL, VIDEO_FINISH, VIDEO_CANCE
 METHODS = [DISCOVER, INSPECT]
 if BUNDLE is not None:
     METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS, *ENGINE_METHODS, *DEPLOY_METHODS, DEPLOY_FRAME,
-                    *VIDEO_METHODS, *PROJECT_METHODS, *PROCESS_METHODS))
+                    *VIDEO_METHODS, *PROJECT_METHODS, *PROCESS_METHODS, PROJECT_INSPECT))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -2495,17 +2496,70 @@ def process_params(params):
             raise ValueError
 
 
-def lock_process(stack, params):
-    """One application or debugger for this account's UUID and environment, across directories."""
+def process_directory(stack, params, create):
     home = os.open(os.environ["HOME"], DIR_FLAGS)
     stack.callback(os.close, home)
     parent = home
     for part in (".jetanvil", "processes", params["projectId"], params["environment"]):
-        parent = directory(stack, parent, part, True)
+        parent = directory(stack, parent, part, create)
+        if parent is None:
+            return None
+    return parent
+
+
+def lock_process(stack, params):
+    """One application or debugger for this account's UUID and environment, across directories."""
+    parent = process_directory(stack, params, True)
     try:
         fcntl.flock(parent, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         raise ProjectBusy
+
+
+def process_busy(stack, params):
+    """Observe the account's application lock without competing with an incoming launch."""
+    folder = process_directory(stack, params, False)
+    if folder is None:
+        return False
+    info = os.fstat(folder)
+    # Linux exposes flock owners in this PID namespace. Only match the device
+    # and inode of our pinned private directory, never return a process list.
+    key = f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:{info.st_ino}".encode()
+    with open("/proc/locks", "rb") as locks:
+        for line in locks:
+            fields = line.split()
+            if (len(fields) >= 6 and fields[1:4] == [b"FLOCK", b"ADVISORY", b"WRITE"]
+                    and fields[5] == key):
+                return True
+    return False
+
+
+def inspect_project(params):
+    """Report just the active release and integrity, independently of local files or approvals."""
+    with ExitStack() as stack:
+        try:
+            root, releases = project_root(stack, params, False)
+            release_id = current_project(root)
+            files, source = project_release(stack, releases, release_id, params)
+        except (OSError, ValueError) as exc:
+            raise ProjectDestinationError from exc
+        integrity = "missing"
+        if release_id is not None:
+            identities = {name: project_content(source, item) for name, item in files.items()}
+            verified = (None not in identities.values()
+                        and project_tree(source, files.values(), identities))
+            integrity = "verified" if verified else "changed"
+            # Check for out-of-band substitutions during hashing, even though
+            # cooperating publishers are excluded by the shared root lock.
+            current, versions = project_root(stack, params, False, recheck=True)
+            if (versions is None or not os.path.sameopenfile(current, root)
+                    or not os.path.sameopenfile(versions, releases) or current_project(current) != release_id):
+                raise ProjectBusy
+            _, active = project_release(stack, versions, release_id, params)
+            if not os.path.sameopenfile(active, source):
+                raise ProjectBusy
+        return {**params, "releaseId": release_id, "integrity": integrity, "files": len(files),
+                "bytes": sum(item["size"] for item in files.values()), "busy": process_busy(stack, params)}
 
 
 def execution_files(stack, params):
@@ -2857,7 +2911,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.19",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.20",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
@@ -2872,6 +2926,23 @@ class Session:
                 return packet(rid, code=-32018, message="Invalid runtime, terminal or process session.")
         if self.process_used:
             return packet(rid, code=-32017, message="This connection is dedicated to a process.")
+        if method == PROJECT_INSPECT:
+            if self.transfer is not None or self.job is not None or self.frame is not None:
+                return packet(rid, code=-32015, message="Another operation is active.")
+            try:
+                if not isinstance(params, dict) or params.keys() != {"projectId", "environment", "directory"}:
+                    raise ValueError
+                project_target(params)
+            except ValueError:
+                return packet(rid, code=-32602, message="Invalid project inspection parameters.")
+            try:
+                return packet(rid, result=inspect_project(params))
+            except ProjectDestinationError:
+                return packet(rid, code=-32013, message="Unsafe destination or conflicting identity.")
+            except ProjectBusy:
+                return packet(rid, code=-32015, message="Deployment busy or changed during inspection.")
+            except (OSError, ValueError, RecursionError):
+                return packet(rid, code=-32019, message="Cannot verify the release or application lock.")
         if isinstance(self.transfer, ProjectTransfer) and method not in PROJECT_METHODS:
             return self.error(rid, -32015, "Finish the current project transfer first.")
         if method in VIDEO_METHODS:

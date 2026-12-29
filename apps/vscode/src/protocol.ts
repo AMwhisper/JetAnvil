@@ -109,6 +109,7 @@ export type Discovery = {
     | "artifacts"
     | "project"
     | "process"
+    | "explorer"
     | "engine"
     | "deployment"
     | "image"
@@ -193,7 +194,62 @@ export type ProjectProcessView = {
   shell?: ProcessView;
   error?: string;
 };
+export const processPhases = {
+  starting: "Starting",
+  running: "Running",
+  stopping: "Stopping",
+  stopped: "Stopped",
+  exited: "Exited",
+  lost: "Connection lost",
+} satisfies Record<ProcessView["status"], string>;
+
+export type ExplorerRow = {
+  key: string;
+  projectId: string;
+  alias?: string;
+  name: string;
+  environment: string;
+  directory?: string;
+  target?: string;
+  active: boolean;
+  member: boolean;
+  app?: ProcessView;
+  shell?: ProcessView;
+  releaseId?: string;
+  integrity?: "verified" | "changed" | "missing";
+  files?: number;
+  bytes?: number;
+  checkedAt?: string;
+  busy?: boolean;
+  error?: string;
+};
+export type ExplorerView = {
+  rows: ExplorerRow[];
+  selected: string;
+  logKey: string;
+  pinned: boolean;
+  events: string[];
+  output?: string[];
+  outputLines?: number;
+  architecture?: string;
+  error?: string;
+};
+export const explorerActions = [
+  "select",
+  "project",
+  "focus",
+  "shell",
+  "stop",
+  "closeShell",
+  "pin",
+  "follow",
+  "unfollow",
+] as const;
+export type ExplorerMessage =
+  | { type: "explorer"; action: "open" | "back" | "refresh" }
+  | { type: "explorer"; action: (typeof explorerActions)[number]; key: string };
 export type FoundationView = {
+  explorer?: ExplorerView;
   process?: ProjectProcessView;
   delivery?: ProjectDeliveryView;
   projectId: string;
@@ -262,6 +318,7 @@ export type HostMessage =
       state: Pick<ViewState, "revision" | "execution" | "canExecute" | "executionHint" | "ssh">;
     };
 export type ViewMessage =
+  | ExplorerMessage
   | { type: "ready" }
   | { type: "member" | "profile"; name: string }
   | { type: "execute" }

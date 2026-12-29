@@ -20,6 +20,7 @@ const operations = {
   workspace: "Checking remote workspace…",
   project: "Checking project files…",
   process: "Checking remote process…",
+  explorer: "Checking project releases…",
   artifacts: "Processing artifacts…",
   engine: "Processing remote engine…",
   deployment: "Processing remote deployment…",

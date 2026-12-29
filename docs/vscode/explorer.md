@@ -1,0 +1,37 @@
+# P2.20 · Device Explorer 与多工程管理
+
+在一个 VS Code 窗口里，可以同时检查同一台 SSH 主机上的多个工程。**Device Explorer** 按工程 UUID 和环境区分发布与会话。它列出当前工作区选定的成员，并保留本连接在其他环境或 Profile 中创建的会话。单独打开 Project v2 时也可以使用。工程别名和 PID 用于显示。
+
+## 用两个工程体验
+
+1. 在受信任的 VS Code 桌面窗口打开本仓库，执行 **JetAnvil: Open JetAnvil Workspace**，选择 [clock 与 counter 工作区](../../examples/processes/jetanvil.workspace.yaml)。按[远程终端指南](processes.md)将两个程序部署到同一台 Linux SSH 主机并启动。
+2. 从侧栏 **Target → Device Explorer** 或命令 **JetAnvil: Open Device Explorer** 打开设备页。顶部显示实际连接的主机、探测到的架构、运行中的应用数和 Shell 数。**Logical target** 来自 Workspace 配置。在 Ubuntu 上用回环 SSH 测试时，主机架构可能显示 `amd64`，配置目标仍可指向 Orin。
+3. 选择 `clock`，展开 **Project and release IDs** 核对完整标识符。点 **Pin logs** 后切到 `counter`。**Pinned to** 仍指向 `clock`。点击 **Show terminal** 会切到 `counter` 的应用终端。按 Enter 增加计数，点击 **Stop** 只会停止 `counter` 的应用。检查 `clock` 的 PID 和运行时长。
+4. 点击 **Open project** 将所选成员设为部署和启动目标。先用 **Preview changes** 检查本地文件和当前发布，再选择 **Start** 或 **Debug**。**Back to project** 返回带 **Editing** 标记的工程。只在设备页选择另一行会保留原来的编辑目标。
+5. 执行 **JetAnvil: Refresh Device Explorer** 或点 **Refresh** 重新核验远端。发布新版本后，如果应用或 Shell 仍在旧版本目录中运行，对应会话下方会出现提示。需要新版本时，在工程页核对版本后手动 **Restart**，或关闭并重新打开 Shell。
+
+## 如何判断当前状态
+
+| 界面 | 含义和处理 |
+| --- | --- |
+| **Deployed release** | 远端工程目录的 `current` 所指版本。展开会话详情可查看启动时的发布 ID。两者可能不同 |
+| **Verified** | 当前发布与远端清单相符。**Manifest** 给出清单中的文件数和字节数。**Last checked** 使用 UTC |
+| **Changed** | 文件内容、执行权限或目录树与清单不符。检查在发布目录中生成的文件，将运行时日志和缓存移到目录之外，再预览变更 |
+| **Not deployed** / **Check failed** | 前者表示没有活动发布。后者表示未能核实，查看该行错误并检查目录归属、权限或锁状态。其他成员仍可单独显示检查结果 |
+| **Idle** / **In use elsewhere** | 检查时无应用锁，或有另一个会话持有应用锁。请在原连接中管理其他会话。状态只反映该 SSH 账号、Linux PID 命名空间内的 JetAnvil 应用锁 |
+| **Session only** | 当前 Profile 或环境未选中该成员。可以管理本连接已有的会话。需切回原来的选择才能发布或启动 |
+
+**打开已连接的设备页和手动刷新都会读取远端发布目录。** Runner 的可选 `project.inspect` 操作只接收工程 UUID、环境和部署目录。它核对清单、SHA-256、文件树和应用锁，使用已有的部署目录规则，包含本次会话的目录覆盖。检查不会上传文件、创建目录或授予启动权限。大文件校验可能耗时。取消时会等当前工程的响应返回，保留上次结果和终端连接。检查发现已批准的版本发生变化时，需要重新预览。
+
+## 日志和终端
+
+- **Project logs** 默认显示本连接的发布与会话事件。每个工程和环境最多保留 50 条事件，按最近更新最多保留 128 组。**Pin logs** 固定来源，**Unpin logs** 恢复跟随当前选择。
+- **Follow output** 只适用于正在普通模式运行的应用。核对主机、工程和 PID 后确认。一次只能订阅一个应用，只显示确认后的新输出，最多保留 100 行，每行最多 512 个 UTF-16 代码单元。应用输出可能含终端回显和敏感信息。隐藏面板、离开设备页、切换日志来源、停止跟随或结束应用会清除该输出缓存。原生终端的滚动历史独立保留。
+- **Show terminal** 打开应用或调试器的已有终端。**Show shell** 和 **Close shell** 管理独立 Bash。输入、调试器交互和 Shell 内容留在原生终端。扩展公开的状态快照和 **Output → JetAnvil** 不包含跟随的应用正文。
+- **Disconnect** 结束这条连接管理的全部会话并清空事件和输出。重连后重新读取已部署版本。扩展不会自动恢复运行或接管其他 SSH 连接的进程。
+
+## Ubuntu 回环验收
+
+准备 [VSIX 和回环依赖](../../README.md#验收安装版扩展)，在仓库根目录运行 `npm run vscode:processes`。也可在命令后附加 `-- /path/to/project-a /path/to/project-b`。测试在隔离配置中安装 VSIX，使用本机临时 SSH 服务和工程副本。每个副本增加一个[诊断入口](../../apps/vscode/test/host/probe.py)，仅对原工程的 Python 文件做编译检查。
+
+验收覆盖两份发布的逐文件校验、独立终端、跨工程日志固定、过期指令拒绝、断点和单步、单文件更新后版本差异、远端目录变更、断开与重连。实际工程入口、硬件外设和 Jetson 运行时需要在目标环境另行验证。

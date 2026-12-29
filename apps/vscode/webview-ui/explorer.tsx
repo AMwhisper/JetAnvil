@@ -1,0 +1,520 @@
+import { useLayoutEffect, useRef } from "react";
+import type { ExplorerRow, ExplorerView, ProcessView, ViewMessage, ViewState } from "../src/protocol.ts";
+import { DiscoveryControl } from "./device.tsx";
+import { processPhases as phases } from "../src/protocol.ts";
+import { active, phaseTone } from "./project-process.tsx";
+import { Chevron, fileSize } from "./ui.tsx";
+
+type Send = (message: ViewMessage) => void;
+type PanelProps = { disabled: boolean; send: Send };
+
+function application(row: ExplorerRow) {
+  const { app } = row;
+  if (row.busy && !active(app)) return { tone: "warning", label: "In use elsewhere" };
+  if (!app)
+    return row.busy === false ? { tone: "muted", label: "Idle" } : { tone: "muted", label: "Unknown" };
+  const label = app.status === "running" && app.mode === "debug" ? "Debugging" : phases[app.status];
+  return { tone: phaseTone(app), label };
+}
+
+function Status({ row }: { row: ExplorerRow }) {
+  const { tone, label } = application(row);
+  return <span className={"status " + tone}>{label}</span>;
+}
+
+function projectName(row: ExplorerRow) {
+  return row.alias && row.alias.toLowerCase() !== row.name.toLowerCase()
+    ? row.name + " · " + row.alias
+    : row.name;
+}
+
+function releaseLabel(row: ExplorerRow) {
+  if (row.error) return "Check failed";
+  if (row.integrity === "missing") return "Not deployed";
+  if (!row.releaseId) return "Not checked";
+  return row.releaseId.slice(0, 12);
+}
+
+function ProjectList({
+  explorer,
+  connected,
+  disabled,
+  send,
+}: PanelProps & {
+  explorer: ExplorerView;
+  connected: boolean;
+}) {
+  return (
+    <aside className="explorer-list" aria-label="Workspace projects">
+      <div className="row explorer-caption">
+        Projects <span>{explorer.rows.length}</span>
+      </div>
+      {explorer.rows.map((row) => (
+        <button
+          key={row.key}
+          disabled={disabled}
+          aria-pressed={row.key === explorer.selected}
+          title={projectName(row) + " · " + row.environment + " · " + row.projectId}
+          onClick={() => send({ type: "explorer", action: "select", key: row.key })}
+        >
+          <strong>{projectName(row)}</strong>
+          <span className="muted">
+            {row.environment}
+            {row.active ? " · Editing" : !row.member && " · Session only"}
+            {connected && active(row.shell) && " · Shell"}
+          </span>
+          {connected && (
+            <span className="row explorer-list-state">
+              <Status row={row} />
+              <code className={row.error ? "failed" : row.integrity === "changed" ? "warning" : "muted"}>
+                {releaseLabel(row)}
+              </code>
+            </span>
+          )}
+        </button>
+      ))}
+    </aside>
+  );
+}
+
+function Session({ session, row, disabled, send }: PanelProps & { session: ProcessView; row: ExplorerRow }) {
+  const shell = session.mode === "shell";
+  const name = shell ? "Remote shell" : session.mode === "debug" ? "Python debugger" : "Application";
+  const canAct = !disabled && session.status === "running";
+  return (
+    <div className="explorer-session">
+      <div className="row">
+        <div className="controls">
+          <strong>{name}</strong>
+          {session.pid && active(session) && <code>PID {session.pid}</code>}
+          {session.exitCode !== undefined && <span>Exit code {session.exitCode}</span>}
+          {shell && <span className="muted">{phases[session.status]}</span>}
+        </div>
+        {active(session) && (
+          <div className="controls" role="group" aria-label={name + " actions"}>
+            <button
+              className="secondary discover"
+              disabled={!canAct}
+              onClick={() => send({ type: "explorer", action: shell ? "shell" : "focus", key: row.key })}
+            >
+              <svg aria-hidden="true" viewBox="0 0 16 16">
+                <rect x="1" y="2" width="14" height="12" rx="1.5" />
+                <path d="m4 5 3 3-3 3m4 0h4" />
+              </svg>
+              {shell ? "Show shell" : "Show terminal"}
+            </button>
+            <button
+              className="stop"
+              disabled={!canAct}
+              onClick={() => send({ type: "explorer", action: shell ? "closeShell" : "stop", key: row.key })}
+            >
+              {shell ? "Close shell" : "Stop"}
+            </button>
+          </div>
+        )}
+      </div>
+      <details>
+        <summary>
+          <Chevron /> Session <code>{session.sessionId?.slice(0, 8) ?? "pending"}</code> · Release{" "}
+          <code>{session.releaseId.slice(0, 12)}</code>
+        </summary>
+        {session.sessionId && (
+          <div>
+            Session ID <code>{session.sessionId}</code>
+          </div>
+        )}
+        <div>
+          Release ID <code>{session.releaseId}</code>
+        </div>
+      </details>
+      {active(session) && row.releaseId && session.releaseId !== row.releaseId && (
+        <div className="warning">This session uses a different release from the current deployment.</div>
+      )}
+      {session.error && (
+        <div className="blocked" role="alert">
+          {session.error}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Deployment({
+  row,
+  connected,
+  disabled,
+  send,
+}: PanelProps & { row: ExplorerRow; connected: boolean }) {
+  const directory = row.directory && (row.directory.startsWith("/") ? "" : "~/") + row.directory;
+  return (
+    <section className="explorer-deployment" aria-label="Selected project">
+      <div className="row">
+        <div className="controls">
+          <h2>{projectName(row)}</h2>
+          <span className="badge planned">{row.environment}</span>
+          {connected && <Status row={row} />}
+        </div>
+        {row.member && (
+          <button
+            className="secondary"
+            disabled={disabled}
+            title="Review files, deploy, start or debug this project"
+            onClick={() => send({ type: "explorer", action: "project", key: row.key })}
+          >
+            Open project
+          </button>
+        )}
+      </div>
+      {!row.member && <p className="muted">This session belongs to another environment or profile.</p>}
+      {connected && (
+        <>
+          <dl className="explorer-fields">
+            <div>
+              <dt>Deployed release</dt>
+              <dd>
+                <code>{releaseLabel(row)}</code>
+              </dd>
+            </div>
+            <div>
+              <dt>Integrity</dt>
+              <dd className={row.error ? "failed" : row.integrity === "verified" ? "succeeded" : "warning"}>
+                {row.error
+                  ? "Unavailable"
+                  : row.integrity === "verified"
+                    ? "Verified"
+                    : row.integrity === "changed"
+                      ? "Changed"
+                      : "—"}
+              </dd>
+            </div>
+            <div>
+              <dt>Manifest</dt>
+              <dd>
+                {row.releaseId && row.files !== undefined && row.bytes !== undefined
+                  ? row.files + (row.files === 1 ? " file" : " files") + " · " + fileSize(row.bytes)
+                  : "—"}
+              </dd>
+            </div>
+            <div>
+              <dt>Last checked</dt>
+              <dd>
+                {row.checkedAt ? (
+                  <time dateTime={row.checkedAt} title={row.checkedAt}>
+                    {row.checkedAt.slice(11, 19)} UTC
+                  </time>
+                ) : (
+                  "—"
+                )}
+              </dd>
+            </div>
+          </dl>
+          {row.error && (
+            <div className="blocked" role="alert">
+              {row.error}
+            </div>
+          )}
+          {row.integrity === "changed" && (
+            <p className="warning">
+              The remote files differ from the release manifest. Review changes before launching.
+            </p>
+          )}
+          {row.busy && !active(row.app) && (
+            <p className="warning">
+              Another session holds this application lock. Manage it from its original connection.
+            </p>
+          )}
+          {row.member && !row.app && !row.shell && !row.busy && !row.error && (
+            <p className="muted">Open the project to preview changes, deploy files or launch a session.</p>
+          )}
+        </>
+      )}
+      {directory && (
+        <div className="explorer-path">
+          <span className="muted">Release path</span> <code>{directory}/current</code>
+        </div>
+      )}
+      <details>
+        <summary>
+          <Chevron /> Project and release IDs
+        </summary>
+        <div>
+          Project ID <code>{row.projectId}</code>
+        </div>
+        {connected && row.releaseId && (
+          <div>
+            Release ID <code>{row.releaseId}</code>
+          </div>
+        )}
+      </details>
+      {row.target && <div className="explorer-target muted">Configured target · {row.target}</div>}
+      {connected && row.app && <Session row={row} session={row.app} disabled={disabled} send={send} />}
+      {connected && row.shell && <Session row={row} session={row.shell} disabled={disabled} send={send} />}
+    </section>
+  );
+}
+
+// Preserve a reader's scroll position until they return to the end of the log.
+function LogTail({ lines, label }: { lines: string[]; label: string }) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  useLayoutEffect(() => {
+    const el = viewport.current;
+    if (el && follow.current) el.scrollTop = el.scrollHeight;
+  }, [lines]);
+  return (
+    <div
+      ref={viewport}
+      className="explorer-lines"
+      tabIndex={0}
+      role="log"
+      aria-label={label}
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 12;
+      }}
+    >
+      {lines.map((text, i) => {
+        const dated = label === "Project events" && text.slice(23, 27) === "Z · ";
+        return (
+          <div key={i}>
+            {dated && (
+              <time dateTime={text.slice(0, 24)} title={text.slice(0, 24)}>
+                {text.slice(11, 19)}{" "}
+              </time>
+            )}
+            <span>{dated ? text.slice(27) : text}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Logs({
+  explorer,
+  source,
+  disabled,
+  send,
+}: PanelProps & { explorer: ExplorerView; source: ExplorerRow }) {
+  const { events, output, pinned } = explorer;
+  const canFollow = source.app?.status === "running" && source.app.mode === "run";
+  const following = canFollow && !!output;
+  return (
+    <section className="explorer-logs" aria-label="Project logs">
+      <div className="row">
+        <h3 className="controls">
+          <svg aria-hidden="true" viewBox="0 0 16 16">
+            <path d="M2 3.5h12m-12 4h12M2 11.5h6m3 2 3-2-3-2" />
+          </svg>
+          Project logs
+          <span className="muted">UTC</span>
+        </h3>
+        <div className="controls">
+          <button
+            className="follow"
+            aria-pressed={pinned}
+            disabled={disabled}
+            onClick={() => send({ type: "explorer", action: "pin", key: source.key })}
+            title="Keep this project's logs visible while inspecting another project"
+          >
+            <svg aria-hidden="true" viewBox="0 0 16 16">
+              <path d="M9 2l5 5m-4-4L6 6H3l7 7v-3l3-4M6 10l-4 4" />
+            </svg>
+            {pinned ? "Unpin logs" : "Pin logs"}
+          </button>
+          {canFollow && (
+            <button
+              className="secondary"
+              disabled={disabled}
+              onClick={() =>
+                send({ type: "explorer", action: following ? "unfollow" : "follow", key: source.key })
+              }
+            >
+              {following ? "Stop following" : "Follow output"}
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="controls explorer-source">
+        <span className={pinned ? "planned" : "muted"}>{pinned ? "Pinned to" : "Source"}</span>
+        <strong>{projectName(source)}</strong>
+        <span className="muted">{source.environment}</span>
+        {active(source.app) && source.app?.pid && <code>PID {source.app.pid}</code>}
+      </div>
+      {events.length ? (
+        <LogTail lines={events} label="Project events" />
+      ) : (
+        <p className="muted">No events for this project on this connection.</p>
+      )}
+      {following && (
+        <>
+          <h4>Application output</h4>
+          {output.length ? (
+            <LogTail key={source.app?.sessionId} lines={output} label="Application output" />
+          ) : (
+            <p className="muted">Waiting for new application output…</p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+export function DeviceExplorer({
+  state,
+  explorer,
+  send,
+}: {
+  state: ViewState;
+  explorer: ExplorerView;
+  send: Send;
+}) {
+  const { ssh, discovery, foundation } = state;
+  const connected = !!(ssh?.connected && ssh.host);
+  const disabled = !!discovery?.busy || state.loading;
+  const selected = explorer.rows.find((row) => row.key === explorer.selected);
+  const source = explorer.rows.find((row) => row.key === explorer.logKey);
+  const sessions = explorer.rows.filter((row) => row.app?.status === "running").length;
+  const shells = explorer.rows.filter((row) => row.shell?.status === "running").length;
+  const error = ssh?.error ?? explorer.error ?? discovery?.error ?? state.error;
+  return (
+    <main className="explorer">
+      <header>
+        <div className="row">
+          <div className="breadcrumb">
+            <button
+              className="link"
+              disabled={disabled}
+              onClick={() => send({ type: "explorer", action: "back" })}
+            >
+              <svg className="brand" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M1 6h9V4h13v6h-4a5 5 0 0 0-5 5v.5l5 2.5v2H5v-2l5-2.5V14H9C5 14 2 11 1 6Z" />
+              </svg>
+              Back to project
+            </button>
+            <span>/</span>
+            <span>
+              {state.project} · {state.environment}
+            </span>
+          </div>
+          <div className="controls muted">
+            {foundation?.workspace}
+            {foundation?.profile && " · " + foundation.profile}
+          </div>
+        </div>
+        <div className="row explorer-title">
+          <h1>Device Explorer</h1>
+          <div className="controls">
+            {discovery?.busy ? (
+              <DiscoveryControl state={state} send={send} />
+            ) : connected ? (
+              <>
+                <button
+                  className="secondary"
+                  disabled={disabled}
+                  title="End all sessions on this connection"
+                  onClick={() => send({ type: "sshDisconnect" })}
+                >
+                  Disconnect
+                </button>
+                <button
+                  className="primary discover"
+                  disabled={disabled}
+                  onClick={() => send({ type: "explorer", action: "refresh" })}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 16 16">
+                    <path d="M14 2v4h-4M14 6a6 6 0 1 0 0 4" />
+                  </svg>
+                  Refresh
+                </button>
+              </>
+            ) : (
+              <>
+                {ssh?.host && (
+                  <button
+                    className="secondary"
+                    disabled={disabled}
+                    onClick={() => send({ type: "sshReconnect" })}
+                  >
+                    Reconnect
+                  </button>
+                )}
+                <button className="primary" disabled={disabled} onClick={() => send({ type: "sshConnect" })}>
+                  Connect via SSH
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+        {error && (
+          <div className="notice blocked" role="alert">
+            {error}
+          </div>
+        )}
+      </header>
+      <div className="box explorer-view">
+        <div className="explorer-host">
+          <div className="row">
+            <div className="controls">
+              <svg aria-hidden="true" viewBox="0 0 16 16">
+                <rect x="3" y="3" width="10" height="10" rx="1" />
+                <path d="M6 1v2m4-2v2m-4 10v2m4-2v2M1 6h2m-2 4h2m10-4h2m-2 4h2M6 6h4v4H6Z" />
+              </svg>
+              <strong>{connected ? ssh.host : "No SSH connection"}</strong>
+              {connected && explorer.architecture && <code>{explorer.architecture}</code>}
+              <span className={"status " + (connected ? "succeeded" : "muted")}>
+                {connected ? "Connected" : "Offline"}
+              </span>
+            </div>
+            {foundation?.device && <span className="muted">Logical target · {foundation.device}</span>}
+          </div>
+          {connected ? (
+            <div className="controls muted">
+              <span>
+                {sessions} running {sessions === 1 ? "application" : "applications"}
+              </span>
+              <span>
+                {shells} open {shells === 1 ? "shell" : "shells"}
+              </span>
+              {(sessions > 0 || shells > 0) && (
+                <span>Disconnecting ends all sessions on this connection.</span>
+              )}
+            </div>
+          ) : (
+            <div className="muted">
+              {ssh?.host && (
+                <>
+                  Last host · <code>{ssh.host}</code>.{" "}
+                </>
+              )}
+              Connect to check deployments and manage sessions.
+            </div>
+          )}
+        </div>
+        <div className="explorer-body">
+          <div className="explorer-sidebar">
+            <ProjectList explorer={explorer} connected={connected} disabled={disabled} send={send} />
+          </div>
+          <div className="explorer-inspector">
+            {selected ? (
+              <Deployment
+                key={selected.key}
+                row={selected}
+                connected={connected}
+                disabled={disabled}
+                send={send}
+              />
+            ) : (
+              <p className="explorer-deployment muted">
+                {explorer.rows.length ? "Select a project to inspect." : "No projects in this workspace."}
+              </p>
+            )}
+            {connected && source && (
+              <Logs key={source.key} explorer={explorer} source={source} disabled={disabled} send={send} />
+            )}
+          </div>
+        </div>
+      </div>
+    </main>
+  );
+}

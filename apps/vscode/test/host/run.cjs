@@ -1072,6 +1072,8 @@ async function inspectSSH(api) {
       "processCloseShell",
       "processFocus",
       "processList",
+      "deviceExplorer",
+      "refreshDeviceExplorer",
     ])
       assert.equal(await command(op, { pid: 1, command: "ignored" }), undefined);
     checks.push("Restricted Mode · SSH, workspace writes, deployment and inference denied");

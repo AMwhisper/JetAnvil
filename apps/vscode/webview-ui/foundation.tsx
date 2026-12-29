@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { DeviceExplorer } from "./explorer.tsx";
 import type { FoundationView, ProjectDeliveryView, ViewMessage, ViewState } from "../src/protocol.ts";
 import { ProjectProcesses } from "./project-process.tsx";
 import { Chevron, fileSize } from "./ui.tsx";
@@ -422,6 +423,9 @@ function Dependencies({ view }: { view: FoundationView }) {
 export function Foundation({ state, view, send }: { state: ViewState; view: FoundationView; send: Send }) {
   const { loading, dirty, error, issues, project, environment, environments } = state;
   const disabled = loading || !!state.discovery?.busy;
+  const explorer = state.discovery?.allowed && view.explorer;
+  if (explorer && state.tab === "device")
+    return <DeviceExplorer state={state} explorer={explorer} send={send} />;
   return (
     <main className="foundation">
       <header>
@@ -448,6 +452,20 @@ export function Foundation({ state, view, send }: { state: ViewState; view: Foun
             {view.device && <span className="muted">Device · {view.device}</span>}
           </div>
           <div className="controls">
+            {explorer && (
+              <button
+                className="secondary discover"
+                disabled={disabled}
+                onClick={() => send({ type: "explorer", action: "open" })}
+              >
+                <svg aria-hidden="true" viewBox="0 0 16 16">
+                  <rect x="1.5" y="2" width="13" height="5" rx="1" />
+                  <rect x="1.5" y="9" width="13" height="5" rx="1" />
+                  <path d="M4 4.5h1M4 11.5h1" />
+                </svg>
+                Device Explorer
+              </button>
+            )}
             <button
               className="secondary"
               disabled={disabled}

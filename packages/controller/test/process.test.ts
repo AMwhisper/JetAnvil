@@ -323,6 +323,49 @@ it("still closes a canceled project channel when there are no dependent sessions
   expect(connection.connected).toBe(false);
 });
 
+it("drains a canceled read-only inspection even without other sessions", async () => {
+  const { connection } = await deployed();
+  const { signal } = cancelDuring("project.inspect");
+  await expect(connection.inspectProject(first, signal)).rejects.toMatchObject({ name: "AbortError" });
+  await expect(connection.inspectProject(second)).resolves.toMatchObject({ ...second, integrity: "missing" });
+});
+
+it("inspects independent releases, detects another PTY and preserves it when the read is canceled", async () => {
+  const { connection, deploy, dir } = await deployed();
+  const a = await deploy(first);
+  const b = await deploy(second);
+  const process = await connection.startProcess(a, vi.fn());
+  const { signal, sent } = cancelDuring("project.inspect");
+  await expect(connection.inspectProject(second, signal)).rejects.toMatchObject({ name: "AbortError" });
+  expect(sent).toEqual(["project.inspect"]);
+  expect(connection.connected).toBe(true);
+  const [one, two] = await Promise.all([connection.inspectProject(first), connection.inspectProject(second)]);
+  expect(one).toMatchObject({
+    ...first,
+    releaseId: a.releaseId,
+    integrity: "verified",
+    files: 1,
+    busy: true,
+  });
+  expect(two).toMatchObject({
+    ...second,
+    releaseId: b.releaseId,
+    integrity: "verified",
+    files: 1,
+    busy: false,
+  });
+  expect(one.bytes).toBeGreaterThan(0);
+  expect(one.bytes).toBe(two.bytes);
+  writeFileSync(join(dir, second.directory, "current", runtime.entry), "edited");
+  await expect(connection.inspectProject(second)).resolves.toEqual({ ...two, integrity: "changed" });
+  await expect(connection.inspectProject({ ...first, directory: second.directory })).rejects.toThrow(
+    /ownership/,
+  );
+  await expect(connection.inspectProject(first)).resolves.toEqual(one);
+  expect(await process.stop()).toEqual({ status: "stopped" });
+  await expect(connection.inspectProject(first)).resolves.toEqual({ ...one, busy: false });
+});
+
 it("controls two independent PTYs, restarts one project and keeps the parent available", async () => {
   const { connection, deploy } = await deployed();
   const a = await deploy(first);

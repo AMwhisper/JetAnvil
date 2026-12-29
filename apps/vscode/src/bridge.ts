@@ -1,6 +1,7 @@
 import { taskNames, type TaskName } from "@jetanvil/core";
 import {
   processActions,
+  explorerActions,
   scenarioLabels,
   type Scenario,
   type ViewMessage,
@@ -51,6 +52,21 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
     case "execute":
     case "showLogs":
       return { type };
+    case "explorer": {
+      const { action, key } = raw as Record<string, unknown>;
+      if (action === "open" || action === "back" || action === "refresh") return { type, action };
+      const known = explorerActions.find((item) => item === action);
+      if (
+        known &&
+        typeof key === "string" &&
+        !/\/(constructor|prototype)$/.test(key) &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/[a-z][a-z0-9_-]{0,63}$/.test(
+          key,
+        )
+      )
+        return { type, action: known, key };
+      break;
+    }
     case "process": {
       const action = processActions.find((key) => key === (raw as Record<string, unknown>).action);
       if (action) return { type, action };

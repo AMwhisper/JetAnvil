@@ -16,7 +16,8 @@ import {
   taskNames,
   type TaskName,
 } from "@jetanvil/core";
-import { isDeviceId, isScenario, isSelection, isTask } from "./bridge.ts";
+import { DeviceExplorer } from "./device-explorer.ts";
+import { parseMessage, isDeviceId, isScenario, isSelection, isTask } from "./bridge.ts";
 import { ArtifactSelection, pickedSource, transferBytes } from "./artifacts.ts";
 import { DiscoveryService } from "./discovery.ts";
 import { pickCapture, pickStreamFps } from "./camera.ts";
@@ -44,6 +45,7 @@ import type {
   Binding,
   DeviceId,
   Discovery,
+  ExplorerMessage,
   EngineOperation,
   DeploymentOperation,
   MediaAction,
@@ -103,7 +105,13 @@ class Workspace {
       this.output.appendLine(warning);
       void window.showWarningMessage(warning);
     },
+    () => {
+      const state = this.current;
+      if (state?.tab === "device" && !state.loading && state.revision === this.revision)
+        this.publish(state, false);
+    },
   );
+  private readonly explorer = new DeviceExplorer(this.sessions);
   private readonly artifacts = new ArtifactSelection();
   private readonly engines = new EngineSession();
   private lastHost?: string;
@@ -123,6 +131,11 @@ class Workspace {
           deployment.job.status === "running"
         )
           this.cancelProbe();
+      },
+      () => {
+        // A hidden Webview must not retain an application output subscription.
+        this.sessions.logs.unfollow();
+        if (this.current?.foundation?.explorer?.output) this.publish(this.current, false);
       },
     );
     this.client = new PreviewClient(context.asAbsolutePath("dist"));
@@ -219,6 +232,12 @@ class Workspace {
     register("sshConnect", () => this.connect(false));
     register("sshReconnect", () => this.connect(true));
     register("sshDisconnect", () => this.disconnect());
+    register("deviceExplorer", (arg) => {
+      if (arg === undefined) return this.explorerAction({ type: "explorer", action: "open" });
+      const intent = parseMessage(arg, this.current?.revision);
+      if (intent?.type === "explorer") return this.explorerAction(intent);
+    });
+    register("refreshDeviceExplorer", () => this.explorerAction({ type: "explorer", action: "refresh" }));
     register("projectDirectory", () => this.chooseDirectory());
     register("projectPreview", () => this.publishFiles(false));
     register("projectDeploy", () => this.publishFiles(true));
@@ -276,6 +295,8 @@ class Workspace {
     const state = this.current && structuredClone(this.current);
     // This API is visible to other extensions. Only the JetAnvil Webview
     // needs the filename and preview of the user's local media.
+    const explorer = state?.foundation?.explorer;
+    if (explorer?.output) explorer.output = [];
     const image = state?.ssh?.deployment?.image;
     if (image) {
       image.preview = "";
@@ -374,6 +395,7 @@ class Workspace {
     if (file && same(this.uri, file)) return;
     if (file) return this.load(file);
     this.invalidate();
+    this.explorer.reset();
     this.uri = undefined;
     this.selection = undefined;
     this.current = undefined;
@@ -402,7 +424,8 @@ class Workspace {
     this.invalidate();
     // Members of one workspace can share the authenticated session, never the approved file plan.
     const sameGroup = selection && selection.path === this.selection?.path;
-    if (this.uri && !same(this.uri, file) && !sameGroup) {
+    if (this.uri && !sameGroup && (!same(this.uri, file) || selection?.path !== this.selection?.path)) {
+      this.explorer.reset();
       void this.sessions.close();
       void this.remote.close();
     }
@@ -413,7 +436,7 @@ class Workspace {
     this.selection = selection;
     this.yaml = undefined;
     this.current = undefined;
-    this.candidates = [];
+    if (!this.remote.connected) this.candidates = [];
     this.probeError = undefined;
     this.inputs = new Inputs();
     if (demo) this.inputs.set("", { kind: "simulation", scenario: "after-release" });
@@ -424,6 +447,7 @@ class Workspace {
 
   private invalidate() {
     clearTimeout(this.timer);
+    this.explorer.leave();
     this.delivery = undefined;
     this.artifacts.clear();
     this.engines.clear();
@@ -481,7 +505,13 @@ class Workspace {
             this.delivery,
             state.dirty ? "Save jetanvil.yaml first." : undefined,
           )
-        : state.foundation;
+        : state.foundation && { ...state.foundation, explorer: undefined };
+    if (foundation && this.delivery && workspace.isTrusted) {
+      foundation.explorer = this.explorer.view(
+        ssh.connected,
+        this.candidates.find((d) => d.id === "local")?.architecture,
+      );
+    }
     this.current = { ...state, foundation, canExecute, executionHint: hint, discovery, ssh };
     if (updateTree) {
       this.setRemoteCommands(ssh.engine?.actions ?? [], ssh.deployment?.actions ?? []);
@@ -570,7 +600,7 @@ class Workspace {
     this.probeError = undefined;
     void commands.executeCommand("setContext", "jetanvil.probing", true);
     if (focus) this.panel.show();
-    this.publish({ ...state, tab: focus ? "device" : state.tab, revision });
+    this.publish({ ...state, tab: focus && !state.foundation ? "device" : state.tab, revision });
     try {
       const work = perform(abort.signal);
       this.pendingProbe = work;
@@ -592,8 +622,14 @@ class Workspace {
                   : "Device probe canceled."
         : message(error);
       if (kind === "connect" || kind === "workspace") this.remote.error = issue;
-      else if (kind === "project") this.delivery?.clear(issue);
-      else if (kind === "process" && this.delivery) this.delivery.processError = issue;
+      else if (kind === "explorer")
+        this.explorer.error = abort.signal.aborted
+          ? "Release check canceled. Previous results retained."
+          : issue;
+      else if (kind === "project" && this.delivery) {
+        this.explorer.invalidate(this.delivery.key);
+        this.delivery.clear(issue);
+      } else if (kind === "process" && this.delivery) this.delivery.processError = issue;
       else if (kind === "artifacts") this.artifacts.result = { error: issue };
       else this.probeError = issue;
       this.output.appendLine(issue);
@@ -610,6 +646,7 @@ class Workspace {
   }
 
   private async resetConnection() {
+    this.explorer.reset();
     void this.sessions.close();
     this.delivery?.clear();
     this.engines.reset();
@@ -667,7 +704,8 @@ class Workspace {
     void this.context.workspaceState.update("sshHost", this.lastHost);
     this.candidates = reply.result;
     this.inputs = new Inputs();
-    await this.refresh(["configure"], state.environment, "device");
+    await this.refresh(["configure"], state.environment, state.foundation ? state.tab : "device");
+    if (this.current?.foundation?.explorer && this.current.tab === "device") await this.refreshExplorer();
     return structuredClone(this.candidates);
   }
 
@@ -716,6 +754,113 @@ class Workspace {
       )
         throw Error("Workspace membership changed. Reopen the workspace before continuing.");
     }
+  }
+
+  private async refreshExplorer() {
+    const client = this.remote.client;
+    if (!client || !this.remote.connected) return;
+    await this.deviceOperation(
+      "explorer",
+      async (signal) => {
+        await this.explorer.inspect(client, signal);
+        const delivery = this.delivery;
+        if (client !== this.remote.client || !delivery?.release) return;
+        const row = this.explorer.view(true).rows.find((r) => r.key === delivery.key);
+        if (row?.integrity !== "verified" || row.releaseId !== delivery.release.previous)
+          delivery.clear("Could not confirm the approved release. Preview changes again.");
+      },
+      false,
+    );
+  }
+
+  private async explorerAction(intent: ExplorerMessage) {
+    const state = this.current;
+    const view = state?.foundation?.explorer;
+    if (
+      !workspace.isTrusted ||
+      !state ||
+      !view ||
+      !this.delivery ||
+      this.stopped ||
+      state.loading ||
+      this.probe ||
+      this.confirming ||
+      this.controller.activeId ||
+      state.revision !== this.revision
+    )
+      return;
+    const { action } = intent;
+    if (action === "open" || action === "refresh" || action === "select") {
+      const entering = state.tab !== "device";
+      if (action === "select" && !this.explorer.select(intent.key)) return;
+      if (action === "open" && entering) this.explorer.select();
+      this.panel.show();
+      this.publish({ ...state, tab: "device", revision: ++this.revision });
+      if (entering || action !== "select") await this.refreshExplorer();
+      return true;
+    }
+    if (state.tab !== "device") return;
+    if (action === "back") {
+      this.show("plan");
+      return true;
+    }
+    if (!("key" in intent)) return;
+    const key = intent.key;
+    const row = view.rows.find((r) => r.key === key);
+    const logAction = action === "pin" || action === "follow" || action === "unfollow";
+    if (!row || key !== (logAction ? view.logKey : view.selected)) return;
+    if (action === "project") {
+      if (!row.member) return;
+      if (row.active) this.show("plan");
+      else if (row.alias) await this.chooseMember(row.alias);
+      return true;
+    }
+    if (!this.remote.connected) return;
+    if (action === "pin") this.explorer.togglePin();
+    else if (action === "unfollow") this.sessions.logs.unfollow();
+    else if (action === "follow") {
+      const app = row.app;
+      if (!this.panel.visible || app?.mode !== "run" || app.status !== "running" || !app.sessionId) return;
+      this.confirming = true;
+      try {
+        const answer = await window.showQuickPick(["Follow Output", "Cancel"], {
+          title: ["JetAnvil", this.remote.label, row.name, row.environment, "PID " + app.pid].join(" · "),
+          placeHolder:
+            "Future application output can include sensitive text and terminal echo. Follow only a trusted application.",
+        });
+        if (
+          answer !== "Follow Output" ||
+          this.stopped ||
+          !workspace.isTrusted ||
+          !this.panel.visible ||
+          state.revision !== this.revision ||
+          this.current?.tab !== "device" ||
+          this.current.foundation?.explorer?.logKey !== key ||
+          !this.remote.connected ||
+          !this.sessions.follow(key, app.sessionId)
+        )
+          return;
+      } finally {
+        this.confirming = false;
+      }
+    } else {
+      // Only control a specific session owned by this connection. Never take a
+      // terminal command, PID, path or remote session ID from the Webview.
+      const shell = action === "shell" || action === "closeShell";
+      const session = this.sessions.get(key, shell ? "shell" : "app");
+      const shown = shell ? row.shell : row.app;
+      if (
+        !shown?.sessionId ||
+        session?.view.sessionId !== shown.sessionId ||
+        session.view.status !== "running"
+      )
+        return;
+      if (action === "stop" || action === "closeShell") await session.stop();
+      else session.focus();
+      return true;
+    }
+    this.publish({ ...state, revision: ++this.revision });
+    return true;
   }
 
   private async projectAction(action: ProcessAction) {
@@ -887,7 +1032,9 @@ class Workspace {
         delivery.view.progress = progress;
         this.publish(this.current, false);
       });
-      if (client !== this.remote.client) throw Error("SSH session changed. Preview changes again.");
+      if (client !== this.remote.client || delivery !== this.delivery)
+        throw Error("SSH session changed. Preview changes again.");
+      this.explorer.record(result, write);
       this.output.appendLine(
         [
           tag,
@@ -1464,6 +1611,7 @@ class Workspace {
             foundation.lock,
           );
           foundation.delivery = this.delivery.view;
+          this.explorer.configure(project, env, catalog, this.directories);
         }
         this.diagnostics.delete(file);
         this.publish({
@@ -1555,6 +1703,10 @@ class Workspace {
 
   private show(tab: Tab) {
     if (!this.current) return this.discoverIfNeeded();
+    if (this.current.foundation?.explorer) {
+      if (tab === "device") return this.explorerAction({ type: "explorer", action: "open" });
+      this.explorer.leave();
+    }
     this.panel.show();
     this.publish({ ...this.current, tab });
     return this.current.preview?.plan;
@@ -1650,6 +1802,7 @@ class Workspace {
     if (this.current?.revision !== this.revision) return;
     if (m.type === "liveInput" && !this.current.foundation) return this.liveInput(m.action);
     if (this.probe && !["tab", "cancelProbe", "showLogs"].includes(m.type)) return;
+    if (m.type === "explorer") return this.explorerAction(m);
     if (m.type === "process") return this.projectAction(m.action);
     if (m.type === "member") return this.chooseMember(m.name);
     if (m.type === "profile") return this.switchProfile(m.name);
@@ -1729,6 +1882,7 @@ class Workspace {
         if (m.revision === this.revision) return this.openYaml(m.path);
         break;
       case "tab":
+        if (this.current.foundation?.explorer) return this.show(m.tab);
         if (this.current) this.publish({ ...this.current, tab: m.tab });
         break;
     }

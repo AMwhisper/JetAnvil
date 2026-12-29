@@ -32,8 +32,8 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
     assert.equal(plan.directory, view().directory);
     return plan;
   };
-  async function confirm(name = "projectDeploy") {
-    const request = command(name);
+  async function confirm(name = "projectDeploy", ...args) {
+    const request = command(name, ...args);
     // Accept the extension's regular Quick Pick in the isolated test window.
     await new Promise((r) => setTimeout(r, 400));
     await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");

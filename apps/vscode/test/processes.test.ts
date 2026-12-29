@@ -219,3 +219,111 @@ it("warns if a disconnect retires a terminal before stop is acknowledged", async
   await sessions.close();
   expect(warn).toHaveBeenCalledExactlyOnceWith("metrics");
 });
+
+it("mirrors only future PTY output of the approved application, independently of names and PIDs", async () => {
+  const p = delivery();
+  const sessions = new ProjectSessions(vi.fn());
+  const run = clientFixture();
+  const other = clientFixture();
+  const shell = clientFixture();
+  const signal = new AbortController().signal;
+  const request = processRequest(p, "run");
+  const release = projectId + "/release";
+  await expect(sessions.launch(run.client, release, "shared", request, signal)).rejects.toThrow(/identity/);
+  await sessions.launch(run.client, p.key, "shared", request, signal);
+  const term = host.terminals.at(-1)!;
+  term.open(undefined);
+  await sessions.launch(shell.client, p.key, "shared", processRequest(p, "shell"), signal);
+  await sessions.launch(other.client, release, "shared", { ...request, environment: "release" }, signal);
+  expect(sessions.keys()).toEqual([p.key, release]);
+  const emit = run.startProcess.mock.calls[0]![1];
+  const otherEmit = other.startProcess.mock.calls[0]![1];
+  expect(sessions.follow(p.key, "stale")).toBe(false);
+  emit("before approval");
+  expect(sessions.logs.read(p.key).output).toBeUndefined();
+  expect(sessions.follow(p.key, run.handle.sessionId)).toBe(true);
+  expect(sessions.logs.read(p.key).output).toEqual([]);
+  term.handleInput!("private text");
+  shell.startProcess.mock.calls[0]![1]("shell command");
+  otherEmit("another project\n");
+  emit("\x1b[33mhello\x1b[0m\n");
+  expect(host.output).toHaveBeenCalledWith("\x1b[33mhello\x1b[0m\n");
+  expect(sessions.logs.read(p.key).output).toEqual(["hello"]);
+  expect(sessions.logs.read(release).output).toBeUndefined();
+  expect(JSON.stringify(sessions.logs.read(p.key))).not.toMatch(
+    /early output|private|shell command|before approval/,
+  );
+  expect(sessions.follow(release, other.handle.sessionId)).toBe(true);
+  emit("late");
+  otherEmit("second");
+  expect(sessions.logs.read(p.key).output).toBeUndefined();
+  expect(sessions.logs.read(release).output).toEqual(["second"]);
+  sessions.logs.unfollow();
+  expect(sessions.logs.read(release).output).toBeUndefined();
+  await sessions.close();
+});
+
+it.each(["debug", "shell"] as const)("never accepts a %s transcript", async (mode) => {
+  const p = delivery();
+  const sessions = new ProjectSessions(vi.fn());
+  const peer = clientFixture();
+  await sessions.launch(peer.client, p.key, "shared", processRequest(p, mode), new AbortController().signal);
+  expect(sessions.follow(p.key, peer.handle.sessionId)).toBe(false);
+  peer.startProcess.mock.calls[0]![1]("sensitive");
+  expect(JSON.stringify(sessions.logs.read(p.key))).not.toContain("sensitive");
+  expect(sessions.logs.read(p.key).output).toBeUndefined();
+  await sessions.close();
+});
+
+it("clears a subscription on stop, restart, exit and reconnect even if the old PTY emits late data", async () => {
+  const p = delivery();
+  const sessions = new ProjectSessions(vi.fn());
+  const request = processRequest(p, "run");
+  async function launch() {
+    const peer = clientFixture();
+    await sessions.launch(peer.client, p.key, "sample", request, new AbortController().signal);
+    expect(sessions.logs.read(p.key).output).toBeUndefined();
+    expect(sessions.follow(p.key, peer.handle.sessionId)).toBe(true);
+    peer.startProcess.mock.calls[0]![1]("visible\n");
+    return peer;
+  }
+  const initial = await launch();
+  const stopping = sessions.get(p.key, "app")!.stop();
+  expect(sessions.logs.read(p.key).output).toBeUndefined();
+  await stopping;
+  const next = await launch();
+  initial.startProcess.mock.calls[0]![1]("previous\n");
+  expect(sessions.logs.read(p.key).output).toEqual(["visible"]);
+  next.finished.resolve({ status: "exited", exitCode: 1 });
+  await next.handle.done;
+  expect(sessions.logs.read(p.key).output).toBeUndefined();
+  expect(sessions.keys()).toEqual([p.key]);
+  expect(sessions.follow(p.key, next.handle.sessionId)).toBe(false);
+  const old = await launch();
+  const closing = sessions.close();
+  expect(sessions.logs.read(p.key)).toEqual({ events: [] });
+  expect(sessions.keys()).toEqual([]);
+  await launch();
+  await closing;
+  old.startProcess.mock.calls[0]![1]("old host");
+  expect(sessions.logs.read(p.key).output).toEqual(["visible"]);
+  expect(sessions.logs.read(p.key).events).toHaveLength(2);
+  host.terminals.at(-1)!.close();
+  expect(sessions.logs.read(p.key).output).toBeUndefined();
+  await sessions.close();
+});
+
+it("drops application output on session loss while preserving a diagnostic lifecycle event", async () => {
+  const p = delivery();
+  const peer = clientFixture();
+  const sessions = new ProjectSessions(vi.fn());
+  await sessions.launch(peer.client, p.key, "sample", processRequest(p, "run"), new AbortController().signal);
+  expect(sessions.follow(p.key, peer.handle.sessionId)).toBe(true);
+  peer.startProcess.mock.calls[0]![1]("before loss");
+  peer.finished.resolve({ status: "lost", error: "private details" });
+  await peer.handle.done;
+  expect(sessions.logs.read(p.key).output).toBeUndefined();
+  expect(sessions.logs.read(p.key).events.at(-1)).toContain("Application lost");
+  expect(JSON.stringify(sessions.logs.read(p.key))).not.toMatch(/before loss|private/);
+  await sessions.close();
+});

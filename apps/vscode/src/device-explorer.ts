@@ -1,0 +1,227 @@
+import { destination } from "@jetanvil/discovery/deployment";
+import type { ProjectDocument } from "@jetanvil/core";
+import type { ProjectPlan, SSHConnection } from "@jetanvil/controller";
+import type { Catalog } from "./foundation.ts";
+import type { ProjectSessions } from "./processes.ts";
+import type { ExplorerRow, ExplorerView } from "./protocol.ts";
+
+type Observation = Pick<
+  ExplorerRow,
+  "releaseId" | "integrity" | "files" | "bytes" | "checkedAt" | "busy" | "error"
+>;
+type Project = Pick<
+  ExplorerRow,
+  "key" | "projectId" | "name" | "alias" | "environment" | "directory" | "target" | "member" | "active"
+> & {
+  issue?: string;
+  observed?: Observation;
+};
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const now = () => new Date().toISOString();
+const count = (n: number, label: string) => n + " " + label + (n === 1 ? "" : "s");
+
+/** One authenticated host and one workspace. Inspection never grants deployment or launch approval. */
+export class DeviceExplorer {
+  private projects = new Map<string, Project>();
+  private selected = "";
+  private pin?: string;
+  error?: string;
+  constructor(private readonly sessions: ProjectSessions) {}
+
+  configure(
+    active: ProjectDocument,
+    environment: string,
+    catalog: Catalog | undefined,
+    overrides: ReadonlyMap<string, string>,
+  ) {
+    const entries = new Map<string, Project>();
+    const activeKey = active.id + "/" + environment;
+    const add = (project: ProjectDocument, env: string, alias?: string) => {
+      if (!project.id || project.version !== 2) return;
+      const key = project.id + "/" + env;
+      const target = project.environments.get(env)?.settings.target;
+      const item: Project = {
+        key,
+        projectId: project.id,
+        name: project.name,
+        alias,
+        environment: env,
+        active: key === activeKey,
+        member: true,
+        target:
+          [target?.hardware, target?.jetpack && "JetPack " + target.jetpack, target?.architecture]
+            .filter(Boolean)
+            .join(" · ") || undefined,
+      };
+      try {
+        item.directory = destination(project, env, overrides.get(key)).directory;
+        const prior = this.projects.get(key);
+        if (prior?.directory === item.directory) item.observed = prior.observed;
+      } catch (error) {
+        item.issue = message(error);
+      }
+      entries.set(key, item);
+    };
+    if (catalog) {
+      for (const m of catalog.plan.members) add(m.project, m.environment.name, m.alias);
+    } else add(active, environment);
+    // A profile can hide a live process. Retain control of that exact session, never
+    // manufacture a workspace member or a new launch target from its display label.
+    for (const key of this.sessions.keys()) {
+      const old = this.projects.get(key);
+      if (!entries.has(key) && old) entries.set(key, { ...old, active: false, member: false });
+    }
+    this.projects = entries;
+    this.error = undefined;
+    if (!entries.has(this.selected)) this.selected = activeKey;
+    if (this.pin && !entries.has(this.pin)) this.pin = undefined;
+  }
+
+  reset() {
+    this.leave();
+    this.error = undefined;
+    this.projects = new Map(
+      [...this.projects].filter(([, p]) => p.member).map(([key, p]) => [key, { ...p, observed: undefined }]),
+    );
+    this.selected = this.activeKey();
+  }
+
+  private activeKey() {
+    return [...this.projects.values()].find((p) => p.active)?.key ?? "";
+  }
+
+  leave() {
+    this.pin = undefined;
+    this.sessions.logs.unfollow();
+  }
+
+  select(key = this.activeKey()) {
+    if (!this.projects.has(key)) return false;
+    if (this.selected !== key && !this.pin) this.sessions.logs.unfollow();
+    this.selected = key;
+    return true;
+  }
+
+  togglePin() {
+    if (this.pin && this.pin !== this.selected) this.sessions.logs.unfollow();
+    this.pin = this.pin ? undefined : this.selected;
+  }
+
+  /** Publish new observations only if the entire read still belongs to this connection. */
+  async inspect(client: SSHConnection, signal: AbortSignal) {
+    this.error = undefined;
+    const scope = this.projects;
+    const results = new Map<Project, Observation>();
+    for (const project of scope.values()) {
+      const { projectId, environment, directory, key } = project;
+      if (!directory) continue;
+      signal.throwIfAborted();
+      if (scope !== this.projects) return;
+      const app = this.sessions.get(key, "app");
+      const local = app && ["starting", "running", "stopping"].includes(app.view.status);
+      try {
+        const result = await client.inspectProject({ projectId, environment, directory }, signal);
+        results.set(project, {
+          releaseId: result.releaseId ?? undefined,
+          files: result.files,
+          bytes: result.bytes,
+          integrity: result.integrity,
+          checkedAt: now(),
+          // An observed lock held by our own process must not become an external
+          // owner when that terminal later exits.
+          busy: result.busy && !local,
+        });
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!client.connected) throw error;
+        results.set(project, { error: message(error), checkedAt: now() });
+      }
+    }
+    signal.throwIfAborted();
+    if (scope !== this.projects || !client.connected) return;
+    for (const [project, observed] of results) {
+      const before = project.observed;
+      project.observed = observed;
+      if (
+        before &&
+        observed.releaseId === before.releaseId &&
+        observed.integrity === before.integrity &&
+        observed.error === before.error
+      )
+        continue;
+      const status = observed.error
+        ? "Release check failed"
+        : observed.integrity === "missing"
+          ? "No active release"
+          : "Release " + observed.releaseId!.slice(0, 12) + " · " + observed.integrity;
+      this.sessions.logs.event(project.key, status);
+    }
+  }
+
+  record(plan: ProjectPlan, write: boolean) {
+    const key = plan.projectId + "/" + plan.environment;
+    const project = this.projects.get(key);
+    if (!project || project.directory !== plan.directory) return;
+    if (plan.current && plan.previous) {
+      project.observed = {
+        releaseId: plan.previous,
+        files: plan.files.length,
+        bytes: plan.files.reduce((sum, f) => sum + f.size, 0),
+        integrity: "verified",
+        checkedAt: now(),
+        busy: project.observed?.busy,
+      };
+      this.sessions.logs.event(
+        key,
+        (write ? "Deployed " : "Verified ") +
+          plan.previous.slice(0, 12) +
+          " · " +
+          count(plan.files.length, "file"),
+      );
+    } else {
+      // A local file difference alone cannot diagnose remote integrity.
+      project.observed = undefined;
+      this.sessions.logs.event(
+        key,
+        "Deployment preview · " +
+          count(plan.needed.length, "upload") +
+          " · " +
+          count(plan.removed.length, "removal"),
+      );
+    }
+  }
+
+  invalidate(key: string) {
+    const project = this.projects.get(key);
+    if (project) project.observed = undefined;
+    this.sessions.logs.event(key, "Deployment interrupted or rejected · Refresh to verify");
+  }
+
+  view(connected: boolean, architecture?: string): ExplorerView {
+    const rows: ExplorerRow[] = [];
+    for (const { issue, observed, ...project } of this.projects.values()) {
+      const row: ExplorerRow = { ...project, ...(connected && observed) };
+      if (issue) row.error = issue;
+      if (connected) {
+        const app = this.sessions.get(row.key, "app")?.view;
+        const shell = this.sessions.get(row.key, "shell")?.view;
+        if (app) row.app = { ...app };
+        if (shell) row.shell = { ...shell };
+      }
+      rows.push(row);
+    }
+    const logKey = this.pin ?? this.selected;
+    const logs = connected ? this.sessions.logs.read(logKey) : { events: [] };
+    return {
+      rows,
+      selected: this.selected,
+      logKey,
+      pinned: !!this.pin,
+      architecture: connected ? architecture : undefined,
+      error: this.error,
+      ...logs,
+      outputLines: logs.output?.length,
+    };
+  }
+}

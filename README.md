@@ -4,9 +4,9 @@
 
 **JetAnvil 是面向 NVIDIA Jetson 的开源远程开发平台。** 在 Ubuntu 工作站上，你可以在 VS Code 中检查设备依赖、通过 SSH 增量发布多个工程，并在独立终端中运行和调试它们。普通 Python 工程和预编译程序无需 AI 模型。
 
-**当前版本 · VS Code 扩展 0.2.19 · P2.19 远程终端与进程管理**
+**当前版本 · VS Code 扩展 0.2.20 · P2.20 Device Explorer 与多工程管理**
 
-[离线安装](#在-vs-code-里离线试用) · [普通软件工程](#普通软件工程无需模型) · [开发路线](#开发路线) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
+[离线安装](#在-vs-code-里离线试用) · [多工程管理](#在-device-explorer-中管理多个工程) · [普通软件工程](#普通软件工程无需模型) · [开发路线](#开发路线) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
 
 ## 选择一个示例
 
@@ -21,11 +21,12 @@
 
 新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
-| 目标 | P2.19 已支持 |
+| 目标 | P2.20 已支持 |
 | --- | --- |
 | 导入已有工程 | 静态检查源码和清单，预览 v2 配置，确认后创建新文件。已有 v1 文件保持原样 |
 | 检查多工程工作区 | 按 Profile 选择各工程的环境，检查 UUID、接口绑定、目标约束和文件筛选结果 |
 | 发布工程文件 | 给每个工程和环境指定独立目录，按 SHA-256 比较文件，只传输需要更新的内容。校验后切换该目录下的 `current` |
+| 在同一台设备上管理多个工程 | 在 **Device Explorer** 对照部署版本与运行版本，查看 PID 和日志，在应用、调试器和 Bash 终端间切换 |
 | 管理远程进程 | 按工程和环境打开 Bash、运行 Python 脚本或可执行文件、用 `pdb` 调试 Python，查看 PID 和发布版本，独立停止或重启 |
 | 分析依赖冲突 | 比较选中工程的 Python 数值版本约束，查看隔离建议。CLI 可对 Registry 能完整求解的原生 ARM64 Debian 依赖生成和校验锁文件 |
 | 了解设备环境 | 只读探测本机或 SSH 主机，核对 JetPack、L4T、已安装的软件包和运行库文件 |
@@ -88,8 +89,8 @@ npm run demo -- --project examples/cuda-tool/jetanvil.yaml --why cuda-cudart-12-
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。已有 VSIX 时，使用 **Extensions → … → Install from VSIX…** 选择安装包，或使用下面的校验和安装命令。若从源码构建，先在仓库根目录用 Node.js 24 或 26 运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.19.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.19.vsix
+(cd dist && sha256sum -c jetanvil-0.2.20.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.20.vsix
 ```
 
 ### 在 VS Code 终端运行和调试工程
@@ -101,6 +102,16 @@ code --install-extension ./dist/jetanvil-0.2.19.vsix
 5. 在 `counter` 终端按 Enter 增加计数，点 **Restart** 确认计数归零。切回 `clock`，点 **Show terminal** 并按 Enter，运行时长应继续增长。两个程序均可输入 `q` 退出。
 
 **试一次断点调试。** 切回 `counter`，先点 **Stop**，再点 **Preview changes** 核验已部署版本。选择 **Debug** 后，在 `(Pdb)` 提示符依次输入 `break 7`、`continue` 和 `p count`，应看到 `0`。再次输入 `continue`，等程序提示时按 Enter，下次断点处输入 `p count` 应看到 `1`。用 `quit` 退出调试器。详见[远程终端与进程管理](docs/vscode/processes.md)。
+
+### 在 Device Explorer 中管理多个工程
+
+保持 `clock` 和 `counter` 运行，在左侧 **Target → Device Explorer** 打开设备页，也可以执行 **JetAnvil: Open Device Explorer**。顶部显示实际连接的 SSH 主机和架构。**Logical target** 是工作区配置中的目标名称。
+
+1. 选中 `clock`，查看 **Deployed release**、文件完整性和运行中的 PID。点击 **Refresh** 会在远端重新校验发布文件。若进程仍使用旧版本，页面会提示版本差异。
+2. 在 **Project logs** 点 **Pin logs**，再选择 `counter`。日志仍来自 `clock`，**Show terminal** 和 **Stop** 则操作 `counter`。只有点 **Open project** 才会把所选工程切换为部署和启动目标。
+3. 默认只显示部署与会话事件。对可信的普通应用，点 **Follow output** 并确认后可查看后续输出，其中可能含终端回显。Shell 和调试器内容只在原生终端中显示。
+
+**Disconnect 会结束本连接管理的全部会话。** 重连可以查回已部署版本。启动前需回到工程页执行 **Preview changes**。详见[设备视图与日志指南](docs/vscode/explorer.md)。
 
 ### 导入或预览自己的工程
 
@@ -319,7 +330,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 
 | 命令 | 验收内容 |
 | --- | --- |
-| `npm run vscode:processes` | 双工程并行、独立终端、过期重启保护、停止、重启、Python 断点与单步、断连清理 |
+| `npm run vscode:processes` | 双工程并行、Device Explorer 版本对照、日志固定与隔离、远端文件变更检测、独立终端与重启、Python 断点与单步、断连清理和重连 |
 | `npm run vscode:projects` | 托管目录与自定义目录、增量发布、摘要校验和重连 |
 | `npm run vscode:ssh-smoke` | SSH 主机密钥检查、设备探测、v1 模拟构建和推理、工作区回归 |
 
@@ -353,6 +364,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 | [P2.17 锁文件与隔离](docs/core/lock.md) | 依赖冲突、环境指纹、锁文件生成与校验、更新和回滚预览 |
 | [P2.18 多文件工程部署](docs/vscode/projects.md) | SSH 增量同步、自定义目录和按工程与环境独立发布 |
 | [P2.19 远程终端与进程管理](docs/vscode/processes.md) | 工程终端、启动与停止、手动重启、Python 调试与多工程回环验收 |
+| [P2.20 Device Explorer](docs/vscode/explorer.md) | 同一主机上的多工程视图、发布完整性、运行版本、项目日志与终端切换 |
 | [共享样本](fixtures/registry/README.md) | 原始数据摘录、虚构验证记录、反例 |
 | [Python 迁移程序](python/registry/src/jetanvil_registry/migration) · [TypeScript contracts](packages/contracts) | 从原始字节生成和校验，跨语言复算快照身份 |
 

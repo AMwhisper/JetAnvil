@@ -13,7 +13,12 @@ export class WorkspacePanel {
     private readonly extension: vscode.Uri,
     private readonly receive: (message: ViewMessage) => void,
     private readonly closed: () => void,
+    private readonly hidden: () => void,
   ) {}
+
+  get visible() {
+    return !!this.panel?.visible;
+  }
 
   get isReady() {
     return this.ready;
@@ -45,13 +50,18 @@ export class WorkspacePanel {
         if (this.latest) this.update(this.latest, true);
       } else this.receive(message);
     });
+    const visibility = panel.onDidChangeViewState(() => {
+      if (this.panel === panel && !panel.visible) this.hidden();
+    });
     panel.onDidDispose(() => {
+      visibility.dispose();
       listener.dispose();
       if (this.panel === panel) {
         clearTimeout(this.flush);
         this.flush = undefined;
         this.panel = undefined;
         this.ready = false;
+        this.hidden();
         this.closed();
       }
     });

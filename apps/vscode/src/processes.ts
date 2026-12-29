@@ -8,13 +8,14 @@ import type {
 import type { ProcessView, FoundationView } from "./protocol.ts";
 import type { ProjectDelivery } from "./project-delivery.ts";
 import { processControls } from "./process-request.ts";
+import { SessionLogs } from "./session-logs.ts";
 
 type Lane = "app" | "shell";
 const keyFor = (identity: string, lane: Lane) => identity + "/" + lane;
 const active = (view: ProcessView) => ["starting", "running", "stopping"].includes(view.status);
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** All PTY bytes stay between the SSH client and the native VS Code terminal. */
+/** Keep terminal input, shell traffic and debugger traffic private to the native PTY. */
 class ProjectTerminal implements vscode.Pseudoterminal {
   private readonly output = new vscode.EventEmitter<string>();
   readonly onDidWrite = this.output.event;
@@ -32,6 +33,7 @@ class ProjectTerminal implements vscode.Pseudoterminal {
     readonly label: string,
     request: RemoteProcessRequest,
     private readonly notify: () => void,
+    private readonly logs: SessionLogs,
   ) {
     this.view = { mode: request.mode, status: "starting", releaseId: request.releaseId };
   }
@@ -87,7 +89,14 @@ class ProjectTerminal implements vscode.Pseudoterminal {
       startup.throwIfAborted();
       this.terminal = vscode.window.createTerminal({ name: this.label, pty: this, isTransient: true });
       this.focus();
-      const handle = await client.startProcess(request, (text) => this.write(text), startup);
+      const handle = await client.startProcess(
+        request,
+        (text) => {
+          this.write(text);
+          if (this.view.mode === "run" && !this.closed) this.logs.append(this.view, text);
+        },
+        startup,
+      );
       this.remote = handle;
       this.view.sessionId = handle.sessionId;
       this.view.pid = handle.pid;
@@ -145,13 +154,26 @@ class ProjectTerminal implements vscode.Pseudoterminal {
 /** The lifetime of this table is one authenticated host connection. Names and aliases are display-only. */
 export class ProjectSessions {
   private readonly sessions = new Map<string, ProjectTerminal>();
+  readonly logs: SessionLogs;
   constructor(
     private readonly update: () => void,
     private readonly unconfirmed?: (label: string) => void,
-  ) {}
+    logsChanged?: () => void,
+  ) {
+    this.logs = new SessionLogs(logsChanged);
+  }
+
+  keys(): string[] {
+    return [...new Set([...this.sessions.keys()].map((id) => id.slice(0, id.lastIndexOf("/"))))];
+  }
 
   get(key: string, lane: Lane) {
     return this.sessions.get(keyFor(key, lane));
+  }
+
+  follow(key: string, sessionId: string): boolean {
+    const app = this.get(key, "app");
+    return !!app && this.logs.follow(key, app.view, sessionId);
   }
 
   decorate(view: FoundationView, delivery: ProjectDelivery, reason?: string) {
@@ -192,17 +214,27 @@ export class ProjectSessions {
     request: RemoteProcessRequest,
     signal: AbortSignal,
   ) {
+    if (key !== request.projectId + "/" + request.environment) throw Error("Project identity changed.");
     const id = keyFor(key, request.mode === "shell" ? "shell" : "app");
     const previous = this.sessions.get(id);
     if (previous && active(previous.view)) throw Error("A session is already active.");
     previous?.dispose();
-    const session = new ProjectTerminal(label, request, () => {
-      // Shutdown clears the table before awaiting SSH cleanup. A lost stop acknowledgement
-      // still needs to reach the user after the originating terminal has been closed.
-      if (session.view.status === "lost" && session.view.pid) this.unconfirmed?.(label);
-      if (this.sessions.get(id) === session) this.update();
-    });
+    const session = new ProjectTerminal(
+      label,
+      request,
+      () => {
+        // Shutdown clears the table before awaiting SSH cleanup. A lost stop acknowledgement
+        // still needs to reach the user after the originating terminal has been closed.
+        if (session.view.status === "lost" && session.view.pid) this.unconfirmed?.(label);
+        if (this.sessions.get(id) === session) {
+          this.logs.lifecycle(key, session.view);
+          this.update();
+        }
+      },
+      this.logs,
+    );
     this.sessions.set(id, session);
+    this.logs.lifecycle(key, session.view);
     this.update();
     await session.start(client, request, signal);
     return { ...session.view };
@@ -234,6 +266,7 @@ export class ProjectSessions {
   async close() {
     const all = [...this.sessions.values()];
     this.sessions.clear();
+    this.logs.clear();
     await Promise.allSettled(all.map((session) => session.stop()));
     for (const session of all) session.dispose();
   }

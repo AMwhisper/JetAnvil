@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-Version 0.2.19 adds remote terminals, process controls and Python debugging to the incremental SSH deployment workflow introduced in 0.2.18. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
+Version 0.2.20 adds Device Explorer. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
 
 ## Choose a workspace
 
@@ -79,6 +79,14 @@ Save your changes and verify the release again. Each project and environment can
 | **Stop** | **JetAnvil: Stop Project** | Stop the selected application or debugger and leave its shell running |
 
 Use **JetAnvil: Manage Remote Sessions** to check PIDs and release IDs across projects. Select a session, then **Show Terminal** or **Stop Session**. Publishing new files does not restart existing sessions. Closing a terminal ends its session. **Disconnect** ends all sessions on the connection. Launch them manually after reconnecting.
+
+## Manage projects in Device Explorer
+
+Select **Target → Device Explorer** or run **JetAnvil: Open Device Explorer** in a trusted Project v2 workspace. Connect via SSH and check the host and architecture. The logical target comes from the workspace profile. **Refresh** checks each project directory and hashes the remote release files. A verified deployment can differ from the version used by a running session.
+
+- Select a project to inspect its release ID, file count, PID and terminals. **Show terminal**, **Show shell**, **Stop** and **Close shell** affect the selected session. **Open project** switches the active project for preview, deployment or launch.
+- Use **Pin logs** to keep events from one project visible while inspecting another. **Follow output** requires confirmation and shows up to 100 lines of new output from one running application. Output can include terminal echo. Shell and debugger content stays in the native terminals. Hiding the panel stops following output.
+- **In use elsewhere** means another session holds the application lock. Manage it from the original connection. After disconnecting, reconnect to check deployed releases and use **Preview changes** before starting a project.
 
 For a local test, build the VSIX in the source checkout and run `npm run vscode:processes` on Ubuntu. It exercises real processes and Python `pdb` over temporary loopback SSH with standalone diagnostics in two projects imported for the test. See [remote terminals and processes](https://github.com/AMwhisper/JetAnvil/blob/main/docs/vscode/processes.md) for prerequisites and limitations.
 

@@ -1,6 +1,7 @@
 import { checkDeploymentDirectory } from "@jetanvil/core";
 import { isDeepStrictEqual } from "node:util";
 import { fields, digest, id } from "./jobs.ts";
+import { maxFile } from "./artifacts.ts";
 import {
   checkInputs,
   stream,
@@ -12,6 +13,14 @@ import {
 import type { SSHConnection } from "./ssh.ts";
 
 export type ProjectTarget = { projectId: string; environment: string; directory: string };
+/** A remote manifest observation never authorizes a deployment or launch. */
+export type ProjectInspection = ProjectTarget & {
+  releaseId: string | null;
+  files: number;
+  bytes: number;
+  integrity: "verified" | "changed" | "missing";
+  busy: boolean;
+};
 /** Only the destination path is sent to the Runner. */
 export type ProjectSource = { source: string; path: string };
 export type ProjectProgress = {
@@ -103,6 +112,43 @@ export function destination({ projectId, environment, directory }: ProjectTarget
     throw new Error("Invalid project identity or deployment directory.");
   checkDeploymentDirectory(directory, { projectId, environment });
   return { projectId, environment, directory };
+}
+
+export function inspection(target: ProjectTarget, value: unknown): ProjectInspection {
+  const invalid = () => new Error("Unexpected SSH Runner project inspection response.");
+  if (
+    !fields(value, [
+      "projectId",
+      "environment",
+      "directory",
+      "releaseId",
+      "files",
+      "bytes",
+      "integrity",
+      "busy",
+    ])
+  )
+    throw invalid();
+  const { projectId, environment, directory, releaseId, files, bytes, integrity, busy } = value;
+  if (
+    projectId !== target.projectId ||
+    environment !== target.environment ||
+    directory !== target.directory ||
+    typeof busy !== "boolean" ||
+    typeof files !== "number" ||
+    !Number.isSafeInteger(files) ||
+    files < 0 ||
+    files > 2000 ||
+    typeof bytes !== "number" ||
+    !Number.isSafeInteger(bytes) ||
+    bytes < 0 ||
+    bytes > files * maxFile ||
+    (releaseId !== null && !digest(releaseId)) ||
+    (integrity !== "verified" && integrity !== "changed" && integrity !== "missing") ||
+    (integrity === "missing" ? releaseId !== null || files !== 0 : releaseId === null || files === 0)
+  )
+    throw invalid();
+  return { ...target, releaseId, files, bytes, integrity, busy };
 }
 
 function selected(sources: ProjectSource[]): LocalSource<string>[] {
