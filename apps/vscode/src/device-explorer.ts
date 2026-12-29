@@ -1,3 +1,5 @@
+import { BackgroundService } from "./service.ts";
+import { serviceRunning } from "./protocol.ts";
 import { ReleaseHistory } from "./release-history.ts";
 import { destination } from "@jetanvil/discovery/deployment";
 import type { ProjectDocument } from "@jetanvil/core";
@@ -15,6 +17,7 @@ type Project = Pick<
   "key" | "projectId" | "name" | "alias" | "environment" | "directory" | "target" | "member" | "active"
 > & {
   history?: ReleaseHistory;
+  service?: BackgroundService;
   issue?: string;
   observed?: Observation;
 };
@@ -59,7 +62,11 @@ export class DeviceExplorer {
       try {
         item.directory = destination(project, env, overrides.get(key)).directory;
         const prior = this.projects.get(key);
-        if (prior?.directory === item.directory) item.observed = prior.observed;
+        if (prior?.directory === item.directory) {
+          item.observed = prior.observed;
+          item.service = prior.service;
+          item.service?.clearLogs();
+        }
       } catch (error) {
         item.issue = message(error);
       }
@@ -73,7 +80,7 @@ export class DeviceExplorer {
     for (const key of this.sessions.keys()) {
       const old = this.projects.get(key);
       if (!entries.has(key) && old)
-        entries.set(key, { ...old, active: false, member: false, history: undefined });
+        entries.set(key, { ...old, active: false, member: false, history: undefined, service: undefined });
     }
     this.projects = entries;
     this.error = undefined;
@@ -87,7 +94,7 @@ export class DeviceExplorer {
     this.projects = new Map(
       [...this.projects]
         .filter(([, p]) => p.member)
-        .map(([key, p]) => [key, { ...p, observed: undefined, history: undefined }]),
+        .map(([key, p]) => [key, { ...p, observed: undefined, history: undefined, service: undefined }]),
     );
     this.selected = this.activeKey();
   }
@@ -96,13 +103,19 @@ export class DeviceExplorer {
     return [...this.projects.values()].find((p) => p.active)?.key ?? "";
   }
 
+  clearServiceLogs() {
+    for (const project of this.projects.values()) project.service?.clearLogs();
+  }
+
   leave() {
+    this.clearServiceLogs();
     this.pin = undefined;
     this.sessions.logs.unfollow();
   }
 
   select(key = this.activeKey()) {
     if (!this.projects.has(key)) return false;
+    if (this.selected !== key) this.clearServiceLogs();
     if (this.selected !== key && !this.pin) this.sessions.logs.unfollow();
     this.selected = key;
     return true;
@@ -119,6 +132,7 @@ export class DeviceExplorer {
     const scope = this.projects;
     const results = new Map<Project, Observation>();
     const histories = new Map<Project, ReleaseHistory>();
+    const services = new Map<Project, BackgroundService>();
     for (const project of scope.values()) {
       const { projectId, environment, directory, key } = project;
       if (!directory) continue;
@@ -128,6 +142,9 @@ export class DeviceExplorer {
         const history = new ReleaseHistory({ projectId, environment, directory });
         await history.read(client, signal);
         histories.set(project, history);
+        const service = new BackgroundService({ projectId, environment, directory });
+        await service.read(client, signal);
+        services.set(project, service);
       }
       const app = this.sessions.get(key, "app");
       const local = app && ["starting", "running", "stopping"].includes(app.view.status);
@@ -141,7 +158,7 @@ export class DeviceExplorer {
           checkedAt: now(),
           // An observed lock held by our own process must not become an external
           // owner when that terminal later exits.
-          busy: result.busy && !local,
+          busy: result.busy && !local && !serviceRunning(services.get(project)?.view.status),
         });
       } catch (error) {
         signal.throwIfAborted();
@@ -155,6 +172,7 @@ export class DeviceExplorer {
       const before = project.observed;
       project.observed = observed;
       project.history = histories.get(project);
+      project.service = services.get(project);
       if (
         project.history &&
         !observed.error &&
@@ -178,6 +196,41 @@ export class DeviceExplorer {
           : "Release " + observed.releaseId!.slice(0, 12) + " · " + observed.integrity;
       this.sessions.logs.event(project.key, status);
     }
+  }
+
+  accountLinger() {
+    for (const project of this.projects.values()) {
+      const status = project.service?.view.status;
+      if (status?.available) status.linger = true;
+    }
+  }
+
+  service(key: string) {
+    return this.projects.get(key)?.service;
+  }
+
+  /** Status polls never read files, logs or environments, or install anything. */
+  async pollServices(client: SSHConnection, keepReading: () => boolean) {
+    const scope = this.projects;
+    const signal = new AbortController().signal;
+    let changed = false;
+    for (const project of scope.values()) {
+      const service = project.service;
+      if (!project.member || !service?.shouldPoll || service.view.busy) continue;
+      if (scope !== this.projects || !keepReading()) break;
+      const before = service.view.status;
+      if (await service.read(client, signal)) {
+        if (scope !== this.projects || service !== project.service) break;
+        const status = service.view.status;
+        changed = true;
+        if (status && (before?.state !== status.state || before?.pid !== status.pid))
+          this.sessions.logs.event(
+            project.key,
+            "Service · " + status.state + (status.pid ? " · PID " + status.pid : ""),
+          );
+      }
+    }
+    return changed && scope === this.projects;
   }
 
   history(key: string) {
@@ -243,10 +296,14 @@ export class DeviceExplorer {
 
   view(connected: boolean, architecture?: string): ExplorerView {
     const rows: ExplorerRow[] = [];
-    for (const { issue, observed, history, ...project } of this.projects.values()) {
+    for (const { issue, observed, history, service, ...project } of this.projects.values()) {
       const row: ExplorerRow = { ...project, ...(connected && observed) };
       if (issue) row.error = issue;
       if (connected) {
+        if (service) {
+          row.service = { ...service.view };
+          if (this.selected !== row.key) delete row.service.logs;
+        }
         if (history) row.history = { ...history.view };
         const app = this.sessions.get(row.key, "app")?.view;
         const shell = this.sessions.get(row.key, "shell")?.view;

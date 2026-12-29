@@ -2,8 +2,8 @@
   "name": "jetanvil",
   "license": "MIT",
   "displayName": "JetAnvil",
-  "description": "Deploy and debug projects on Jetson over SSH. Inspect deployment history and restore source files and locked Python environments together.",
-  "version": "0.2.24",
+  "description": "Deploy and debug projects on Jetson over SSH. Run verified releases as systemd user services with autostart, crash recovery and persistent logs.",
+  "version": "0.2.25",
   "private": true,
   "publisher": "jetanvil",
   "engines": {

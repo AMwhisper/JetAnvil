@@ -21,6 +21,8 @@ import {
 import { DeviceMonitoring } from "./device-monitor.ts";
 import { readManifest } from "@jetanvil/discovery/import";
 import { ProjectEnvironments, type ProjectEnvironment } from "./environments.ts";
+import { allowedServiceAction, serviceInstallBlock, servicePrompt } from "./service.ts";
+import { serviceRunning } from "./protocol.ts";
 import { DeviceExplorer } from "./device-explorer.ts";
 import { parseMessage, isDeviceId, isScenario, isSelection, isTask } from "./bridge.ts";
 import { ArtifactSelection, pickedSource, transferBytes } from "./artifacts.ts";
@@ -54,6 +56,7 @@ import type {
   ExplorerMessage,
   ExplorerRow,
   ReleaseMessage,
+  ServiceMessage,
   EnvironmentMessage,
   MonitorMessage,
   EngineOperation,
@@ -95,6 +98,8 @@ class Workspace {
   private reload = false;
   private rescan = false;
   private stopped = false;
+  private pendingServices?: Promise<boolean>;
+  private readonly serviceTimer: NodeJS.Timeout;
   private busy?: boolean;
   private enabled?: boolean;
   private readonly devices: DiscoveryService;
@@ -148,6 +153,7 @@ class Workspace {
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.views = new NativeViews(context);
+    this.serviceTimer = setInterval(() => void this.safe(() => this.pollServices()), 5000);
     this.wizard = new ImportWizard(context, this.output);
     this.panel = new WorkspacePanel(
       context.extensionUri,
@@ -162,7 +168,10 @@ class Workspace {
           this.cancelProbe();
       },
       (visible) => {
-        if (!visible) this.sessions.logs.unfollow();
+        if (!visible) {
+          this.sessions.logs.unfollow();
+          this.explorer.clearServiceLogs();
+        }
         const state = this.current;
         if (state?.foundation?.explorer && state.tab === "device" && state.revision === this.revision)
           this.publish(state, false);
@@ -266,6 +275,7 @@ class Workspace {
       if (arg === undefined) return this.explorerAction({ type: "explorer", action: "open" });
       const intent = parseMessage(arg, this.current?.revision);
       if (intent?.type === "monitor") return this.monitorAction(intent);
+      if (intent?.type === "serviceAction") return this.serviceAction(intent);
       if (intent?.type === "releaseAction") return this.releaseAction(intent);
       if (intent?.type === "environmentAction") return this.environmentAction(intent);
       if (intent?.type === "explorer") return this.explorerAction(intent);
@@ -330,6 +340,7 @@ class Workspace {
     // needs the filename and preview of the user's local media.
     const explorer = state?.foundation?.explorer;
     if (explorer?.output) explorer.output = [];
+    for (const row of explorer?.rows ?? []) if (row.service?.logs) row.service.logs.lines = [];
     const image = state?.ssh?.deployment?.image;
     if (image) {
       image.preview = "";
@@ -352,6 +363,7 @@ class Workspace {
 
   async stop() {
     this.stopped = true;
+    clearInterval(this.serviceTimer);
     clearTimeout(this.timer);
     this.revision++;
     this.cancel();
@@ -359,6 +371,7 @@ class Workspace {
     await Promise.allSettled([
       this.pending,
       this.pendingProbe,
+      this.pendingServices,
       this.monitoring.close(),
       this.sessions.close(),
       this.remote.close(),
@@ -556,19 +569,32 @@ class Workspace {
       );
       this.environments.decorate(foundation.explorer);
       const row = foundation.explorer.rows.find((r) => r.active);
+      const serviceBusy = serviceRunning(row?.service?.status);
+      if (row?.service) {
+        row.service.defaultRestart =
+          this.delivery.settings.runtime?.restart === "never" ? "no" : "on-failure";
+        row.service.installBlocked = serviceInstallBlock(row, this.delivery);
+      }
+      const conflict = "Stop the background service before launching an interactive application.";
+      if (serviceBusy && foundation.process) {
+        foundation.process.blocked = conflict;
+        foundation.process.debugBlocked = conflict;
+      }
       if (row?.history) {
         const runtime = this.delivery.settings.runtime;
         row.history.launchBlocked =
           this.delivery.view.blocked ??
-          (row.busy
-            ? "This project is running in another session."
-            : !runtime?.entry || !["python", "binary"].includes(runtime.type ?? "")
-              ? "Set a Python or binary runtime in jetanvil.yaml."
-              : row.app &&
-                  (["starting", "stopping"].includes(row.app.status) ||
-                    (row.app.status === "running" && row.app.mode !== "run"))
-                ? "Finish the active session before starting a deployed version."
-                : undefined);
+          (serviceBusy
+            ? conflict
+            : row.busy
+              ? "This project is running in another session."
+              : !runtime?.entry || !["python", "binary"].includes(runtime.type ?? "")
+                ? "Set a Python or binary runtime in jetanvil.yaml."
+                : row.app &&
+                    (["starting", "stopping"].includes(row.app.status) ||
+                      (row.app.status === "running" && row.app.mode !== "run"))
+                  ? "Finish the active session before starting a deployed version."
+                  : undefined);
       }
     }
     const monitor = this.monitoring.bind(
@@ -666,6 +692,8 @@ class Workspace {
     if (focus) this.panel.show();
     this.publish({ ...state, tab: focus && !state.foundation ? "device" : state.tab, revision });
     try {
+      if (this.pendingServices) await this.pendingServices;
+      abort.signal.throwIfAborted();
       const work = perform(abort.signal);
       this.pendingProbe = work;
       const result = await work;
@@ -712,7 +740,8 @@ class Workspace {
   }
 
   private async resetConnection() {
-    if (this.probe && ["environment", "process", "explorer"].includes(this.probe.kind)) this.cancelProbe();
+    if (this.probe && ["environment", "process", "explorer", "service"].includes(this.probe.kind))
+      this.cancelProbe();
     this.monitoring.bind(undefined, false);
     this.explorer.reset();
     this.environments.reset();
@@ -798,6 +827,17 @@ class Workspace {
       validateInput: directoryError,
     });
     if (value === undefined || this.probe || delivery !== this.delivery || !workspace.isTrusted) return;
+    if (
+      value &&
+      value !== delivery.view.directory &&
+      this.explorer.service(delivery.key)?.view.status?.revision
+    ) {
+      await window.showWarningMessage(
+        "Stop, disable and remove the installed service before changing its deployment directory.",
+      );
+      return;
+    }
+    if (value && value === delivery.view.directory) return;
     if (value) this.directories.set(delivery.key, value);
     else this.directories.delete(delivery.key);
     return this.refresh();
@@ -1145,6 +1185,169 @@ class Workspace {
     return reply?.result;
   }
 
+  private async pollServices() {
+    const client = this.remote.client;
+    const canPoll = () =>
+      !!client &&
+      workspace.isTrusted &&
+      !this.stopped &&
+      !this.probe &&
+      !this.confirming &&
+      !this.controller.activeId &&
+      this.panel.visible &&
+      this.current?.tab === "device" &&
+      this.current.revision === this.revision &&
+      !this.current.loading &&
+      !!this.current.foundation?.explorer &&
+      this.remote.client === client &&
+      client.connected;
+    if (!client || !canPoll() || this.pendingServices) return;
+    const pending = this.explorer.pollServices(client, canPoll);
+    this.pendingServices = pending;
+    try {
+      if ((await pending) && canPoll()) this.publish({ ...this.current!, revision: ++this.revision });
+    } finally {
+      this.pendingServices = undefined;
+    }
+  }
+
+  private async serviceAction(intent: ServiceMessage) {
+    const state = this.current;
+    const view = state?.foundation?.explorer;
+    const { key, action } = intent;
+    const row = view?.rows.find((r) => r.key === key);
+    const delivery = this.delivery;
+    const entry = this.environments.get(key);
+    const client = this.remote.client;
+    const host = this.remote.label;
+    const service = this.explorer.service(key);
+    if (
+      !state ||
+      !view ||
+      !workspace.isTrusted ||
+      this.stopped ||
+      this.probe ||
+      this.confirming ||
+      this.controller.activeId ||
+      state.loading ||
+      state.tab !== "device" ||
+      state.revision !== this.revision ||
+      !delivery ||
+      !entry ||
+      !client ||
+      !client.connected ||
+      !host ||
+      !row ||
+      view.selected !== key ||
+      !allowedServiceAction(intent, row, !!state.dirty)
+    )
+      return;
+    if (!service) {
+      if (action === "refresh") await this.refreshExplorer();
+      return;
+    }
+    if (action === "clearLogs") {
+      service.clearLogs();
+      this.publish({ ...state, revision: ++this.revision });
+      return true;
+    }
+    if (action === "logs" && !this.panel.visible) return;
+    const observed = row.service?.status;
+    const live = () =>
+      workspace.isTrusted &&
+      !this.stopped &&
+      client === this.remote.client &&
+      client.connected &&
+      this.delivery === delivery &&
+      this.explorer.service(key) === service &&
+      this.environments.get(key) === entry &&
+      this.current?.foundation?.explorer?.selected === key &&
+      this.current.tab === "device" &&
+      (action !== "logs" || this.panel.visible);
+    // Serialize approval with an in-flight status poll. Never let a late observation
+    // substitute a new installation for the one the user actually reviewed.
+    if (this.pendingServices) await this.pendingServices;
+    if (
+      !live() ||
+      this.revision !== state.revision ||
+      this.probe ||
+      this.confirming ||
+      (action !== "refresh" && (!observed || observed.revision !== service.view.status?.revision))
+    )
+      return;
+    if (action !== "refresh" && observed) {
+      const prompt = servicePrompt(intent, observed, delivery)!;
+      const option = {
+        label: prompt.label,
+        description: host + " · " + observed.unit,
+        detail:
+          prompt.detail ?? [observed.releaseId?.slice(0, 12), row.directory].filter(Boolean).join(" · "),
+      };
+      const cancel = { label: "Cancel" };
+      this.confirming = true;
+      try {
+        const answer = await window.showQuickPick(action === "linger" ? [cancel, option] : [option, cancel], {
+          title: "JetAnvil · " + (row.alias ?? row.name) + " · " + row.environment,
+          placeHolder: prompt.warning,
+        });
+        if (answer !== option) return;
+      } finally {
+        this.confirming = false;
+      }
+    }
+    if (
+      !live() ||
+      this.revision !== state.revision ||
+      this.probe ||
+      observed?.revision !== service.view.status?.revision
+    )
+      return;
+    const result = await this.deviceOperation(
+      "service",
+      async (signal) => {
+        const guard = () => {
+          signal.throwIfAborted();
+          if (!live()) throw Error("The SSH connection or selected project changed. Refresh the service.");
+        };
+        const history = this.explorer.history(key);
+        const validate = async () => {
+          await this.checkMember(delivery, this.selection);
+          await delivery.checkSaved();
+          const lock = row.history?.releases.find((r) => r.releaseId === row.releaseId)?.lockDigest;
+          await this.validateEnvironment(entry, signal, row, lock);
+        };
+        service.view.busy = action;
+        this.publish(this.current!, false);
+        try {
+          const reply = await service.perform(
+            client,
+            intent,
+            signal,
+            guard,
+            history && { history, delivery, validate },
+          );
+          guard();
+          if (action !== "logs" && action !== "refresh") {
+            this.sessions.logs.event(key, "Service · " + action + " · " + service.view.status?.state);
+            if (action === "linger") this.explorer.accountLinger();
+          }
+          return reply;
+        } catch (error) {
+          service.clearLogs();
+          if (action !== "logs") service.view.status = undefined;
+          service.view.error = signal.aborted
+            ? "Action interrupted. Refresh the service before retrying."
+            : message(error);
+          this.output.appendLine(service.view.error);
+        } finally {
+          service.view.busy = undefined;
+        }
+      },
+      false,
+    );
+    return structuredClone(result?.result);
+  }
+
   private async releaseAction(intent: ReleaseMessage) {
     const { action, key } = intent;
     const state = this.current;
@@ -1421,6 +1624,7 @@ class Workspace {
       session?.focus();
       return;
     }
+    if (!shell && serviceRunning(this.explorer.service(delivery.key)?.view.status)) return;
     const restart = action === "restart";
     if (restart && session?.view.status !== "running") return;
     if (!restart && session && ["running", "starting", "stopping"].includes(session.view.status)) return;
@@ -2388,6 +2592,7 @@ class Workspace {
     if (m.type === "monitor") return this.monitorAction(m);
     if (m.type === "liveInput" && !this.current.foundation) return this.liveInput(m.action);
     if (this.probe && !["tab", "cancelProbe", "showLogs"].includes(m.type)) return;
+    if (m.type === "serviceAction") return this.serviceAction(m);
     if (m.type === "releaseAction") return this.releaseAction(m);
     if (m.type === "environmentAction") return this.environmentAction(m);
     if (m.type === "explorer") return this.explorerAction(m);

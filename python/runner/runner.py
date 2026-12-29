@@ -13,6 +13,7 @@ import secrets
 import select
 import selectors
 import signal
+import socket
 import shutil
 import stat
 import struct
@@ -62,6 +63,11 @@ PROJECT_HISTORY = "project.history"
 PROJECT_VERIFY = "project.verify"
 PROJECT_ROLLBACK = "project.rollback"
 RELEASE_METHODS = (PROJECT_HISTORY, PROJECT_VERIFY, PROJECT_ROLLBACK)
+SERVICE_STATUS = "service.status"
+SERVICE_INSTALL = "service.install"
+SERVICE_CONTROL = "service.control"
+SERVICE_LOGS = "service.logs"
+SERVICE_METHODS = (SERVICE_STATUS, SERVICE_INSTALL, SERVICE_CONTROL, SERVICE_LOGS)
 PROCESS_START = "process.start"
 PROCESS_POLL = "process.poll"
 PROCESS_STOP = "process.stop"
@@ -86,7 +92,7 @@ METHODS = [DISCOVER, INSPECT]
 if BUNDLE is not None:
     METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS, *ENGINE_METHODS, *DEPLOY_METHODS, DEPLOY_FRAME,
                     *VIDEO_METHODS, *PROJECT_METHODS, *PROCESS_METHODS, PROJECT_INSPECT, DEVICE_SAMPLE,
-                    ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE, *RELEASE_METHODS))
+                    ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE, *RELEASE_METHODS, *SERVICE_METHODS))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -3221,6 +3227,7 @@ def lock_process(stack, params):
     parent = process_directory(stack, params, True)
     try:
         fcntl.flock(parent, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return parent
     except BlockingIOError:
         raise ProjectBusy
 
@@ -3267,12 +3274,12 @@ def inspect_project(params):
                 "bytes": sum(item["size"] for item in files), "busy": process_busy(stack, params)}
 
 
-def execution_files(stack, params):
-    """Pin the current release, verify every file and select the entry without following symlinks."""
+def execution_files(stack, params, *, pinned=False):
+    """Only a previously approved service may keep using a non-current, immutable release."""
     try:
         root, releases = project_root(stack, params, False)
         release_id = params["releaseId"]
-        if current_project(root) != release_id:
+        if not pinned and current_project(root) != release_id:
             raise ProjectDestinationError
         saved, source = project_release(stack, releases, release_id, params)
         # Check the actual release under the launch lock, even when a client has
@@ -3314,7 +3321,7 @@ def execution_files(stack, params):
             else:
                 raise ProjectDestinationError
             command.extend([filename, *runtime["args"]])
-        if not project_tree(source, files.values(), identities) or current_project(root) != release_id:
+        if not project_tree(source, files.values(), identities) or (not pinned and current_project(root) != release_id):
             raise ProjectDestinationError
         return command, cwd, inherit
     except (ValueError, OSError, RecursionError) as exc:
@@ -3373,6 +3380,22 @@ def disconnect_terminal(signum, frame):
     raise SystemExit(0)
 
 
+def process_environment(params, command):
+    env = {"HOME": os.environ["HOME"], "LC_ALL": "C.UTF-8", "TERM": "xterm-256color",
+           "PATH": "/usr/local/bin:/usr/bin:/bin", "SHELL": "/bin/bash", "HISTFILE": "/dev/null",
+           **params.get("runtime", {}).get("env", {})}
+    if "pythonEnvironment" in params:
+        state = python_environment(params, params["pythonEnvironment"])
+        if state["status"] != "ready":
+            raise PythonEnvironmentError(-32022)
+        root = state["directory"]
+        env.update(VIRTUAL_ENV=root, PATH=root + "/bin:" + env["PATH"],
+                   PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1", PIP_REQUIRE_VIRTUALENV="1")
+        if params["mode"] != "shell":
+            command[0] = root + "/bin/python"
+    return env
+
+
 class TerminalProcess:
     """One authenticated channel owns one PTY, one lock and an opaque session token."""
 
@@ -3391,18 +3414,7 @@ class TerminalProcess:
             pins.callback(os.close, slave)
             fcntl.ioctl(slave, termios.TIOCSWINSZ, terminal_size(params))
             os.set_blocking(master, False)
-            env = {"HOME": os.environ["HOME"], "LC_ALL": "C.UTF-8", "TERM": "xterm-256color",
-                   "PATH": "/usr/local/bin:/usr/bin:/bin", "SHELL": "/bin/bash", "HISTFILE": "/dev/null",
-                   **params.get("runtime", {}).get("env", {})}
-            if "pythonEnvironment" in params:
-                state = python_environment(params, params["pythonEnvironment"])
-                if state["status"] != "ready":
-                    raise PythonEnvironmentError(-32022)
-                root = state["directory"]
-                env.update(VIRTUAL_ENV=root, PATH=root + "/bin:" + env["PATH"],
-                           PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1", PIP_REQUIRE_VIRTUALENV="1")
-                if params["mode"] != "shell":
-                    command[0] = root + "/bin/python"
+            env = process_environment(params, command)
             self.child = subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave,
                                           cwd=f"/proc/self/fd/{cwd}", env=env, pass_fds=inherit,
                                           start_new_session=True, preexec_fn=controlling_terminal)
@@ -3457,6 +3469,509 @@ class TerminalProcess:
         if code is not None and len(output) < MAX_TERMINAL_READ:
             result.update(status="exited", exitCode=code)
         return result
+
+
+class ServiceError(Exception):
+    messages = {
+        -32026: "The systemd user manager is unavailable.",
+        -32027: "The service is foreign, modified or stale. Refresh the service.",
+        -32028: "The service or project is busy or in an incompatible state.",
+        -32029: "The systemd operation failed. Refresh the service before retrying.",
+        -32030: "The service logs cannot be read.",
+        -32031: "Cannot enable lingering for this SSH account. Contact the administrator.",
+    }
+
+    def __init__(self, code):
+        super().__init__(self.messages[code])
+        self.code = code
+
+
+def service_params(method, params):
+    keys = {SERVICE_STATUS: set(), SERVICE_INSTALL: {"expected", "releaseId", "runtime", "restart"},
+            SERVICE_CONTROL: {"expected", "action"}, SERVICE_LOGS: {"expected"}}
+    if not isinstance(params, dict) or params.keys() != PROJECT_TARGET | keys[method]:
+        raise ValueError
+    project_target(params)
+    project_destination(params)
+    if method == SERVICE_INSTALL:
+        if params["restart"] not in ("no", "on-failure"):
+            raise ValueError
+        process_params({**{k: params[k] for k in PROJECT_TARGET | {"releaseId", "runtime"}},
+                        "mode": "run", "cols": 80, "rows": 24})
+    if method == SERVICE_CONTROL and params["action"] not in (
+            "start", "stop", "restart", "enable", "disable", "remove", "linger"):
+        raise ValueError
+    if method != SERVICE_STATUS and not (method == SERVICE_INSTALL and params["expected"] is None):
+        if not isinstance(params["expected"], str) or not SHA256.fullmatch(params["expected"]):
+            raise ValueError
+
+
+# The launcher rehashes the retained files and checks its Python environment.
+# Give systemctl time for both phases of a restart, plus the manager's reply.
+SERVICE_START_SECONDS = 360
+SERVICE_STOP_SECONDS = 10
+
+
+def service_command(*args, login=False):
+    # The user bus is selected by the login session. Never import an executable, a
+    # DBus endpoint, a pager or a command line from a project or service request.
+    cmd = ["/usr/bin/loginctl" if login else "/usr/bin/systemctl", "--no-ask-password", "--no-pager"]
+    if not login:
+        cmd.append("--user")
+    env = {"LC_ALL": "C.UTF-8", "PATH": "/usr/bin:/bin", "HOME": os.environ["HOME"]}
+    for key in ("XDG_RUNTIME_DIR", "XDG_CONFIG_HOME"):
+        if key in os.environ:
+            env[key] = os.environ[key]
+    failure = -32026 if args[0] == "show" else -32029
+    try:
+        timeout = SERVICE_START_SECONDS + SERVICE_STOP_SECONDS + 10 if args[0] in ("start", "restart") else 20
+        result = subprocess.run([*cmd, *args], cwd="/", stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                env=env, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ServiceError(failure) from exc
+    if result.returncode and not (args[0] == "show" and b"LoadState=not-found" in result.stdout):
+        raise ServiceError(failure)
+    return result.stdout.decode("utf-8", errors="replace").strip()
+
+
+def service_linger():
+    try:
+        value = service_command("show-user", str(os.geteuid()), "--property=Linger", "--value", login=True)
+        return {"yes": True, "no": False}.get(value)
+    except ServiceError:
+        return None
+
+
+def service_properties(unit):
+    fields = ("LoadState,FragmentPath,DropInPaths,NeedDaemonReload,ActiveState,MainPID,"
+              "NRestarts,ExecMainStartTimestampMonotonic")
+    text = service_command("show", "--property=" + fields, unit)
+    result = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+    if not result.get("LoadState"):
+        raise ServiceError(-32026)
+    return result
+
+
+def service_unit(launcher, revision, restart):
+    # The ':' prefix disables variable expansion. Double literal '%' specifiers.
+    # Runtime arguments and environment values live only in a private receipt.
+    script = json.dumps(str(launcher).replace("%", "%%"), ensure_ascii=False)
+    return f"""# JetAnvil service v1 {revision}
+[Unit]
+Description=JetAnvil application
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=notify
+ExecStart=:/usr/bin/python3 -I -B -S -u {script} --jetanvil-service {revision}
+UMask=0077
+Restart={restart}
+RestartSec=2
+TimeoutStartSec={SERVICE_START_SECONDS}
+TimeoutStopSec={SERVICE_STOP_SECONDS}
+KillMode=control-group
+
+[Install]
+WantedBy=default.target
+""".encode()
+
+
+def service_data(stack, home, params, create):
+    path, parent = home
+    for part in (".jetanvil", "services", params["projectId"], params["environment"]):
+        parent = directory(stack, parent, part, create)
+        if parent is None:
+            return None, None
+        path = path / part
+    return path, parent
+
+
+def unit_directory(stack, home, create, wants=False):
+    # Config directories can be 0755. The receipt and launcher live elsewhere
+    # under the stricter 0700 JetAnvil directory tree.
+    path = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    if not path.is_absolute() or path.resolve() != path or not str(path).isprintable():
+        raise ValueError
+    path = path / "systemd/user"
+    if wants:
+        path /= "default.target.wants"
+    fd = os.open("/", DIR_FLAGS)
+    stack.callback(os.close, fd)
+    root_uid = os.fstat(fd).st_uid
+    for i, part in enumerate(path.parts[1:]):
+        try:
+            child = os.open(part, DIR_FLAGS, dir_fd=fd)
+        except FileNotFoundError:
+            if not create:
+                return path, None
+            with suppress(FileExistsError):
+                os.mkdir(part, 0o700, dir_fd=fd)
+            child = os.open(part, DIR_FLAGS, dir_fd=fd)
+        fd = child
+        stack.callback(os.close, fd)
+        info = os.fstat(fd)
+        sticky = i == 0 and part == "tmp" and info.st_uid in (0, root_uid) and info.st_mode & stat.S_ISVTX
+        if info.st_uid not in (os.geteuid(), 0, root_uid) or (info.st_mode & 0o022 and not sticky):
+            raise ValueError
+    if info.st_uid != os.geteuid():
+        raise ValueError
+    return path, fd
+
+
+def service_receipt(folder, revision):
+    raw = workspace_file(folder, revision + ".json", MAX_RESPONSE)
+    if not raw or hashlib.sha256(raw).hexdigest() != revision:
+        raise ValueError
+    data = decode(raw.decode())
+    if (not isinstance(data, dict) or data.keys() != {"nonce", "request", "launcher", "lockDigest"}
+            or not isinstance(data["nonce"], str) or not PROJECT_KEY.fullmatch(data["nonce"])
+            or not isinstance(data["launcher"], str) or not SHA256.fullmatch(data["launcher"])
+            or (data["lockDigest"] is not None and (not isinstance(data["lockDigest"], str)
+                                                   or not SHA256.fullmatch(data["lockDigest"])))):
+        raise ValueError
+    service_params(SERVICE_INSTALL, data["request"])
+    source = workspace_file(folder, revision + ".py", MAX_RESPONSE)
+    if not source or hashlib.sha256(source).hexdigest() != data["launcher"]:
+        raise ValueError
+    return data
+
+
+def service_plan(stack, request, *, install=False):
+    """Bind only a verified current release at install. Restart uses exactly those retained files."""
+    params = {k: request[k] for k in PROJECT_TARGET | {"releaseId", "runtime"}}
+    params.update(mode="run", cols=80, rows=24)
+    try:
+        _, releases = project_root(stack, params, False)
+        saved, _ = project_release(stack, releases, params["releaseId"], params)
+    except (ValueError, OSError, RecursionError) as exc:
+        raise ProjectDestinationError from exc
+    binding = saved.get("binding", {})
+    if binding.get("kind") not in ("source", "locked"):
+        raise ReleaseUnavailable
+    if binding["kind"] == "locked":
+        if params["runtime"]["type"] == "python":
+            params["pythonEnvironment"] = binding["pythonEnvironment"]
+        else:
+            require_release_environment(saved)
+    command, cwd, inherit = execution_files(stack, params, pinned=not install)
+    env = process_environment(params, command)
+    return command, cwd, inherit, env, binding.get("lockDigest")
+
+
+SERVICE_LOG = "output.log"
+SERVICE_LOG_LIMIT = 1024 * 1024
+
+
+def service_output(folder):
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_NOCTTY
+    fd = os.open(SERVICE_LOG, flags, 0o600, dir_fd=folder)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) != 0o600):
+            raise ValueError
+        if info.st_size > SERVICE_LOG_LIMIT:
+            # Keep the last generation across a restart; never follow an old link.
+            os.replace(SERVICE_LOG, SERVICE_LOG + ".1", src_dir_fd=folder, dst_dir_fd=folder)
+            original = fd
+            fd = os.open(SERVICE_LOG, flags | os.O_EXCL, 0o600, dir_fd=folder)
+            os.close(original)
+        os.dup2(fd, 1)
+        os.dup2(fd, 2)
+    finally:
+        os.close(fd)
+
+
+def notify_service_ready():
+    address = os.environ["NOTIFY_SOCKET"]
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
+        channel.sendto(b"READY=1", "\0" + address[1:] if address.startswith("@") else address)
+
+
+def service_boot(revision):
+    """The unit invokes this exact installed launcher, independent of VS Code and SSH."""
+    script = Path(__file__)
+    if not SHA256.fullmatch(revision) or script.name != revision + ".py":
+        raise ValueError
+    os.environ["HOME"] = str(script.parents[4])
+    with ExitStack() as stack:
+        path, folder = service_data(stack, environment_home(stack), {
+            "projectId": script.parents[1].name, "environment": script.parents[0].name}, False)
+        if path != script.parent:
+            raise ValueError
+        receipt = service_receipt(folder, revision)
+        request = receipt["request"]
+        if request["projectId"] != path.parent.name or request["environment"] != path.name:
+            raise ValueError
+        process_lock = lock_process(stack, request)
+        service_output(folder)
+        command, cwd, inherit, env, digest = service_plan(stack, request)
+        if digest != receipt["lockDigest"]:
+            raise ValueError
+        env.pop("TERM", None)
+        os.fchdir(cwd)
+        for fd in (*inherit, process_lock):
+            os.set_inheritable(fd, True)
+        print("[JetAnvil] Starting release " + request["releaseId"][:12], flush=True)
+        notify_service_ready()
+        # Replace the launcher so systemd tracks the actual application's PID,
+        # exit status and signal, and owns all descendants via the unit cgroup.
+        os.execve(command[0], command, env)
+
+
+def service_tail(folder):
+    try:
+        chunks = []
+        truncated = False
+        for name in (SERVICE_LOG + ".1", SERVICE_LOG):
+            try:
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY, dir_fd=folder)
+            except FileNotFoundError:
+                continue
+            try:
+                info = os.fstat(fd)
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1
+                        or stat.S_IMODE(info.st_mode) != 0o600):
+                    raise ValueError
+                tail = min(info.st_size, 256 * 1024)
+                truncated |= tail < info.st_size
+                chunks.append(os.pread(fd, tail, info.st_size - tail))
+            finally:
+                os.close(fd)
+        data = b"".join(chunks).decode("utf-8", errors="replace")
+        data = re.sub(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))", "", data)
+        lines = data.splitlines()
+        truncated |= len(lines) > 100
+        result = []
+        for line in lines[-100:]:
+            printable = "".join(c if c.isprintable() else " " for c in line[:1024])
+            clipped = printable.encode("utf-16-le")[:2048].decode("utf-16-le", errors="ignore")
+            truncated |= len(line) != len(clipped)
+            result.append(clipped)
+        return result, truncated
+    except (OSError, ValueError) as exc:
+        raise ServiceError(-32030) from exc
+
+
+class UserService:
+    """Own one exact, revision-checked unit. Never accept arbitrary unit names or systemctl flags."""
+
+    def __init__(self, stack, params, install):
+        self.stack = stack
+        self.target = {key: params[key] for key in PROJECT_TARGET}
+        self.unit = "jetanvil-{projectId}-{environment}.service".format(**params)
+        self.home = environment_home(stack)
+        self.path, self.folder = service_data(stack, self.home, params, install)
+        if self.folder is not None:
+            try:
+                fcntl.flock(self.folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ServiceError(-32028) from exc
+        self.root, self.units = unit_directory(stack, self.home[0], install)
+        self.wants = unit_directory(stack, self.home[0], False, wants=True)[1]
+
+    def inspect(self):
+        props = service_properties(self.unit)
+        self.raw = workspace_file(self.units, self.unit, 4096) if self.units is not None else None
+        link = None
+        if self.wants is not None:
+            with suppress(FileNotFoundError):
+                link = os.readlink(self.unit, dir_fd=self.wants)
+        defaults = {**self.target, "unit": self.unit, "available": True, "linger": service_linger(),
+                    "revision": None, "releaseId": None, "lockDigest": None, "state": "absent",
+                    "enabled": False, "restart": "no", "pid": None, "restarts": 0, "startedAt": None}
+        if self.raw is None:
+            if (link is not None or props["LoadState"] != "not-found"
+                    or props.get("ActiveState") not in (None, "inactive")):
+                raise ServiceError(-32027)
+            return defaults
+        fragment = str(self.root / self.unit)
+        if (self.folder is None or props["LoadState"] != "loaded" or props.get("FragmentPath") != fragment
+                or props.get("DropInPaths") or props.get("NeedDaemonReload") == "yes"
+                or (link is not None and link != fragment)):
+            raise ServiceError(-32027)
+        match = re.match(rb"# JetAnvil service v1 ([a-f0-9]{64})\n", self.raw)
+        if not match:
+            raise ServiceError(-32027)
+        revision = match[1].decode()
+        self.data = service_receipt(self.folder, revision)
+        request = self.data["request"]
+        unit = service_unit(self.path / (revision + ".py"), revision, request["restart"])
+        if unit != self.raw or any(request[k] != v for k, v in self.target.items()):
+            raise ServiceError(-32027)
+        state = props.get("ActiveState")
+        if state not in ("inactive", "active", "activating", "deactivating", "failed"):
+            raise ServiceError(-32029)
+        pid = int(props.get("MainPID") or "0") or None
+        since = int(props.get("ExecMainStartTimestampMonotonic") or "0")
+        started = int((time.time() - time.monotonic() + since / 1e6) * 1000) if since and pid else None
+        return {**defaults, "revision": revision, "releaseId": request["releaseId"],
+                "lockDigest": self.data["lockDigest"], "enabled": link is not None,
+                "restart": request["restart"], "state": state, "pid": pid,
+                "restarts": int(props.get("NRestarts") or "0"), "startedAt": started}
+
+    def publish(self, raw):
+        # Immutable launcher and receipt files are published together by replacing
+        # the small unit. A reload error must not discard the last working revision.
+        before = self.raw
+        if workspace_file(self.units, self.unit, 4096) != before:
+            raise ServiceError(-32027)
+        try:
+            if raw is None:
+                os.unlink(self.unit, dir_fd=self.units)
+                os.fsync(self.units)
+            else:
+                atomic_write(self.units, self.unit, raw)
+            service_command("daemon-reload")
+            return self.inspect()
+        except BaseException:
+            if workspace_file(self.units, self.unit, 4096) == raw:
+                if before is None:
+                    os.unlink(self.unit, dir_fd=self.units)
+                else:
+                    atomic_write(self.units, self.unit, before)
+                with suppress(ServiceError):
+                    service_command("daemon-reload")
+            raise
+
+    def update(self, status, install=None):
+        if status["state"] not in ("absent", "inactive", "failed") or (install is None and status["enabled"]):
+            raise ServiceError(-32028)
+        raw = revision = None
+        before = self.raw
+        try:
+            if install is not None:
+                source = globals()["__jetanvil_source__"].encode()
+                # Keep the release and application slot reserved through publication.
+                *_, digest = service_plan(self.stack, install, install=True)
+                lock_process(self.stack, install)
+                data = canonical({"nonce": secrets.token_hex(16), "request": install, "lockDigest": digest,
+                                  "launcher": hashlib.sha256(source).hexdigest()})
+                revision = hashlib.sha256(data).hexdigest()
+                atomic_write(self.folder, revision + ".py", source)
+                atomic_write(self.folder, revision + ".json", data)
+                raw = service_unit(self.path / (revision + ".py"), revision, install["restart"])
+            if status["state"] == "failed":
+                service_command("reset-failed", self.unit)
+            result = self.publish(raw)
+        except BaseException:
+            if revision and workspace_file(self.units, self.unit, 4096) == before:
+                self.discard(revision)
+            raise
+        if status["revision"]:
+            self.discard(status["revision"])
+        return result
+
+    def discard(self, revision):
+        for suffix in (".py", ".json"):
+            with suppress(FileNotFoundError):
+                os.unlink(revision + suffix, dir_fd=self.folder)
+
+    def autostart(self, status, enable):
+        """Change only our checked default.target link, rolling back a failed reload."""
+        if status["state"] == "deactivating" or enable == status["enabled"]:
+            raise ServiceError(-32028)
+        fragment = str(self.root / self.unit)
+        before = self.raw
+        if workspace_file(self.units, self.unit, 4096) != before:
+            raise ServiceError(-32027)
+        if enable:
+            self.wants = unit_directory(self.stack, self.home[0], True, wants=True)[1]
+            os.symlink(fragment, self.unit, dir_fd=self.wants)
+            created = os.stat(self.unit, dir_fd=self.wants, follow_symlinks=False)
+        else:
+            if os.readlink(self.unit, dir_fd=self.wants) != fragment:
+                raise ServiceError(-32027)
+            os.unlink(self.unit, dir_fd=self.wants)
+        try:
+            os.fsync(self.wants)
+            service_command("daemon-reload")
+            result = self.inspect()
+            if result["enabled"] != enable or result["revision"] != status["revision"]:
+                raise ServiceError(-32027)
+            return result
+        except BaseException as error:
+            # An external writer may have supplied a different link or unit.
+            # Never remove a replacement or accidentally enable a new revision.
+            if enable:
+                current = os.stat(self.unit, dir_fd=self.wants, follow_symlinks=False)
+                if not os.path.samestat(created, current) or os.readlink(self.unit, dir_fd=self.wants) != fragment:
+                    raise ServiceError(-32027) from error
+                os.unlink(self.unit, dir_fd=self.wants)
+            else:
+                if workspace_file(self.units, self.unit, 4096) != before:
+                    raise ServiceError(-32027) from error
+                os.symlink(fragment, self.unit, dir_fd=self.wants)
+            with suppress(OSError):
+                os.fsync(self.wants)
+            with suppress(ServiceError):
+                service_command("daemon-reload")
+            if isinstance(error, OSError):
+                raise ServiceError(-32029) from error
+            raise
+
+    def control(self, status, action):
+        state = status["state"]
+        if action == "remove":
+            return self.update(status)
+        if action == "linger":
+            if status["linger"] is not False:
+                raise ServiceError(-32028)
+            try:
+                service_command("enable-linger", str(os.geteuid()), login=True)
+            except ServiceError as exc:
+                raise ServiceError(-32031) from exc
+            if service_linger() is not True:
+                raise ServiceError(-32031)
+        elif action in ("enable", "disable"):
+            return self.autostart(status, action == "enable")
+        else:
+            allowed = {"start": ("inactive", "failed"), "stop": ("active", "activating", "failed"),
+                       "restart": ("active",)}
+            if state not in allowed[action] or (action == "start" and process_busy(self.stack, self.target)):
+                raise ServiceError(-32028)
+            if action in ("start", "restart"):
+                with ExitStack() as pins:
+                    *_, digest = service_plan(pins, self.data["request"])
+                    if digest != self.data["lockDigest"]:
+                        raise ServiceError(-32027)
+            if state == "failed":
+                service_command("reset-failed", self.unit)
+            if action != "stop" or state != "failed":
+                service_command(action, self.unit)
+        return self.inspect()
+
+
+def service_request(method, params):
+    service_params(method, params)
+    try:
+        with ExitStack() as stack:
+            if method == SERVICE_INSTALL:
+                # Probe before creating even a private directory on unsupported hosts.
+                service_properties("jetanvil-{projectId}-{environment}.service".format(**params))
+            service = UserService(stack, params, method == SERVICE_INSTALL)
+            status = service.inspect()
+            if method == SERVICE_STATUS:
+                return status
+            if params["expected"] != status["revision"]:
+                raise ServiceError(-32027)
+            if method == SERVICE_INSTALL:
+                return service.update(status, params)
+            if method == SERVICE_CONTROL:
+                return service.control(status, params["action"])
+            lines, truncated = service_tail(service.folder)
+            return {**service.target, "revision": status["revision"], "lines": lines, "truncated": truncated}
+    except ServiceError as exc:
+        if method == SERVICE_STATUS and exc.code == -32026:
+            return {**params, "unit": "jetanvil-{projectId}-{environment}.service".format(**params),
+                    "available": False, "linger": None, "revision": None, "releaseId": None,
+                    "lockDigest": None, "state": "unavailable", "enabled": False, "restart": "no",
+                    "pid": None, "restarts": 0, "startedAt": None}
+        raise
+    except (OSError, ValueError, RuntimeError, RecursionError) as exc:
+        raise ServiceError(-32027) from exc
 
 
 class Session:
@@ -3635,7 +4150,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.24",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.25",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
@@ -3652,6 +4167,19 @@ class Session:
                 return packet(rid, code=-32018, message="Invalid runtime, terminal or process session.")
         if self.process_used:
             return packet(rid, code=-32017, message="This connection is dedicated to a process.")
+        if method in SERVICE_METHODS:
+            if self.transfer is not None or self.job is not None or self.frame is not None:
+                return packet(rid, code=-32028, message="Another operation is active.")
+            try:
+                return packet(rid, result=service_request(method, params))
+            except (ServiceError, PythonEnvironmentError) as error:
+                return packet(rid, code=error.code, message=str(error))
+            except (ValueError, RecursionError):
+                return packet(rid, code=-32602, message="Invalid service request.")
+            except ProjectBusy:
+                return packet(rid, code=-32028, message="The project or service is busy.")
+            except (ReleaseUnavailable, ProjectDestinationError):
+                return packet(rid, code=-32025, message="The service requires a verified deployment.")
         if method in (ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE):
             if self.transfer is not None or self.job is not None or self.frame is not None:
                 return packet(rid, code=-32023, message="Another operation is active.")
@@ -3831,6 +4359,11 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    if BUNDLE is None and len(sys.argv) == 3 and sys.argv[1] == "--jetanvil-service":
+        try:
+            service_boot(sys.argv[2])
+        except Exception:
+            sys.exit("JetAnvil service could not verify or launch this deployment.")
     try:
         main()
     except BrokenPipeError:

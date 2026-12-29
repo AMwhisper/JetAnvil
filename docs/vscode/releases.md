@@ -1,5 +1,7 @@
 # P2.24 · 部署版本与联合回滚
 
+> 使用[后台服务](services.md)时，回滚只改变当前部署。确认本地运行配置适配目标版本后，通过 **Stop service → Update service → Start service** 更新服务固定的版本。
+
 一台设备上的两个应用可以分别发布、回滚和重启。在受信任的 Project v2 工程或 Workspace v1 工作区中连接 SSH，打开 **Device Explorer**，选中一个工程环境，在 **Deployment history** 查看它在当前目录中保留的版本。
 
 ## 选择要恢复的内容

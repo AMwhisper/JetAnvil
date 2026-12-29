@@ -88,7 +88,7 @@ class RestrictedServer(paramiko.ServerInterface):
         return True
 
 
-def serve(connection, host_key, client_key, remote, resources, trace):
+def serve(connection, host_key, client_key, remote, resources, trace, services):
     bootstrap, command, expected = resources
     def video_event(*fields):
         # The driver checks independent byte counts and hashes. Keep RGB data,
@@ -111,10 +111,14 @@ def serve(connection, host_key, client_key, remote, resources, trace):
             if not data or json.loads(data) != expected:
                 chan.send_exit_status(1)
                 return
+            child_env = {"HOME": str(remote), "LC_ALL": "C.UTF-8"}
+            if services:
+                runtime = os.environ["XDG_RUNTIME_DIR"]
+                child_env.update(XDG_CONFIG_HOME=runtime, XDG_RUNTIME_DIR=runtime)
             with subprocess.Popen(
                 ["/usr/bin/python3", "-I", "-B", "-S", "-u", "-c", bootstrap],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=remote,
-                env={"HOME": str(remote), "LC_ALL": "C.UTF-8"},
+                env=child_env,
             ) as process:
                 try:
                     process.stdin.write(data)
@@ -215,7 +219,8 @@ def run_driver(listener, host, client, remote, resources, env, video):
                 conn, _ = listener.accept()
             except socket.timeout:
                 continue
-            worker = threading.Thread(target=serve, args=(conn, host, client, remote, resources, not video),
+            worker = threading.Thread(target=serve, args=(conn, host, client, remote, resources, not video,
+                                                                 "JETANVIL_SERVICE_TEST" in env),
                                       daemon=True)
             workers = [(sock, thread) for sock, thread in workers if thread.is_alive()]
             workers.append((conn, worker))
@@ -248,6 +253,52 @@ def run_driver(listener, host, client, remote, resources, env, video):
             worker.join(timeout=5)
 
 
+def run_services(listener, host, client, remote, resources, env):
+    """Use two random units in the real user manager's volatile search path only."""
+    import uuid
+    runtime = Path("/run/user") / str(os.getuid())
+    if os.getuid() == 0 or str(runtime) != os.environ.get("XDG_RUNTIME_DIR"):
+        sys.exit("Run this test as an unprivileged desktop user with a systemd login session.")
+    manager = ["/usr/bin/systemctl", "--user", "--no-ask-password"]
+    root = runtime / "systemd/user"
+    wants = root / "default.target.wants"
+    created = [path for path in (wants,root) if not path.exists()]
+    ids = [str(uuid.uuid4()) for _ in range(2)]
+    units = [f"jetanvil-{uid}-orin-nano-dev.service" for uid in ids]
+    for unit in units:
+        status = subprocess.run([*manager, "show", "--property=LoadState", unit], capture_output=True, timeout=10)
+        if status.stdout.strip() != b"LoadState=not-found" or os.path.lexists(root / unit) or os.path.lexists(wants / unit):
+            sys.exit("No free temporary systemd unit or user manager unavailable.")
+    env["JETANVIL_SERVICE_TEST"] = json.dumps(ids)
+    try:
+        return run_driver(listener, host, client, remote, resources, env, False)
+    finally:
+        # Also clean up on a failed assertion or a VS Code timeout. Never touch a
+        # persistent unit, or any name not owned by this particular fixture.
+        removed = False
+        for unit in units:
+            path, link = root / unit, wants / unit
+            if not path.exists():
+                continue
+            if (path.is_symlink() or not path.is_file() or
+                    str(remote / ".jetanvil/services") not in path.read_text()):
+                raise RuntimeError("Unexpected test unit contents")
+            subprocess.run([*manager, "stop", unit], check=True, timeout=20)
+            if link.is_symlink() and os.readlink(link) == str(path):
+                link.unlink()
+            path.unlink()
+            removed = True
+        if removed:
+            subprocess.run([*manager, "daemon-reload"], check=True, timeout=20)
+        for path in created:
+            with suppress(OSError):
+                path.rmdir()
+        for unit in units:
+            if os.path.lexists(root / unit) or os.path.lexists(wants / unit):
+                raise RuntimeError("Temporary service cleanup failed")
+        print("Temporary service units and autostart links removed.")
+
+
 def interrupted(_signum, _frame):
     raise KeyboardInterrupt
 
@@ -262,7 +313,10 @@ def main():
     parser.add_argument("--projects", nargs="*", metavar="ROOT",
                         help="test two project copies from the VSIX on the loopback host")
     parser.add_argument("--processes", action="store_true", help="exercise interactive PTYs with --projects")
+    parser.add_argument("--services", action="store_true", help="test two temporary systemd user units with --projects")
     args = parser.parse_args()
+    if args.services and (args.projects is None or args.processes):
+        parser.error("--services requires --projects and cannot be used with --processes")
     if args.processes and args.projects is None:
         parser.error("--processes requires --projects")
     if args.projects is not None and (args.video or len(args.projects) not in (0, 2)):
@@ -309,7 +363,8 @@ Host ja-loopback ja-untrusted
         env = {**os.environ, "JETANVIL_SSH_TEST_CONFIG": str(config), "JETANVIL_LOOPBACK_HOME": str(remote)}
         env.pop("JETANVIL_PROJECT_TEST", None)
         env.pop("JETANVIL_PROCESS_TEST", None)
-        if args.processes:
+        env.pop("JETANVIL_SERVICE_TEST", None)
+        if args.processes or args.services:
             sys.path.insert(0, str(ROOT / "tests/integration"))
             from fixture_wheel import wheel
 
@@ -320,6 +375,9 @@ Host ja-loopback ja-untrusted
             env["JETANVIL_PROCESS_TEST"] = "1"
         if args.projects is not None:
             env["JETANVIL_PROJECT_TEST"] = json.dumps([str(Path(p).resolve(strict=True)) for p in args.projects])
+        if args.services:
+            signal.signal(signal.SIGTERM, interrupted)
+            return run_services(listener, host, client, remote, resources, env)
         return run_driver(listener, host, client, remote, resources, env, args.video)
 
 

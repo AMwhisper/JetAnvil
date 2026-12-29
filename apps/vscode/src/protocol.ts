@@ -11,13 +11,15 @@ import type {
   CaptureSource,
   DeviceSample,
   ReleaseSummary,
+  ServiceStatus,
+  ServiceControl,
   VideoFrame,
   VideoResult,
   TransferProgress,
 } from "@jetanvil/controller";
 import type { Explanation, LifecyclePlan, TaskName, ProjectIssue, Device } from "@jetanvil/core";
 import type { DeviceReport, Plan } from "@jetanvil/core";
-export type { DeviceReport, ReleaseSummary };
+export type { DeviceReport, ReleaseSummary, ServiceStatus };
 
 export type DeviceId = "local" | "orin-sample";
 export type EngineOperation = EngineRequest["operation"];
@@ -112,6 +114,7 @@ export type Discovery = {
     | "project"
     | "process"
     | "explorer"
+    | "service"
     | "environment"
     | "engine"
     | "deployment"
@@ -273,7 +276,46 @@ export type ReleaseMessage =
       key: string;
       releaseId: string;
     };
+export const serviceRunning = (status?: ServiceStatus) =>
+  !!status && ["active", "activating", "deactivating"].includes(status.state);
+
+export const serviceStates = {
+  unavailable: ["Unavailable", "muted"],
+  absent: ["Not installed", "muted"],
+  inactive: ["Stopped", "muted"],
+  activating: ["Starting", "running"],
+  active: ["Running", "succeeded"],
+  deactivating: ["Stopping", "running"],
+  failed: ["Failed", "failed"],
+} as const;
+
+// Keep the native Target tree and the Device Explorer list in sync.
+export function serviceBadge(row: ExplorerRow) {
+  const status = row.service?.status;
+  if (!row.member || !status?.revision || (row.busy && !serviceRunning(status))) return;
+  if (row.app && ["starting", "running", "stopping"].includes(row.app.status)) return;
+  const [label, tone] = serviceStates[status.state];
+  return { label: "Service " + label.toLowerCase(), tone };
+}
+
+export type ServiceMessage =
+  | { type: "serviceAction"; key: string; action: "install"; restart: "no" | "on-failure"; releaseId: string }
+  | {
+      type: "serviceAction";
+      key: string;
+      action: ServiceControl["action"] | "refresh" | "logs" | "clearLogs";
+    };
+export type ServiceView = {
+  status?: ServiceStatus;
+  busy?: ServiceMessage["action"];
+  error?: string;
+  message?: string;
+  installBlocked?: string;
+  defaultRestart?: "no" | "on-failure";
+  logs?: { lines: string[]; truncated: boolean };
+};
 export type ExplorerRow = {
+  service?: ServiceView;
   history?: ReleaseHistoryView;
   dependencies?: EnvironmentView;
   key: string;
@@ -403,6 +445,7 @@ export type HostMessage =
       state: Pick<ViewState, "revision" | "execution" | "canExecute" | "executionHint" | "ssh">;
     };
 export type ViewMessage =
+  | ServiceMessage
   | ReleaseMessage
   | EnvironmentMessage
   | MonitorMessage

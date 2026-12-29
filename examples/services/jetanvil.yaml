@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=../../contracts/project/v2.schema.json
+version: 2
+project:
+  id: "024829d2-6a5e-41a8-b228-9c828327b5a7"
+  name: heartbeat
+adapters:
+  python: {}
+target:
+  hardware: jetson-orin-nano-series
+  jetpack: "6.2.1"
+  l4t: "36.4.4"
+files:
+  groups:
+    source:
+      include: ["heartbeat.py"]
+      required: true
+runtime:
+  type: python
+  entry: heartbeat.py
+  terminal: false
+  restart: on-failure

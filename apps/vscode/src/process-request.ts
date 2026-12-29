@@ -32,7 +32,7 @@ export function processRequest(delivery: ProjectDelivery, mode: ProcessView["mod
 }
 
 /** Use the remote release for files and pins only. Never run a command from a history record. */
-export function deployedProcessRequest(delivery: ProjectDelivery, release: VerifiedRelease) {
+export function deployedProcessRequest(delivery: ProjectDelivery, release: VerifiedRelease, service = false) {
   const { settings, view } = delivery;
   if (view.blocked) throw Error(view.blocked);
   if (
@@ -50,7 +50,7 @@ export function deployedProcessRequest(delivery: ProjectDelivery, release: Verif
     throw Error("Frozen mode requires the deployed Python lock to match the local lock.");
   const python =
     settings.runtime?.type === "python" && binding.kind === "locked" ? binding.pythonEnvironment : undefined;
-  return buildRequest(settings, release, release.releaseId, "run", python);
+  return buildRequest(settings, release, release.releaseId, "run", python, service);
 }
 
 function buildRequest(
@@ -59,6 +59,7 @@ function buildRequest(
   releaseId: string,
   mode: ProcessView["mode"],
   pythonEnvironment?: PythonEnvironmentSpec,
+  service = false,
 ): RemoteProcessRequest {
   const { projectId, environment, directory } = release;
   const base = {
@@ -77,9 +78,14 @@ function buildRequest(
     throw Error(
       "Set runtime.type to python or binary and runtime.entry to a deployed file in jetanvil.yaml.",
     );
-  if (runtime.restart && runtime.restart !== "never")
-    throw Error("Only manual restarts are supported. Set runtime.restart to never.");
-  if (runtime.terminal === false) throw Error("This launcher requires runtime.terminal to be enabled.");
+  if (!service && runtime.restart && runtime.restart !== "never")
+    throw Error(
+      "Use Device Explorer → Background service for automatic restarts. For a terminal, set runtime.restart to never.",
+    );
+  if (!service && runtime.terminal === false)
+    throw Error(
+      "Use Device Explorer → Background service or enable runtime.terminal for an interactive launch.",
+    );
   if (
     mode === "debug" &&
     (runtime.type !== "python" ||

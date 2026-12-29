@@ -2,16 +2,17 @@
 
 **简体中文** · [English](README.en.md) · [MIT 许可证](LICENSE)
 
-**JetAnvil 是面向 NVIDIA Jetson 的开源远程开发平台。** 在 Ubuntu 工作站上，你可以在 VS Code 中检查设备依赖、通过 SSH 增量发布多个工程，并在独立终端中运行和调试它们。普通 Python 工程和预编译程序无需 AI 模型。
+**JetAnvil 是面向 NVIDIA Jetson 的开源远程开发平台。** 在 Ubuntu 工作站上，你可以在 VS Code 中检查设备依赖、通过 SSH 增量发布多个工程，并在独立终端中调试程序，或让 systemd 在后台运行它们。普通 Python 工程和预编译程序无需 AI 模型。
 
-**当前版本 · VS Code 扩展 0.2.24 · P2.24 部署版本管理与联合回滚**
+**当前版本 · VS Code 扩展 0.2.25 · P2.25 后台服务与持久运行**
 
-[离线安装](#在-vs-code-里离线试用) · [部署版本回滚](#查看和回滚部署版本) · [Python 锁](#锁定更新和回滚-python-环境) · [Python 环境](#隔离两个工程的-python-依赖) · [设备监控](#实时查看设备负载和功耗) · [多工程管理](#在-device-explorer-中管理多个工程) · [普通软件工程](#普通软件工程无需模型) · [开发路线](#开发路线) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
+[离线安装](#在-vs-code-里离线试用) · [后台服务](#后台服务与开机自启动) · [部署版本回滚](#查看和回滚部署版本) · [Python 锁](#锁定更新和回滚-python-环境) · [Python 环境](#隔离两个工程的-python-依赖) · [设备监控](#实时查看设备负载和功耗) · [多工程管理](#在-device-explorer-中管理多个工程) · [普通软件工程](#普通软件工程无需模型) · [开发路线](#开发路线) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
 
 ## 选择一个示例
 
 | 想体验什么 | 从哪里开始 | 需要什么 |
 | --- | --- | --- |
+| 断开 SSH 后继续运行应用 | [启动心跳服务](#后台服务与开机自启动) | 支持 systemd 用户服务的 SSH 主机，最后登出后继续运行需启用 lingering |
 | 在同一台主机上同时运行和调试两个程序 | [启动 clock 和 counter](#在-vs-code-终端运行和调试工程) | VS Code 扩展和可登录的 Linux SSH 主机，普通 Ubuntu 即可 |
 | 只读检查文件、接口和依赖冲突 | [检查 dashboard 和 metrics](#在本机检查两个工程) | 本地 Node.js 和 Python，无需 SSH |
 | 在工作站自动验收部署、重启和断点调试 | [运行回环测试](#验收安装版扩展) | Ubuntu 图形会话，测试自动创建临时 SSH 服务 |
@@ -21,13 +22,14 @@
 
 新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
-| 目标 | P2.24 已支持 |
+| 目标 | P2.25 已支持 |
 | --- | --- |
 | 导入已有工程 | 静态检查源码和清单，预览 v2 配置，确认后创建新文件。已有 v1 文件保持原样 |
 | 检查多工程工作区 | 按 Profile 选择各工程的环境，检查 UUID、接口绑定、目标约束和文件筛选结果 |
 | 发布工程文件 | 给每个工程和环境指定独立目录，按 SHA-256 比较文件，只传输需要更新的内容。校验后切换该目录下的 `current` |
 | 在同一台设备上管理多个工程 | 在 **Device Explorer** 对照部署版本与运行版本，查看 PID 和日志，在应用、调试器和 Bash 终端间切换 |
 | 实时监控设备 | 无需启动推理或应用即可查看 CPU、GPU、内存、温度、CPU 与 GPU 频率和功耗，以及最近 60 次采样的趋势 |
+| 管理后台服务 | 按工程和环境固定发布版本和 Python 锁，设置自启动、崩溃重启，重连后查看状态、读取持久日志或独立启停 |
 | 管理远程进程 | 按工程和环境打开 Bash、运行 Python 脚本或可执行文件、用 `pdb` 调试 Python，查看 PID 和发布版本，独立停止或重启 |
 | 回滚部署版本 | 在 **Deployment history** 对照当前部署和运行版本，校验旧文件及其 Python 环境，一次切换，按需重启 |
 | 锁定与回滚 | 在 `jetanvil.lock` 中记录直接和传递依赖的版本及 wheel SHA-256，预览差异，校验新环境后切换，按工程恢复旧环境 |
@@ -93,8 +95,8 @@ npm run demo -- --project examples/cuda-tool/jetanvil.yaml --why cuda-cudart-12-
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。已有 VSIX 时，使用 **Extensions → … → Install from VSIX…** 选择安装包，或使用下面的校验和安装命令。若从源码构建，先在仓库根目录用 Node.js 24 或 26 运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.24.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.24.vsix
+(cd dist && sha256sum -c jetanvil-0.2.25.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.25.vsix
 ```
 
 ### 在 VS Code 终端运行和调试工程
@@ -106,6 +108,17 @@ code --install-extension ./dist/jetanvil-0.2.24.vsix
 5. 在 `counter` 终端按 Enter 增加计数，点 **Restart** 确认计数归零。切回 `clock`，点 **Show terminal** 并按 Enter，运行时长应继续增长。两个程序均可输入 `q` 退出。
 
 **试一次断点调试。** 切回 `counter`，先点 **Stop**，再点 **Preview changes** 核验已部署版本。选择 **Debug** 后，在 `(Pdb)` 提示符依次输入 `break 7`、`continue` 和 `p count`，应看到 `0`。再次输入 `continue`，等程序提示时按 Enter，下次断点处输入 `p count` 应看到 `1`。用 `quit` 退出调试器。详见[远程终端与进程管理](docs/vscode/processes.md)。
+
+### 后台服务与开机自启动
+
+想关掉 VS Code 后继续运行程序，可以先试试[心跳示例](examples/services/jetanvil.yaml)。它只使用 Python 标准库，每 30 秒记录一次 UTC 时间和 PID。
+
+1. 在已打开本仓库的受信任窗口执行 **JetAnvil: Select Project Configuration**，选择 `examples/services/jetanvil.yaml`。连接能运行 `systemctl --user` 的 SSH 主机。选择 **Preview changes → Deploy Files**，确认发布 `heartbeat.py`。
+2. 在 **Device Explorer → Background service** 选择 **On failure → Install service**，核对主机、工程和发布版本后确认。单独点 **Start service**，记下 PID。**View service logs** 可查看最近 100 行。服务与同一工程环境的交互式应用共用一个运行位置。
+3. **Enable autostart** 让该服务随用户管理器启动。若显示 **Start at login**，最后一次登出后服务可能停止。需要无人登录就启动时，另行确认 **Enable lingering**，确认界面为 **Start at boot · Enabled**。这项账号设置会影响该用户的全部服务，可能需要管理员授权。
+4. 断开再连接同一个 SSH 账号，选中相同工程和环境，查看 PID、重启次数和日志。部署或回滚后，**Restart service** 仍启动固定版本。切换到当前部署请用 **Stop service → Update service → Start service**。
+
+试用完毕，选择 **Stop service**，按需 **Disable autostart**，再 **Remove service**。卸载会保留日志、发布版本和账号的 lingering 设置。详见[后台服务指南](docs/vscode/services.md)。
 
 ### 隔离两个工程的 Python 依赖
 
@@ -132,7 +145,7 @@ code --install-extension ./dist/jetanvil-0.2.24.vsix
 1. 如果 Project v2 工程声明了 Python 依赖，先应用锁并确认目标机环境就绪。通过 **Preview changes → Deploy Files** 发布。修改源码或锁后再发布一次。只改锁时会复用全部文件，上传量为零。
 2. 在 **Device Explorer** 选中工程和环境，进入 **Deployment history**。对照 **Current**（当前部署）和 **Running**（正在运行），展开版本查看完整 ID 和锁摘要。列表最多显示这个部署目录的 50 个版本。
 3. 在旧版本上选择 **Preview rollback**，核对已验证的文件和包，再选择 **Roll back deployment** 并确认 SSH 主机与目录。设备会再次检查目标文件、虚拟环境和当前版本 ID，全部通过后切换 `current`。旧文件或环境缺失、被改动时会阻止切换。
-4. 已有进程继续运行原版本。需要切换进程时，先用 **Open project** 打开对应工程，再选 **Restart deployed** 或 **Start deployed**。启动使用**本地已保存**的 Python 或二进制入口、参数和工作目录，请确认它们与旧版文件兼容。
+4. 已有进程继续运行原版本。需要切换交互式进程时，先用 **Open project** 打开对应工程，再选 **Restart deployed** 或 **Start deployed**。启动使用**本地已保存**的 Python 或二进制入口、参数和工作目录，请确认它们与旧版文件兼容。
 
 未声明 Python 依赖的工程可单独恢复源码。未锁定 Python 依赖的版本和旧格式版本仅供查看。回滚不改动本地源码、`jetanvil.lock`、其他工程、数据库或系统包。冻结模式要求匹配本地锁。详见[部署历史与联合回滚指南](docs/vscode/releases.md)。
 
@@ -155,7 +168,7 @@ code --install-extension ./dist/jetanvil-0.2.24.vsix
 2. 在 **Project logs** 点 **Pin logs**，再选择 `counter`。日志仍来自 `clock`，**Show terminal** 和 **Stop** 则操作 `counter`。只有点 **Open project** 才会把所选工程切换为部署和启动目标。
 3. 默认只显示部署与会话事件。对可信的普通应用，点 **Follow output** 并确认后可查看后续输出，其中可能含终端回显。Shell 和调试器内容只在原生终端中显示。
 
-**Disconnect 会结束本连接管理的全部会话。** 重连可以查回已部署版本。启动前需回到工程页执行 **Preview changes**。详见[设备视图与日志指南](docs/vscode/explorer.md)。
+**Disconnect 会结束本连接管理的交互会话。** 重连可查看发布版本和 systemd 服务。启动交互式应用前需回到工程页执行 **Preview changes**。详见[设备视图与日志指南](docs/vscode/explorer.md)。
 
 ### 导入或预览自己的工程
 
@@ -195,7 +208,7 @@ runtime:
 - **Start** 使用发布后的相对路径启动应用。预编译程序使用 `type: binary`，文件需具备执行权限。Python 入口可按声明准备虚拟环境。原生库、ROS 2 依赖和工作区构建仍需自行准备。
 - **Open remote terminal** 在已核验的发布目录打开独立 Bash，无需配置 `runtime.entry`。每个工程和环境可同时拥有一个 Shell 和一个运行或调试中的应用。
 - **Restart** 保持原运行或调试模式，使用当前已核验的版本。发布新文件不会重启旧进程。切换成员或重连后，先用 **Preview changes** 核验版本，再启动或重启。
-- **JetAnvil: Manage Remote Sessions** 可跨工程查看 PID 和发布版本，选择 **Show Terminal** 或 **Stop Session**。切换成员会保留会话，关闭终端会结束对应会话。**Disconnect** 会结束该连接管理的全部会话。
+- **JetAnvil: Manage Remote Sessions** 可跨工程查看 PID 和发布版本，选择 **Show Terminal** 或 **Stop Session**。切换成员会保留会话，关闭终端会结束对应会话。**Disconnect** 会结束该连接管理的交互会话，后台服务由 systemd 管理。
 
 ### 在工作站体验实时流
 
@@ -257,7 +270,7 @@ runtime:
 | 通用工程 | 扩展构建与运行适配器，验证已发布的应用 |
 | 包管理 | 扩展原生软件包和 ROS 2 的管理能力，支持跨平台 Python 锁和旧环境清理 |
 | 远程开发与调试 | 浏览远程文件、附加调试器，按需访问远程桌面或 Web 应用 |
-| 部署与运维 | 管理断开 SSH 后仍需运行的后台服务，配置历史版本保留策略 |
+| 部署与运维 | 增加服务健康检查，配置日志和历史版本保留策略 |
 | AI 工具 | 扩展模型格式和运行时，保留可选的模型检查、推理验证与结果可视化 |
 
 ## 架构
@@ -268,7 +281,7 @@ runtime:
 - [Discovery](packages/discovery/src/index.ts) 在工作区宿主机静态收集工程证据，生成配置草案和文件清单。
 - [Core](packages/core/src/index.ts) 展开环境配置，将所需能力（Capability）匹配到具体实现（Provider），求解依赖并预览任务。
 - [Controller](packages/controller/src/index.ts) 管理文件传输和任务调度，为每个[交互终端](packages/controller/src/process.ts)建立独立 SSH 连接。
-- [Runner](python/runner/runner.py) 在目标端按需启动，探测设备、校验发布文件、在伪终端中启动程序并回收会话子进程。
+- [Runner](python/runner/runner.py) 在目标端按需启动，探测设备、校验发布文件、在伪终端中启动程序并回收会话子进程。确认安装服务时，它会为 systemd 用户管理器保存独立启动器和固定版本信息。
 
 ## 试跑 YOLOv8 ONNX 示例
 
@@ -369,15 +382,16 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 
 ### 验收安装版扩展
 
-在 Ubuntu 图形会话中准备桌面版 VS Code、OpenSSH 客户端和系统 Python 的 `python3-paramiko`。从仓库根目录执行 `npm run vsix`，再按需要选一项测试。进程验收还需系统 Python 的 `venv` 模块和 `python3-pip`。每项测试都会在独立的临时 VS Code 配置中安装 VSIX，使用本机回环 SSH，无需开启系统 sshd 或连接 Jetson。
+在 Ubuntu 图形会话中准备桌面版 VS Code、OpenSSH 客户端和系统 Python 的 `python3-paramiko`。从仓库根目录执行 `npm run vsix`，再按需要选一项测试。进程和服务验收还需系统 Python 的 `venv` 模块和 `python3-pip`。每项测试都会在独立的临时 VS Code 配置中安装 VSIX，使用本机回环 SSH，无需开启系统 sshd 或连接 Jetson。
 
 | 命令 | 验收内容 |
 | --- | --- |
+| `npm run vscode:services` | 在真实 systemd 用户管理器中创建、启用并清理两个临时诊断服务。验证自启动链接、崩溃恢复、日志隔离、固定版本、重连及卸载。需要可用的用户管理器，不修改 lingering、不重启工作站 |
 | `npm run vscode:processes` | 部署历史、联合回滚、变更拦截、显式重启、离线安装互斥版本、锁定直接与传递依赖、更新与回滚、失败保护、环境变更检测、双工程并行、主机监控与暂停恢复、空闲采样、Device Explorer 版本对照、日志固定与隔离、远端文件变更检测、独立终端与重启、Python 断点与单步、断连清理和重连 |
 | `npm run vscode:projects` | 托管目录与自定义目录、增量发布、摘要校验和重连 |
 | `npm run vscode:ssh-smoke` | SSH 主机密钥检查、设备探测、v1 模拟构建和推理、工作区回归 |
 
-前两项可在命令后添加 `-- /path/to/project-a /path/to/project-b`，改用两个可信工程的临时副本。进程测试运行[诊断脚本](apps/vscode/test/host/probe.py)，只对原工程的 Python 文件做编译检查。要验证真实入口及外设，请在目标环境另行运行应用。
+前三项可在命令后添加 `-- /path/to/project-a /path/to/project-b`，改用两个可信工程的临时副本。服务测试使用[服务探针](apps/vscode/test/host/service-probe.py)。进程测试运行[诊断脚本](apps/vscode/test/host/probe.py)，只对原工程的 Python 文件做编译检查。要验证真实入口及外设，请在目标环境另行运行应用。
 
 ## 阅读顺序
 
@@ -409,6 +423,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 | [P2.19 远程终端与进程管理](docs/vscode/processes.md) | 工程终端、启动与停止、手动重启、Python 调试与多工程回环验收 |
 | [P2.20 Device Explorer](docs/vscode/explorer.md) | 同一主机上的多工程视图、发布完整性、运行版本、项目日志与终端切换 |
 | [P2.23 Python 依赖锁定与环境回滚](docs/vscode/python-lock.md) | 版本与摘要、冻结策略、差异预览、独立更新、离线回滚及故障处理 |
+| [P2.25 后台服务与持久运行](docs/vscode/services.md) | 用户服务、开机自启动、崩溃恢复、断线重连和持久化日志 |
 | [P2.24 部署版本与联合回滚](docs/vscode/releases.md) | 版本标识、历史记录、源码与依赖联合回滚、重启和故障处理 |
 | [P2.22 依赖管理与环境隔离](docs/vscode/environments.md) | 版本冲突、离线 wheel、按工程创建 Python 虚拟环境、启动前检查与故障排查 |
 | [P2.21 设备实时监控](docs/vscode/monitoring.md) | 独立 SSH 采集、传感器来源、实时趋势、暂停与恢复、Ubuntu 和 Jetson 验收 |

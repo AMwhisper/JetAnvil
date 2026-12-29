@@ -54,3 +54,10 @@ export {
   type PythonEnvironmentRequest,
   type PythonEnvironmentResult,
 } from "./python-environment.ts";
+export type {
+  ServiceStatus,
+  ServiceSelection,
+  ServiceInstall,
+  ServiceControl,
+  ServiceLogs,
+} from "./services.ts";

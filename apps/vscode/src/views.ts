@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import type { Execution, ExecutionStatus, TaskStatus } from "@jetanvil/controller";
 import type { TaskName } from "@jetanvil/core";
-import { processPhases, scenarioLabels, type ViewState } from "./protocol.ts";
+import { processPhases, scenarioLabels, serviceBadge, type ViewState } from "./protocol.ts";
 
 const tasks: Record<TaskName, [string, string, string]> = {
   configure: ["Configure", "Validate YAML", "settings"],
@@ -275,7 +275,8 @@ function targetRows(state: ViewState) {
                     ? "Modified"
                     : row.releaseId?.slice(0, 12);
               const status =
-                row.app?.status === "running"
+                serviceBadge(row)?.label ??
+                (row.app?.status === "running"
                   ? row.app.mode === "debug"
                     ? "Debugging"
                     : "Running"
@@ -285,7 +286,7 @@ function targetRows(state: ViewState) {
                       ? processPhases[row.app.status]
                       : row.busy === false
                         ? "Idle"
-                        : undefined;
+                        : undefined);
               return item(
                 "explorer:" + row.key,
                 row.name,
@@ -629,6 +630,7 @@ export class NativeViews {
           inspect: "Inspecting device",
           environment: "Preparing Python environment",
           explorer: "Checking project releases",
+          service: "Managing background service",
           discover: "Discovering devices",
           connect: "Connecting via SSH",
           workspace: "Remote workspace",

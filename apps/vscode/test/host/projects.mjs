@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { draftProject, discoverProject } from "@jetanvil/discovery";
 import { projectInputs } from "@jetanvil/discovery/deployment";
 
-export async function prepareProjects(workspace, remote, roots, processes) {
+export async function prepareProjects(workspace, remote, roots, processes, serviceIds) {
   if (roots.length !== 2 || !/\/jetanvil-loopback-[^/]+\/remote-home$/.test(remote))
     throw Error("Use the isolated SSH test with exactly two project roots.");
   const projects = {};
@@ -14,7 +14,7 @@ export async function prepareProjects(workspace, remote, roots, processes) {
     const key = index ? "second" : "first";
     const dir = join(workspace, key);
     const report = await discoverProject(root);
-    const config = draftProject(report, randomUUID());
+    const config = draftProject(report, serviceIds?.[index] ?? randomUUID());
     config.environment = "orin-nano-dev";
     config.target = {
       hardware: "jetson-orin-nano-series",
@@ -49,7 +49,10 @@ export async function prepareProjects(workspace, remote, roots, processes) {
       });
       // A fresh subdirectory prevents project modules or pdb startup files from shadowing the probe.
       mkdirSync(join(dir, "ja-probe"));
-      copyFileSync(new URL("./probe.py", import.meta.url), join(dir, "ja-probe/check.py"));
+      copyFileSync(
+        new URL(serviceIds ? "./service-probe.py" : "./probe.py", import.meta.url),
+        join(dir, "ja-probe/check.py"),
+      );
       counts[key]++;
       config.runtime = {
         type: "python",
@@ -57,8 +60,8 @@ export async function prepareProjects(workspace, remote, roots, processes) {
         cwd: "ja-probe",
         args: [key],
         env: { JA_MEMBER: key },
-        terminal: true,
-        restart: "never",
+        terminal: !serviceIds,
+        restart: serviceIds ? "on-failure" : "never",
       };
       config.debug = { type: "pdb", mode: "launch", terminal: true };
     }

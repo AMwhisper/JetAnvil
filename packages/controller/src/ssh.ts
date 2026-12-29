@@ -43,6 +43,19 @@ import {
   type RemoteProcess,
 } from "./process.ts";
 import {
+  serviceMethods,
+  serviceTarget,
+  serviceControl,
+  serviceInstall,
+  serviceSelection,
+  serviceStatusResult,
+  serviceLogsResult,
+  type ServiceMethod,
+  type ServiceInstall,
+  type ServiceControl,
+  type ServiceSelection,
+} from "./services.ts";
+import {
   environmentRequest,
   environmentResolution,
   environmentResult,
@@ -80,6 +93,7 @@ type Method =
   | EnvironmentMethod
   | ProjectMethod
   | ReleaseMethod
+  | ServiceMethod
   | ProcessMethod
   | "initialize"
   | "device.discover"
@@ -127,6 +141,14 @@ const rpcReasons: Record<number, string> = {
   [-32024]:
     "Python lock requires a different interpreter version or platform. Check the selected lock and SSH host.",
   [-32025]: "Remote release is missing, modified or ineligible for rollback. Refresh deployment history.",
+  [-32026]: "The systemd user manager is unavailable. Check the SSH account and user bus.",
+  [-32027]:
+    "The service changed or belongs to another deployment. Check the original deployment directory and refresh.",
+  [-32028]: "The service is busy or cannot perform this action in its current state. Refresh its status.",
+  [-32029]: "The systemd service operation failed. Check the service status and logs.",
+  [-32030]: "Service logs are unavailable. Check the service installation and log directory.",
+  [-32031]:
+    "Could not enable lingering for the SSH account. Ask the host administrator to review the user manager policy.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
@@ -263,6 +285,7 @@ function handshake(value: unknown) {
     );
   return {
     projects: projectMethods.every((method) => methods.includes(method)),
+    services: serviceMethods.every((method) => methods.includes(method)),
     releases: releaseMethods.every((method) => methods.includes(method)),
     inspection: methods.includes("project.inspect"),
     monitoring: methods.includes("device.sample"),
@@ -348,6 +371,20 @@ type Pending = {
   cleanup: () => void;
 };
 
+/** A write may have committed by the time its SSH channel closes. Never replay blindly. */
+function interruptedWrite(method: Method | undefined, job: JobKind | "project" | undefined) {
+  if (method === "service.install" || method === "service.control")
+    return "Remote service state is unknown. Refresh the service status before retrying.";
+  if (method === "environment.install")
+    return "Remote Python environment state is unknown. Inspect it before retrying.";
+  if (method === "project.rollback")
+    return "Active release is unknown. Refresh deployment history before retrying.";
+  if (job && (job !== "project" || method === "project.commit"))
+    return "Remote " + job + " state is unknown. Check the workspace before retrying.";
+  if (method === "workspace.prepare" || method === "artifact.commit" || method === "project.commit")
+    return "Remote workspace state is unknown. Check its status before retrying.";
+}
+
 function canceled() {
   return new DOMException("SSH operation canceled.", "AbortError");
 }
@@ -373,6 +410,7 @@ export class SSHConnection {
   #job?: JobKind | "project";
   #projects = false;
   #releases = false;
+  #services = false;
   #inspection = false;
   #monitoring = false;
   #environments = false;
@@ -412,6 +450,7 @@ export class SSHConnection {
     child.stdin.write(bundle);
     const capabilities = await this.#request("initialize", { protocolVersion: 1 }, handshake, signal);
     this.#projects = capabilities.projects;
+    this.#services = capabilities.services;
     this.#releases = capabilities.projects && capabilities.releases;
     this.#inspection = capabilities.inspection;
     this.#monitoring = capabilities.monitoring;
@@ -577,6 +616,59 @@ export class SSHConnection {
     );
     if (signal?.aborted) throw canceled();
     return result;
+  }
+
+  #requireServices() {
+    if (!this.connected) throw new Error("Connect to the SSH host first.");
+    if (!this.#services) throw new Error("SSH Runner lacks background service support.");
+  }
+
+  async serviceStatus(input: ProjectTarget, signal?: AbortSignal) {
+    this.#requireServices();
+    const target = serviceTarget(input);
+    const result = await this.#request(
+      "service.status",
+      target,
+      (value) => serviceStatusResult(target, value),
+      signal,
+    );
+    if (signal?.aborted) throw canceled();
+    return result;
+  }
+
+  async installService(input: ServiceInstall, signal?: AbortSignal) {
+    const request = serviceInstall(input);
+    return this.#service("service.install", request, signal, (value) => serviceStatusResult(request, value));
+  }
+
+  async controlService(input: ServiceControl, signal?: AbortSignal) {
+    const request = serviceControl(input);
+    return this.#service("service.control", request, signal, (value) => serviceStatusResult(request, value));
+  }
+
+  async serviceLogs(input: ServiceSelection, signal?: AbortSignal) {
+    const request = serviceSelection(input);
+    return this.#service("service.logs", request, signal, (value) => serviceLogsResult(request, value));
+  }
+
+  // Service lifetime belongs to systemd. Closing this channel only ends the management request.
+  async #service<T>(
+    method: Exclude<ServiceMethod, "service.status">,
+    request: ServiceInstall | ServiceControl | ServiceSelection,
+    signal: AbortSignal | undefined,
+    decode: (value: unknown) => T,
+  ): Promise<T> {
+    if (signal?.aborted) throw canceled();
+    this.#requireServices();
+    const scope = [request.projectId, request.environment, "service"].join("/");
+    const { channel, lifetime, dispose } = this.#session(scope, signal);
+    try {
+      await channel.connect(lifetime);
+      channel.#requireServices();
+      return await channel.#request(method, request, decode, lifetime);
+    } finally {
+      await dispose();
+    }
   }
 
   #requireReleases() {
@@ -847,6 +939,7 @@ export class SSHConnection {
           if (
             method === "project.inspect" ||
             method === "project.history" ||
+            method === "service.status" ||
             (this.#sessions.size && method.startsWith("project."))
           )
             return;
@@ -887,6 +980,8 @@ export class SSHConnection {
               "project.status",
               "project.inspect",
               ...releaseMethods,
+              "service.install",
+              "service.control",
               "project.begin",
               "project.commit",
               "process.start",
@@ -996,24 +1091,9 @@ export class SSHConnection {
     this.#state = "closed";
     clearTimeout(this.#forceTimer);
     let error = this.#error ?? new Error(disconnectReason(this.#stderr, code));
-    if (
-      (this.#job && this.#job !== "project") ||
-      this.#active?.method === "environment.install" ||
-      this.#active?.method === "project.commit" ||
-      this.#active?.method === "project.rollback" ||
-      this.#active?.method === "workspace.prepare" ||
-      this.#active?.method === "artifact.commit"
-    ) {
-      const uncertain = new Error(
-        error.message +
-          (this.#active?.method === "environment.install"
-            ? " Remote Python environment state is unknown. Inspect it before retrying."
-            : this.#active?.method === "project.rollback"
-              ? " Active release is unknown. Refresh deployment history before retrying."
-              : this.#job
-                ? " Remote " + this.#job + " state is unknown. Check the workspace before retrying."
-                : " Remote workspace state is unknown. Check its status before retrying."),
-      );
+    const warning = interruptedWrite(this.#active?.method, this.#job);
+    if (warning) {
+      const uncertain = new Error(error.message + " " + warning);
       uncertain.name = error.name;
       error = uncertain;
     }

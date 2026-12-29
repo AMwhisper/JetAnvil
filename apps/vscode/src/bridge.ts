@@ -69,6 +69,31 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
         return { type, action, interval };
       break;
     }
+    case "serviceAction": {
+      const { key, action, restart, releaseId } = raw as Record<string, unknown>;
+      if (!isProjectKey(key)) return;
+      if (
+        action === "install" &&
+        (restart === "no" || restart === "on-failure") &&
+        typeof releaseId === "string" &&
+        /^[a-f0-9]{64}$/.test(releaseId)
+      )
+        return { type, key, action, restart, releaseId };
+      if (
+        action === "start" ||
+        action === "restart" ||
+        action === "stop" ||
+        action === "enable" ||
+        action === "disable" ||
+        action === "remove" ||
+        action === "linger" ||
+        action === "refresh" ||
+        action === "logs" ||
+        action === "clearLogs"
+      )
+        return { type, key, action };
+      break;
+    }
     case "releaseAction": {
       const { action, key, releaseId } = raw as Record<string, unknown>;
       if (!isProjectKey(key)) return;

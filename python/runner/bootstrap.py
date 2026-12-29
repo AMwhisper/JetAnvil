@@ -20,7 +20,7 @@ def bootstrap():
     # The authenticated client streams its installed Python entry point once.
     # No project file or RPC parameter participates in loading the program.
     program = compile(source, "<jetanvil-runner>", "exec")
-    exec(program, {"__name__": "__main__", "__jetanvil_bundle__": bundle})
+    exec(program, {"__name__": "__main__", "__jetanvil_bundle__": bundle, "__jetanvil_source__": source})
 
 
 try:

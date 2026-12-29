@@ -4,6 +4,8 @@ import type {
   EnvironmentView,
   PythonVersionView,
   ReleaseHistoryView,
+  ServiceStatus,
+  ServiceView,
   VersionsView,
   ExplorerRow,
   ExplorerView,
@@ -800,4 +802,178 @@ it("gates deployment actions by selection, device state and pending work", () =>
   expect(historyView({ busy: "rollback", preview: review })).toContain('disabled="">Roll back deployment');
   expect(historyView({ preview: review }, {}, { dirty: true })).toContain('disabled="">Roll back deployment');
   expect(historyView({}, {}, { loading: true })).toContain('disabled="">Restart deployed');
+});
+
+const installed: ServiceStatus = {
+  projectId: first.projectId,
+  environment: first.environment,
+  directory: first.directory!,
+  available: true,
+  state: "active",
+  unit: "jetanvil-" + first.projectId + "-dev.service",
+  revision: "f".repeat(64),
+  releaseId: stored.releaseId,
+  lockDigest: prior.digest,
+  pid: 8500,
+  enabled: true,
+  linger: true,
+  restarts: 2,
+  restart: "on-failure",
+  startedAt: Date.parse(first.checkedAt!),
+};
+const stopped: ServiceStatus = { ...installed, state: "inactive", pid: null, startedAt: null };
+const absent: ServiceStatus = {
+  ...stopped,
+  state: "absent",
+  revision: null,
+  releaseId: null,
+  lockDigest: null,
+  restarts: 0,
+  enabled: false,
+  restart: "no",
+};
+function serviceView(
+  status: ServiceStatus,
+  patch: Partial<ServiceView> = {},
+  row: Partial<ExplorerRow> = {},
+  state: Partial<ViewState> = {},
+) {
+  return render(
+    {
+      rows: [{ ...first, app: undefined, history: releases, service: { status, ...patch }, ...row }, second],
+      logKey: second.key,
+      pinned: true,
+    },
+    state,
+  );
+}
+
+it("distinguishes the running service from another connection and the current deployment", () => {
+  const html = serviceView(installed, {}, { busy: true });
+  for (const label of [
+    "1 running service",
+    "1 running application",
+    "Service running",
+    "Background service",
+    "8500",
+    "Restarts</dt><dd>2",
+    "2026-04-16 12:05:32 UTC",
+    "On failure",
+    installed.unit,
+    "Pinned release",
+    installed.releaseId!,
+    installed.lockDigest!,
+    "Restart keeps the pinned release",
+    "Restart service",
+    "Stop service",
+    "View service logs",
+    "Start at boot · Enabled",
+    "Disable autostart",
+    "Disconnecting ends interactive sessions",
+  ])
+    expect(html).toContain(label);
+  expect(html).not.toMatch(
+    /In use elsewhere|Another session holds|Install service|Update service|Remove service|Enable lingering/,
+  );
+  expect(html).not.toContain(installed.revision);
+});
+
+it("offers installation only for the active verified source or locked release with a saved runtime", () => {
+  const html = serviceView(absent);
+  expect(html).toContain('value="on-failure" selected="">On failure');
+  expect(html).toContain("Install service");
+  expect(html).toContain("Start and enable autostart separately.");
+  expect(html).not.toMatch(/Start service|Stop service|View service logs|Enable autostart/);
+  expect(serviceView(absent, { defaultRestart: "no" })).toContain('value="no" selected="">Never');
+  expect(serviceView(absent, { installBlocked: "Review <entry>." })).toContain("Review &lt;entry&gt;.");
+  for (const page of [
+    serviceView(absent, { installBlocked: "Choose a runtime." }),
+    serviceView(absent, {}, { active: false }),
+    serviceView(absent, {}, { app: first.app }),
+    serviceView(absent, {}, { busy: true }),
+    serviceView(absent, {}, { integrity: "changed" }),
+    serviceView(absent, {}, { history: undefined }),
+    serviceView(absent, {}, { history: { ...releases, current: stored.releaseId } }),
+    serviceView(absent, {}, {}, { dirty: true }),
+  ])
+    expect(page).not.toContain("Install service");
+  for (const kind of ["legacy", "unlocked", "source"] as const) {
+    const page = serviceView(
+      absent,
+      {},
+      { history: { ...releases, releases: [{ ...releases.releases[0]!, kind }] } },
+    );
+    expect(page.includes("Install service")).toBe(kind === "source");
+  }
+});
+
+it("updates only stopped services, retains existing policy, and requires disabling autostart before removal", () => {
+  for (const state of ["inactive", "failed"] as const) {
+    const html = serviceView({ ...stopped, state, restart: "no" });
+    expect(html).toContain('value="no" selected="">Never');
+    expect(html).toContain("Start service");
+    expect(html).toContain("Update service");
+    expect(html).toContain("Start uses the pinned release.");
+    expect(html).toContain('disabled="">Remove service');
+    expect(html).not.toContain("Restart service");
+  }
+  const disabled = serviceView({ ...stopped, enabled: false });
+  expect(disabled).toContain('class="stop">Remove service');
+  expect(disabled).toContain("Removal keeps releases and logs.");
+  expect(serviceView(stopped, {}, { app: first.app })).toContain('disabled="">Start service');
+  const inactive = serviceView(stopped, {}, { active: false }, { dirty: true });
+  expect(inactive).toContain('class="primary">Start service');
+  expect(inactive).toContain("Open this project to update its service.");
+  expect(inactive).not.toContain("Update service");
+  expect(serviceView({ ...installed, state: "activating" })).toContain("Stop service");
+  const stopping = serviceView({ ...installed, state: "deactivating" });
+  expect(stopping).not.toMatch(/Start service|Stop service|Remove service|Restart service|Update service/);
+  expect(stopping).toContain('disabled="">Disable autostart');
+});
+
+it("distinguishes user login from boot and explains the account scope of lingering", () => {
+  const off = serviceView({ ...installed, linger: false });
+  expect(off).toContain("Start at login · Enabled");
+  expect(off).toContain("entire SSH account");
+  expect(off).toContain("Enable lingering");
+  const unknown = serviceView({ ...installed, linger: null });
+  expect(unknown).toContain("Lingering status unknown");
+  expect(unknown).not.toMatch(/Start at boot|Enable lingering/);
+  const unavailable = serviceView({ ...absent, state: "unavailable", available: false, linger: null });
+  expect(unavailable).toContain("systemd user manager is unavailable");
+  expect(unavailable).toContain("Refresh service");
+  expect(unavailable).not.toMatch(/Install service|Start service|View service logs/);
+});
+
+it("isolates persistent log snapshots from pinned terminal output and hides them without a connection", () => {
+  const logs = { lines: ["Hello <service>", "line two"], truncated: true };
+  const html = serviceView(installed, { logs });
+  const [panel, pinned] = html.split('<section class="explorer-logs"');
+  expect(panel).toContain("Service logs · Recent output only");
+  expect(panel).toContain("Hello &lt;service&gt;\nline two");
+  expect(panel).toContain("Clear view");
+  expect(panel).toContain("Refresh logs");
+  expect(pinned).not.toContain("Hello");
+  expect(pinned).toContain("Pinned to");
+  expect(serviceView(installed, { logs: { lines: [], truncated: false } })).toContain(
+    "No service output recorded.",
+  );
+  expect(serviceView(installed)).not.toContain('aria-label="Service logs"');
+  for (const page of [
+    serviceView(installed, { logs }, { member: false }),
+    serviceView(installed, { logs }, {}, { ssh: { connected: false } }),
+    serviceView(installed, { logs }, {}, { discovery: { devices: [], allowed: false } }),
+  ])
+    expect(page).not.toMatch(/Background service|8500|Hello|Stop service|Refresh logs|Service running/);
+});
+
+it("prevents overlapping requests and escapes service errors", () => {
+  const page = serviceView(installed, { busy: "restart", error: "Invalid <service>." });
+  expect(page).toContain("Restarting service…");
+  expect(page).toContain('disabled="">Restart service');
+  expect(page).toContain("Invalid &lt;service&gt;.");
+  expect(page).not.toContain("Refresh service");
+  const loading = serviceView(absent, {}, {}, { discovery: { devices: [], allowed: true, busy: "service" } });
+  expect(loading).toContain('disabled="">Install service');
+  expect(loading).toContain('disabled="">Refresh service');
 });

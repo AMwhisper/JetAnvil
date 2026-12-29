@@ -3,8 +3,9 @@ import type { ExplorerRow, ExplorerView, ProcessView, ViewMessage, ViewState } f
 import { DiscoveryControl } from "./device.tsx";
 import { PythonEnvironment } from "./environment.tsx";
 import { DeviceMonitor } from "./monitor.tsx";
-import { processPhases as phases } from "../src/protocol.ts";
+import { processPhases as phases, serviceBadge, serviceRunning } from "../src/protocol.ts";
 import { active, phaseTone } from "./project-process.tsx";
+import { BackgroundService } from "./services.tsx";
 import { ReleaseHistory } from "./release-history.tsx";
 import { Chevron, fileSize } from "./ui.tsx";
 
@@ -13,6 +14,8 @@ type PanelProps = { disabled: boolean; send: Send };
 
 function application(row: ExplorerRow) {
   const { app } = row;
+  const service = serviceBadge(row);
+  if (service) return service;
   if (row.busy && !active(app)) return { tone: "warning", label: "In use elsewhere" };
   if (!app)
     return row.busy === false ? { tone: "muted", label: "Idle" } : { tone: "muted", label: "Unknown" };
@@ -64,6 +67,11 @@ function ProjectList({
           <span className="muted">
             {row.environment}
             {row.active ? " · Editing" : !row.member && " · Session only"}
+            {connected &&
+              active(row.app) &&
+              row.member &&
+              row.service?.status?.revision &&
+              " · Service installed"}
             {connected && active(row.shell) && " · Shell"}
           </span>
           {connected && (
@@ -227,14 +235,19 @@ function Deployment({
               The remote files differ from the release manifest. Review changes before launching.
             </p>
           )}
-          {row.busy && !active(row.app) && (
+          {row.busy && !active(row.app) && !serviceRunning(row.service?.status) && (
             <p className="warning">
               Another session holds this application lock. Manage it from its original connection.
             </p>
           )}
-          {row.member && !row.app && !row.shell && !row.busy && !row.error && (
-            <p className="muted">Open the project to preview changes, deploy files or launch a session.</p>
-          )}
+          {row.member &&
+            !row.app &&
+            !row.shell &&
+            !row.busy &&
+            !row.error &&
+            !row.service?.status?.revision && (
+              <p className="muted">Open the project to preview changes, deploy files or launch a session.</p>
+            )}
         </>
       )}
       {directory && (
@@ -257,7 +270,10 @@ function Deployment({
       </details>
       {row.target && <div className="explorer-target muted">Configured target · {row.target}</div>}
       {connected && row.member && directory && (
-        <ReleaseHistory row={row} disabled={disabled} dirty={state.dirty} send={send} />
+        <>
+          <BackgroundService row={row} disabled={disabled} dirty={state.dirty} send={send} />
+          <ReleaseHistory row={row} disabled={disabled} dirty={state.dirty} send={send} />
+        </>
       )}
       <PythonEnvironment row={row} state={state} connected={connected} send={send} />
       {connected && row.app && <Session row={row} session={row.app} disabled={disabled} send={send} />}
@@ -388,6 +404,9 @@ export function DeviceExplorer({
   const selected = explorer.rows.find((row) => row.key === explorer.selected);
   const source = explorer.rows.find((row) => row.key === explorer.logKey);
   const sessions = explorer.rows.filter((row) => row.app?.status === "running").length;
+  const services = explorer.rows.filter(
+    (row) => row.member && row.service?.status?.state === "active",
+  ).length;
   const shells = explorer.rows.filter((row) => row.shell?.status === "running").length;
   const error = ssh?.error ?? explorer.error ?? discovery?.error ?? state.error;
   return (
@@ -425,7 +444,7 @@ export function DeviceExplorer({
                 <button
                   className="secondary"
                   disabled={disabled}
-                  title="End all sessions on this connection"
+                  title="End interactive sessions and disconnect from the device"
                   onClick={() => send({ type: "sshDisconnect" })}
                 >
                   Disconnect
@@ -489,8 +508,15 @@ export function DeviceExplorer({
               <span>
                 {shells} open {shells === 1 ? "shell" : "shells"}
               </span>
-              {(sessions > 0 || shells > 0) && (
-                <span>Disconnecting ends all sessions on this connection.</span>
+              {services > 0 && (
+                <span>
+                  {services} running {services === 1 ? "service" : "services"}
+                </span>
+              )}
+              {(sessions > 0 || shells > 0 || services > 0) && (
+                <span>
+                  Disconnecting ends interactive sessions. Services stay with the systemd user manager.
+                </span>
               )}
             </div>
           ) : (
@@ -500,7 +526,7 @@ export function DeviceExplorer({
                   Last host · <code>{ssh.host}</code>.{" "}
                 </>
               )}
-              Connect to check deployments and manage sessions.
+              Connect to check deployments, services and sessions.
             </div>
           )}
         </div>

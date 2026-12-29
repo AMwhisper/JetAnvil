@@ -220,6 +220,30 @@ it("opens the inspected project by revision and identity without changing the ed
       arguments: [{ type: "explorer", action: "select", key, revision: current.revision }],
     },
   });
+  const row = current.foundation.explorer!.rows[0]!;
+  delete row.app;
+  row.busy = false;
+  row.service = {
+    status: {
+      projectId,
+      environment: row.environment,
+      directory: "apps/clock",
+      unit: "jetanvil-" + projectId + "-dev.service",
+      available: true,
+      linger: false,
+      revision: "c".repeat(64),
+      releaseId: row.releaseId!,
+      lockDigest: null,
+      state: "active",
+      enabled: true,
+      restart: "on-failure",
+      pid: 120,
+      restarts: 1,
+      startedAt: 12345678,
+    },
+  };
+  views.update(current);
+  expect(rows("target")[1]?.description).toBe("dev · Service running · bbbbbbbbbbbb");
   views.update({ ...current, discovery: { busy: "explorer", allowed: true, devices: [] } });
   expect(host.status.text).toContain("Checking project releases");
   expect(host.status.command).toBe("jetanvil.cancelProbe");

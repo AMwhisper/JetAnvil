@@ -22,6 +22,7 @@ const operations = {
   process: "Checking remote process…",
   environment: "Preparing Python environment",
   explorer: "Checking project releases…",
+  service: "Managing background service…",
   artifacts: "Processing artifacts…",
   engine: "Processing remote engine…",
   deployment: "Processing remote deployment…",

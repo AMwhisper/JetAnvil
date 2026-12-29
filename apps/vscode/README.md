@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-Version 0.2.24 adds deployment history and joint rollback of source files and locked Python environments in Device Explorer. Check host load, clocks, temperature and power without running inference. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
+Version 0.2.25 adds systemd user services, crash recovery and persistent logs to Device Explorer. Check host load, clocks, temperature and power without running inference. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
 
 ## Choose a workspace
 
@@ -79,6 +79,18 @@ Set `lock.mode` to `frozen` to require a matching lock and prevent lock edits. A
 
 See the [deployment history guide](https://github.com/AMwhisper/JetAnvil/blob/main/docs/vscode/releases.md) for verification, retention and recovery. System packages, databases and device drivers are outside the rollback.
 
+## Run a project as a background service
+
+Use a trusted Project v2 with a foreground Python or binary entry that works without a terminal. The source checkout includes `examples/services/jetanvil.yaml` and a heartbeat script. Use a saved deployment directory, clear any temporary override, and deploy a verified source-only or Python-locked release.
+
+1. Connect to the Linux SSH account and open **Target → Device Explorer**. Select the member and choose **Open project** if necessary. Under **Background service**, review the restart policy and confirm **Install service**. The host stores the saved runtime arguments and environment in private files. Avoid secrets in configuration and program output.
+2. Choose **Start service**. **On failure** retries abnormal exits after two seconds, with at most five starts per minute. **Never** disables retries. **Running** shows process state. Check **View service logs** for application output and **Refresh logs** for a new snapshot of up to 100 lines. The device rotates output above 1 MiB at the next start, so a long run can grow beyond that size.
+3. **Enable autostart** starts this unit with the user manager. **Start at login** means the last logout may end the service. For boot without login, review **Enable lingering** separately. This changes the entire SSH account and may need administrator approval. Check for **Start at boot · Enabled**.
+4. Reconnect to the same account and workspace to check each member's pinned release, lock, PID, restart count and logs. A service holds the same application slot as an interactive run or debug session. An independent shell remains available.
+5. **Restart service** uses the pinned release. To switch after deployment or rollback, check the saved runtime, then use **Stop service → Update service → Start service**. Updating preserves the autostart setting. Before changing deployment directories, stop the unit, disable autostart and choose **Remove service**. Releases, logs and lingering settings remain.
+
+The extension manages only its own units under `systemctl --user`. **Unavailable** means the SSH session cannot reach the user manager. To test locally from the repository, run `npm run vsix` and `npm run vscode:services` on an Ubuntu desktop. The test creates and removes two temporary diagnostic units and autostart links without changing lingering or rebooting.
+
 ## Run and debug Project v2 applications
 
 Open [examples/processes/jetanvil.workspace.yaml](https://github.com/AMwhisper/JetAnvil/blob/main/examples/processes/jetanvil.workspace.yaml) and select `clock`. Choose **Connect via SSH** and enter a verified OpenSSH alias or `[user@]host[:port]`. In a Remote SSH window, JetAnvil opens its own connection from the extension host using that host’s SSH configuration.
@@ -111,7 +123,7 @@ Save your changes and verify the release again. Each project and environment can
 | **Restart** | **JetAnvil: Restart Project** | Restart in the same mode using the currently verified release |
 | **Stop** | **JetAnvil: Stop Project** | Stop the selected application or debugger and leave its shell running |
 
-Use **JetAnvil: Manage Remote Sessions** to check PIDs and release IDs across projects. Select a session, then **Show Terminal** or **Stop Session**. Publishing new files does not restart existing sessions. Closing a terminal ends its session. **Disconnect** ends all sessions on the connection. Launch them manually after reconnecting.
+Use **JetAnvil: Manage Remote Sessions** to check PIDs and release IDs across projects. Select a session, then **Show Terminal** or **Stop Session**. Publishing new files does not restart existing sessions. Closing a terminal ends its session. **Disconnect** ends all interactive sessions on the connection. Launch them manually after reconnecting.
 
 ## Monitor the SSH host
 
@@ -119,7 +131,7 @@ In a trusted Project v2 folder or workspace, run **JetAnvil: Open Device Explore
 
 - Review CPU usage, GPU usage, memory, temperature, CPU clock, GPU clock and power. CPU usage needs two samples. Unreadable metrics show **Unavailable**. Check the source below each value. On Orin Nano, `VDD_IN` covers the module. On an x86 workstation with `/usr/bin/nvidia-smi`, `NVIDIA GPU 0` covers one GPU.
 - Choose **Interval** to sample every 1, 2 or 5 seconds. The charts show up to 60 samples. Hover for the range. **Pause** freezes the display and **Resume** starts a fresh series. A failed monitor can be restarted with **Retry**.
-- Collapse the section to keep sampling while you inspect projects. Hiding or leaving Device Explorer closes the monitoring channel. Returning to the page resumes active monitoring. **Disconnect** also ends the applications and terminals managed by this connection.
+- Collapse the section to keep sampling while you inspect projects. Hiding or leaving Device Explorer closes the monitoring channel. Returning to the page resumes active monitoring. **Disconnect** also ends interactive applications and terminals managed by this connection.
 
 ## Manage projects in Device Explorer
 
