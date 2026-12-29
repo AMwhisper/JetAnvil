@@ -4,9 +4,9 @@
 
 **JetAnvil is an open-source remote development platform for NVIDIA Jetson.** From VS Code on an Ubuntu workstation, inspect device dependencies, deploy changed files over SSH and run or debug multiple projects in separate terminals. Python scripts and prebuilt programs can run without an AI model.
 
-**Current release · VS Code extension 0.2.23 · P2.23 Dependency Locking & Environment Rollback**
+**Current release · VS Code extension 0.2.24 · P2.24 Deployment Versioning & Rollback**
 
-[Offline installation](#try-the-vs-code-extension-offline) · [Locks and rollback](#lock-update-and-roll-back-python-environments) · [Python environments](#isolate-python-dependencies) · [Device monitoring](#monitor-device-load-and-power) · [Device Explorer](#manage-projects-in-device-explorer) · [General software projects](#plan-a-project-without-an-ai-model) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
+[Offline installation](#try-the-vs-code-extension-offline) · [Deployment history](#restore-a-deployment) · [Python locks](#lock-update-and-roll-back-python-environments) · [Python environments](#isolate-python-dependencies) · [Device monitoring](#monitor-device-load-and-power) · [Device Explorer](#manage-projects-in-device-explorer) · [General software projects](#plan-a-project-without-an-ai-model) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
 
 ## Choose an example
 
@@ -21,7 +21,7 @@
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in P2.23 |
+| Goal | Available in P2.24 |
 | --- | --- |
 | Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
 | Check a workspace | Select project environments by profile and verify UUIDs, interface bindings, target constraints and file selections |
@@ -29,6 +29,7 @@ For a new project, define the files, destination and entry point in `jetanvil.ya
 | Manage projects on one device | Compare deployed and running releases in **Device Explorer**, inspect PIDs and logs, and switch between application, debugger and Bash terminals |
 | Monitor a device | Track CPU and GPU usage, memory, temperature, CPU and GPU clocks and power across the last 60 samples, even when no application or inference task is running |
 | Manage remote processes | Open Bash, run Python scripts or executables, debug Python with `pdb`, check PIDs and release IDs, and stop or restart each project and environment separately |
+| Restore a deployment | Compare the current and running versions in **Deployment history**. Verify the earlier files and Python environment, switch them together and choose when to restart |
 | Lock and roll back | Pin direct and transitive versions and wheel SHA-256 hashes in `jetanvil.lock`, review changes and restore a verified environment per project |
 | Install Python dependencies | In **Device Explorer**, review conflicts and approve offline wheels or PyPI. Run, debug and open Bash in a separate virtual environment for each project and environment |
 | Assess dependency conflicts | Compare numeric Python version constraints and review isolation suggestions. The CLI can create and verify locks for native ARM64 Debian dependencies that the Registry resolver can fully resolve |
@@ -92,8 +93,8 @@ Projects that declare only capabilities support configuration checks and depende
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. To build from source, use Node.js 24 or 26 and run `npm ci` and `npm run vsix` from the repository root. Git does not include the generated `dist/` directory. If you already have the VSIX, use **Extensions → … → Install from VSIX…** or verify and install it from the command line.
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.23.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.23.vsix
+(cd dist && sha256sum -c jetanvil-0.2.24.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.24.vsix
 ```
 
 ### Run and debug projects in VS Code terminals
@@ -124,7 +125,16 @@ Select a member in **Device Explorer** and find **Python environment**. You can 
 2. **Check for updates → Apply update** resolves the current constraints again. Review additions, removals, version changes and wheels whose hash changed at the same version. A failed installation preserves the current lock.
 3. **Previous locks → Preview rollback → Roll back** verifies and reuses the earlier directory. An intact environment works even after removing the original wheels. The VS Code workspace keeps up to five previous choices per project environment and offers those matching the current declarations.
 
-New sessions use the selected lock. Choose **Restart** to switch a running application, or close and reopen an existing shell. Rollback leaves source files, data, system packages and other projects untouched. See the [extension guide](apps/vscode/README.md#lock-update-and-roll-back-python-environments).
+After changing a lock, choose **Preview changes** and, if prompted, **Deploy Files** before starting a new application or shell. Existing processes keep their interpreters. See the [extension guide](apps/vscode/README.md#lock-update-and-roll-back-python-environments).
+
+### Restore a deployment
+
+1. For a Project v2 application with Python dependencies, apply a lock and verify the environment on the SSH host. Publish with **Preview changes → Deploy Files**. Publish again after changing a file or the lock. A lock-only update reuses every file with zero uploads.
+2. In **Device Explorer**, select the project and environment. Under **Deployment history**, compare **Current** with **Running**. Expand a version to see its full ID and lock digest. The list shows up to 50 retained releases for that destination.
+3. Choose **Preview rollback** on a previous release, inspect the verified files and packages, then confirm **Roll back deployment** for the intended SSH host and directory. The device rechecks the target and the active release ID before switching `current`. A missing or changed file or virtual environment blocks the switch.
+4. The running application stays on its original version. Use **Open project** if needed and choose **Restart deployed** or **Start deployed** to run the current release with the **saved local** Python or binary entry, arguments and working directory. Check that these settings still fit the older files.
+
+Projects without declared Python packages can restore source alone. Unlocked Python and legacy releases are view-only. Restoring a deployment leaves local source, `jetanvil.lock`, other projects, databases and system packages untouched. A frozen project requires a matching lock. See the [deployment history guide](docs/vscode/releases.md).
 
 ### Monitor device load and power
 
@@ -247,7 +257,7 @@ Select **Change input → Release packages installed** and choose **Run + Verify
 | General projects | Extend build and runtime adapters and verify published applications |
 | Package management | Extend native package and ROS 2 support. Add multi-platform Python locks and environment cleanup |
 | Remote development and debugging | Browse remote files, attach a debugger and access remote desktops or web applications |
-| Deployment and operations | Manage background services that stay up after SSH disconnects and roll back releases |
+| Deployment and operations | Manage services that keep running after SSH disconnects and configure release retention |
 | AI tools | Support more model formats and runtimes, with optional model inspection, inference checks and result viewers |
 
 ## Architecture
@@ -371,7 +381,7 @@ Use an Ubuntu graphical session with desktop VS Code, the OpenSSH client and `py
 
 | Command | What it checks |
 | --- | --- |
-| `npm run vscode:processes` | Conflicting versions, direct and transitive pins, failed updates, offline rollback, environment drift, concurrent projects, live and idle host monitoring, pause and resume, Device Explorer release comparison, pinned and isolated logs, remote file changes, independent terminals and restarts, Python breakpoints, stepping, cleanup and reconnect |
+| `npm run vscode:processes` | Deployment history, joint rollback, drift rejection, explicit restart, conflicting versions, direct and transitive pins, failed updates, offline rollback, environment drift, concurrent projects, live and idle host monitoring, pause and resume, Device Explorer release comparison, pinned and isolated logs, remote file changes, independent terminals and restarts, Python breakpoints, stepping, cleanup and reconnect |
 | `npm run vscode:projects` | Managed and custom directories, incremental publishing, digest verification and reconnects |
 | `npm run vscode:ssh-smoke` | SSH host key checks, device discovery, simulated v1 builds and inference, and workspace regression tests |
 
@@ -407,6 +417,7 @@ Start with the [VS Code user guide](apps/vscode/README.md) in English. Most desi
 | [P2.19 remote terminals and processes](docs/vscode/processes.md) | Project terminals, start, stop, manual restart, Python debugging and multi-project loopback tests |
 | [P2.20 Device Explorer](docs/vscode/explorer.md) | Manage projects on one host, check integrity and running releases, pin logs and switch terminals |
 | [P2.23 dependency locking and rollback](docs/vscode/python-lock.md) | Wheel hashes, frozen policy, update previews, verified rollback and troubleshooting |
+| [P2.24 deployment history](docs/vscode/releases.md) | Release identity, joint rollback, explicit restart and verification |
 | [P2.22 dependency management and environment isolation](docs/vscode/environments.md) | Version conflicts, offline wheels, private Python environments, launch checks and troubleshooting |
 | [P2.21 device monitoring](docs/vscode/monitoring.md) | Dedicated SSH sampling, sensor sources, trends, pause and resume, Ubuntu and Jetson checks |
 | [Shared fixtures](fixtures/registry/README.md) | Original excerpts, synthetic records and negative cases |

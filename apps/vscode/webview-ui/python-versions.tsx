@@ -195,12 +195,12 @@ export function PythonVersions(props: VersionProps) {
       {editable && proposal && <Preview {...props} />}
       {differs(row.app) && (
         <div className="warning">
-          The application uses different dependencies. Restart it to use this selection.
+          The application uses different dependencies. Verify or deploy the local selection before restarting.
         </div>
       )}
       {differs(row.shell) && (
         <div className="warning">
-          The shell uses different dependencies. Close and reopen it to use this selection.
+          The shell uses different dependencies. Verify or deploy the local selection before reopening it.
         </div>
       )}
     </section>

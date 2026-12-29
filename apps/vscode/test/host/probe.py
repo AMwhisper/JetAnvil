@@ -1,4 +1,5 @@
 """Compile deployed Python sources without importing them or starting the original applications."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,7 +15,8 @@ def mark(phase):
     assert sys.prefix == os.environ["VIRTUAL_ENV"] and sys.prefix != sys.base_prefix
     assert ja_leaf.version == "1.0"
     temp.write_text(json.dumps(dict(pid=os.getpid(), checked=checked, errors=errors, phase=phase,
-                                    prefix=sys.prefix, version=ja_fixture.version)))
+                                    prefix=sys.prefix, version=ja_fixture.version,
+                                    source=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())))
     temp.replace(path)
     print(member, phase, flush=True)
 

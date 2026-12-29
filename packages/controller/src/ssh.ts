@@ -24,6 +24,17 @@ import {
   type ProjectInspection,
 } from "./project.ts";
 import {
+  deploymentBinding,
+  historyResult,
+  releaseMethods,
+  releaseSelection,
+  verifiedRelease,
+  type ProjectHistory,
+  type ReleaseMethod,
+  type ReleaseSelection,
+  type VerifiedRelease,
+} from "./releases.ts";
+import {
   processMethods,
   startRemoteProcess,
   validateProcessRequest,
@@ -68,6 +79,7 @@ type Method =
   | WorkspaceMethod
   | EnvironmentMethod
   | ProjectMethod
+  | ReleaseMethod
   | ProcessMethod
   | "initialize"
   | "device.discover"
@@ -100,7 +112,8 @@ const rpcReasons: Record<number, string> = {
   [-32013]: "Unsafe deployment directory or ownership conflict. Choose a dedicated project directory.",
   [-32014]:
     "Remote project verification or storage failed. The active release is uncertain. Check permissions and free space, then preview again before retrying.",
-  [-32015]: "Remote project is busy or changed. Preview again before deploying.",
+  [-32015]:
+    "Remote project is busy or changed. Refresh deployment history or preview again before deploying.",
   [-32016]: "Remote release is missing or has changed. Preview the project again before starting.",
   [-32017]: "A remote process is already running for this project and environment.",
   [-32018]: "Remote process rejected. Check the runtime entry, PTY and launch settings.",
@@ -113,6 +126,7 @@ const rpcReasons: Record<number, string> = {
   [-32023]: "Python environment is busy. Wait for installation to finish and check running sessions.",
   [-32024]:
     "Python lock requires a different interpreter version or platform. Check the selected lock and SSH host.",
+  [-32025]: "Remote release is missing, modified or ineligible for rollback. Refresh deployment history.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
@@ -249,6 +263,7 @@ function handshake(value: unknown) {
     );
   return {
     projects: projectMethods.every((method) => methods.includes(method)),
+    releases: releaseMethods.every((method) => methods.includes(method)),
     inspection: methods.includes("project.inspect"),
     monitoring: methods.includes("device.sample"),
     environments: methods.includes("environment.inspect") && methods.includes("environment.install"),
@@ -357,6 +372,7 @@ export class SSHConnection {
   #bytes = 0;
   #job?: JobKind | "project";
   #projects = false;
+  #releases = false;
   #inspection = false;
   #monitoring = false;
   #environments = false;
@@ -396,6 +412,7 @@ export class SSHConnection {
     child.stdin.write(bundle);
     const capabilities = await this.#request("initialize", { protocolVersion: 1 }, handshake, signal);
     this.#projects = capabilities.projects;
+    this.#releases = capabilities.projects && capabilities.releases;
     this.#inspection = capabilities.inspection;
     this.#monitoring = capabilities.monitoring;
     this.#environments = capabilities.environments;
@@ -562,16 +579,74 @@ export class SSHConnection {
     return result;
   }
 
+  #requireReleases() {
+    if (!this.connected) throw new Error("Connect to the SSH host first.");
+    if (!this.#releases) throw new Error("SSH Runner lacks deployment versioning support.");
+  }
+
+  async projectHistory(input: ProjectTarget, signal?: AbortSignal): Promise<ProjectHistory> {
+    this.#requireReleases();
+    if (this.#job) throw new Error("Another SSH operation is in progress.");
+    if (!fields(input, ["projectId", "environment", "directory"])) throw new Error("Invalid project target.");
+    const target = destination(input);
+    const result = await this.#request(
+      "project.history",
+      target,
+      (value) => historyResult(target, value),
+      signal,
+    );
+    if (signal?.aborted) throw canceled();
+    return result;
+  }
+
+  verifyRelease(input: ReleaseSelection, signal?: AbortSignal) {
+    return this.#release("project.verify", input, signal);
+  }
+
+  rollbackRelease(input: ReleaseSelection, signal?: AbortSignal) {
+    return this.#release("project.rollback", input, signal);
+  }
+
+  /** Rehashing an entire release may take minutes. Cancellation must not tear down other PTYs. */
+  async #release(
+    method: "project.verify" | "project.rollback",
+    input: ReleaseSelection,
+    signal?: AbortSignal,
+  ): Promise<VerifiedRelease> {
+    if (signal?.aborted) throw canceled();
+    this.#requireReleases();
+    const request = releaseSelection(method, input);
+    const scope = [request.projectId, request.environment, "release"].join("/");
+    const { channel, lifetime, dispose } = this.#session(scope, signal);
+    try {
+      await channel.connect(lifetime);
+      channel.#requireReleases();
+      return await channel.#request(
+        method,
+        request,
+        (value) => verifiedRelease(method, request, value),
+        lifetime,
+      );
+    } finally {
+      await dispose();
+    }
+  }
+
   async transferProject(operation: ProjectOperation) {
     // Older v1 peers still support artifact transfers, never a project transaction.
     if (!this.connected) throw new Error("Connect to the SSH host first.");
     if (!this.#projects) throw new Error("SSH Runner lacks multi-file project deployment support.");
+    if (operation.binding !== undefined) this.#requireReleases();
     return this.#locked("project", () =>
       transferProject(
         this,
         (method, params, decode, signal) => this.#request(method, params, decode, signal),
         {
           ...operation,
+          binding:
+            operation.binding === undefined
+              ? undefined
+              : deploymentBinding(operation.target, operation.binding),
           signal: AbortSignal.any([operation.signal, this.#disconnected.signal]),
         },
       ),
@@ -769,7 +844,12 @@ export class SSHConnection {
           // Dropping the parent would stop unrelated PTYs. Drain one reply so
           // transferProject can abort staging with its token, or confirm a commit
           // that was already sent. Keep the normal timeout and response checks.
-          if (method === "project.inspect" || (this.#sessions.size && method.startsWith("project."))) return;
+          if (
+            method === "project.inspect" ||
+            method === "project.history" ||
+            (this.#sessions.size && method.startsWith("project."))
+          )
+            return;
           return this.#fail(canceled());
         }
         const index = this.#queue.indexOf(entry);
@@ -806,6 +886,7 @@ export class SSHConnection {
               "artifact.commit",
               "project.status",
               "project.inspect",
+              ...releaseMethods,
               "project.begin",
               "project.commit",
               "process.start",
@@ -919,6 +1000,7 @@ export class SSHConnection {
       (this.#job && this.#job !== "project") ||
       this.#active?.method === "environment.install" ||
       this.#active?.method === "project.commit" ||
+      this.#active?.method === "project.rollback" ||
       this.#active?.method === "workspace.prepare" ||
       this.#active?.method === "artifact.commit"
     ) {
@@ -926,9 +1008,11 @@ export class SSHConnection {
         error.message +
           (this.#active?.method === "environment.install"
             ? " Remote Python environment state is unknown. Inspect it before retrying."
-            : this.#job
-              ? " Remote " + this.#job + " state is unknown. Check the workspace before retrying."
-              : " Remote workspace state is unknown. Check its status before retrying."),
+            : this.#active?.method === "project.rollback"
+              ? " Active release is unknown. Refresh deployment history before retrying."
+              : this.#job
+                ? " Remote " + this.#job + " state is unknown. Check the workspace before retrying."
+                : " Remote workspace state is unknown. Check its status before retrying."),
       );
       uncertain.name = error.name;
       error = uncertain;

@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import type {
   EnvironmentView,
   PythonVersionView,
+  ReleaseHistoryView,
   VersionsView,
   ExplorerRow,
   ExplorerView,
@@ -636,8 +637,8 @@ it("only requests restart for running Python sessions with a different selection
       ],
     });
   const html = show("unlocked", prior.digest);
-  expect(html).toContain("Restart it to use this selection.");
-  expect(html).toContain("Close and reopen it to use this selection.");
+  expect(html).toContain("Verify or deploy the local selection before restarting.");
+  expect(html).toContain("Verify or deploy the local selection before reopening it.");
   for (const noChange of [
     show(undefined, current.digest),
     show(current.digest, current.digest),
@@ -657,4 +658,146 @@ it("escapes errors and distinguishes source-only previews from package changes",
   expect(html).toContain("Package versions and wheel hashes are unchanged");
   expect(html).toContain("Failed &lt;unexpected&gt;");
   expect(html).toContain("Review &lt;changes&gt;");
+});
+
+const stored = {
+  releaseId: "e".repeat(64),
+  createdAt: Date.parse("2026-04-15T11:27:31Z"),
+  kind: "locked",
+  files: 2,
+  bytes: 1024,
+  pythonVersion: "3.10.12",
+  packageCount: 1,
+  lockDigest: prior.digest,
+} as const;
+const releases: ReleaseHistoryView = {
+  current: first.releaseId!,
+  releases: [
+    {
+      ...stored,
+      releaseId: first.releaseId!,
+      lockDigest: current.digest,
+      createdAt: Date.parse(first.checkedAt!),
+    },
+    stored,
+    { releaseId: "2".repeat(64), kind: "unlocked", createdAt: 1, files: 1, bytes: 2048 },
+    { releaseId: "3".repeat(64), kind: "legacy", createdAt: 0, files: 2, bytes: 4096 },
+  ],
+  skipped: 1,
+};
+const review: NonNullable<ReleaseHistoryView["preview"]> = {
+  releaseId: stored.releaseId,
+  source: "pypi",
+  packages: [{ name: "demo-util", version: "1.9" }],
+  paths: ["lib/time.py", "assets/<icon>.svg"],
+};
+function historyView(
+  patch: Partial<ReleaseHistoryView> = {},
+  row: Partial<ExplorerRow> = {},
+  state: Partial<ViewState> = {},
+) {
+  return render({ rows: [{ ...first, history: { ...releases, ...patch }, ...row }, second] }, state);
+}
+
+it("shows deployment history only for a connected workspace member with a release path", () => {
+  expect(render()).toContain("View history");
+  expect(historyView({ current: null, releases: [], skipped: 0 })).toContain("No releases found.");
+  for (const html of [
+    historyView({}, { member: false }),
+    historyView({}, { directory: undefined }),
+    historyView({}, {}, { ssh: { connected: false } }),
+    render({ rows: [{ ...first, history: releases }, second], selected: second.key, pinned: true }),
+  ])
+    expect(html).not.toMatch(/Refresh history|Preview rollback|Restart deployed|eeeeeeeeeeee/);
+});
+
+it("distinguishes current, running and local versions and leaves legacy and unlocked releases read-only", () => {
+  const html = historyView(
+    {},
+    {
+      app: { ...first.app!, releaseId: stored.releaseId, pythonLock: prior.digest },
+      dependencies: { ...python, versions: { ...versions, history: [] } },
+    },
+  );
+  for (const label of [
+    "Deployment history",
+    "Refresh history",
+    "2026-04-15 11:27:31 UTC",
+    "Date unknown",
+    "2 files · 1.0 KiB",
+    "Python 3.10.12 · 1 package",
+    "Session Python lock",
+    "Local project lock",
+    current.digest,
+    prior.digest,
+    "Unlocked Python · View only",
+    "Legacy release · View only",
+    "Skipped 1 entry",
+    "saved local runtime settings",
+  ])
+    expect(html).toContain(label);
+  const list = html.split('aria-label="Remote releases"')[1]!.split("</ol>")[0]!;
+  const [deployed, previous] = list.split("</li>");
+  expect(deployed).toMatch(/Current.*aaaaaaaaaaaa.*Restart deployed/);
+  expect(previous).toMatch(/Running.*eeeeeeeeeeee.*Preview rollback/);
+  expect(list.match(/<button/g)).toHaveLength(2);
+  expect(html).not.toContain("Roll back deployment");
+});
+
+it("separates local environment readiness from the deployed lock after rollback", () => {
+  const html = historyView(
+    { current: stored.releaseId },
+    { dependencies: { ...python, status: "ready", versions } },
+  );
+  expect(html).toContain("The deployed release and the local project use different Python locks.");
+  expect(html).toContain("Ready for deployment");
+  expect(html).not.toContain("Reusable on next launch");
+});
+
+it("reviews verified paths and locked packages together before confirming a remote rollback", () => {
+  const html = historyView({ preview: review });
+  for (const label of [
+    "Deployment rollback preview",
+    "Verified files · 2",
+    "lib/time.py",
+    "assets/&lt;icon&gt;.svg",
+    "Locked packages · 1 · PyPI",
+    "demo-util==1.9",
+    "locked Python environment",
+    "Local files and <code>jetanvil.lock</code> stay unchanged",
+    "No packages will be installed",
+    "Running sessions keep their code",
+    "Discard preview",
+    "Roll back deployment",
+  ])
+    expect(html).toContain(label);
+  expect(html).not.toMatch(/Restart deployed|Preview rollback|Refresh history|download/);
+  const source = { releaseId: stored.releaseId, createdAt: 1, kind: "source", files: 1, bytes: 23 } as const;
+  const plain = historyView({
+    releases: [releases.releases[0]!, source],
+    preview: { ...review, packages: [], source: undefined },
+  });
+  expect(plain).toContain("Restore the remote source only");
+  expect(plain).not.toMatch(/Locked packages|Python lock|PyPI/);
+  expect(historyView({ current: stored.releaseId, releases: [source] }, { app: undefined })).toContain(
+    "Start deployed",
+  );
+});
+
+it("gates deployment actions by selection, device state and pending work", () => {
+  const blocked = historyView({ launchBlocked: "Open the active project first.", error: "Failed <read>" });
+  expect(blocked).toContain("Open the active project first.");
+  expect(blocked).toContain("Failed &lt;read&gt;");
+  expect(blocked).not.toContain("Restart deployed");
+  expect(historyView({}, { active: false })).not.toContain("Restart deployed");
+  expect(historyView({ current: null })).not.toMatch(/Preview rollback|Restart deployed/);
+  for (const releaseId of [first.releaseId!, releases.releases[2]!.releaseId, "f".repeat(64)]) {
+    const stale = historyView({ preview: { ...review, releaseId } });
+    expect(stale).toContain("Discard preview");
+    expect(stale).not.toContain("Roll back deployment");
+  }
+  expect(historyView({ busy: "verify" })).toContain('disabled="">Preview rollback');
+  expect(historyView({ busy: "rollback", preview: review })).toContain('disabled="">Roll back deployment');
+  expect(historyView({ preview: review }, {}, { dirty: true })).toContain('disabled="">Roll back deployment');
+  expect(historyView({}, {}, { loading: true })).toContain('disabled="">Restart deployed');
 });

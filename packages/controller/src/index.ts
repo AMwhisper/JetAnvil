@@ -32,6 +32,13 @@ export {
   type ProjectProgress,
   type ProjectPlan,
 } from "./project.ts";
+export type {
+  DeploymentBinding,
+  ProjectHistory,
+  ReleaseSelection,
+  ReleaseSummary,
+  VerifiedRelease,
+} from "./releases.ts";
 export {
   validateProcessRequest,
   type RemoteProcess,

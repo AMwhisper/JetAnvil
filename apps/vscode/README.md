@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-Version 0.2.23 adds Python dependency locks, update previews and rollback in Device Explorer. Check host load, clocks, temperature and power without running inference. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
+Version 0.2.24 adds deployment history and joint rollback of source files and locked Python environments in Device Explorer. Check host load, clocks, temperature and power without running inference. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
 
 ## Choose a workspace
 
@@ -66,9 +66,18 @@ With a Project v2 member selected, look for `jetanvil.lock` under **Python envir
 3. **Check for updates** resolves the constraints again. Review additions, removals, version changes and changed wheel hashes. **Apply update** prepares a new environment before switching the lock. **Discard preview** keeps the old selection.
 4. Under **Previous locks**, choose **Preview rollback** and **Roll back**. The extension verifies the earlier environment on the connected host without downloading packages. If the environment is missing or changed, the current lock stays in effect.
 
-New sessions use the selected environment. Restart a running application or reopen its terminal to switch interpreters. The extension remembers up to five previous Python locks in this VS Code workspace and offers those matching the current requirements. Rollback leaves source files, system packages and data untouched.
+After a lock change, use **Preview changes** and, if prompted, **Deploy Files** to publish the new selection. Restart the application or reopen its terminal to switch interpreters. The extension remembers up to five previous Python locks in this VS Code workspace and offers those matching the current requirements. Rollback leaves source files, system packages and data untouched.
 
 Set `lock.mode` to `frozen` to require a matching lock and prevent lock edits. A Python entry does not cover ROS 2, native libraries or interface requirements. For a different Python version or platform, use a separate project environment. Reconnects default to offline wheels. Select the original source again to reuse a directory created with PyPI.
+
+## Restore a deployment
+
+1. Apply a Python lock if the project declares Python packages. Choose **Preview changes → Deploy Files**. Changing just the lock creates a new release with zero file uploads. Publish a second version to try rollback.
+2. Under **Device Explorer → Deployment history**, compare **Current** and **Running** for the selected project and environment. Check the timestamps, file counts and lock digests. Legacy deployments and projects with unpinned Python dependencies are view-only.
+3. Choose **Preview rollback** on a retained version and review the verified paths and packages. Confirm **Roll back deployment** for the intended host and directory. The device verifies the source and any bound environment again before switching the remote `current` link. No downloads or local edits are needed.
+4. Existing processes keep running. Open the project and use **Restart deployed** or **Start deployed** for the current release. This action uses the saved local Python or binary entry, arguments and working directory. Check their compatibility with the older source. Other members and existing shells keep their sessions.
+
+See the [deployment history guide](https://github.com/AMwhisper/JetAnvil/blob/main/docs/vscode/releases.md) for verification, retention and recovery. System packages, databases and device drivers are outside the rollback.
 
 ## Run and debug Project v2 applications
 

@@ -2,14 +2,16 @@
 
 在一台主机上运行多个 Project v2 工程时，可以先为其中一个工程准备新环境，保留两个工程的旧进程，再选择何时切换。**Device Explorer** 在每个工程的 **Python environment** 下显示锁状态。锁文件跟随工程，虚拟环境保存在 SSH 主机，回滚记录保存在当前 VS Code 工作区。
 
+想同时恢复远端文件和对应的环境，使用 [Deployment history](releases.md)。该操作不会改写本地锁。
+
 ## 先试一次版本切换
 
 打开 [dashboard 和 metrics 工作区](../../examples/workspace/jetanvil.workspace.yaml)，选择 `development`。准备方式见[离线环境指南](environments.md)。用 `dashboard` 演示时，先在目标机 `~/.jetanvil/wheels/` 放入可信的 `packaging` 23.1 wheel，确保没有其他更高的 23.x 版本。可以同时放置供 `metrics` 使用的 24.x wheel。示例需要在可写的工程副本中操作，确认后会修改副本里的 `jetanvil.lock`。
 
 1. **首次锁定**。连接 SSH，选中 `dashboard`，点击 **Preview lock**。扩展按目标主机的解释器与平台临时解析 `packaging>=23,<24`。展开 **Proposed lock**，检查名称、版本、平台、来源和 SHA-256。选择 **Apply lock** 并确认。看到 **Locked** 和 **Ready** 后，展开 **Current lock** 核对 23.1。
 2. **查看运行版本**。按[文件发布指南](projects.md)发布文件，再打开 **Open remote terminal**。用 `python -c "print(__import__('packaging').__version__)"` 查看该终端加载的版本。这个示例没有应用入口，可以用 Bash 验证。
-3. **更新**。向同一目录添加可信的 23.2 wheel。选择 **Check for updates**，预期差异为 `23.1 → 23.2`。确认 **Apply update** 后，在原终端检查，仍应得到 23.1。关闭并重新打开 Bash 后应得到 23.2。如无可用新版本，扩展会提示已是最新选择。也可用 **Discard preview** 放弃本次预览。
-4. **回滚**。展开 **Previous locks**，找到 23.1，选择 **Preview rollback → Roll back**。主机会重新读取并验证先前的环境。回到工程页重新打开 Bash，应再次得到 23.1。保留完整旧环境时，回滚不需要原 wheel 或网络。
+3. **更新**。向同一目录添加可信的 23.2 wheel。选择 **Check for updates**，预期差异为 `23.1 → 23.2`。确认 **Apply update** 后，在原终端检查，仍应得到 23.1。执行 **Preview changes → Deploy Files** 发布新的锁绑定。关闭并重新打开 Bash 后应得到 23.2。如无可用新版本，扩展会提示已是最新选择。也可用 **Discard preview** 放弃本次预览。
+4. **回滚**。展开 **Previous locks**，找到 23.1，选择 **Preview rollback → Roll back**。主机会重新读取并验证先前的环境。回到工程页，预览并发布这次变更，再重新打开 Bash，应再次得到 23.1。保留完整旧环境时，回滚不需要原 wheel 或网络。
 5. **核对另一个工程**。切到 `metrics`，它仍使用自己的要求和目录。对于有 Python 入口的应用，按需选择 **Restart** 让该进程切换版本。若刚切换工程或重连过 SSH，请先执行 **Preview changes** 核对当前发布。
 
 ## 哪些内容会改变
@@ -22,7 +24,7 @@
 | **Roll back** | 只检查保留的旧环境，缺失或损坏时拒绝切换 | 检查通过才恢复选中的 Python 分区，保留其他分区 |
 | **Install dependencies** | 有匹配锁时按照锁安装，无锁的普通工程沿用 P2.22 的安装流程 | 不生成或更换锁 |
 
-**更新与回滚只切换 Python 依赖。** 工程源码、部署版本、数据库、原生库、APT、ROS 2 和系统 Python 都保持原状。若新版应用写入旧版不能读取的数据，恢复 Python 包不能撤销这部分变化。虚拟环境仍以同一 SSH 账号的权限运行。
+**Previous locks 只切换本地 Python 依赖选择。** 工程源码、部署版本、数据库、原生库、APT、ROS 2 和系统 Python 都保持原状。若新版应用写入旧版不能读取的数据，恢复 Python 包不能撤销这部分变化。虚拟环境仍以同一 SSH 账号的权限运行。
 
 ## 锁文件和历史
 

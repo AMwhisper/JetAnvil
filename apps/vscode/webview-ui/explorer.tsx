@@ -5,6 +5,7 @@ import { PythonEnvironment } from "./environment.tsx";
 import { DeviceMonitor } from "./monitor.tsx";
 import { processPhases as phases } from "../src/protocol.ts";
 import { active, phaseTone } from "./project-process.tsx";
+import { ReleaseHistory } from "./release-history.tsx";
 import { Chevron, fileSize } from "./ui.tsx";
 
 type Send = (message: ViewMessage) => void;
@@ -128,6 +129,11 @@ function Session({ session, row, disabled, send }: PanelProps & { session: Proce
         <div>
           Release ID <code>{session.releaseId}</code>
         </div>
+        {session.pythonLock && (
+          <div>
+            Session Python lock <code>{session.pythonLock}</code>
+          </div>
+        )}
       </details>
       {active(session) && row.releaseId && session.releaseId !== row.releaseId && (
         <div className="warning">This session uses a different release from the current deployment.</div>
@@ -250,6 +256,9 @@ function Deployment({
         )}
       </details>
       {row.target && <div className="explorer-target muted">Configured target · {row.target}</div>}
+      {connected && row.member && directory && (
+        <ReleaseHistory row={row} disabled={disabled} dirty={state.dirty} send={send} />
+      )}
       <PythonEnvironment row={row} state={state} connected={connected} send={send} />
       {connected && row.app && <Session row={row} session={row.app} disabled={disabled} send={send} />}
       {connected && row.shell && <Session row={row} session={row.shell} disabled={disabled} send={send} />}
@@ -505,7 +514,7 @@ export function DeviceExplorer({
           <div className="explorer-inspector">
             {selected ? (
               <Deployment
-                key={selected.key}
+                key={"project/" + selected.key}
                 row={selected}
                 connected={connected}
                 state={state}
@@ -518,7 +527,13 @@ export function DeviceExplorer({
               </p>
             )}
             {connected && source && (
-              <Logs key={source.key} explorer={explorer} source={source} disabled={disabled} send={send} />
+              <Logs
+                key={"logs/" + source.key}
+                explorer={explorer}
+                source={source}
+                disabled={disabled}
+                send={send}
+              />
             )}
           </div>
         </div>

@@ -1,6 +1,7 @@
+import { ReleaseHistory } from "./release-history.ts";
 import { destination } from "@jetanvil/discovery/deployment";
 import type { ProjectDocument } from "@jetanvil/core";
-import type { ProjectPlan, SSHConnection } from "@jetanvil/controller";
+import type { ProjectPlan, SSHConnection, VerifiedRelease } from "@jetanvil/controller";
 import type { Catalog } from "./foundation.ts";
 import type { ProjectSessions } from "./processes.ts";
 import type { ExplorerRow, ExplorerView } from "./protocol.ts";
@@ -13,6 +14,7 @@ type Project = Pick<
   ExplorerRow,
   "key" | "projectId" | "name" | "alias" | "environment" | "directory" | "target" | "member" | "active"
 > & {
+  history?: ReleaseHistory;
   issue?: string;
   observed?: Observation;
 };
@@ -70,7 +72,8 @@ export class DeviceExplorer {
     // manufacture a workspace member or a new launch target from its display label.
     for (const key of this.sessions.keys()) {
       const old = this.projects.get(key);
-      if (!entries.has(key) && old) entries.set(key, { ...old, active: false, member: false });
+      if (!entries.has(key) && old)
+        entries.set(key, { ...old, active: false, member: false, history: undefined });
     }
     this.projects = entries;
     this.error = undefined;
@@ -82,7 +85,9 @@ export class DeviceExplorer {
     this.leave();
     this.error = undefined;
     this.projects = new Map(
-      [...this.projects].filter(([, p]) => p.member).map(([key, p]) => [key, { ...p, observed: undefined }]),
+      [...this.projects]
+        .filter(([, p]) => p.member)
+        .map(([key, p]) => [key, { ...p, observed: undefined, history: undefined }]),
     );
     this.selected = this.activeKey();
   }
@@ -113,11 +118,17 @@ export class DeviceExplorer {
     this.error = undefined;
     const scope = this.projects;
     const results = new Map<Project, Observation>();
+    const histories = new Map<Project, ReleaseHistory>();
     for (const project of scope.values()) {
       const { projectId, environment, directory, key } = project;
       if (!directory) continue;
       signal.throwIfAborted();
       if (scope !== this.projects) return;
+      if (project.member) {
+        const history = new ReleaseHistory({ projectId, environment, directory });
+        await history.read(client, signal);
+        histories.set(project, history);
+      }
       const app = this.sessions.get(key, "app");
       const local = app && ["starting", "running", "stopping"].includes(app.view.status);
       try {
@@ -143,6 +154,16 @@ export class DeviceExplorer {
     for (const [project, observed] of results) {
       const before = project.observed;
       project.observed = observed;
+      project.history = histories.get(project);
+      if (
+        project.history &&
+        !observed.error &&
+        project.history.view.current !== (observed.releaseId ?? null) &&
+        !project.history.view.error
+      ) {
+        project.history = undefined;
+        observed.error = "The deployment changed during inspection. Refresh Device Explorer.";
+      }
       if (
         before &&
         observed.releaseId === before.releaseId &&
@@ -159,10 +180,29 @@ export class DeviceExplorer {
     }
   }
 
+  history(key: string) {
+    return this.projects.get(key)?.history;
+  }
+
+  activated(key: string, history: ReleaseHistory, result: VerifiedRelease) {
+    const project = this.projects.get(key);
+    if (!project || project.history !== history) return;
+    project.observed = {
+      releaseId: result.current,
+      integrity: "verified",
+      files: result.files.length,
+      bytes: result.files.reduce((sum, file) => sum + file.size, 0),
+      checkedAt: now(),
+      busy: project.observed?.busy,
+    };
+    this.sessions.logs.event(key, "Restored deployment " + result.current.slice(0, 12));
+  }
+
   record(plan: ProjectPlan, write: boolean) {
     const key = plan.projectId + "/" + plan.environment;
     const project = this.projects.get(key);
     if (!project || project.directory !== plan.directory) return;
+    project.history = undefined;
     if (plan.current && plan.previous) {
       project.observed = {
         releaseId: plan.previous,
@@ -194,16 +234,20 @@ export class DeviceExplorer {
 
   invalidate(key: string) {
     const project = this.projects.get(key);
-    if (project) project.observed = undefined;
+    if (project) {
+      project.observed = undefined;
+      project.history = undefined;
+    }
     this.sessions.logs.event(key, "Deployment interrupted or rejected · Refresh to verify");
   }
 
   view(connected: boolean, architecture?: string): ExplorerView {
     const rows: ExplorerRow[] = [];
-    for (const { issue, observed, ...project } of this.projects.values()) {
+    for (const { issue, observed, history, ...project } of this.projects.values()) {
       const row: ExplorerRow = { ...project, ...(connected && observed) };
       if (issue) row.error = issue;
       if (connected) {
+        if (history) row.history = { ...history.view };
         const app = this.sessions.get(row.key, "app")?.view;
         const shell = this.sessions.get(row.key, "shell")?.view;
         if (app) row.app = { ...app };

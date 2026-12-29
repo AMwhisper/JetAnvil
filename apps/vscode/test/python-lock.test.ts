@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseProjectV2, parseLock, withPythonLock, type EnvironmentRequest } from "@jetanvil/core";
 import type { PythonEnvironmentRequest, PythonEnvironmentResult } from "@jetanvil/controller";
+import { ProjectDelivery } from "../src/project-delivery.ts";
 import { ProjectEnvironments } from "../src/environments.ts";
 import { PythonVersions } from "../src/python-lock.ts";
 import { parseMessage } from "../src/bridge.ts";
@@ -251,6 +252,25 @@ it("binds frozen launches to the verified lock and requires explicit network sel
     source: "wheelhouse",
     lock: wheel("2.0"),
   });
+  const manifest = join(path, "..", "jetanvil.yaml");
+  const yaml = JSON.stringify(project.source);
+  await writeFile(manifest, yaml);
+  await writeFile(join(path, "..", "app.py"), "print(1)");
+  const delivery = new ProjectDelivery(manifest, yaml, project, environment, undefined, "Requirements match");
+  delivery.python = entry;
+  const transferProject = vi
+    .fn()
+    .mockImplementation(({ binding }) => ({ current: true, binding, files: [], previous: "a".repeat(64) }));
+  const remote = { transferProject } as unknown as import("@jetanvil/controller").SSHConnection;
+  await delivery.transfer(remote, false, signal, vi.fn());
+  expect(transferProject.mock.calls[0]![0].binding).toMatchObject({
+    kind: "locked",
+    lockSource: "pypi",
+    lockDigest: entry.versions?.current?.digest,
+    pythonEnvironment: { source: "wheelhouse", lock: wheel("2.0") },
+  });
+  expect(delivery.view.plan?.version?.kind).toBe("locked");
+  expect(delivery.view.plan).not.toHaveProperty("binding");
   env.setSource(key, "pypi");
   expect(entry.spec).toMatchObject({ source: "pypi", lock: wheel("2.0") });
   await writeFile(path, "{}");

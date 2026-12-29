@@ -2,6 +2,7 @@ import { dirname, join } from "node:path";
 import {
   ProjectTransport,
   type ProjectPlan,
+  type DeploymentBinding,
   type ProjectProgress,
   type SSHConnection,
 } from "@jetanvil/controller";
@@ -29,6 +30,18 @@ export function deliverySummary(plan: ProjectPlan, host: string) {
       plan.needed.length + " uploads (" + bytes + " bytes)",
       plan.files.length - plan.needed.length + " reused",
       plan.removed.length + " omitted from this release",
+      ...(plan.binding
+        ? [
+            plan.binding.kind === "locked"
+              ? "Python lock " +
+                plan.binding.lockDigest.slice(0, 12) +
+                " · " +
+                (plan.binding.pythonEnvironment.source === "pypi" ? "PyPI" : "Offline wheels")
+              : plan.binding.kind === "source"
+                ? "Source only"
+                : "Unlocked Python · View only in history",
+          ]
+        : []),
       ...(plan.untracked ? ["Untracked files remain in the old release only"] : []),
     ].join(" · "),
   };
@@ -94,7 +107,14 @@ export class ProjectDelivery {
     if (!approved?.previous) throw Error("Verify the active release first.");
     try {
       const { target, sources } = await this.inputs(signal);
-      const latest = await new ProjectTransport(client, this.root).preview(target, sources, signal);
+      const binding = await this.deploymentBinding();
+      const latest = await new ProjectTransport(client, this.root).preview(
+        target,
+        sources,
+        signal,
+        undefined,
+        binding,
+      );
       if (!latest.current || latest.previous !== approved.previous || approved !== this.verified)
         throw Error("The deployment changed. Preview changes again.");
     } catch (error) {
@@ -112,13 +132,40 @@ export class ProjectDelivery {
     this.view.error = error;
   }
 
-  private async inputs(signal: AbortSignal) {
+  private async deploymentBinding(): Promise<DeploymentBinding> {
+    const declared = Object.values(this.settings.dependencies ?? {})
+      .flat()
+      .some((item) => item.kind === "python");
+    if (!declared) return { kind: "source" };
+    const versions = this.python?.versions;
+    if (!versions) return { kind: "unlocked" };
+    if (this.python?.blocked) throw Error(this.python.blocked);
+    if (!(await versions.unchanged())) throw Error("jetanvil.lock changed. Refresh before deploying.");
+    if (!versions.current) return { kind: "unlocked" };
+    // The same locked wheels may be installed offline. The partition digest
+    // covers the resolution source, while the venv fingerprint uses the actual source.
+    const { digest, source: lockSource, ...input } = versions.current;
+    const source = this.python!.spec!.source;
+    return {
+      kind: "locked",
+      lockDigest: digest,
+      pythonEnvironment: { ...input, source },
+      ...(source !== lockSource && { lockSource }),
+    };
+  }
+
+  async checkSaved() {
+    if (this.view.blocked) throw Error(this.view.blocked);
     if ((await readManifest(this.file)) !== this.yaml)
       throw Error("Project configuration changed. Save it and refresh the project.");
     if (this.settings.lock?.mode === "frozen") {
       const text = await readManifest(join(this.root, "jetanvil.lock"), 8 * 1024 * 1024);
       checkLock(parseLock(text), this.project, this.environment);
     }
+  }
+
+  private async inputs(signal: AbortSignal) {
+    await this.checkSaved();
     // Always rescan, including on confirmation. A newly included source must invalidate the old plan.
     signal.throwIfAborted();
     const sources = await projectInputs(this.root, this.settings);
@@ -141,14 +188,24 @@ export class ProjectDelivery {
     if (this.view.blocked || (write && !approved)) throw Error(this.view.blocked ?? "Preview changes again.");
     this.clear();
     const { target, sources } = await this.inputs(signal);
+    const binding = await this.deploymentBinding();
     const transport = new ProjectTransport(client, this.root);
     const plan = write
-      ? await transport.sync(target, sources, approved!, signal, progress)
-      : await transport.preview(target, sources, signal, progress);
+      ? await transport.sync(target, sources, approved!, signal, progress, binding)
+      : await transport.preview(target, sources, signal, progress, binding);
     signal.throwIfAborted();
     if (!write) this.approved = plan;
     if (plan.current) this.verified = plan;
-    this.view.plan = structuredClone(plan);
+    const { binding: _private, ...display } = plan;
+    const version =
+      binding.kind === "locked"
+        ? {
+            kind: binding.kind,
+            lockDigest: binding.lockDigest,
+            packages: binding.pythonEnvironment.lock.packages.length,
+          }
+        : { kind: binding.kind };
+    this.view.plan = { ...structuredClone(display), version };
     if (write) this.view.plan.removed = approved!.removed;
     delete this.view.progress;
     return plan;

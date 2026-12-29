@@ -10,13 +10,14 @@ import type {
   DeploymentResult,
   CaptureSource,
   DeviceSample,
+  ReleaseSummary,
   VideoFrame,
   VideoResult,
   TransferProgress,
 } from "@jetanvil/controller";
 import type { Explanation, LifecyclePlan, TaskName, ProjectIssue, Device } from "@jetanvil/core";
 import type { DeviceReport, Plan } from "@jetanvil/core";
-export type { DeviceReport };
+export type { DeviceReport, ReleaseSummary };
 
 export type DeviceId = "local" | "orin-sample";
 export type EngineOperation = EngineRequest["operation"];
@@ -166,6 +167,7 @@ export type ProjectDeliveryView = {
   error?: string;
   progress?: { phase: "hash" | "upload" | "verify"; path: string; bytes: number; total: number };
   plan?: {
+    version?: { kind: "source" | "unlocked" | "locked"; lockDigest?: string; packages?: number };
     current: boolean;
     files: { path: string; size: number; sha256: string; executable: boolean }[];
     needed: number[];
@@ -248,7 +250,31 @@ export type EnvironmentMessage =
   | { type: "environmentAction"; action: "apply" | "rollback"; key: string; digest: string }
   | { type: "environmentAction"; action: "check" | "install"; key: string }
   | { type: "environmentAction"; action: "source"; source: EnvironmentView["source"]; key: string };
+export type ReleaseHistoryView = {
+  current: string | null;
+  releases: ReleaseSummary[];
+  skipped: number;
+  error?: string;
+  message?: string;
+  busy?: "verify" | "rollback" | "launch" | "history";
+  preview?: {
+    releaseId: string;
+    packages: { name: string; version: string }[];
+    paths: string[];
+    source: "wheelhouse" | "pypi" | undefined;
+  };
+  launchBlocked?: string;
+};
+export type ReleaseMessage =
+  | { type: "releaseAction"; action: "history"; key: string }
+  | {
+      type: "releaseAction";
+      action: "verify" | "rollback" | "discard" | "launch";
+      key: string;
+      releaseId: string;
+    };
 export type ExplorerRow = {
+  history?: ReleaseHistoryView;
   dependencies?: EnvironmentView;
   key: string;
   projectId: string;
@@ -377,6 +403,7 @@ export type HostMessage =
       state: Pick<ViewState, "revision" | "execution" | "canExecute" | "executionHint" | "ssh">;
     };
 export type ViewMessage =
+  | ReleaseMessage
   | EnvironmentMessage
   | MonitorMessage
   | ExplorerMessage

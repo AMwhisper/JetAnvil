@@ -11,6 +11,10 @@ import {
   type LocalProgress,
 } from "./local-input.ts";
 import type { SSHConnection } from "./ssh.ts";
+import type { DeploymentBinding } from "./releases.ts";
+
+export const maxProjectFiles = 2000;
+export const maxManifestBytes = 480 * 1024;
 
 export type ProjectTarget = { projectId: string; environment: string; directory: string };
 /** A remote manifest observation never authorizes a deployment or launch. */
@@ -37,7 +41,12 @@ type Status = {
   removed: string[];
   untracked?: true;
 };
-export type ProjectPlan = ProjectTarget & Status & { files: ProjectFile[]; uploaded?: number[] };
+export type ProjectPlan = ProjectTarget &
+  Status & {
+    files: ProjectFile[];
+    binding?: DeploymentBinding;
+    uploaded?: number[];
+  };
 
 export const projectMethods = [
   "project.status",
@@ -55,6 +64,7 @@ export type ProjectOperation = {
   signal: AbortSignal;
   onProgress?: Progress;
   approved?: ProjectPlan;
+  binding?: DeploymentBinding;
 };
 export type ProjectRequest = <T>(
   method: ProjectMethod,
@@ -147,7 +157,7 @@ export function inspection(target: ProjectTarget, value: unknown): ProjectInspec
     typeof files !== "number" ||
     !Number.isSafeInteger(files) ||
     files < 0 ||
-    files > 2000 ||
+    files > maxProjectFiles ||
     typeof bytes !== "number" ||
     !Number.isSafeInteger(bytes) ||
     bytes < 0 ||
@@ -161,21 +171,29 @@ export function inspection(target: ProjectTarget, value: unknown): ProjectInspec
 }
 
 function selected(sources: ProjectSource[]): LocalSource<string>[] {
-  if (!Array.isArray(sources) || !sources.length || sources.length > 2000)
+  if (!Array.isArray(sources) || !sources.length || sources.length > maxProjectFiles)
     throw new Error("Select between 1 and 2,000 project files.");
   // A locale-sensitive sort would assign different upload indices on different machines.
   const ordered = sources
     .map(({ source, path }) => ({ path: filePath(source), role: filePath(path) }))
     .sort((a, b) => (a.role < b.role ? -1 : a.role > b.role ? 1 : 0));
+  checkFilePaths(ordered.map(({ role }) => role));
+  return ordered;
+}
+
+/** Both uploaded and restored manifests use the same strict destination order. */
+export function checkFilePaths(paths: string[]) {
   const seen = new Set<string>();
-  for (const { role: path } of ordered) {
+  let previous = "";
+  for (const path of paths) {
     for (const index of path.matchAll(/\//g)) {
       if (seen.has(path.slice(0, index.index))) throw new Error("A project file would shadow a directory.");
     }
     if (seen.has(path)) throw new Error("Duplicate project destination.");
+    if (path < previous) throw new Error("Unsorted project destinations.");
     seen.add(path);
+    previous = path;
   }
-  return ordered;
 }
 
 function status(
@@ -196,7 +214,7 @@ function status(
     !Array.isArray(needed) ||
     needed.length > files.length ||
     !Array.isArray(removed) ||
-    removed.length + files.length - needed.length > 2000 ||
+    removed.length + files.length - needed.length > maxProjectFiles ||
     (current && (previous === null || needed.length || removed.length)) ||
     (previous === null && (needed.length !== files.length || removed.length)) ||
     ("untracked" in value && (untracked !== true || current || previous === null)) ||
@@ -230,7 +248,7 @@ export async function transferProject(
   rpc: ProjectRequest,
   operation: ProjectOperation,
 ): Promise<ProjectPlan> {
-  const { root, signal, onProgress, approved } = operation;
+  const { root, signal, onProgress, approved, binding } = operation;
   signal.throwIfAborted();
   verifyProjectRoot(root);
   const target = destination(operation.target);
@@ -242,6 +260,7 @@ export async function transferProject(
       saved.root !== root ||
       saved.client !== client ||
       !isDeepStrictEqual(saved.snapshot, approved) ||
+      !isDeepStrictEqual(saved.snapshot.binding, binding) ||
       !isDeepStrictEqual(saved.sources, sources) ||
       !isDeepStrictEqual(destination(saved.snapshot), target)
     )
@@ -262,8 +281,8 @@ export async function transferProject(
   }
   if (saved && !isDeepStrictEqual(files, saved.snapshot.files))
     throw new Error("Local project files changed. Preview again before deploying.");
-  const request = { ...target, files };
-  if (Buffer.byteLength(JSON.stringify(request)) > 480 * 1024)
+  const request = { ...target, files, ...(binding && { binding }) };
+  if (Buffer.byteLength(JSON.stringify(request)) > maxManifestBytes)
     throw new Error("Project manifest exceeds 480 KiB. Select fewer files.");
   const verify = (done: boolean) => {
     for (const { path, size } of files)
@@ -369,8 +388,14 @@ export class ProjectTransport {
     this.#client = client;
     this.#root = root;
   }
-  preview(target: ProjectTarget, sources: ProjectSource[], signal: AbortSignal, onProgress?: Progress) {
-    return this.#client.transferProject({ root: this.#root, target, sources, signal, onProgress });
+  preview(
+    target: ProjectTarget,
+    sources: ProjectSource[],
+    signal: AbortSignal,
+    onProgress?: Progress,
+    binding?: DeploymentBinding,
+  ) {
+    return this.#client.transferProject({ root: this.#root, target, sources, signal, onProgress, binding });
   }
   sync(
     target: ProjectTarget,
@@ -378,6 +403,7 @@ export class ProjectTransport {
     plan: ProjectPlan,
     signal: AbortSignal,
     onProgress?: Progress,
+    binding?: DeploymentBinding,
   ) {
     if (!plan) return Promise.reject(new Error("Preview this project before deploying."));
     return this.#client.transferProject({
@@ -387,6 +413,7 @@ export class ProjectTransport {
       approved: plan,
       signal,
       onProgress,
+      binding,
     });
   }
 }

@@ -5,6 +5,7 @@ import codecs
 import errno
 import fcntl
 import hashlib
+import heapq
 import json
 import os
 import re
@@ -57,6 +58,10 @@ PROJECT_COMMIT = "project.commit"
 PROJECT_ABORT = "project.abort"
 PROJECT_METHODS = (PROJECT_STATUS, PROJECT_BEGIN, PROJECT_CHUNK, PROJECT_COMMIT, PROJECT_ABORT)
 PROJECT_INSPECT = "project.inspect"
+PROJECT_HISTORY = "project.history"
+PROJECT_VERIFY = "project.verify"
+PROJECT_ROLLBACK = "project.rollback"
+RELEASE_METHODS = (PROJECT_HISTORY, PROJECT_VERIFY, PROJECT_ROLLBACK)
 PROCESS_START = "process.start"
 PROCESS_POLL = "process.poll"
 PROCESS_STOP = "process.stop"
@@ -81,7 +86,7 @@ METHODS = [DISCOVER, INSPECT]
 if BUNDLE is not None:
     METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS, *ENGINE_METHODS, *DEPLOY_METHODS, DEPLOY_FRAME,
                     *VIDEO_METHODS, *PROJECT_METHODS, *PROCESS_METHODS, PROJECT_INSPECT, DEVICE_SAMPLE,
-                    ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE))
+                    ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE, *RELEASE_METHODS))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -727,6 +732,9 @@ class Transfer:
 PROJECT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 PROJECT_ENV = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 PROJECT_OWNER = ".jetanvil-project.json"
+PROJECT_TARGET = {"projectId", "environment", "directory"}
+MAX_PROJECT_MANIFEST = 480 * 1024
+HISTORY_LIMIT = 50
 PROJECT_SYSTEM = frozenset("bin boot dev etc lib lib32 lib64 libx32 proc root run sbin snap sys usr var".split())
 
 
@@ -736,6 +744,10 @@ class ProjectDestinationError(Exception):
 
 class ProjectBusy(Exception):
     """A concurrent writer or changed destination invalidated the transfer."""
+
+
+class ReleaseUnavailable(Exception):
+    """A release cannot be restored from its original source and environment."""
 
 
 def project_parts(path):
@@ -782,14 +794,56 @@ def project_target(params):
         raise ValueError
 
 
+def project_binding(params, *, check_platform=True):
+    """Validate a closed deployment binding and its project-scoped lock digest."""
+    if "binding" not in params:
+        return
+    # Match the Controller's UTF-8 budget including the lock. Apply the same
+    # limit to retained manifests before returning any source list over RPC.
+    payload = {key: params[key] for key in PROJECT_TARGET | {"files", "binding"}}
+    if len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()) > MAX_PROJECT_MANIFEST:
+        raise ValueError
+    binding = params["binding"]
+    if not isinstance(binding, dict):
+        raise ValueError
+    if binding.keys() == {"kind"} and binding["kind"] in ("source", "unlocked"):
+        return
+    if (binding.keys() - {"lockSource"} != {"kind", "lockDigest", "pythonEnvironment"}
+            or binding["kind"] != "locked"
+            or not isinstance(binding["pythonEnvironment"], dict) or "lock" not in binding["pythonEnvironment"]):
+        raise ValueError
+    spec = binding["pythonEnvironment"]
+    environment_spec(spec, check_platform=check_platform)
+    if "lockSource" in binding:
+        # A frozen lock can be satisfied from a local copy of its exact wheels.
+        # Preserve its original digest, but always inspect and launch the actual venv.
+        source = binding["lockSource"]
+        if source not in ("wheelhouse", "pypi") or source == spec["source"]:
+            raise ValueError
+        spec = {**spec, "source": source}
+    identity = {"projectId": params["projectId"], "environment": params["environment"], "input": spec}
+    if binding["lockDigest"] != hashlib.sha256(canonical(identity)).hexdigest():
+        raise ValueError
+
+
+def require_release_environment(params):
+    binding = params.get("binding")
+    if binding and binding["kind"] == "locked":
+        spec = binding["pythonEnvironment"]
+        environment_spec(spec)
+        if python_environment(params, spec)["status"] != "ready":
+            raise PythonEnvironmentError(-32022)
+
+
 def project_params(method, params):
     if not isinstance(params, dict):
         raise ValueError
     if method in (PROJECT_STATUS, PROJECT_BEGIN):
-        if params.keys() != {"projectId", "environment", "directory", "files"}:
+        if params.keys() - {"binding"} != PROJECT_TARGET | {"files"}:
             raise ValueError
         project_target(params)
         project_files(params["files"])
+        project_binding(params)
         return None
     keys = {"token", "index", "offset", "data"} if method == PROJECT_CHUNK else {"token"}
     if (params.keys() != keys or not isinstance(params["token"], str)
@@ -820,7 +874,7 @@ def project_destination(params):
     return parts, absolute
 
 
-def project_root(stack, params, create, *, recheck=False):
+def project_root(stack, params, create, *, recheck=False, exclusive=False):
     """Pin every ancestor, refusing links, writable shared parents and nested deployments."""
     parts, absolute = project_destination(params)
     home = os.environ.get("HOME", "")
@@ -857,7 +911,8 @@ def project_root(stack, params, create, *, recheck=False):
             # Shared ancestor locks let independent projects publish concurrently
             # but stop one transaction from claiming a parent of another.
             try:
-                fcntl.flock(fd, (fcntl.LOCK_EX if last and create else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+                writer = last and (create or exclusive)
+                fcntl.flock(fd, (fcntl.LOCK_EX if writer else fcntl.LOCK_SH) | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise ProjectBusy
         parent = fd
@@ -996,14 +1051,134 @@ def project_release(stack, releases, release_id, params):
     if raw is None or hashlib.sha256(raw).hexdigest() != release_id:
         raise ProjectDestinationError
     saved = decode(raw.decode())
-    if (not isinstance(saved, dict) or saved.get("projectId") != params["projectId"]
-            or saved.get("environment") != params["environment"]):
+    if (not isinstance(saved, dict)
+            or saved.keys() - {"createdAt", "binding"} != PROJECT_TARGET | {"version", "files", "nonce"}
+            or any(saved[key] != params[key] for key in PROJECT_TARGET)
+            or type(saved["version"]) is not int or saved["version"] != 1
+            or not isinstance(saved["nonce"], str) or not PROJECT_KEY.fullmatch(saved["nonce"])
+            or type(saved.get("createdAt", 0)) is not int
+            or not (1 if "binding" in saved else 0) <= saved.get("createdAt", 0) <= 8_640_000_000_000_000):
         raise ProjectDestinationError
-    project_files(saved.get("files"))
+    project_files(saved["files"])
+    # A device upgrade can leave a valid lock for a different Python version.
+    # Keep the history visible and check platform compatibility at activation.
+    project_binding(saved, check_platform=False)
     source = directory(stack, release, "files", False)
     if source is None:
         raise ProjectDestinationError
-    return {item["path"]: item for item in saved["files"]}, source
+    return saved, source
+
+
+def switch_project(root, release_id, expected_current):
+    """The single publication point for both a fresh release and a rollback."""
+    pending = ".pending-" + secrets.token_hex(16)
+    os.symlink(f"releases/{release_id}/files", pending, dir_fd=root)
+    try:
+        if current_project(root) != expected_current:
+            raise ProjectBusy
+        os.replace(pending, "current", src_dir_fd=root, dst_dir_fd=root)
+    except BaseException:
+        with suppress(FileNotFoundError):
+            os.unlink(pending, dir_fd=root)
+        raise
+
+
+def recheck_project(stack, params, root, releases, expected_current):
+    """Detect out-of-band substitutions while the cooperative project lock is held."""
+    current, versions = project_root(stack, params, False, recheck=True)
+    if (versions is None or not os.path.sameopenfile(current, root)
+            or not os.path.sameopenfile(versions, releases) or current_project(current) != expected_current):
+        raise ProjectBusy
+    return versions
+
+
+def release_summary(releases, release_id, params):
+    with ExitStack() as stack:
+        saved, _ = project_release(stack, releases, release_id, params)
+    binding = saved.get("binding", {"kind": "legacy"})
+    summary = {"releaseId": release_id, "createdAt": saved.get("createdAt", 0),
+               "files": len(saved["files"]), "bytes": sum(item["size"] for item in saved["files"]),
+               "kind": binding["kind"]}
+    if binding["kind"] == "locked":
+        lock = binding["pythonEnvironment"]["lock"]
+        summary.update(lockDigest=binding["lockDigest"], pythonVersion=lock["pythonVersion"],
+                       packageCount=len(lock["packages"]))
+    return summary
+
+
+def project_history(params, root, releases, current):
+    """Read only manifests. Retain the active release even after rollback to an older version."""
+    newest = []
+    count = 0
+    seen_current = current is None
+    if releases is not None:
+        with os.scandir(releases) as entries:
+            for entry in entries:
+                count += 1
+                active = entry.name == current
+                seen_current |= active
+                if not SHA256.fullmatch(entry.name):
+                    continue
+                try:
+                    summary = release_summary(releases, entry.name, params)
+                except (ProjectDestinationError, OSError, ValueError, RecursionError):
+                    continue
+                heapq.heappush(newest, (active, summary["createdAt"], entry.name, summary))
+                if len(newest) > HISTORY_LIMIT:
+                    heapq.heappop(newest)
+        with ExitStack() as stack:
+            recheck_project(stack, params, root, releases, current)
+    newest.sort(key=lambda row: (row[1], row[2]), reverse=True)
+    return {**params, "current": current, "releases": [row[3] for row in newest],
+            "skipped": count - len(newest) + int(not seen_current)}
+
+
+def project_selection(params, rollback):
+    keys = {"expectedCurrent", "releaseId"}
+    if (not isinstance(params, dict) or params.keys() != PROJECT_TARGET | keys
+            or any(not isinstance(params[k], str) or not SHA256.fullmatch(params[k]) for k in keys)
+            or (rollback and params["expectedCurrent"] == params["releaseId"])):
+        raise ValueError
+    project_target(params)
+
+
+def project_versions(method, params):
+    """Verify retained sources and the exact bound Python generation without installing anything."""
+    rollback = method == PROJECT_ROLLBACK
+    with ExitStack() as stack:
+        try:
+            root, releases = project_root(stack, params, False, exclusive=rollback)
+            current = current_project(root)
+        except (OSError, ValueError) as exc:
+            raise ProjectDestinationError from exc
+        if method == PROJECT_HISTORY:
+            return project_history(params, root, releases, current)
+        if current != params["expectedCurrent"]:
+            raise ProjectBusy
+        release_id = params["releaseId"]
+        try:
+            saved, source = project_release(stack, releases, release_id, params)
+            if saved.get("binding", {}).get("kind") not in ("source", "locked"):
+                raise ReleaseUnavailable
+            files = saved["files"]
+            identities = {item["path"]: project_content(source, item) for item in files}
+            if None in identities.values():
+                raise ReleaseUnavailable
+            require_release_environment(saved)
+            versions = recheck_project(stack, params, root, releases, current)
+            _, target = project_release(stack, versions, release_id, params)
+            if not os.path.sameopenfile(target, source):
+                raise ProjectBusy
+            if not project_tree(target, files, identities):
+                raise ReleaseUnavailable
+        except (ProjectDestinationError, OSError, ValueError, RecursionError) as exc:
+            raise ReleaseUnavailable from exc
+        if rollback:
+            switch_project(root, release_id, current)
+            os.fsync(root)
+            current = release_id
+        result = {key: saved[key] for key in PROJECT_TARGET | {"files", "binding"}}
+        return {**result, "current": current, "releaseId": release_id}
 
 
 class ProjectTransfer:
@@ -1027,7 +1202,8 @@ class ProjectTransfer:
         try:
             self.root, self.releases = project_root(self.stack, self.params, begin)
             self.previous = current_project(self.root)
-            previous, self.source = project_release(self.stack, self.releases, self.previous, self.params)
+            saved, self.source = project_release(self.stack, self.releases, self.previous, self.params)
+            previous = {item["path"]: item for item in saved.get("files", [])}
         except (OSError, ValueError) as exc:
             if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
                 raise
@@ -1045,7 +1221,9 @@ class ProjectTransfer:
         self.previous_entries = previous.values()
         verified = identities if not needed and not removed else None
         self.untracked = self.previous is not None and not project_tree(self.source, self.previous_entries, verified)
-        current = not needed and not removed and not self.untracked
+        # Omitted bindings preserve the file-only comparison used by older clients.
+        same_binding = "binding" not in self.params or self.params["binding"] == saved.get("binding")
+        current = not needed and not removed and not self.untracked and same_binding
         result = {"directory": self.params["directory"], "current": current,
                   "needed": needed, "removed": removed, "previous": self.previous}
         if self.untracked:
@@ -1053,7 +1231,8 @@ class ProjectTransfer:
         if begin and not current:
             self.needed = set(needed)
             self.remaining = deque(i for i in needed if self.files[i]["size"])
-            self.manifest = canonical({"version": 1, **self.params, "nonce": secrets.token_hex(16)})
+            self.manifest = canonical({"version": 1, **self.params, "nonce": secrets.token_hex(16),
+                                       "createdAt": time.time_ns() // 1_000_000})
             self.release_id = hashlib.sha256(self.manifest).hexdigest()
             os.mkdir(self.release_id, 0o700, dir_fd=self.releases)
             self.release = directory(self.stack, self.releases, self.release_id, False)
@@ -1118,34 +1297,26 @@ class ProjectTransfer:
             if identity is None:
                 raise ValueError
             identities[item["path"]] = identity
+        require_release_environment(self.params)
         atomic_write(self.release, MANIFEST, self.manifest)
         os.fsync(self.target)
         os.fsync(self.releases)
         # Reopen the destination before publishing to detect parent swaps,
         # changed ownership, a replaced draft or an out-of-band pointer edit.
         with ExitStack() as stack:
-            root, releases = project_root(stack, self.params, False, recheck=True)
-            if (releases is None or not os.path.sameopenfile(root, self.root)
-                    or not os.path.sameopenfile(releases, self.releases)
-                    or current_project(root) != self.previous):
-                raise ProjectBusy
+            releases = recheck_project(stack, self.params, self.root, self.releases, self.previous)
             release = directory(stack, releases, self.release_id, False)
             target = directory(stack, release, "files", False) if release is not None else None
             if (target is None or not os.path.sameopenfile(release, self.release)
-                    or not os.path.sameopenfile(target, self.target)):
+                    or not os.path.sameopenfile(target, self.target)
+                    or workspace_file(release, MANIFEST, MAX_RESPONSE) != self.manifest):
                 raise ProjectBusy
             if self.previous and not self.untracked and not project_tree(self.source, self.previous_entries):
                 raise ProjectBusy
             if not project_tree(target, self.files, identities):
                 raise ProjectBusy
-        pending = ".pending-" + self.token
-        os.symlink(f"releases/{self.release_id}/files", pending, dir_fd=self.root)
-        try:
-            os.replace(pending, "current", src_dir_fd=self.root, dst_dir_fd=self.root)
-            self.published = True
-        finally:
-            with suppress(FileNotFoundError):
-                os.unlink(pending, dir_fd=self.root)
+        switch_project(self.root, self.release_id, self.previous)
+        self.published = True
         os.fsync(self.root)
         return {"directory": self.params["directory"], "needed": [], "removed": [],
                 "current": True, "previous": self.release_id}
@@ -2604,7 +2775,7 @@ class PythonEnvironmentError(Exception):
         self.code = code
 
 
-def validate_python_lock(lock, requirements):
+def validate_python_lock(lock, requirements, *, check_platform=True):
     if (not isinstance(lock, dict) or lock.keys() != {"pythonVersion", "platform", "packages"}
             or not isinstance(lock["pythonVersion"], str)
             or not re.fullmatch(r"3\.[0-9]{1,3}\.[0-9]{1,3}", lock["pythonVersion"])
@@ -2626,11 +2797,11 @@ def validate_python_lock(lock, requirements):
         names.add(previous)
     if any(PY_REQUIREMENT.fullmatch(r)[1] not in names for r in requirements):
         raise ValueError
-    if lock["pythonVersion"] != PY_VERSION or lock["platform"] != PY_PLATFORM:
+    if check_platform and (lock["pythonVersion"] != PY_VERSION or lock["platform"] != PY_PLATFORM):
         raise PythonEnvironmentError(-32024)
 
 
-def environment_spec(spec):
+def environment_spec(spec, *, check_platform=True):
     if (not isinstance(spec, dict) or spec.keys() - {"lock"} != {"mode", "source", "requirements"}
             or spec["mode"] not in ("isolated", "system-site") or spec["source"] not in ("wheelhouse", "pypi")
             or not isinstance(spec["requirements"], list) or not 1 <= len(spec["requirements"]) <= 128
@@ -2638,7 +2809,7 @@ def environment_spec(spec):
                    for r in spec["requirements"])):
         raise ValueError
     if "lock" in spec:
-        validate_python_lock(spec["lock"], spec["requirements"])
+        validate_python_lock(spec["lock"], spec["requirements"], check_platform=check_platform)
 
 
 # Ubuntu can supply python3-pip without ensurepip. Import the system tool in
@@ -3078,26 +3249,22 @@ def inspect_project(params):
         try:
             root, releases = project_root(stack, params, False)
             release_id = current_project(root)
-            files, source = project_release(stack, releases, release_id, params)
+            saved, source = project_release(stack, releases, release_id, params)
+            files = saved.get("files", [])
         except (OSError, ValueError) as exc:
             raise ProjectDestinationError from exc
         integrity = "missing"
         if release_id is not None:
-            identities = {name: project_content(source, item) for name, item in files.items()}
+            identities = {item["path"]: project_content(source, item) for item in files}
             verified = (None not in identities.values()
-                        and project_tree(source, files.values(), identities))
+                        and project_tree(source, files, identities))
             integrity = "verified" if verified else "changed"
-            # Check for out-of-band substitutions during hashing, even though
-            # cooperating publishers are excluded by the shared root lock.
-            current, versions = project_root(stack, params, False, recheck=True)
-            if (versions is None or not os.path.sameopenfile(current, root)
-                    or not os.path.sameopenfile(versions, releases) or current_project(current) != release_id):
-                raise ProjectBusy
+            versions = recheck_project(stack, params, root, releases, release_id)
             _, active = project_release(stack, versions, release_id, params)
             if not os.path.sameopenfile(active, source):
                 raise ProjectBusy
         return {**params, "releaseId": release_id, "integrity": integrity, "files": len(files),
-                "bytes": sum(item["size"] for item in files.values()), "busy": process_busy(stack, params)}
+                "bytes": sum(item["size"] for item in files), "busy": process_busy(stack, params)}
 
 
 def execution_files(stack, params):
@@ -3107,14 +3274,23 @@ def execution_files(stack, params):
         release_id = params["releaseId"]
         if current_project(root) != release_id:
             raise ProjectDestinationError
-        files, source = project_release(stack, releases, release_id, params)
+        saved, source = project_release(stack, releases, release_id, params)
+        # Check the actual release under the launch lock, even when a client has
+        # already verified it. Binary entry points never activate a Python prefix.
+        runtime = params.get("runtime", {})
+        binding = saved.get("binding", {})
+        if binding.get("kind") == "source" and "pythonEnvironment" in params:
+            raise ProjectDestinationError
+        if (binding.get("kind") == "locked" and runtime.get("type") != "binary"
+                and params.get("pythonEnvironment") != binding["pythonEnvironment"]):
+            raise ProjectDestinationError
+        files = {item["path"]: item for item in saved["files"]}
         identities = {}
         for name, item in files.items():
             identity = project_content(source, item)
             if identity is None:
                 raise ProjectDestinationError
             identities[name] = identity
-        runtime = params.get("runtime", {})
         cwd = source
         if "cwd" in runtime:
             cwd, _ = project_parent(stack, source, runtime["cwd"] + "/_")
@@ -3459,7 +3635,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.23",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.24",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
@@ -3501,21 +3677,30 @@ class Session:
                 return packet(rid, code=-32015, message="Another operation is active.")
             result, self.previous_ticks = device_sample(self.previous_ticks)
             return packet(rid, result=result)
-        if method == PROJECT_INSPECT:
+        if method == PROJECT_INSPECT or method in RELEASE_METHODS:
             if self.transfer is not None or self.job is not None or self.frame is not None:
                 return packet(rid, code=-32015, message="Another operation is active.")
             try:
-                if not isinstance(params, dict) or params.keys() != {"projectId", "environment", "directory"}:
-                    raise ValueError
-                project_target(params)
+                if method in (PROJECT_VERIFY, PROJECT_ROLLBACK):
+                    project_selection(params, method == PROJECT_ROLLBACK)
+                else:
+                    if not isinstance(params, dict) or params.keys() != PROJECT_TARGET:
+                        raise ValueError
+                    project_target(params)
             except ValueError:
-                return packet(rid, code=-32602, message="Invalid project inspection parameters.")
+                return packet(rid, code=-32602, message="Invalid project or release parameters.")
             try:
+                if method in RELEASE_METHODS:
+                    return packet(rid, result=project_versions(method, params))
                 return packet(rid, result=inspect_project(params))
+            except PythonEnvironmentError as error:
+                return packet(rid, code=error.code, message=str(error))
+            except ReleaseUnavailable:
+                return packet(rid, code=-32025, message="Release is missing, modified or cannot be rolled back.")
             except ProjectDestinationError:
                 return packet(rid, code=-32013, message="Unsafe destination or conflicting identity.")
             except ProjectBusy:
-                return packet(rid, code=-32015, message="Deployment busy or changed during inspection.")
+                return packet(rid, code=-32015, message="Deployment busy or changed. Refresh and try again.")
             except (OSError, ValueError, RecursionError):
                 return packet(rid, code=-32019, message="Cannot verify the release or application lock.")
         if isinstance(self.transfer, ProjectTransfer) and method not in PROJECT_METHODS:
@@ -3572,10 +3757,14 @@ class Session:
         if method in PROJECT_METHODS:
             try:
                 data = project_params(method, params)
+            except PythonEnvironmentError as error:
+                return self.error(rid, error.code, str(error))
             except (ValueError, RecursionError):
                 return self.error(rid, -32602, "Invalid project transfer parameters.")
             try:
                 return packet(rid, result=self.project(method, params, data))
+            except PythonEnvironmentError as error:
+                return self.error(rid, error.code, str(error))
             except ProjectDestinationError:
                 return self.error(rid, -32013, "Unsafe project destination or conflicting project identity.")
             except ProjectBusy:

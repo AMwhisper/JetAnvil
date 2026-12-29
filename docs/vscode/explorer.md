@@ -12,6 +12,8 @@
 
 ## 查看主机实时读数
 
+从 0.2.24 起，**Deployment history** 展示所选工程、环境和目录中保留的版本。**Preview rollback** 校验旧版本，**Roll back deployment** 切换远端发布，**Restart deployed** 可单独重启正在运行的应用。详见[部署版本与联合回滚](releases.md)。
+
 从 0.2.23 起，**Python environment** 下的 `jetanvil.lock` 支持[锁定、更新和回滚](python-lock.md)。当运行中应用或 Shell 使用的锁与新选择不同时，面板会提示重启或重新打开终端。切换锁不会终止已有进程。
 
 从 0.2.22 起，选择工程行后可在 **Python environment** 查看依赖冲突、安装独立环境并核对包版本。打开或刷新时只做检查。**Install dependencies** 只影响所选成员，切换行不会更换正在运行的解释器。详见[环境管理指南](environments.md)。
@@ -42,4 +44,4 @@
 
 准备 [VSIX 和回环依赖](../../README.md#验收安装版扩展)，在仓库根目录运行 `npm run vscode:processes`。也可在命令后附加 `-- /path/to/project-a /path/to/project-b`。测试在隔离配置中安装 VSIX，使用本机临时 SSH 服务和工程副本。每个副本增加一个[诊断入口](../../apps/vscode/test/host/probe.py)，仅对原工程的 Python 文件做编译检查。
 
-验收覆盖两份发布的逐文件校验、独立终端、跨工程日志固定、过期指令拒绝、断点和单步、单文件更新后版本差异、远端目录变更、断开与重连。实际工程入口、硬件外设和 Jetson 运行时需要在目标环境另行验证。
+验收覆盖两份发布的逐文件校验、独立终端、跨工程日志固定、过期指令拒绝、断点和单步、单文件更新后版本差异、锁变更零上传、联合回滚与显式重启、远端目录变更、断开与重连。实际工程入口、硬件外设和 Jetson 运行时需要在目标环境另行验证。

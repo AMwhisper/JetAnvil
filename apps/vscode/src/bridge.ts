@@ -69,6 +69,18 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
         return { type, action, interval };
       break;
     }
+    case "releaseAction": {
+      const { action, key, releaseId } = raw as Record<string, unknown>;
+      if (!isProjectKey(key)) return;
+      if (action === "history") return { type, action, key };
+      if (
+        (action === "verify" || action === "rollback" || action === "discard" || action === "launch") &&
+        typeof releaseId === "string" &&
+        /^[a-f0-9]{64}$/.test(releaseId)
+      )
+        return { type, action, key, releaseId };
+      break;
+    }
     case "environmentAction": {
       const { action, key, source, digest } = raw as Record<string, unknown>;
       if (!isProjectKey(key)) return;

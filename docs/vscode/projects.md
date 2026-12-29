@@ -56,7 +56,7 @@ deployment:
 
 [文件筛选](../../packages/discovery/src/deployment.ts)和[传输器](../../packages/controller/src/project.ts)分开运行。预览、确认各扫描一次，按目标相对路径、大小、可执行位和 SHA-256 对照。变更的文件整份传输，每块最多 256 KiB。未变更文件从远程当前版本复制，减少网络流量。仅移除文件时可以上传零字节并切换版本。预览后源文件、成员、远端版本或差异集合发生变化时需要再次确认。
 
-[Runner](../../python/runner/runner.py)在目标目录记录 `.jetanvil-project.json`。每次发布都在单独的 `releases/<release-id>/files/` 中准备完整副本，逐文件核对内容、权限和清单，最后原子替换 `current` 链接。旧版本仍保留。运行时数据和日志应存放在发布目录之外，当前版本中的未跟踪内容不会自动合入新版本。每次变更都需要容纳一整套新文件的磁盘空间。当前没有自动清理或回滚，显式 `deployment.retention` 会提示不支持。
+[Runner](../../python/runner/runner.py)在目标目录记录 `.jetanvil-project.json`。每次发布都在单独的 `releases/<release-id>/files/` 中准备完整副本，逐文件核对内容、权限和清单，最后原子替换 `current` 链接。旧版本仍保留。运行时数据和日志应存放在发布目录之外，当前版本中的未跟踪内容不会自动合入新版本。每次变更都需要容纳一整套新文件的磁盘空间。从 0.2.24 起，发布清单还记录部署时间及 Python 环境绑定。仅更换锁也会创建新版本。可以在 Device Explorer 中[回滚已有版本](releases.md)。当前没有自动清理，显式 `deployment.retention` 会提示不支持。
 
 遇到失败时，先看 **Output → JetAnvil**。切换前的校验失败不会替换 `current`。若提交时断连或取消，客户端可能无法确定切换是否已经发生。重新连接并预览，检查活动版本和摘要，勿直接重复提交。强制终止或掉电可能留下未激活的草稿。目录冲突时应改用新的专属目录，不要删除其他工程的归属标记。
 

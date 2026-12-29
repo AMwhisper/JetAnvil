@@ -612,8 +612,18 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 .explorer-deployment summary { width: fit-content; color: var(--muted); }
 .explorer-deployment details > div { padding: 3px 0 0 16px; color: var(--muted); }
 .explorer-deployment details code { color: var(--fg); }
-.explorer-session, .explorer-environment { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
-.explorer-environment { display: grid; gap: 5px; grid-template-columns: minmax(0, 1fr); }
+.explorer-session, .release-history, .explorer-environment { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
+.release-history, .explorer-environment { display: grid; gap: 5px; grid-template-columns: minmax(0, 1fr); }
+.release-list { list-style: none; max-height: 23em; overflow-y: auto; overscroll-behavior: contain; }
+.release-list li { padding: 7px 10px; gap: 4px 10px; }
+.release-list li + li { border-top: 1px solid var(--line); }
+.release-list li[aria-current=true] { box-shadow: inset 2px 0 var(--link); background: var(--tint); }
+.release-list li > div { min-width: 0; flex: 1 1 23em; }
+.release-list li > button { margin-inline-start: auto; }
+.release-list .controls { font-weight: 600; gap: 4px 12px; }
+.release-history > .muted, .release-info > .muted { font-size: .94em; }
+.release-info > .muted { margin-inline-start: 16px; }
+.release-history details + details { border-top: 0; }
 .explorer-environment .row > .controls { font-size: 1em; gap: 5px 12px; }
 .explorer-environment .foundation-list, .environment-packages, .environment-requirements {
   max-height: 22em; overflow-y: auto; overscroll-behavior: contain;

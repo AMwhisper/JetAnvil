@@ -2,8 +2,8 @@
   "name": "jetanvil",
   "license": "MIT",
   "displayName": "JetAnvil",
-  "description": "Deploy and debug projects on Jetson over SSH. Lock Python dependencies, preview updates, roll back environments and monitor devices.",
-  "version": "0.2.23",
+  "description": "Deploy and debug projects on Jetson over SSH. Inspect deployment history and restore source files and locked Python environments together.",
+  "version": "0.2.24",
   "private": true,
   "publisher": "jetanvil",
   "engines": {

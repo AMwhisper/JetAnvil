@@ -100,6 +100,8 @@ export function PythonEnvironment({
   const busy = status === "installing" || status === "checking";
   const { versions } = environment;
   const locked = state.loading || state.dirty || !!state.discovery?.busy || busy || !!versions?.busy;
+  const deployed = row.history?.releases.find((r) => r.releaseId === row.history?.current);
+  const differentLock = deployed && deployed.lockDigest !== versions?.current?.digest;
   const pendingReview = !!versions?.proposal;
   const blocked = !!versions?.blocked;
   const ready = status === "ready";
@@ -173,7 +175,12 @@ export function PythonEnvironment({
               <span className="warning">Allows downloads from PyPI on the SSH host</span>
             )}
             {ready ? (
-              !blocked && !pendingReview && <span className="succeeded">Reusable on next launch</span>
+              !blocked &&
+              !pendingReview && (
+                <span className="succeeded">
+                  {differentLock ? "Ready for deployment" : "Reusable on next launch"}
+                </span>
+              )
             ) : busy && state.discovery?.busy === "environment" ? (
               <button className="stop" onClick={() => send({ type: "cancelProbe" })}>
                 {status === "installing" ? "Cancel installation" : "Cancel check"}
@@ -188,6 +195,13 @@ export function PythonEnvironment({
               </button>
             )}
           </div>
+          {differentLock && (
+            <div className="warning">
+              The deployed release and the local project use different Python locks. To keep the deployed
+              version, use Deployment history. To publish the local selection, preview changes and deploy the
+              project.
+            </div>
+          )}
           {status === "changed" && (
             <div className="warning">
               JetAnvil preserves the changed environment. Review its files or choose a new environment name in

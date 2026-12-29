@@ -1,4 +1,10 @@
-import { validateProcessRequest, type RemoteProcessRequest } from "@jetanvil/controller";
+import {
+  validateProcessRequest,
+  type RemoteProcessRequest,
+  type VerifiedRelease,
+  type ProjectPlan,
+  type PythonEnvironmentSpec,
+} from "@jetanvil/controller";
 import type { ProjectDelivery } from "./project-delivery.ts";
 import type { ProcessView, ProjectProcessView } from "./protocol.ts";
 
@@ -7,11 +13,54 @@ export function processRequest(delivery: ProjectDelivery, mode: ProcessView["mod
   const { release, settings } = delivery;
   if (delivery.view.blocked) throw Error(delivery.view.blocked);
   if (!release?.current || !release.previous) throw Error("Preview changes to verify the active release.");
-  const { projectId, environment, directory, previous: releaseId } = release;
   const python = mode === "shell" || settings.runtime?.type === "python" ? delivery.python : undefined;
   if (python?.blocked) throw Error(python.blocked);
+  if (
+    release.binding &&
+    (release.binding.kind === "locked" ? release.binding.lockDigest : undefined) !==
+      delivery.python?.versions?.current?.digest
+  )
+    throw Error("Python lock changed. Preview changes and deploy the selected version first.");
+  if (
+    release.binding?.kind === "locked" &&
+    release.binding.pythonEnvironment.source !== delivery.python?.spec?.source
+  )
+    throw Error("Package source changed. Preview changes to verify the selected environment.");
   if (python?.view.status === "changed")
     throw Error("Review the changed Python environment in Device Explorer.");
+  return buildRequest(settings, release, release.previous, mode, python?.spec);
+}
+
+/** Use the remote release for files and pins only. Never run a command from a history record. */
+export function deployedProcessRequest(delivery: ProjectDelivery, release: VerifiedRelease) {
+  const { settings, view } = delivery;
+  if (view.blocked) throw Error(view.blocked);
+  if (
+    release.current !== release.releaseId ||
+    delivery.key !== release.projectId + "/" + release.environment ||
+    release.directory !== view.directory
+  )
+    throw Error("The deployed release changed. Refresh Device Explorer.");
+  const { binding } = release;
+  if (
+    settings.lock?.mode === "frozen" &&
+    (binding.kind === "locked" ? binding.lockDigest : undefined) !==
+      delivery.python?.versions?.current?.digest
+  )
+    throw Error("Frozen mode requires the deployed Python lock to match the local lock.");
+  const python =
+    settings.runtime?.type === "python" && binding.kind === "locked" ? binding.pythonEnvironment : undefined;
+  return buildRequest(settings, release, release.releaseId, "run", python);
+}
+
+function buildRequest(
+  settings: ProjectDelivery["settings"],
+  release: Pick<ProjectPlan, "projectId" | "environment" | "directory" | "files">,
+  releaseId: string,
+  mode: ProcessView["mode"],
+  pythonEnvironment?: PythonEnvironmentSpec,
+): RemoteProcessRequest {
+  const { projectId, environment, directory } = release;
   const base = {
     projectId,
     environment,
@@ -20,7 +69,7 @@ export function processRequest(delivery: ProjectDelivery, mode: ProcessView["mod
     mode,
     cols: 100,
     rows: 30,
-    ...(python?.spec && { pythonEnvironment: python.spec }),
+    ...(pythonEnvironment && { pythonEnvironment }),
   };
   if (mode === "shell") return validateProcessRequest(base);
   const { runtime, debug } = settings;

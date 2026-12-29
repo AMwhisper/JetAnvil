@@ -11,6 +11,8 @@ import {
 import {
   parseProject,
   parseProjectV2,
+  parseLock,
+  checkLock,
   readYaml,
   ProjectConfigError,
   taskNames,
@@ -41,7 +43,8 @@ import { ProjectDelivery, directoryError, deliverySummary } from "./project-deli
 import { example, findProjects, markIssue, pickProject, pickSource, same, textFile } from "./files.ts";
 import { executionHint, initialView, Inputs } from "./model.ts";
 import { ProjectSessions } from "./processes.ts";
-import { processRequest } from "./process-request.ts";
+import { destination } from "@jetanvil/discovery/deployment";
+import { deployedProcessRequest, processRequest } from "./process-request.ts";
 import { WorkspacePanel } from "./panel.ts";
 import { RemoteSession, profile, endpoint, rememberedEndpoint, workspaceParams } from "./remote.ts";
 import type {
@@ -49,6 +52,8 @@ import type {
   DeviceId,
   Discovery,
   ExplorerMessage,
+  ExplorerRow,
+  ReleaseMessage,
   EnvironmentMessage,
   MonitorMessage,
   EngineOperation,
@@ -261,6 +266,7 @@ class Workspace {
       if (arg === undefined) return this.explorerAction({ type: "explorer", action: "open" });
       const intent = parseMessage(arg, this.current?.revision);
       if (intent?.type === "monitor") return this.monitorAction(intent);
+      if (intent?.type === "releaseAction") return this.releaseAction(intent);
       if (intent?.type === "environmentAction") return this.environmentAction(intent);
       if (intent?.type === "explorer") return this.explorerAction(intent);
     });
@@ -549,6 +555,21 @@ class Workspace {
         this.candidates.find((d) => d.id === "local")?.architecture,
       );
       this.environments.decorate(foundation.explorer);
+      const row = foundation.explorer.rows.find((r) => r.active);
+      if (row?.history) {
+        const runtime = this.delivery.settings.runtime;
+        row.history.launchBlocked =
+          this.delivery.view.blocked ??
+          (row.busy
+            ? "This project is running in another session."
+            : !runtime?.entry || !["python", "binary"].includes(runtime.type ?? "")
+              ? "Set a Python or binary runtime in jetanvil.yaml."
+              : row.app &&
+                  (["starting", "stopping"].includes(row.app.status) ||
+                    (row.app.status === "running" && row.app.mode !== "run"))
+                ? "Finish the active session before starting a deployed version."
+                : undefined);
+      }
     }
     const monitor = this.monitoring.bind(
       workspace.isTrusted ? this.remote.client : undefined,
@@ -669,7 +690,7 @@ class Workspace {
       if (kind === "connect" || kind === "workspace") this.remote.error = issue;
       else if (kind === "explorer")
         this.explorer.error = abort.signal.aborted
-          ? "Release check canceled. Previous results retained."
+          ? "Device action canceled. Refresh to check the current release."
           : issue;
       else if (kind === "project" && this.delivery) {
         this.explorer.invalidate(this.delivery.key);
@@ -842,7 +863,12 @@ class Workspace {
     );
   }
 
-  private async validateEnvironment(entry: ProjectEnvironment, signal: AbortSignal) {
+  private async validateEnvironment(
+    entry: ProjectEnvironment,
+    signal: AbortSignal,
+    deployment?: ExplorerRow,
+    lockDigest?: string,
+  ) {
     const file = this.uri?.fsPath;
     const environment = this.current?.environment;
     if (!file || !environment) throw Error("Refresh the project first.");
@@ -855,8 +881,31 @@ class Workspace {
     )
       throw Error("Save project and workspace manifests before managing dependencies.");
     const saved = new ProjectEnvironments();
-    saved.configure(parseProjectV2(await readManifest(file)), environment, file, catalog);
-    if (entry.versions && !(await entry.versions.unchanged()))
+    const active = parseProjectV2(await readManifest(file));
+    saved.configure(active, environment, file, catalog);
+    if (deployment) {
+      const member = catalog?.plan.members.find((m) => m.alias === deployment.alias);
+      const project = catalog ? member?.project : active;
+      if (
+        !project ||
+        project.id !== deployment.projectId ||
+        (member?.environment.name ?? environment) !== deployment.environment ||
+        destination(project, deployment.environment, this.directories.get(entry.key)).directory !==
+          deployment.directory
+      )
+        throw Error("Deployment settings changed. Refresh Device Explorer.");
+      if (project.environments.get(deployment.environment)?.settings.lock?.mode === "frozen") {
+        const root = member ? catalog!.roots.get(member.alias)! : dirname(file);
+        const path = join(root, "jetanvil.lock");
+        if (workspace.textDocuments.some((d) => d.isDirty && d.uri.fsPath === path))
+          throw Error("Save jetanvil.lock first.");
+        const lock = parseLock(await readManifest(path, 8 * 1024 * 1024));
+        checkLock(lock, project, deployment.environment);
+        if (lockDigest !== entry.versions?.current?.digest)
+          throw Error("Frozen mode requires the deployed Python lock to match the local lock.");
+      }
+    }
+    if ((!deployment || entry.versions?.view.frozen) && entry.versions && !(await entry.versions.unchanged()))
       throw Error("jetanvil.lock changed. Refresh the workspace before continuing.");
     signal.throwIfAborted();
     if (
@@ -964,8 +1013,10 @@ class Workspace {
                 key,
                 (rollback ? "Restored Python lock " : "Applied Python lock ") + intent.digest.slice(0, 12),
               );
-              if (this.delivery?.key === key && this.current?.foundation)
+              if (this.delivery?.key === key && this.current?.foundation) {
                 this.current.foundation.lock = this.delivery.lockStatus();
+                this.delivery.clear("Python lock changed. Preview changes to publish a new version.");
+              }
             }
             return result;
           }
@@ -1022,7 +1073,10 @@ class Workspace {
       return;
     if (action === "source") {
       if (entry.versions?.view.state === "invalid" || entry.versions?.view.proposal) return;
+      const changed = entry.spec.source !== intent.source;
       this.environments.setSource(key, intent.source);
+      if (changed && entry.versions?.current && this.delivery?.key === key)
+        this.delivery.clear("Package source changed. Preview changes to verify the selected environment.");
       this.publish({ ...state, revision: ++this.revision });
       return true;
     }
@@ -1084,6 +1138,164 @@ class Workspace {
               signal.aborted ? "Python environment canceled." : "Python environment action failed.",
             );
           throw error;
+        }
+      },
+      false,
+    );
+    return reply?.result;
+  }
+
+  private async releaseAction(intent: ReleaseMessage) {
+    const { action, key } = intent;
+    const state = this.current;
+    const explorer = state?.foundation?.explorer;
+    const row = explorer?.rows.find((r) => r.key === key);
+    const delivery = this.delivery;
+    const entry = this.environments.get(key);
+    const client = this.remote.client;
+    const host = this.remote.label;
+    if (
+      !workspace.isTrusted ||
+      this.stopped ||
+      this.confirming ||
+      this.probe ||
+      this.controller.activeId ||
+      !state?.foundation ||
+      state.loading ||
+      state.tab !== "device" ||
+      state.revision !== this.revision ||
+      !delivery ||
+      !entry ||
+      !client ||
+      !host ||
+      !this.remote.connected ||
+      !row?.member ||
+      !row.directory ||
+      explorer?.selected !== key
+    )
+      return;
+    if (action === "history") {
+      await this.refreshExplorer();
+      return true;
+    }
+    const history = this.explorer.history(key);
+    if (!history || history.target.directory !== row.directory) return;
+    const { releaseId } = intent;
+    if (action === "discard") {
+      if (history.view.preview?.releaseId !== releaseId) return;
+      history.discard();
+      this.publish({ ...state, revision: ++this.revision });
+      return true;
+    }
+    const release = history.select(action, releaseId);
+    if (!release || state.dirty) return;
+    const session = this.sessions.get(key, "app");
+    const restart = session?.view.status === "running";
+    const launch = action === "launch";
+    if (launch && (!row.active || key !== delivery.key || row.history?.launchBlocked)) return;
+    const selection = this.selection;
+    const live = () =>
+      workspace.isTrusted &&
+      !this.stopped &&
+      this.remote.client === client &&
+      this.delivery === delivery &&
+      this.explorer.history(key) === history &&
+      this.environments.get(key) === entry &&
+      this.current?.foundation?.explorer?.selected === key;
+    if (action !== "verify") {
+      const option = {
+        label: launch ? (restart ? "Restart deployed" : "Start deployed") : "Roll back deployment",
+        description: host + " · " + (row.directory.startsWith("/") ? "" : "~/") + row.directory,
+        detail: [
+          launch
+            ? "Saved runtime · " + delivery.settings.runtime!.entry
+            : history.view.current!.slice(0, 12) + " →",
+          releaseId.slice(0, 12),
+          release.lockDigest ? "Python lock " + release.lockDigest.slice(0, 12) : "Source only",
+        ].join(" · "),
+      };
+      this.confirming = true;
+      try {
+        if (
+          (await window.showQuickPick([option, { label: "Cancel" }], {
+            title: "JetAnvil · " + (row.alias ?? row.name) + " · " + row.environment,
+            placeHolder: launch
+              ? restart
+                ? "Stop this application after verification and run the deployed version?"
+                : "Run this trusted release with the saved local runtime settings?"
+              : "Switch the remote release? Running processes, local files and the local lock stay unchanged.",
+          })) !== option
+        )
+          return;
+      } finally {
+        this.confirming = false;
+      }
+    }
+    if (
+      !live() ||
+      state.revision !== this.revision ||
+      this.probe ||
+      history.select(action, releaseId) !== release
+    )
+      return;
+
+    const reply = await this.deviceOperation(
+      "explorer",
+      async (signal) => {
+        const guard = () => {
+          signal.throwIfAborted();
+          if (!live()) throw Error("The workspace or SSH session changed. Refresh Device Explorer.");
+        };
+        let switching = false;
+        this.explorer.error = undefined;
+        history.view.busy = action;
+        this.publish(this.current!, false);
+        try {
+          await this.validateEnvironment(entry, signal, row, release.lockDigest);
+          if (row.active) await delivery.checkSaved();
+          guard();
+          switching = action === "rollback";
+          if (switching && row.active) delivery.clear();
+          const result = await history.verify(client, action, releaseId, signal);
+          guard();
+          if (action === "verify") return true;
+          if (action === "rollback") {
+            this.explorer.activated(key, history, result);
+            return true;
+          }
+          const request = deployedProcessRequest(delivery, result);
+          await this.checkMember(delivery, selection);
+          await delivery.checkSaved();
+          guard();
+          if (session !== this.sessions.get(key, "app")) throw Error("The active session changed.");
+          if (restart) {
+            if (session.view.status !== "running")
+              throw Error("The original application is no longer running.");
+            await session.stop();
+            guard();
+            if (this.sessions.get(key, "app")?.view.status !== "stopped")
+              throw Error("Stop could not be confirmed. Inspect the SSH host first.");
+          }
+          const label = ["JetAnvil", row.alias ?? state.project, row.environment, "run", host].join(" · ");
+          return await this.sessions.launch(
+            client,
+            key,
+            label,
+            request,
+            signal,
+            request.pythonEnvironment && release.lockDigest,
+          );
+        } catch (error) {
+          history.discard();
+          history.view.error = signal.aborted
+            ? "Action interrupted. Refresh to check the current release."
+            : message(error);
+          // The device may have switched even if the acknowledgement was lost.
+          if (switching && this.explorer.history(key) === history) this.explorer.invalidate(key);
+          else this.sessions.logs.event(key, "Deployment action interrupted or rejected · Refresh to verify");
+          throw error;
+        } finally {
+          history.view.busy = undefined;
         }
       },
       false,
@@ -2176,6 +2388,7 @@ class Workspace {
     if (m.type === "monitor") return this.monitorAction(m);
     if (m.type === "liveInput" && !this.current.foundation) return this.liveInput(m.action);
     if (this.probe && !["tab", "cancelProbe", "showLogs"].includes(m.type)) return;
+    if (m.type === "releaseAction") return this.releaseAction(m);
     if (m.type === "environmentAction") return this.environmentAction(m);
     if (m.type === "explorer") return this.explorerAction(m);
     if (m.type === "process") return this.projectAction(m.action);

@@ -307,11 +307,28 @@ function ProjectDelivery({
                         {plan.uploaded ? "Files deployed" : "Up to date"} · {plan.files.length} verified
                       </span>
                     ) : plan ? (
-                      <strong>Review changes before confirming deployment.</strong>
+                      <strong>
+                        {plan.previous && !plan.needed.length && !plan.removed.length && !plan.untracked
+                          ? "New deployment version · Reuse all files"
+                          : "Review changes before confirming deployment."}
+                      </strong>
                     ) : (
                       <span className="muted">
                         Preview compares paths and SHA-256 hashes without uploading files.
                       </span>
+                    )}
+                    {plan?.version && (
+                      <div className="muted">
+                        {plan.version.kind === "locked"
+                          ? "Python lock " +
+                            plan.version.lockDigest?.slice(0, 12) +
+                            " · " +
+                            plan.version.packages +
+                            " packages"
+                          : plan.version.kind === "source"
+                            ? "Source only · No managed venv"
+                            : "Unlocked Python · View only in history. Apply a lock to enable rollback."}
+                      </div>
                     )}
                   </div>
                 )}

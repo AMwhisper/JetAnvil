@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const { renameSync, existsSync, readFileSync, realpathSync, unlinkSync, writeFileSync } = require("node:fs");
 const { dirname, join } = require("node:path");
 const vscode = require("vscode");
+const sha256 = (text) => require("node:crypto").createHash("sha256").update(text).digest("hex");
 
 module.exports = async function processes({
   api,
@@ -31,7 +32,17 @@ module.exports = async function processes({
     assert.equal(current().alias, key);
   };
   const verify = async () => {
-    assert.equal((await preview()).current, true);
+    const plan = await preview();
+    if (!plan.current) {
+      assert.deepEqual(plan.needed, []);
+      assert.deepEqual(plan.removed, []);
+      assert.equal(current().delivery.plan.version.kind, "locked");
+      const next = await confirm();
+      assert(next?.current, current().delivery.error);
+      assert.deepEqual(next.uploaded, []);
+      assert.notEqual(next.previous, plan.previous);
+      assert.equal((await preview()).current, true);
+    }
     assert.equal(current().process.blocked, undefined);
     assert.equal(current().process.debugBlocked, undefined);
   };
@@ -374,13 +385,20 @@ module.exports = async function processes({
   assert.equal(versions("first").current.digest, candidate.target.digest);
   assert.equal(versions("first").history[0].digest, initialLock);
   bothLive();
+  const revised = original + "\n# second deployment\n";
   const restartFirst = async (version, prefix, digest) => {
     assert.equal(await act("back"), true);
+    if (version === "1.1") {
+      writeFileSync(copy, revised);
+      assert.equal((await preview()).needed.length, 1);
+      assert((await confirm())?.current, current().delivery.error);
+    }
     await verify();
     const prior = runs.first;
     runs.first = await launch("processRestart", "run");
     const report = await phase("first", runs.first.pid, "ready");
     assert.equal(report.version, version);
+    assert.equal(report.source, sha256(version === "1.1" ? revised : original));
     assert.equal(report.prefix, prefix);
     assert.equal(app().pythonLock, digest);
     assert(!alive(prior.pid));
@@ -388,6 +406,87 @@ module.exports = async function processes({
     await open();
   };
   await restartFirst("1.1", newer.directory, candidate.target.digest);
+  const history = (alias = "first") => row(alias).history;
+  const newRelease = runs.first.releaseId;
+  const oldRelease = history().releases.find((r) => r.lockDigest === initialLock)?.releaseId;
+  assert(oldRelease && oldRelease !== newRelease);
+  assert.equal(history().current, newRelease);
+  assert.equal(
+    history().releases.find((r) => r.releaseId === newRelease).lockDigest,
+    candidate.target.digest,
+  );
+  assert(history().releases.some((r) => r.kind === "unlocked"));
+  const secondPath = realpathSync(upstream.second);
+  const newerLock = readFileSync(lockFile("first"), "utf8");
+  const releaseIntent = (action, releaseId = oldRelease) => ({
+    ...intent(action, "first"),
+    type: "releaseAction",
+    releaseId,
+  });
+  const releaseAction = (action, id) => command("deviceExplorer", releaseIntent(action, id));
+  const restore = () => confirm("deviceExplorer", releaseIntent("rollback"));
+  assert.equal(await releaseAction("rollback"), undefined);
+  assert.equal(await releaseAction("verify", history("second").current), undefined);
+  assert.equal(await releaseAction("verify", newRelease), undefined);
+  const verifyOld = async () => {
+    assert.equal(await releaseAction("verify"), true, history().error);
+    assert.equal(history().preview.releaseId, oldRelease);
+    assert(history().preview.paths.includes("ja-probe/check.py"));
+    assert(history().preview.packages.some((p) => p.name === "ja-fixture" && p.version === "1.0"));
+  };
+  const oldPath = join(dirname(upstream.first), "releases", oldRelease, "files");
+  for (const marker of [join(oldPath, "ja-probe", "untracked.txt"), join(prefixes.first, "drift")]) {
+    await verifyOld();
+    writeFileSync(marker, "unexpected", { flag: "wx" });
+    try {
+      assert.equal(await restore(), undefined);
+      assert(explorer().error && !history() && !row("first").releaseId);
+      await command("refreshDeviceExplorer");
+      assert.equal(history().current, newRelease);
+      assert.equal(
+        realpathSync(upstream.first),
+        join(dirname(upstream.first), "releases", newRelease, "files"),
+      );
+      bothLive();
+    } finally {
+      unlinkSync(marker);
+    }
+  }
+  await verifyOld();
+  assert.equal(await restore(), true, history().error);
+  assert.equal(history().current, oldRelease);
+  assert.equal(row("first").releaseId, oldRelease);
+  assert.equal(row("first").app.releaseId, newRelease);
+  assert.equal(row("first").app.pythonLock, candidate.target.digest);
+  assert.equal(current().delivery.plan, undefined);
+  assert.equal(realpathSync(upstream.first), oldPath);
+  assert.equal(readFileSync(join(upstream.first, "ja-probe/check.py"), "utf8"), original);
+  assert.equal(readFileSync(copy, "utf8"), revised);
+  assert.equal(readFileSync(lockFile("first"), "utf8"), newerLock);
+  bothLive();
+  const running = runs.first;
+  const started = await confirm("deviceExplorer", releaseIntent("launch", oldRelease));
+  assert.equal(started?.status, "running", history().error);
+  runs.first = { ...started, term: await terminal("first", "run") };
+  const restored = await phase("first", started.pid, "ready");
+  assert.equal(restored.version, "1.0");
+  assert.equal(restored.prefix, prefixes.first);
+  assert.equal(restored.source, sha256(original));
+  assert.equal(app().pythonLock, initialLock);
+  assert.equal(app().releaseId, oldRelease);
+  assert(!alive(running.pid));
+  bothLive();
+  assert.equal(realpathSync(upstream.second), secondPath);
+  assert.equal(row("second").app.pid, runs.second.pid);
+  assert.equal(readFileSync(lockFile("second"), "utf8"), secondBytes);
+  assert.equal(readFileSync(lockFile("first"), "utf8"), newerLock);
+  assert.equal(await releaseAction("history"), true);
+  assert.equal(history().current, oldRelease);
+  assert(history().releases.some((r) => r.releaseId === newRelease));
+  writeFileSync(copy, original);
+  checks.push(
+    "Deployment history · zero-upload lock version, changed source and environment rejected, joint rollback, explicit restart verified old source hash and 1.0 prefix, second PID and local locks preserved",
+  );
   const rollback = (digest) => command("deviceExplorer", { ...envIntent("rollback", "first"), digest });
   assert.equal(await rollback(secondLock), undefined);
   assert.equal(await rollback(initialLock), true);
@@ -401,7 +500,7 @@ module.exports = async function processes({
   // Remove the original archive: rollback must verify and reuse the original prefix.
   unlinkSync(join(home, ".jetanvil/wheels/ja_fixture-1.0-py3-none-any.whl"));
   assert.equal((await apply("first"))?.directory, prefixes.first, JSON.stringify(versions("first")));
-  assert.equal(row("first").app.pythonLock, candidate.target.digest);
+  assert.equal(row("first").app.pythonLock, initialLock);
   assert.equal(readFileSync(lockFile("first"), "utf8"), firstBytes);
   await restartFirst("1.0", prefixes.first, initialLock);
   assert.equal(readFileSync(lockFile("second"), "utf8"), secondBytes);
@@ -464,6 +563,21 @@ module.exports = async function processes({
   checks.push(
     "Device Explorer · a one-file update changed only the deployed release, both original PIDs survived",
   );
+  // Roll back a selected member without changing the editor's target or its approval.
+  assert.equal(current().alias, "second");
+  assert.equal(await act("select", "first"), true);
+  for (const id of [newRelease, oldRelease]) {
+    assert.equal(await releaseAction("verify", id), true, history().error);
+    assert.equal(await confirm("deviceExplorer", releaseIntent("rollback", id)), true, history().error);
+    assert.equal(history().current, id);
+    assert.equal(row("first").app.releaseId, oldRelease);
+    assert.equal(current().alias, "second");
+    assert.equal(current().delivery.plan.previous, replacement.previous);
+    assert.equal(row("second").releaseId, replacement.previous);
+    bothLive();
+  }
+  assert.equal(await act("select", "second"), true);
+  checks.push("Inactive member rollback · both PIDs, editing target and active member approval preserved");
   // An out-of-band change invalidates launch approval. Read-only checks
   // can restore integrity status, but cannot grant that approval again.
   const extra = join(upstream.second, "ja-probe/untracked.txt");
@@ -501,6 +615,8 @@ module.exports = async function processes({
   assert.equal(versions("first").current.digest, initialLock);
   assert.equal(versions("first").history[0].digest, candidate.target.digest);
   assert.equal(versions("second").current.digest, secondLock);
+  assert.equal(history().current, oldRelease);
+  assert(history().releases.some((r) => r.releaseId === newRelease));
   for (const key of ["first", "second"]) assert.equal(deps(key).directory, prefixes[key]);
   assert(explorer().rows.every((r) => r.integrity === "verified" && !r.app && !r.busy));
   assert.equal(current().delivery.plan, undefined);
