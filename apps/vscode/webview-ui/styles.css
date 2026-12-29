@@ -572,6 +572,33 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 .explorer-host svg { color: var(--link); width: 19px; height: 19px; }
 .explorer-host > :last-child { gap: 3px 18px; font-size: .94em; margin-top: 5px; }
 .explorer-host > .row > .controls { font-size: 1em; gap: 6px 12px; }
+.service-alerts { padding: 10px var(--inset) 7px; border-bottom: 1px solid var(--line); }
+.service-alerts > .controls { font-size: 1em; gap: 4px 14px; }
+.service-alerts ul, .service-timeline ol {
+  list-style: none; margin: 4px 0 0; padding: 0; max-height: 16em;
+  overflow-y: auto; overscroll-behavior: contain;
+}
+.service-alerts button {
+  display: grid; grid-template-columns: 6em minmax(0, 1fr) minmax(0, 2fr) 8em 16px;
+  align-items: center; gap: 2px 12px; text-align: start; width: 100%;
+  padding: 4px 0; overflow-wrap: anywhere;
+}
+.service-alerts button > .chevron { grid-column: -2; }
+.service-alerts .muted { font-size: .94em; font-weight: 400; }
+#service-diagnostics:focus-visible { outline: 1px solid var(--vscode-focusBorder, var(--link)); }
+.service-alert {
+  padding: 7px 10px; border-inline-start: 2px solid currentColor;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.service-alert .alert-detail { color: var(--fg); }
+.service-alert .secondary { color: var(--vscode-button-secondaryForeground, var(--fg)); }
+.service-alert button, .service-alert .muted { font-size: .94em; }
+.service-alert + .service-timeline { margin-top: 5px; }
+.service-timeline summary span { color: var(--fg); }
+.service-timeline li { padding: 5px 8px; }
+.service-timeline li + li { border-top: 1px solid var(--line); }
+.service-timeline li .controls { font-size: 1em; gap: 1px 10px; }
+.service-timeline li .status { text-transform: capitalize; }
 .service-group {
   display: grid; gap: 5px; grid-template-columns: minmax(0, 1fr);
   padding: 10px var(--inset); border-bottom: 1px solid var(--line);
@@ -719,6 +746,9 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
   .explorer-fields { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 690px) {
+  .service-alerts button { grid-template-columns: 6em minmax(0, 1fr) 16px; gap: 0 6px; }
+  .service-alerts button > .chevron { grid-row: 1; }
+  .service-alerts button > span:not(.status) { grid-column: 2 / -1; }
   .service-group li button {
     grid-template-columns: 1.75em minmax(0, 1fr) auto;
     grid-template-areas: "step name status" ". deps deps" ". check check";

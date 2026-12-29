@@ -319,9 +319,12 @@ def main():
     parser.add_argument("--projects", nargs="*", metavar="ROOT",
                         help="test two project copies from the VSIX on the loopback host")
     parser.add_argument("--processes", action="store_true", help="exercise interactive PTYs with --projects")
+    parser.add_argument("--diagnostics", action="store_true", help="exercise application health and alerts")
     parser.add_argument("--orchestration", action="store_true", help="exercise service health and dependency recovery")
     parser.add_argument("--services", action="store_true", help="test two temporary systemd user units with --projects")
     args = parser.parse_args()
+    if args.diagnostics and not args.orchestration:
+        parser.error("--diagnostics requires --orchestration")
     if args.orchestration and not args.services:
         parser.error("--orchestration requires --services")
     if args.services and (args.projects is None or args.processes):
@@ -374,6 +377,9 @@ Host ja-loopback ja-untrusted
         env.pop("JETANVIL_PROCESS_TEST", None)
         env.pop("JETANVIL_SERVICE_TEST", None)
         env.pop("JETANVIL_GROUP_PORT", None)
+        env.pop("JETANVIL_DIAGNOSTIC_TEST", None)
+        if args.diagnostics:
+            env["JETANVIL_DIAGNOSTIC_TEST"] = "1"
         if args.processes or args.services:
             sys.path.insert(0, str(ROOT / "tests/integration"))
             from fixture_wheel import wheel

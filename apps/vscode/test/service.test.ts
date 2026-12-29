@@ -221,3 +221,46 @@ it("keeps polling installed services through a transient read failure without au
   await service.read(client, signal);
   expect(service.shouldPoll).toBe(false);
 });
+
+it("shows the saved HTTP or heartbeat check before installation and reserves only the heartbeat channel", () => {
+  const common = { intervalSeconds: 1, timeoutSeconds: 20, retries: 2 };
+  const http = {
+    dependsOn: [],
+    health: {
+      ...common,
+      type: "http" as const,
+      port: 18766,
+      path: "/ready",
+      jsonField: "state",
+      expected: "online",
+    },
+  };
+  const plan = { dependsOn: [], health: { ...common, type: "heartbeat" as const, maxAgeSeconds: 7 } };
+  expect(servicePrompt(install, status, delivery, { plan: http })?.detail).toContain(
+    "GET http://127.0.0.1:18766/ready · JSON state = online",
+  );
+  expect(servicePrompt(install, status, delivery, { plan })?.detail).toContain("Heartbeat within 7 s");
+  const reserved = {
+    ...delivery,
+    settings: { runtime: { ...runtime, env: { JETANVIL_HEARTBEAT_FD: "7" } } },
+  } as unknown as ProjectDelivery;
+  expect(serviceInstallBlock({ ...row, service: { plan } }, reserved)).toContain("reserved");
+  expect(serviceInstallBlock(row, reserved)).toBeUndefined();
+});
+
+it("watches only installed supervised services in the background and retries transient errors", async () => {
+  const service = new BackgroundService(target);
+  const client = {
+    serviceStatus: vi
+      .fn()
+      .mockResolvedValueOnce(status)
+      .mockResolvedValueOnce({ ...status, orchestration: { dependsOn: [], health: { type: "process" } } })
+      .mockRejectedValueOnce(Error("busy"))
+      .mockRejectedValueOnce(Error("busy"))
+      .mockResolvedValueOnce(status),
+  };
+  for (const expected of [false, true, true, true, false]) {
+    await service.read(client, signal);
+    expect(service.watchHealth).toBe(expected);
+  }
+});

@@ -27,6 +27,11 @@ export function serviceInstallBlock(row: ExplorerRow, delivery: ProjectDelivery)
   const { runtime } = delivery.settings;
   if (!runtime?.entry || !["python", "binary"].includes(runtime.type ?? ""))
     return "Set a Python or binary runtime in jetanvil.yaml.";
+  if (
+    row.service?.plan?.health.type === "heartbeat" &&
+    Object.hasOwn(runtime.env ?? {}, "JETANVIL_HEARTBEAT_FD")
+  )
+    return "Remove the reserved JETANVIL_HEARTBEAT_FD variable from the runtime.";
   const deployed = row.history?.releases.find((r) => r.releaseId === row.releaseId);
   if (
     row.integrity !== "verified" ||
@@ -83,6 +88,19 @@ export function allowedServiceAction(intent: ServiceMessage, row: ExplorerRow, d
   }
 }
 
+function checkSummary(health: ServiceOrchestration["health"]) {
+  switch (health.type) {
+    case "heartbeat":
+      return "Heartbeat within " + health.maxAgeSeconds + " s";
+    case "http":
+      return `GET http://127.0.0.1:${health.port}${health.path} · JSON ${health.jsonField} = ${health.expected}`;
+    case "tcp":
+      return "TCP 127.0.0.1:" + health.port;
+    case "process":
+      return "Process check";
+  }
+}
+
 export function servicePrompt(
   intent: ServiceMessage,
   status: ServiceStatus,
@@ -101,7 +119,7 @@ export function servicePrompt(
           Object.keys(runtime.env ?? {}).length + " variables",
           ...(view?.plan
             ? [
-                view.plan.health.type === "tcp" ? "TCP 127.0.0.1:" + view.plan.health.port : "Process check",
+                checkSummary(view.plan.health),
                 "After " + (view.dependencies?.join(", ") || "no dependencies"),
               ]
             : status.orchestration
@@ -167,6 +185,11 @@ export class BackgroundService {
   readonly view: ServiceView = {};
   constructor(readonly target: ProjectTarget) {}
   private retryStatus = false;
+  private supervised = false;
+
+  get watchHealth() {
+    return this.view.status ? !!this.view.status.orchestration : this.retryStatus && this.supervised;
+  }
 
   get shouldPoll() {
     return !!this.view.status?.revision || this.retryStatus;
@@ -174,6 +197,7 @@ export class BackgroundService {
 
   invalidate() {
     this.clearLogs();
+    this.supervised = this.watchHealth;
     this.retryStatus = this.shouldPoll;
     this.view.status = undefined;
   }

@@ -76,11 +76,27 @@ export interface WorkspaceService {
   health?: WorkspaceServiceHealth;
 }
 export interface WorkspaceServiceHealth {
-  type: "process" | "tcp";
+  type: "process" | "tcp" | "http" | "heartbeat";
   /**
-   * TCP checks connect only to this port on 127.0.0.1 on the device.
+   * TCP and HTTP checks connect only to this port on 127.0.0.1 on the device.
    */
   port?: number;
+  /**
+   * HTTP path without query parameters or a fragment.
+   */
+  path?: string;
+  /**
+   * Top-level JSON field returned by the HTTP endpoint.
+   */
+  jsonField?: string;
+  /**
+   * Exact string value required in the selected JSON field.
+   */
+  expected?: string;
+  /**
+   * Maximum age of the most recent application heartbeat.
+   */
+  maxAgeSeconds?: number;
   intervalSeconds?: number;
   /**
    * Startup deadline in seconds.

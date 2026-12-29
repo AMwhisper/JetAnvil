@@ -102,6 +102,28 @@ it("orders declared services only in the selected profile and normalizes health 
   expect(resolveWorkspace(workspace(), sample)).not.toHaveProperty("services");
 });
 
+it("normalizes only fields belonging to the selected application probe", () => {
+  const build = (http: object, heartbeat: object) => {
+    const services = {
+      metrics: { health: { type: "http", port: 8123, ...http } },
+      dashboard: { dependsOn: ["metrics"], health: { type: "heartbeat", ...heartbeat } },
+    };
+    const config = workspace({ profiles: { dev: { ...profile, services } }, bindings: [binding] });
+    return resolveWorkspace(config, sample).services!.map(({ health }) => health);
+  };
+  const common = { intervalSeconds: 2, timeoutSeconds: 20, retries: 3 };
+  expect(build({}, {})).toStrictEqual([
+    { ...common, type: "http", port: 8123, path: "/health", jsonField: "status", expected: "ok" },
+    { ...common, type: "heartbeat", maxAgeSeconds: 10 },
+  ]);
+  const http = { path: "/api/v1/ready", jsonField: "service_state", expected: "OK-v1", retries: 6 };
+  const heartbeat = { maxAgeSeconds: 5, intervalSeconds: 1 };
+  expect(build(http, heartbeat)).toStrictEqual([
+    { ...common, type: "http", port: 8123, ...http },
+    { ...common, type: "heartbeat", ...heartbeat },
+  ]);
+});
+
 it("uses stable alias order for independent services and visits shared dependencies once", () => {
   const services = {
     dashboard: { dependsOn: ["right", "left"] },

@@ -65,6 +65,7 @@ async function prepareSmoke() {
   mkdirSync(dir("workspace"));
   let counts;
   const services = process.env.JETANVIL_SERVICE_TEST;
+  const diagnostics = process.env.JETANVIL_DIAGNOSTIC_TEST === "1";
   const groupPort = services && Number(process.env.JETANVIL_GROUP_PORT);
   const processes = !!process.env.JETANVIL_PROCESS_TEST;
   if (projects) {
@@ -78,7 +79,10 @@ async function prepareSmoke() {
       processes,
       services && JSON.parse(services),
       groupPort,
+      diagnostics,
     );
+    if (diagnostics)
+      copyFileSync(new URL("./diagnostics.cjs", import.meta.url), dir("driver/diagnostics.cjs"));
     if (groupPort)
       copyFileSync(new URL("./orchestration.cjs", import.meta.url), dir("driver/orchestration.cjs"));
     if (services) copyFileSync(new URL("./services.cjs", import.meta.url), dir("driver/services.cjs"));
@@ -111,6 +115,7 @@ async function prepareSmoke() {
     restricted,
     counts,
     services: !!services,
+    diagnostics,
     groupPort,
     processes,
     ssh: !!sshConfig,

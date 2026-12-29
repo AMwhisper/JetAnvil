@@ -1,13 +1,14 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { ExplorerRow, ServiceMessage, ServiceView } from "../src/protocol.ts";
+import type { ExplorerRow, ServiceMessage, ServiceView, ViewMessage } from "../src/protocol.ts";
 import { serviceStates as states } from "../src/protocol.ts";
+import { ServiceDiagnostics } from "./diagnostics.tsx";
 import { CheckPlan } from "./orchestration.tsx";
 import { active } from "./project-process.tsx";
 import { Chevron } from "./ui.tsx";
 
 type Status = NonNullable<ServiceView["status"]>;
 type Action = Exclude<ServiceMessage["action"], "install">;
-type Send = (message: ServiceMessage) => void;
+type Send = (message: ViewMessage) => void;
 const recovery = {
   "on-failure":
     "systemd retries when the service becomes unhealthy or loses a dependency, up to its start limit.",
@@ -251,10 +252,13 @@ export function BackgroundService({
         <>
           <ServiceDetails status={status} deployed={row.releaseId} />
           {status.orchestration && (
+            <CheckPlan plan={status.orchestration} rows={rows} reading={status.health} />
+          )}
+          <ServiceDiagnostics row={row} disabled={blocked} send={send} />
+          {status.orchestration && (
             <>
-              <CheckPlan plan={status.orchestration} rows={rows} reading={status.health} />
               <div className="muted">{recovery[status.restart]}</div>
-              {status.state === "failed" && (
+              {status.state === "failed" && !row.service?.diagnostics?.alert && (
                 <div className="warning">
                   Review service logs and check dependencies before starting again.
                 </div>

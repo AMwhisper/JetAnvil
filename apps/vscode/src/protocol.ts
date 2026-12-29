@@ -328,7 +328,28 @@ export type OrchestrationView = {
   error?: string;
   message?: string;
 };
+export type DiagnosticEventView = {
+  id: string;
+  at: number;
+  state: string;
+  title: string;
+  detail: string;
+  hint: string;
+  failures: number;
+  severity: "info" | "warning" | "error";
+};
+export type ServiceAlertView = {
+  id: string;
+  at: number;
+  title: string;
+  detail: string;
+  hint: string;
+  severity: "warning" | "error";
+  acknowledged: boolean;
+};
+export type AcknowledgeAlertMessage = { type: "acknowledgeAlert"; key: string; id: string };
 export type ServiceView = {
+  diagnostics?: { events: DiagnosticEventView[]; alert?: ServiceAlertView };
   plan?: ServiceOrchestration;
   dependencies?: string[];
   mismatch?: boolean;
@@ -377,6 +398,7 @@ export type MonitorMessage =
   | { type: "monitor"; action: "pause" | "resume" }
   | { type: "monitor"; action: "interval"; interval: MonitorInterval };
 export type ExplorerView = {
+  focusDiagnostics?: number;
   orchestration?: OrchestrationView;
   monitor?: MonitorView;
   rows: ExplorerRow[];
@@ -476,6 +498,7 @@ export type HostMessage =
 export type ViewMessage =
   | ServiceMessage
   | OrchestrationMessage
+  | AcknowledgeAlertMessage
   | ReleaseMessage
   | EnvironmentMessage
   | MonitorMessage

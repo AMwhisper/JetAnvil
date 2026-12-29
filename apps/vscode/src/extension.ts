@@ -24,6 +24,7 @@ import { ProjectEnvironments, type ProjectEnvironment } from "./environments.ts"
 import { allowedServiceAction, serviceInstallBlock, servicePrompt } from "./service.ts";
 import { serviceRunning } from "./protocol.ts";
 import { serviceGroup, type ServiceGroup } from "./orchestration.ts";
+import { HealthAlerts } from "./health.ts";
 import { DeviceExplorer } from "./device-explorer.ts";
 import { parseMessage, isDeviceId, isScenario, isSelection, isTask } from "./bridge.ts";
 import { ArtifactSelection, pickedSource, transferBytes } from "./artifacts.ts";
@@ -51,6 +52,7 @@ import { deployedProcessRequest, processRequest } from "./process-request.ts";
 import { WorkspacePanel } from "./panel.ts";
 import { RemoteSession, profile, endpoint, rememberedEndpoint, workspaceParams } from "./remote.ts";
 import type {
+  AcknowledgeAlertMessage,
   Binding,
   DeviceId,
   Discovery,
@@ -129,6 +131,7 @@ class Workspace {
     },
   );
   private readonly environments = new ProjectEnvironments();
+  private readonly healthAlerts = new HealthAlerts();
   private readonly explorer = new DeviceExplorer(this.sessions);
   private readonly monitoring = new DeviceMonitoring((monitor) => {
     const state = this.current;
@@ -277,6 +280,7 @@ class Workspace {
       if (arg === undefined) return this.explorerAction({ type: "explorer", action: "open" });
       const intent = parseMessage(arg, this.current?.revision);
       if (intent?.type === "monitor") return this.monitorAction(intent);
+      if (intent?.type === "acknowledgeAlert") return this.acknowledgeAlert(intent);
       if (intent?.type === "orchestrationAction") return this.groupAction(intent);
       if (intent?.type === "serviceAction") return this.serviceAction(intent);
       if (intent?.type === "releaseAction") return this.releaseAction(intent);
@@ -537,7 +541,7 @@ class Workspace {
       void commands.executeCommand("setContext", "jetanvil." + id, deployment.includes(op));
   }
 
-  private publish(state: ViewState, updateTree = true) {
+  private publish(state: ViewState, updateTree = true, focusDiagnostics = false) {
     if (this.stopped) return;
     const hint = this.probe
       ? "Waiting for the device operation."
@@ -570,7 +574,12 @@ class Workspace {
         ssh.connected,
         this.candidates.find((d) => d.id === "local")?.architecture,
       );
+      if (focusDiagnostics) foundation.explorer.focusDiagnostics = state.revision;
       this.environments.decorate(foundation.explorer);
+      this.decorateHealth(
+        foundation.explorer.rows,
+        !state.loading && !this.probe && !this.confirming && state.revision === this.revision,
+      );
       const row = foundation.explorer.rows.find((r) => r.active);
       const serviceBusy = serviceRunning(row?.service?.status);
       if (row?.service) {
@@ -1190,6 +1199,70 @@ class Workspace {
     return reply?.result;
   }
 
+  private get healthNotifications() {
+    return (
+      workspace.getConfiguration("jetanvil.health").inspect<boolean>("notifications")?.globalValue ?? true
+    );
+  }
+
+  private acknowledgeAlert({ key, id }: AcknowledgeAlertMessage) {
+    const state = this.current;
+    const view = state?.foundation?.explorer;
+    if (
+      !workspace.isTrusted ||
+      !this.remote.connected ||
+      this.stopped ||
+      this.probe ||
+      this.confirming ||
+      this.controller.activeId ||
+      state?.tab !== "device" ||
+      state.loading ||
+      state.revision !== this.revision ||
+      view?.selected !== key ||
+      view.rows.find((r) => r.key === key)?.service?.diagnostics?.alert?.id !== id ||
+      !this.healthAlerts.acknowledge(key, id)
+    )
+      return;
+    this.publish({ ...state, revision: ++this.revision });
+    return true;
+  }
+
+  private decorateHealth(rows: ExplorerRow[], settled: boolean) {
+    const client = this.remote.client;
+    const notices = this.healthAlerts.decorate(rows, client, settled);
+    for (const { key, revision, title, severity } of notices) {
+      const row = rows.find((r) => r.key === key)!;
+      const message = [
+        "JetAnvil",
+        this.remote.label,
+        row.alias ?? row.projectId,
+        row.environment,
+        title,
+      ].join(" · ");
+      this.output.appendLine(message);
+      if (!this.healthNotifications) continue;
+      void this.safe(async () => {
+        const action = "Open diagnostics";
+        const selected = await (severity === "error"
+          ? window.showErrorMessage(message, action)
+          : severity === "warning"
+            ? window.showWarningMessage(message, action)
+            : window.showInformationMessage(message, action));
+        // A notification can outlive the connection or the installed release.
+        if (
+          selected === action &&
+          client === this.remote.client &&
+          this.explorer.service(key)?.view.status?.revision === revision &&
+          (await this.explorerAction({ type: "explorer", action: "select", key })) &&
+          client === this.remote.client &&
+          this.current?.tab === "device" &&
+          this.current.foundation?.explorer?.selected === key
+        )
+          this.publish(this.current, false, true);
+      });
+    }
+  }
+
   private async pollServices() {
     const client = this.remote.client;
     const canPoll = () =>
@@ -1199,15 +1272,15 @@ class Workspace {
       !this.probe &&
       !this.confirming &&
       !this.controller.activeId &&
-      this.panel.visible &&
-      this.current?.tab === "device" &&
-      this.current.revision === this.revision &&
+      ((this.panel.visible && this.current?.tab === "device") || this.healthNotifications) &&
+      this.current?.revision === this.revision &&
       !this.current.loading &&
       !!this.current.foundation?.explorer &&
       this.remote.client === client &&
       client.connected;
     if (!client || !canPoll() || this.pendingServices) return;
-    const pending = this.explorer.pollServices(client, canPoll);
+    const background = !this.panel.visible || this.current?.tab !== "device";
+    const pending = this.explorer.pollServices(client, canPoll, background);
     this.pendingServices = pending;
     try {
       const update = await pending;
@@ -2714,6 +2787,7 @@ class Workspace {
     if (m.type === "monitor") return this.monitorAction(m);
     if (m.type === "liveInput" && !this.current.foundation) return this.liveInput(m.action);
     if (this.probe && !["tab", "cancelProbe", "showLogs"].includes(m.type)) return;
+    if (m.type === "acknowledgeAlert") return this.acknowledgeAlert(m);
     if (m.type === "orchestrationAction") return this.groupAction(m);
     if (m.type === "serviceAction") return this.serviceAction(m);
     if (m.type === "releaseAction") return this.releaseAction(m);

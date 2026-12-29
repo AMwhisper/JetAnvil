@@ -215,15 +215,21 @@ export class DeviceExplorer {
     return this.projects.get(key)?.service;
   }
 
-  /** Status polls never read files, logs or environments, or install anything. */
-  async pollServices(client: SSHConnection, keepReading: () => boolean) {
+  /** Background notifications only need known supervised units. No log or release queries. */
+  async pollServices(client: SSHConnection, keepReading: () => boolean, background = false) {
     const scope = this.projects;
     const signal = new AbortController().signal;
     let changed = false;
     let sampled = false;
     for (const project of scope.values()) {
       const service = project.service;
-      if (!project.member || !service?.shouldPoll || service.view.busy) continue;
+      if (
+        !project.member ||
+        !service?.shouldPoll ||
+        service.view.busy ||
+        (background && !service.watchHealth)
+      )
+        continue;
       if (scope !== this.projects || !keepReading()) break;
       const before = service.view.status;
       if (await service.read(client, signal)) {

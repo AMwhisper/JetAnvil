@@ -33,6 +33,36 @@ def stop(*_):
 
 signal.signal(signal.SIGTERM, stop)
 record("start")
+if os.getenv("JA_DIAGNOSTICS") == "1":
+    if member == "first":
+        fd = int(os.environ.pop("JETANVIL_HEARTBEAT_FD"))
+        os.set_inheritable(fd, False)
+        while True:
+            if not (home / "stall").exists():
+                os.write(fd, b"ok")
+            time.sleep(0.3)
+
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Health(BaseHTTPRequestHandler):
+        def do_GET(self):
+            assert self.path == "/health"
+            status = b"fault" if (home / "fault").exists() else b"ok"
+            body = b'{"status":"' + status + b'","secret":"private-response-marker"}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    with HTTPServer(("127.0.0.1", int(port)), Health) as server:
+        record("ready")
+        server.serve_forever()
+    sys.exit()
+
 if member == "first":
     while not (home / "exit-once").exists():
         time.sleep(0.05)

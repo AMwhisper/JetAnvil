@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=../../../contracts/project/v2.schema.json
+version: 2
+project:
+  id: "b9bba404-c0a5-4d76-a311-12060affc957"
+  name: clock
+adapters:
+  python: {}
+target:
+  hardware: jetson-orin-nano-series
+  jetpack: "6.2.1"
+  l4t: "36.4.4"
+files:
+  groups:
+    source:
+      include: ["clock.py"]
+      required: true
+runtime:
+  type: python
+  entry: clock.py
+  args: ["18766"]
+  terminal: false
+  restart: on-failure

@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-Version 0.2.26 adds service orchestration and health checks to Device Explorer. Check host load, clocks, temperature and power without running inference. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
+Version 0.2.27 adds HTTP and heartbeat checks, per-project alerts and a health timeline to Device Explorer. Check host load, clocks, temperature and power without running inference. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
 
 ## Choose a workspace
 
@@ -10,6 +10,7 @@ Open the repository root in a trusted VS Code window and run **JetAnvil: Open Je
 
 | Goal | Workspace manifest | Environment |
 | --- | --- | --- |
+| [Diagnose service faults](#diagnose-application-health) | `examples/diagnostics/jetanvil.workspace.yaml` | The `development` profile uses a local HTTP server and a heartbeat from its consumer |
 | [Deploy, run and debug two Python programs](#run-and-debug-project-v2-applications) | `examples/processes/jetanvil.workspace.yaml` | `clock` and `counter` both use `default` |
 | [Review interfaces, dependencies and deployment files](#preview-a-multi-project-workspace) | `examples/workspace/jetanvil.workspace.yaml` | Start with the `development` profile. These projects have no application entry points |
 
@@ -78,6 +79,19 @@ Set `lock.mode` to `frozen` to require a matching lock and prevent lock edits. A
 4. Existing processes keep running. Open the project and use **Restart deployed** or **Start deployed** for the current release. This action uses the saved local Python or binary entry, arguments and working directory. Check their compatibility with the older source. Other members and existing shells keep their sessions.
 
 See the [deployment history guide](https://github.com/AMwhisper/JetAnvil/blob/main/docs/vscode/releases.md) for verification, retention and recovery. System packages, databases and device drivers are outside the rollback.
+
+## Diagnose application health
+
+Open `examples/diagnostics/jetanvil.workspace.yaml` and connect over SSH to a Linux account with systemd user services. Deploy and install `clock` first, then `reader`. Use **On failure** for both. Confirm **Device Explorer → Service orchestration → Start group**. On an existing installation, stop the group and use **Update service** to adopt a new policy or launcher.
+
+- `clock` uses `health: { type: http, port: 18766 }`. The device sends a loopback GET to `/health` and requires HTTP 200 with `{"status":"ok"}`. Override `path`, `jsonField` and `expected` to match a different top-level string. Allow one second for the complete response and keep the JSON body within 16 KiB. Use a dedicated port and a read-only endpoint. Redirects, custom headers and proxy settings are unsupported.
+- `reader` uses `health: { type: heartbeat, maxAgeSeconds: 5 }`. Its main process writes the two bytes `ok` to the inherited `JETANVIL_HEARTBEAT_FD` only after reading and parsing a clock sample. The channel is a private, nonblocking Linux datagram socket. Do not set this variable in the runtime or send heartbeats from a child.
+- To simulate a fault, create a new empty `~/.jetanvil-demo-busy-health` directory in the SSH account. The clock keeps serving time but reports a busy status. Select the warning in **Service alerts** to see the cause and suggested action. **Acknowledge alert** marks this incident as seen for the current SSH session. Remove the empty directory you created to restore the expected value. The sample allows about 14 seconds from the first failed check until automatic restart.
+- **Health timeline** lists up to 16 transitions for the installed version, newest first. Events contain fixed reason codes and bounded metadata. The HTTP body stays on the device. Service logs require a separate confirmation. Updating or removing a service clears its previous timeline.
+
+By default, VS Code checks known supervised units about every five seconds while connected, even away from Device Explorer. Choose **Open diagnostics** in a fault or recovery notification to inspect the project. Set `jetanvil.health.notifications` to `false` in User Settings to disable native notifications and limit automatic polling to the visible device page. Device-side checks continue independently while the services run. Reconnect to review events that happened offline.
+
+For an automated Ubuntu test, build the VSIX and run `npm run vscode:diagnostics` in the repository root. The test uses temporary systemd user units and a loopback SSH connection.
 
 ## Orchestrate a service group
 

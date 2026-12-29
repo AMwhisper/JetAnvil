@@ -2,8 +2,8 @@
   "name": "jetanvil",
   "license": "MIT",
   "displayName": "JetAnvil",
-  "description": "Deploy and debug projects on Jetson over SSH. Start systemd services in dependency order, monitor health and recover from failures.",
-  "version": "0.2.26",
+  "description": "Deploy and debug projects on Jetson over SSH. Orchestrate systemd services, check application health and diagnose failures in Device Explorer.",
+  "version": "0.2.27",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -646,6 +646,12 @@
     "configuration": {
       "title": "JetAnvil",
       "properties": {
+        "jetanvil.health.notifications": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": true,
+          "description": "Watch known supervised services while connected over SSH and notify on faults and recovery. Turn off to check only while Device Explorer is visible and keep alerts in the panel."
+        },
         "jetanvil.ssh.configFile": {
           "type": "string",
           "scope": "machine",

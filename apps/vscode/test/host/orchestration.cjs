@@ -75,7 +75,7 @@ module.exports = async function orchestration({ api, command, checks, waitFor, e
     assert.equal(service.lockDigest, proposal.target.digest);
     if (alias === "second") assert.equal(service.orchestration.health.port, expected.groupPort);
     else {
-      assert.equal(service.orchestration.health.type, "process");
+      assert.equal(service.orchestration.health.type, expected.diagnostics ? "heartbeat" : "process");
       assert.equal(service.orchestration.dependsOn[0].projectId, row("second").projectId);
       assert.match(row("first").service.startBlocked, /second/);
       assert.equal(await command("deviceExplorer", msg("first", "start")), undefined);
@@ -88,6 +88,20 @@ module.exports = async function orchestration({ api, command, checks, waitFor, e
   assert.equal(upstream.health.state, "healthy");
   assert.equal(downstream.health.state, "healthy");
   assert.equal(upstream.restarts, 0);
+  if (expected.diagnostics)
+    return require("./diagnostics.cjs")({
+      home,
+      count,
+      state,
+      row,
+      status,
+      select,
+      control,
+      execute,
+      command,
+      checks,
+      waitFor,
+    });
   assert.deepEqual(
     timeline().map((line) => line.split(" ").slice(0, 2).join(" ")),
     ["second start", "second ready", "first start"],

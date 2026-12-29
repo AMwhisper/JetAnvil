@@ -43,8 +43,8 @@ profiles:
 | --- | --- |
 | `services` | 可省略。配置时包含 1–32 个已选中的成员别名。无需编排的工程可仅保留在 `members` |
 | `dependsOn` | 默认空数组。最多 16 个直接依赖，必须是本组中的其他别名，禁止重复、自依赖和循环。接口绑定不会自动创建启动依赖 |
-| `health.type` | 省略整个 `health` 时默认 `process`。可选 `tcp`。不接受 URL、Shell 命令或任意远端地址 |
-| `health.port` | 仅 `tcp` 需要，整数 1–65535。始终连接设备自身 `127.0.0.1`，不发送应用层请求 |
+| `health.type` | 省略整个 `health` 时默认 `process`。可选 `tcp`、`http` 或 `heartbeat`。应用层字段详见[故障诊断指南](diagnostics.md)。不接受 URL、Shell 命令或任意远端地址 |
+| `health.port` | `tcp`、`http` 必填，整数 1–65535。始终连接设备自身 `127.0.0.1`。`http` 会向配置的路径发送 GET 请求 |
 | `health.intervalSeconds` | 就绪后的探测间隔，整数 1–30 秒，默认 2 秒 |
 | `health.timeoutSeconds` | 整数 1–120 秒，默认 20 秒。依赖等待和应用首次就绪各有一段该时长的预算。文件及环境校验时间另计 |
 | `health.retries` | 就绪后连续失败多少次才判定异常，整数 1–10，默认 3。一次成功即清零。子进程退出可立即被检测 |
@@ -67,7 +67,7 @@ profiles:
 - **On failure** 会在异常退出后由 systemd 等待 2 秒再尝试启动，每 60 秒最多启动 5 次。每次重启都重新验证同一份发布及依赖。若连续失败达到限制，先排查原因，再显式启动。**Never** 在失败后需要手动启动。
 - 下游退出不会重启上游。上游失效时，选择 **On failure** 的下游重新进入依赖等待，只有上游再次健康才能启动。恢复时间取决于检查间隔、启动耗时和重试限制。长期中断可能耗尽自动恢复次数。
 - **Start group** 使用确定的拓扑顺序，在同一阶段按别名排序，串行处理并跳过健康服务。**Stop group** 使用逆序。组操作中断或中途失败时保留已完成的操作，不自动重放命令或撤销上游启动。检查提示和实际状态再继续。
-- **断线后，设备端继续执行已安装服务的检查和恢复。** 尚未发送的组操作需要重连后继续。设备页可见且空闲时，扩展约每 5 秒查看一次已安装服务。短暂的状态变化可以从日志中追溯。
+- **断线后，设备端继续执行已安装服务的检查和恢复。** 尚未发送的组操作需要重连后继续。连接期间，扩展约每 5 秒查询已知的受监督服务。关闭用户设置 `jetanvil.health.notifications` 后仅在设备页可见时轮询。短暂的状态变化可以从 **Health timeline** 和服务日志中追溯。
 - **停止服务** 时，编排服务采用 `KillMode=mixed`。systemd 通知监督进程，再由它向应用发送终止信号，避免重复通知。应用有约 8 秒时间保存状态和退出，systemd 的整体停止时限为 10 秒。独立服务保留 P2.25 的配置。参见 [systemd.kill](https://manpages.ubuntu.com/manpages/jammy/en/man5/systemd.kill.5.html)。
 - **开机自启需逐个配置。** 为每个必要成员启用 **Enable autostart**。有依赖的 unit 使用 `After=` 声明启动顺序，不会借机启动未经授权的成员。无人登录时的开机运行还需检查账号的 lingering 设置。参见 [systemd.unit](https://manpages.ubuntu.com/manpages/jammy/en/man5/systemd.unit.5.html) 及[后台服务启动策略](services.md#启动策略)。
 

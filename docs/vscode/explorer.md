@@ -14,6 +14,8 @@
 
 从 0.2.26 起，选用配置了 `services` 的工作区 Profile 后，**Service orchestration** 显示启动顺序和健康状态。点成员可查看实际安装的检查策略与日志。**Start group** 等待上游通过检查，**Stop group** 逆序停止。参见[服务编排与健康检查](orchestration.md)。
 
+从 0.2.27 起，**Service alerts** 汇总当前设备各成员的异常，点击告警可定位到对应工程。**Acknowledge alert** 标记当前告警已读。展开 **Health timeline** 可查看最近 16 条状态或原因变化。参见[应用健康检查与故障诊断](diagnostics.md)。
+
 从 0.2.25 起，选中工程行可在 **Background service** 查看固定的发布版本、PID、重启次数与持久日志。已安装的服务可直接跨行启停。要安装或更新，请先将该工程设为活动工程。详见[后台服务与持久运行](services.md)。
 
 从 0.2.24 起，**Deployment history** 展示所选工程、环境和目录中保留的版本。**Preview rollback** 校验旧版本，**Roll back deployment** 切换远端发布，**Restart deployed** 可单独重启正在运行的应用。详见[部署版本与联合回滚](releases.md)。

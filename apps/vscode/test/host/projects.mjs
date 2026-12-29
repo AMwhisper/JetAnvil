@@ -5,7 +5,15 @@ import { dirname, join } from "node:path";
 import { draftProject, discoverProject } from "@jetanvil/discovery";
 import { projectInputs } from "@jetanvil/discovery/deployment";
 
-export async function prepareProjects(workspace, remote, roots, processes, serviceIds, groupPort) {
+export async function prepareProjects(
+  workspace,
+  remote,
+  roots,
+  processes,
+  serviceIds,
+  groupPort,
+  diagnostics,
+) {
   if (roots.length !== 2 || !/\/jetanvil-loopback-[^/]+\/remote-home$/.test(remote))
     throw Error("Use the isolated SSH test with exactly two project roots.");
   const projects = {};
@@ -62,7 +70,7 @@ export async function prepareProjects(workspace, remote, roots, processes, servi
         entry: "ja-probe/check.py",
         cwd: "ja-probe",
         args: groupPort ? [key, String(groupPort)] : [key],
-        env: { JA_MEMBER: key },
+        env: { JA_MEMBER: key, ...(diagnostics && { JA_DIAGNOSTICS: "1" }) },
         terminal: !serviceIds,
         restart: serviceIds ? "on-failure" : "never",
       };
@@ -71,12 +79,17 @@ export async function prepareProjects(workspace, remote, roots, processes, servi
     writeFileSync(join(dir, "jetanvil.yaml"), JSON.stringify(config));
   }
   const checks = { intervalSeconds: 1, timeoutSeconds: 20, retries: 2 };
-  const services = groupPort
+  const services = diagnostics
     ? {
-        first: { dependsOn: ["second"], health: { type: "process", ...checks } },
-        second: { health: { type: "tcp", port: groupPort, ...checks } },
+        first: { dependsOn: ["second"], health: { type: "heartbeat", maxAgeSeconds: 2, ...checks } },
+        second: { health: { type: "http", port: groupPort, ...checks, retries: 10 } },
       }
-    : undefined;
+    : groupPort
+      ? {
+          first: { dependsOn: ["second"], health: { type: "process", ...checks } },
+          second: { health: { type: "tcp", port: groupPort, ...checks } },
+        }
+      : undefined;
   writeFileSync(
     join(workspace, "jetanvil.workspace.yaml"),
     JSON.stringify({

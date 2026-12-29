@@ -3493,6 +3493,7 @@ def service_name(target):
 
 
 SERVICE_NAME = re.compile(rf"jetanvil-({PROJECT_ID.pattern})-({PROJECT_ENV.pattern})\.service")
+HEARTBEAT_FD = "JETANVIL_HEARTBEAT_FD"
 
 
 def orchestration_params(params):
@@ -3513,13 +3514,23 @@ def orchestration_params(params):
             raise ValueError
         seen.add(unit)
     health = policy["health"]
-    if not isinstance(health, dict) or health.get("type") not in ("tcp", "process"):
+    if not isinstance(health, dict) or health.get("type") not in ("tcp", "process", "http", "heartbeat"):
         raise ValueError
     limits = {"intervalSeconds": 30, "timeoutSeconds": 120, "retries": 10}
-    if health["type"] == "tcp":
+    tokens = {}
+    if health["type"] in ("tcp", "http"):
         limits["port"] = 65535
-    if health.keys() != {"type", *limits} or any(type(health[k]) is not int or not 1 <= health[k] <= limit
-                                                for k, limit in limits.items()):
+    if health["type"] == "http":
+        tokens = {"path": r"(?=.{1,96}\Z)/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*",
+                  "jsonField": r"[A-Za-z][A-Za-z0-9_]{0,31}", "expected": r"[A-Za-z0-9_-]{1,32}"}
+    if health["type"] == "heartbeat":
+        limits["maxAgeSeconds"] = 300
+        if HEARTBEAT_FD in params["runtime"]["env"]:
+            raise ValueError
+    if (health.keys() != {"type", *limits, *tokens}
+            or any(type(health[k]) is not int or not 1 <= health[k] <= limit for k, limit in limits.items())
+            or any(not isinstance(health[k], str) or not re.fullmatch(pattern, health[k])
+                   for k, pattern in tokens.items())):
         raise ValueError
 
 
@@ -3533,12 +3544,12 @@ def service_params(method, params):
     project_target(params)
     project_destination(params)
     if method == SERVICE_INSTALL:
-        if "orchestration" in params:
-            orchestration_params(params)
         if params["restart"] not in ("no", "on-failure"):
             raise ValueError
         process_params({**{k: params[k] for k in PROJECT_TARGET | {"releaseId", "runtime"}},
                         "mode": "run", "cols": 80, "rows": 24})
+        if "orchestration" in params:
+            orchestration_params(params)
     if method == SERVICE_CONTROL and params["action"] not in (
             "start", "stop", "restart", "enable", "disable", "remove", "linger"):
         raise ValueError
@@ -3845,6 +3856,140 @@ def validate_service_graph(request):
     visit(request, request["orchestration"])
 
 
+class HTTPHealthResponse:
+    """A single bounded loopback exchange. No URL parser, proxy, redirects or decompression."""
+
+    LIMIT = 16 * 1024
+
+    def __init__(self, stream, deadline):
+        self.stream = stream
+        self.deadline = min(time.monotonic() + 1, deadline)
+        self.pending = bytearray()
+        self.budget = 2 * self.LIMIT  # Include headers and chunk framing in the wire budget.
+        self.status = None
+
+    def remaining(self):
+        seconds = self.deadline - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError
+        self.stream.settimeout(seconds)
+
+    def receive(self):
+        self.remaining()
+        data = self.stream.recv(min(4096, self.budget + 1))
+        self.budget -= len(data)
+        if self.budget < 0:
+            raise OverflowError
+        self.pending.extend(data)
+        return bool(data)
+
+    def take(self, count):
+        while len(self.pending) < count:
+            if not self.receive():
+                raise ValueError
+        data = self.pending[:count]
+        del self.pending[:count]
+        return data
+
+    def until(self, marker, limit):
+        while True:
+            index = self.pending.find(marker)
+            if index >= 0:
+                if index > limit:
+                    raise OverflowError
+                return bytes(self.take(index + len(marker))[:index])
+            if len(self.pending) > limit + len(marker):
+                raise OverflowError
+            if not self.receive():
+                raise ValueError
+
+    def body(self, headers):
+        length, transfer = headers.get(b"content-length"), headers.get(b"transfer-encoding")
+        if headers.get(b"content-encoding", b"identity") != b"identity":
+            raise ValueError
+        if transfer is not None:
+            if transfer != b"chunked" or length is not None:
+                raise ValueError
+            data = bytearray()
+            while True:
+                size = self.until(b"\r\n", 16)
+                if not re.fullmatch(rb"[0-9a-fA-F]+", size):
+                    raise ValueError
+                count = int(size, 16)
+                if count > self.LIMIT - len(data):
+                    raise OverflowError
+                data.extend(self.take(count))
+                if self.take(2) != b"\r\n":
+                    raise ValueError
+                if not count:
+                    return data
+        if length is not None:
+            if not length.isdigit():
+                raise ValueError
+            if len(length) > 10 or int(length) > self.LIMIT:
+                raise OverflowError
+            return self.take(int(length))
+        while self.receive():
+            if len(self.pending) > self.LIMIT:
+                raise OverflowError
+        return self.take(len(self.pending))
+
+    def request(self, health):
+        port = health["port"]
+        request = (f"GET {health['path']} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                   "Accept: application/json\r\nConnection: close\r\n\r\n")
+        self.remaining()
+        self.stream.connect(("127.0.0.1", port))
+        self.remaining()
+        self.stream.sendall(request.encode("ascii"))
+        first, *lines = self.until(b"\r\n\r\n", 8192).split(b"\r\n")
+        status = re.fullmatch(rb"HTTP/1\.[01] ([1-5][0-9]{2})(?: [\x20-\x7e]*)?", first)
+        if not status:
+            raise ValueError
+        self.status = int(status[1])
+        if self.status != 200:
+            return "http-status"
+        headers = {}
+        for line in lines:
+            match = re.fullmatch(rb"([a-zA-Z0-9!#$%&'*+.^_|~-]+):([\t\x20-\x7e]*)", line)
+            if not match:
+                raise ValueError
+            key = match[1].lower()
+            if key in (b"content-length", b"transfer-encoding", b"content-encoding"):
+                if key in headers:
+                    raise ValueError
+                headers[key] = match[2].strip().lower()
+        body = self.body(headers)
+        if self.pending:
+            raise ValueError
+        try:
+            value = decode(body.decode("utf-8"))
+        except (ValueError, RecursionError):
+            return "json-invalid"
+        field = health["jsonField"]
+        if not isinstance(value, dict) or not isinstance(value.get(field), str):
+            return "json-field"
+        return None if value[field] == health["expected"] else "json-mismatch"
+
+
+def http_probe(health, deadline):
+    response = None
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as stream:
+            response = HTTPHealthResponse(stream, deadline)
+            reason = response.request(health)
+            response.remaining()
+    except TimeoutError:
+        return "http-timeout", {}
+    except OSError:
+        return "http-connect", {}
+    except OverflowError:
+        reason = "http-too-large"
+    except ValueError:
+        reason = "http-invalid"
+    return reason, ({"httpStatus": response.status} if reason and response and response.status else {})
+
+
 def service_probe(child, health):
     if child.poll() is not None:
         return False
@@ -3861,18 +4006,164 @@ def service_probe(child, health):
         return False
 
 
+class ApplicationHeartbeat:
+    """A launch-private datagram channel. Only the direct application can attest progress."""
+
+    # Python 3.10 does not expose Linux SO_TIMESTAMPNS on the target platforms.
+    TIMESTAMP = getattr(socket, "SO_TIMESTAMPNS", 35)
+
+    def __init__(self, stack, pins, env):
+        reader, writer = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+        self.channel = stack.enter_context(reader)
+        pins.enter_context(writer)
+        reader.setblocking(False)
+        writer.setblocking(False)
+        reader.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+        reader.setsockopt(socket.SOL_SOCKET, self.TIMESTAMP, 1)
+        self.fd = writer.fileno()
+        env[HEARTBEAT_FD] = str(self.fd)
+        self.last = None
+
+    def drain(self, pid):
+        # Bound each pass so even a continuously writing application cannot
+        # prevent dependency checks, signal handling or the next probe.
+        for _ in range(64):
+            try:
+                data, control, flags, _ = self.channel.recvmsg(3, 96, socket.MSG_CMSG_CLOEXEC)
+            except BlockingIOError:
+                break
+            sender = stamp = None
+            for level, kind, raw in control:
+                if level != socket.SOL_SOCKET:
+                    continue
+                if kind == socket.SCM_CREDENTIALS:
+                    sender, _, _ = struct.unpack("3i", raw)
+                elif kind == self.TIMESTAMP:
+                    seconds, nanos = struct.unpack("2l", raw)
+                    stamp = seconds * 10**9 + nanos
+                elif kind == socket.SCM_RIGHTS:
+                    # Never retain ancillary descriptors sent by the workload.
+                    for fd, in struct.iter_unpack("i", raw):
+                        os.close(fd)
+                    data = b""
+            if (data != b"ok" or sender != pid or stamp is None
+                    or flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC)):
+                continue
+            # Account for queued datagrams before measuring all subsequent age
+            # with CLOCK_MONOTONIC. Dequeuing a backlog is not a fresh heartbeat.
+            elapsed = time.time_ns() - stamp
+            if elapsed >= 0:
+                self.last = time.monotonic_ns() - elapsed
+
+    def wait(self, child, delay):
+        until = time.monotonic() + delay
+        while child.poll() is None:
+            remaining = until - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired("service", delay)
+            if select.select([self.channel], [], [], min(remaining, 0.2))[0]:
+                self.drain(child.pid)
+        return child.returncode
+
+    def failure(self, pid, max_age):
+        self.drain(pid)
+        if self.last is None:
+            return "heartbeat-missing"
+        if time.monotonic_ns() - self.last > max_age * 10**9:
+            return "heartbeat-stale"
+        return None
+
+
+DIAGNOSTIC_SUFFIX = ".diagnostics.json"
+DIAGNOSTIC_BASE = {"id", "at", "state", "code", "failures"}
+DIAGNOSTIC_CODES = {"ready", "recovered", "dependency", "startup-timeout", "process-exit",
+                    "process-unavailable", "launch-failed"}
+HTTP_STATUS_CODES = {"http-status", "http-invalid", "http-too-large", "json-invalid", "json-field", "json-mismatch"}
+PROBE_CODES = {"http": HTTP_STATUS_CODES | {"http-connect", "http-timeout"}, "tcp": {"tcp-connect"},
+               "heartbeat": {"heartbeat-missing", "heartbeat-stale"}, "process": set()}
+
+
+def service_diagnostics(folder, revision, policy):
+    """Treat persisted diagnostics as untrusted. They must never prevent service control."""
+    try:
+        raw = workspace_file(folder, revision + DIAGNOSTIC_SUFFIX, 8192)
+        if raw is None:
+            return []
+        doc = decode(raw.decode())
+        if (not isinstance(doc, dict) or doc.keys() != {"revision", "events"} or doc["revision"] != revision
+                or not isinstance(doc["events"], list) or len(doc["events"]) > 16):
+            return None
+        seen = set()
+        codes = DIAGNOSTIC_CODES | PROBE_CODES[policy["health"]["type"]]
+        for item in doc["events"]:
+            if (not isinstance(item, dict)
+                    or item.keys() - {"httpStatus", "exitCode", "dependency"} != DIAGNOSTIC_BASE
+                    or not isinstance(item["id"], str) or not re.fullmatch(r"[0-9a-f]{16}", item["id"])
+                    or item["id"] in seen or type(item["at"]) is not int
+                    or not 1 <= item["at"] <= 8640000000000000
+                    or item["state"] not in ("starting", "waiting", "healthy", "degraded", "unhealthy")
+                    or not isinstance(item["code"], str) or item["code"] not in codes
+                    or type(item["failures"]) is not int or not 0 <= item["failures"] <= 1000000):
+                return None
+            for key, allowed, low, high in (("httpStatus", HTTP_STATUS_CODES, 100, 599),
+                                            ("exitCode", {"process-exit"}, -255, 255),
+                                            ("dependency", {"dependency"}, 0, len(policy["dependsOn"]) - 1)):
+                if key in item and (item["code"] not in allowed or type(item[key]) is not int
+                                    or not low <= item[key] <= high):
+                    return None
+            seen.add(item["id"])
+        return doc["events"]
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
 class ServiceMonitor:
     """Run under the user manager, independent of the SSH channel that installed the unit."""
 
-    def __init__(self, revision, policy):
+    def __init__(self, revision, policy, folder=None):
         self.revision = revision
         self.health = policy["health"]
         self.targets = policy["dependsOn"]
         self.state = None
+        self.heartbeat = None
+        self.dependency = None
+        self.folder = folder
+        self.events = service_diagnostics(folder, revision, policy) if folder is not None else []
+        self.recovering = bool(self.events and self.events[-1]["state"] != "healthy")
 
-    def report(self, state, failures=0, *, ready=False):
+    def record(self, now, state, failures, code, fields):
+        if self.events is None:
+            return
+        last = self.events[-1] if self.events else None
+        # Repeated samples only advance the live failure count. A different
+        # HTTP status, exit code or upstream identifies a new cause.
+        if (last and last["code"] == code and last["state"] == state
+                and {k: v for k, v in last.items() if k not in DIAGNOSTIC_BASE} == fields):
+            return
+        # Array order, not a wall clock that can change at boot, defines recency.
+        event = {"id": secrets.token_hex(8), "at": now, "state": state,
+                 "code": code, "failures": failures, **fields}
+        self.events = [*self.events[-15:], event]
+        if self.folder is not None:
+            with suppress(OSError):
+                atomic_write(self.folder, self.revision + DIAGNOSTIC_SUFFIX,
+                             canonical({"revision": self.revision, "events": self.events}))
+
+    def report(self, state, failures=0, *, ready=False, code=None, **fields):
         now = time.time_ns() // 1000000
         tick = time.monotonic_ns() // 1000000
+        if state == "healthy" and self.state != state:
+            code = "recovered" if self.recovering else "ready"
+            self.recovering = False
+        elif state in ("degraded", "unhealthy"):
+            self.recovering = True
+        elif state == "waiting" and code is None:
+            code = "dependency"
+            self.recovering |= self.state == "healthy"
+            if self.dependency is not None:
+                fields["dependency"] = self.dependency
+        if code:
+            self.record(now, state, failures, code, fields)
         if self.state != state:
             print("[JetAnvil] Service health: " + state, flush=True)
             self.state = state
@@ -3886,13 +4177,15 @@ class ServiceMonitor:
         if until is not None:
             deadline = min(deadline, until)
         acceptable = ("healthy", "degraded") if running else ("healthy",)
-        for target in self.targets:
+        for index, target in enumerate(self.targets):
+            self.dependency = index
             try:
                 status = dependency_status(target, deadline)
             except ServiceError:
                 return False
             if status["state"] != "active" or status["health"]["state"] not in acceptable:
                 return False
+        self.dependency = None
         return time.monotonic() < deadline
 
     def wait_for_dependencies(self):
@@ -3901,10 +4194,24 @@ class ServiceMonitor:
             self.report("waiting")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                self.report("waiting", code="startup-timeout")
                 return False
             time.sleep(min(remaining, 0.5))
         self.report("starting")
         return True
+
+    def probe(self, child, deadline):
+        if not service_probe(child, self.health):
+            return ("tcp-connect" if self.health["type"] == "tcp" else "process-unavailable"), {}
+        if self.health["type"] == "http":
+            reason, details = http_probe(self.health, deadline)
+            # An HTTP exchange can outlive the process that initiated startup.
+            if reason is None and not service_probe(child, self.health):
+                return "process-unavailable", {}
+            return reason, details
+        if self.heartbeat:
+            return self.heartbeat.failure(child.pid, self.health["maxAgeSeconds"]), {}
+        return None, {}
 
     def watch(self, child):
         ready = False
@@ -3913,37 +4220,48 @@ class ServiceMonitor:
         delay = 0.2
         while True:
             try:
-                code = child.wait(timeout=delay)
+                code = self.heartbeat.wait(child, delay) if self.heartbeat else child.wait(timeout=delay)
             except subprocess.TimeoutExpired:
                 pass
             else:
                 if ready and code == 0:
                     return 0
-                self.report("unhealthy", failures + 1)
+                self.report("unhealthy", failures + 1, code="process-exit", exitCode=code)
                 return code if code > 0 else 1
             if not ready and time.monotonic() >= deadline:
-                self.report("unhealthy", failures)
+                self.report("unhealthy", failures, code="startup-timeout")
                 return 1
             if not self.dependencies_ready(running=ready, until=None if ready else deadline):
                 # Never start/stop an upstream unit. End this invocation and
                 # let the selected Restart policy govern any new attempt.
                 self.report("waiting")
                 return 1
-            passed = service_probe(child, self.health)
+            reason, details = self.probe(child, float("inf") if ready else deadline)
             # A slow connect cannot make a late listener ready.
             if not ready and time.monotonic() >= deadline:
-                self.report("unhealthy", failures + 1)
+                self.report("unhealthy", failures + 1, code="startup-timeout")
                 return 1
-            if passed:
+            if reason is None:
                 self.report("healthy", ready=not ready)
                 ready, failures = True, 0
             else:
                 failures += 1
                 if ready and failures >= self.health["retries"]:
-                    self.report("unhealthy", failures)
+                    self.report("unhealthy", failures, code=reason, **details)
                     return 1
-                self.report("degraded" if ready else "starting", failures)
+                self.report("degraded" if ready else "starting", failures, code=reason, **details)
             delay = self.health["intervalSeconds"] if ready else min(0.5, max(0, deadline - time.monotonic()))
+
+
+@contextmanager
+def service_launch(monitor):
+    try:
+        with ExitStack() as pins:
+            yield pins
+    except Exception:
+        if monitor:
+            monitor.report("unhealthy", code="launch-failed")
+        raise
 
 
 def service_boot(revision):
@@ -3966,10 +4284,10 @@ def service_boot(revision):
         monitor = None
         if "orchestration" in request:
             os.environ["XDG_CONFIG_HOME"] = receipt["configHome"]
-            monitor = ServiceMonitor(revision, request["orchestration"])
+            monitor = ServiceMonitor(revision, request["orchestration"], folder)
             if not monitor.wait_for_dependencies():
                 sys.exit(1)
-        with ExitStack() as pins:
+        with service_launch(monitor) as pins:
             command, cwd, inherit, env, digest = service_plan(pins, request)
             if digest != receipt["lockDigest"]:
                 raise ValueError
@@ -3986,6 +4304,9 @@ def service_boot(revision):
                 notify_service_ready()
                 os.execve(command[0], command, env)
             children = supervise_children()
+            if monitor.health["type"] == "heartbeat":
+                monitor.heartbeat = ApplicationHeartbeat(stack, pins, env)
+                inherit = (*inherit, monitor.heartbeat.fd)
             child = subprocess.Popen(command, env=env, pass_fds=(*inherit, process_lock))
         # Release publication locks after the verified child has started. Only
         # the application mutex stays held for the lifetime of the supervisor.
@@ -4086,6 +4407,10 @@ class UserService:
         if policy:
             defaults.update(orchestration=policy,
                             health=service_health(props, revision, policy["health"]["intervalSeconds"]))
+            if not dependency:
+                events = service_diagnostics(self.folder, revision, policy)
+                if events:
+                    defaults["diagnostics"] = events
         pid = int(props.get("MainPID") or "0") or None
         since = int(props.get("ExecMainStartTimestampMonotonic") or "0")
         started = int((time.time() - time.monotonic() + since / 1e6) * 1000) if since and pid else None
@@ -4196,6 +4521,8 @@ class UserService:
         for suffix in (".py", ".json"):
             with suppress(FileNotFoundError):
                 os.unlink(revision + suffix, dir_fd=self.folder)
+        with suppress(OSError):
+            os.unlink(revision + DIAGNOSTIC_SUFFIX, dir_fd=self.folder)
 
     def autostart(self, status, enable):
         """Change only our checked default.target link, rolling back a failed reload."""
@@ -4478,7 +4805,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.26",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.27",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")

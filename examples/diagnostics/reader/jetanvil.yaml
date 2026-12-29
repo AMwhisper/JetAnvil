@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=../../../contracts/project/v2.schema.json
+version: 2
+project:
+  id: "6303cdb2-aac7-4c18-a814-cebf30e2ad05"
+  name: reader
+adapters:
+  python: {}
+target:
+  hardware: jetson-orin-nano-series
+  jetpack: "6.2.1"
+  l4t: "36.4.4"
+files:
+  groups:
+    source:
+      include: ["reader.py"]
+      required: true
+runtime:
+  type: python
+  entry: reader.py
+  args: ["18766"]
+  terminal: false
+  restart: on-failure

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import type {
   ServiceControl,
+  ServiceDiagnostic,
   ServiceHealth,
   ServiceInstall,
   ServiceOrchestration,
@@ -66,6 +67,21 @@ const orchestration: ServiceOrchestration = { dependsOn: [dependency], health: p
 const health: ServiceHealth = { state: "stopped", failures: 0, checkedAt: null };
 const supervised = { ...installed, orchestration, health };
 const request = { ...install, orchestration };
+const http = { ...probe, type: "http", path: "/api/ready", jsonField: "result", expected: "ok" } as const;
+const heartbeat = {
+  type: "heartbeat",
+  maxAgeSeconds: 10,
+  intervalSeconds: 2,
+  timeoutSeconds: 20,
+  retries: 3,
+} as const;
+const diagnostic: ServiceDiagnostic = {
+  id: "abcdef0123456789",
+  at: 1740010200123,
+  state: "degraded",
+  code: "json-mismatch",
+  failures: 1,
+};
 
 it("negotiates service support without breaking old SSH peers", async () => {
   const { connection } = setup(session + 'send(request["params"],2)\nsys.stdin.read()');
@@ -278,6 +294,116 @@ while line:=sys.stdin.buffer.readline():
   await expect(connection.serviceStatus(target)).resolves.toStrictEqual(ready);
 });
 
+it.each([http, heartbeat])(
+  "round-trips normalized $type settings and diagnostics on all service replies",
+  async (check) => {
+    const policy = { ...orchestration, health: check };
+    const input = { ...install, orchestration: policy };
+    const created = { ...supervised, orchestration: policy, diagnostics: [] };
+    const status = {
+      ...active,
+      orchestration: policy,
+      health: { ...health, state: "degraded", failures: 1, checkedAt: diagnostic.at },
+      diagnostics: [
+        check.type === "http"
+          ? { ...diagnostic, httpStatus: 200 }
+          : { ...diagnostic, code: "heartbeat-stale" },
+      ],
+    };
+    const { connection } = setup(
+      peer +
+        String.raw`
+send(hello)
+while line:=sys.stdin.buffer.readline():
+    msg=json.loads(line)
+    if msg["method"]=="service.install":
+        assert msg["params"]==json.loads('''${JSON.stringify(input)}''')
+        send(json.loads('''${JSON.stringify(created)}'''),msg["id"])
+    else:
+        assert msg["method"] in ("service.status","service.control")
+        send(json.loads('''${JSON.stringify(status)}'''),msg["id"])
+`,
+    );
+    await connection.connect();
+    await expect(connection.installService(input)).resolves.toStrictEqual(created);
+    await expect(connection.controlService(control)).resolves.toStrictEqual(status);
+    await expect(connection.serviceStatus(target)).resolves.toStrictEqual(status);
+  },
+);
+
+it("reserves the supervisor descriptor only for heartbeat services", () => {
+  const runtime = { ...install.runtime, env: { JETANVIL_HEARTBEAT_FD: "7" } };
+  expect(() =>
+    serviceInstall({ ...install, runtime, orchestration: { dependsOn: [], health: heartbeat } }),
+  ).toThrow(/JETANVIL_HEARTBEAT_FD/);
+  expect(serviceInstall({ ...request, runtime }).runtime).toStrictEqual(runtime);
+});
+
+it("keeps diagnostic order through wall-clock corrections and accepts absent diagnostics on old units", () => {
+  const diagnostics = Array.from({ length: 16 }, (_, i) => ({
+    ...diagnostic,
+    id: i.toString(16).padStart(16, "0"),
+    at: diagnostic.at - i,
+  }));
+  const value = { ...supervised, orchestration: { ...orchestration, health: http }, diagnostics };
+  const parsed = serviceStatusResult(target, value);
+  expect(parsed).toStrictEqual(value);
+  diagnostics[0]!.at = 1;
+  expect(parsed.diagnostics![0]!.at).toBe(diagnostic.at);
+  expect(serviceStatusResult(target, supervised)).not.toHaveProperty("diagnostics");
+  for (const patch of [
+    { code: "dependency", dependency: 0 },
+    { code: "process-exit", exitCode: -255 },
+    { code: "process-exit", exitCode: 255 },
+    { code: "ready", state: "healthy", failures: 0 },
+    { code: "http-status", httpStatus: 599 },
+  ]) {
+    const item = { ...diagnostic, ...patch };
+    expect(serviceStatusResult(target, { ...value, diagnostics: [item] }).diagnostics).toStrictEqual([item]);
+  }
+});
+
+it("rejects arbitrary text, oversized histories, duplicate identities and inconsistent diagnostics", () => {
+  const value = { ...supervised, orchestration: { ...orchestration, health: http } };
+  for (const status of [installed, absent]) {
+    expect(() => serviceStatusResult(target, { ...status, diagnostics: [] })).toThrow(/status response/);
+  }
+  for (const diagnostics of [
+    null,
+    {},
+    [null],
+    [diagnostic, diagnostic],
+    Array.from({ length: 17 }, (_, i) => ({ ...diagnostic, id: i.toString().padStart(16, "0") })),
+    ...[
+      { id: "0123456789ABCDEF" },
+      { id: "short" },
+      { at: 0 },
+      { at: Number.MAX_SAFE_INTEGER },
+      { state: "stopped" },
+      { state: "running" },
+      { failures: 1_000_001 },
+      { failures: 1.5 },
+      { code: "free text" },
+      { body: "private" },
+      { message: "private" },
+      { code: "tcp-connect" },
+      { code: "heartbeat-missing" },
+      { code: "dependency", dependency: 1 },
+      { code: "dependency", dependency: -1 },
+      { code: "process-exit", exitCode: -256 },
+      { code: "process-exit", exitCode: 256 },
+      { code: "process-exit", exitCode: 1.2 },
+      { exitCode: 0 },
+      { dependency: 0 },
+      { code: "ready", httpStatus: 200 },
+      { httpStatus: 99 },
+      { httpStatus: 600 },
+    ].map((patch) => [{ ...diagnostic, ...patch }]),
+  ])
+    expect(() => serviceStatusResult(target, { ...value, diagnostics })).toThrow(/status response/);
+  expect(() => serviceStatusResult(target, { ...supervised, diagnostics: [diagnostic] })).toThrow();
+});
+
 it("validates normalized probe fields and unique direct dependencies on requests and responses", () => {
   const targets = Array.from({ length: 17 }, (_, i) => ({ ...target, environment: "dep-" + i }));
   const process = { type: "process", intervalSeconds: 30, timeoutSeconds: 120, retries: 10 } as const;
@@ -304,6 +430,23 @@ it("validates normalized probe fields and unique direct dependencies on requests
     ].map((dependsOn) => ({ dependsOn, health: probe })),
     ...[
       { ...probe, type: "http" },
+      { ...probe, expected: "ok" },
+      { ...http, port: 0 },
+      { ...http, path: undefined },
+      { ...http, path: "/api?key=value" },
+      { ...http, path: "http://localhost" },
+      { ...http, path: "/a\r\n" },
+      { ...http, path: "/" + "x".repeat(96) },
+      { ...http, jsonField: "result.value" },
+      { ...http, jsonField: undefined },
+      { ...http, expected: true },
+      { ...http, expected: undefined },
+      { ...http, maxAgeSeconds: 1 },
+      { ...heartbeat, maxAgeSeconds: 301 },
+      { ...heartbeat, maxAgeSeconds: 0 },
+      { ...heartbeat, maxAgeSeconds: undefined },
+      { ...heartbeat, port: 5000 },
+      { ...heartbeat, path: "/health" },
       { ...probe, type: "process" },
       { ...probe, host: "127.0.0.1" },
       { ...probe, port: 0 },

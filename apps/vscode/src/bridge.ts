@@ -69,6 +69,11 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
         return { type, action, interval };
       break;
     }
+    case "acknowledgeAlert": {
+      const { key, id } = raw as Record<string, unknown>;
+      if (isProjectKey(key) && typeof id === "string" && /^[a-f0-9]{16}$/.test(id)) return { type, key, id };
+      break;
+    }
     case "orchestrationAction": {
       const { action } = raw as Record<string, unknown>;
       if (action === "start" || action === "stop") return { type, action };

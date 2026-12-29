@@ -13,8 +13,17 @@ const readings = {
   stopped: ["Stopped", "muted"],
 } as const;
 
-function checkName(check: Plan["health"]) {
-  return check.type === "tcp" ? "TCP 127.0.0.1:" + check.port : "Process";
+function checkName(check: Plan["health"], compact = false) {
+  switch (check.type) {
+    case "http":
+      return compact ? "HTTP 127.0.0.1:" + check.port : "HTTP GET 127.0.0.1:" + check.port + check.path;
+    case "heartbeat":
+      return "Heartbeat · " + check.maxAgeSeconds + "s max age";
+    case "tcp":
+      return "TCP 127.0.0.1:" + check.port;
+    case "process":
+      return "Process";
+  }
 }
 
 function dependencies(plan: Plan, rows: ExplorerRow[]) {
@@ -51,6 +60,17 @@ export function CheckPlan({
       </div>
       {health.type === "tcp" && (
         <div className="muted">Checks loopback connectivity only. Use a dedicated port for this service.</div>
+      )}
+      {health.type === "http" && (
+        <div className="muted">
+          Requires HTTP 200 and a top-level JSON field <code>{health.jsonField}</code> equal to{" "}
+          <code>{JSON.stringify(health.expected)}</code>.
+        </div>
+      )}
+      {health.type === "heartbeat" && (
+        <div className="muted">
+          The application must write to the file descriptor in <code>JETANVIL_HEARTBEAT_FD</code>.
+        </div>
       )}
       {!!required.length && <div>Requires healthy services · {required.join(", ")}</div>}
       <div className="muted">
@@ -160,7 +180,7 @@ export function ServiceGroup({
                 <span className="group-dependencies muted">
                   {required?.length ? "After " + required.join(", ") : "No dependencies"}
                 </span>
-                <span className="group-check muted">{plan && checkName(plan.health)}</span>
+                <span className="group-check muted">{plan && checkName(plan.health, true)}</span>
                 <span className={"status " + tone}>{label}</span>
               </button>
             </li>

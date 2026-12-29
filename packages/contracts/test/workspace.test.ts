@@ -80,6 +80,42 @@ it("accepts optional profile services and bounded health checks without injectin
   rejectWorkspace({ ...base, services: { logger: {} } });
 });
 
+it("allows HTTP and heartbeat defaults and their exact field limits", () => {
+  for (const health of [
+    { type: "http", port: 1 },
+    {
+      type: "http",
+      port: 65535,
+      path: "/" + "a".repeat(95),
+      jsonField: "X".repeat(32),
+      expected: "_".repeat(32),
+    },
+    { type: "heartbeat" },
+    { type: "heartbeat", maxAgeSeconds: 1 },
+    { type: "heartbeat", maxAgeSeconds: 300 },
+  ]) {
+    const input = withServices({ logger: { health } });
+    const expected = structuredClone(input);
+    expect(validateWorkspaceStructure(input)).toStrictEqual({ ok: true, value: expected });
+  }
+});
+
+it.each([
+  { host: "example.org" },
+  { headers: {} },
+  { method: "POST" },
+  { maxAgeSeconds: 1 },
+  { port: 0 },
+  { port: "8080" },
+  ...["", "/", "/../api", "/a//b", "/path/", "/a?b", "/health#x", "/a%20b", "/a\n", "/" + "a".repeat(96)].map(
+    (path) => ({ path }),
+  ),
+  ...["_status", "0a", "a.b", "a-b", "a\r", "a".repeat(33)].map((jsonField) => ({ jsonField })),
+  ...[true, 1, null, "", "a\n", "ok!", "a".repeat(33)].map((expected) => ({ expected })),
+])("rejects unsafe HTTP endpoints and invalid selectors %#", (patch) =>
+  rejectWorkspace(withServices({ ui: { health: { type: "http", port: 80, ...patch } } })),
+);
+
 const names = Array.from({ length: 33 }, (_, i) => "svc-" + i);
 it("bounds the number of services and direct dependencies independently", () => {
   const services = Object.fromEntries(names.map((key) => [key, {}]));
@@ -105,6 +141,15 @@ it.each([
 it.each([
   {},
   { type: "http" },
+  { type: "heartbeat", port: 1234 },
+  { type: "heartbeat", path: "/health" },
+  { type: "heartbeat", maxAgeSeconds: 0 },
+  { type: "heartbeat", maxAgeSeconds: 301 },
+  { type: "heartbeat", maxAgeSeconds: 0.5 },
+  { type: "heartbeat", maxAgeSeconds: "10" },
+  { type: "tcp", port: 80, jsonField: "status" },
+  { type: "tcp", port: 80, expected: "ok" },
+  { type: "process", maxAgeSeconds: 1 },
   { type: "tcp" },
   { type: "tcp", port: 0 },
   { type: "tcp", port: 65536 },

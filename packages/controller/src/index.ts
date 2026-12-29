@@ -58,6 +58,7 @@ export type {
   ServiceStatus,
   ServiceOrchestration,
   ServiceHealth,
+  ServiceDiagnostic,
   ServiceSelection,
   ServiceInstall,
   ServiceControl,

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import type { ExplorerRow, ExplorerView, ProcessView, ViewMessage, ViewState } from "../src/protocol.ts";
 import { DiscoveryControl } from "./device.tsx";
+import { ServiceAlerts } from "./diagnostics.tsx";
 import { PythonEnvironment } from "./environment.tsx";
 import { DeviceMonitor } from "./monitor.tsx";
 import { ServiceGroup } from "./orchestration.tsx";
@@ -532,6 +533,7 @@ export function DeviceExplorer({
             </div>
           )}
         </div>
+        {connected && <ServiceAlerts explorer={explorer} disabled={disabled} send={send} />}
         {connected && explorer.monitor && (
           <DeviceMonitor key={ssh.host} monitor={explorer.monitor} send={send} />
         )}

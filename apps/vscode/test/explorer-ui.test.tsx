@@ -1152,3 +1152,107 @@ it("does not leak orchestration from an offline, untrusted or unconfigured works
   ])
     expect(page).not.toMatch(/Service orchestration|Start group|Health check|Supervisor PID|8812/);
 });
+
+const httpPlan: NonNullable<ServiceView["plan"]> = {
+  ...counterPlan,
+  health: { ...counterPlan.health, type: "http", path: "/ready", jsonField: "state", expected: "online" },
+};
+const heartbeatPlan: NonNullable<ServiceView["plan"]> = {
+  ...clockPlan,
+  health: { ...clockPlan.health, type: "heartbeat", maxAgeSeconds: 7 },
+};
+const incident = {
+  id: "edcb1234567890ef",
+  at: Date.parse(first.checkedAt!),
+  severity: "error" as const,
+  title: "Heartbeat expired",
+  detail: "No heartbeat from <timer>.",
+  hint: "Inspect the main loop.",
+};
+const failure = { ...incident, state: "unhealthy", failures: 3 };
+const alarm: ServiceView = {
+  status: {
+    ...runningClock,
+    orchestration: heartbeatPlan,
+    health: { state: "unhealthy", checkedAt: incident.at, failures: 3 },
+  },
+  diagnostics: { alert: { ...incident, acknowledged: false }, events: [failure] },
+};
+
+it("shows HTTP response requirements and heartbeat deadlines in planned and installed checks", () => {
+  const page = groupView({}, { plan: httpPlan, status: { ...idleCounter, orchestration: httpPlan } });
+  expect(page).toContain("HTTP 127.0.0.1:8812");
+  for (const html of [page, serviceView(absent, { plan: httpPlan })]) {
+    expect(html).toContain("HTTP GET 127.0.0.1:8812/ready");
+    expect(html).toContain("Requires HTTP 200");
+    expect(html).toContain("top-level JSON field <code>state</code>");
+    expect(html).toContain("&quot;online&quot;");
+    expect(html).not.toContain("JETANVIL_HEARTBEAT_FD");
+  }
+  for (const html of [serviceView(absent, { plan: heartbeatPlan }), serviceView(runningClock, alarm)]) {
+    expect(html).toContain("Heartbeat · 7s max age");
+    expect(html).toContain("JETANVIL_HEARTBEAT_FD");
+    expect(html).not.toContain("127.0.0.1");
+  }
+});
+
+it("lists alerts across projects and keeps event details in the selected project", () => {
+  const page = render({
+    rows: [{ ...first, app: undefined, service: alarm }, second],
+    selected: second.key,
+  });
+  expect(page).toContain("Service alerts");
+  expect(page).toContain("1 unacknowledged");
+  expect(page).toContain('title="Show diagnostics for Clock · dev"');
+  expect(page).toContain(incident.title);
+  expect(page).not.toMatch(/Acknowledge alert|Health timeline|Inspect the main loop|JETANVIL_HEARTBEAT_FD/);
+  const selected = serviceView(runningClock, alarm);
+  expect(selected).toContain("Service diagnostics");
+  expect(selected).toContain("No heartbeat from &lt;timer&gt;.");
+  expect(selected).toContain(incident.hint);
+  expect(selected).toContain("Acknowledge alert");
+  expect(selected).toContain("Health timeline · 1 event");
+  expect(selected).not.toContain(incident.id);
+  expect(serviceView(runningClock, { ...alarm, busy: "refresh" })).toMatch(
+    /<button [^>]*disabled=""[^>]*>Acknowledge alert/,
+  );
+});
+
+it("retains an acknowledged warning and presents recovery first in the device timeline", () => {
+  const warning = { ...incident, severity: "warning" as const, acknowledged: true };
+  const acknowledged = serviceView(runningClock, { diagnostics: { alert: warning, events: [failure] } });
+  expect(acknowledged).toContain("All acknowledged");
+  expect(acknowledged).toContain("Warning");
+  expect(acknowledged).toContain(incident.title);
+  expect(acknowledged).not.toContain("Acknowledge alert");
+  const recovered = {
+    id: "a".repeat(16),
+    at: incident.at + 2000,
+    severity: "info" as const,
+    state: "healthy",
+    failures: 0,
+    title: "Service recovered",
+    detail: "The latest check passed.",
+    hint: "",
+  };
+  const page = serviceView(runningClock, { diagnostics: { events: [recovered, failure] } });
+  expect(page).not.toMatch(/Service alerts|Acknowledge alert/);
+  expect(page).toContain("Health timeline · 2 events");
+  expect(page).toContain(recovered.title);
+  const timeline = page.split('<ol aria-label="Health events, newest first">')[1]!;
+  expect(timeline).toContain("2026-04-16 12:05:34 UTC");
+  expect(timeline).toContain("2026-04-16 12:05:32 UTC");
+  expect(timeline.indexOf(recovered.title)).toBeLessThan(timeline.indexOf(incident.title));
+  expect(timeline).toContain("Consecutive failures 3");
+});
+
+it("hides alerts without a live, trusted service and keeps older services unchanged", () => {
+  for (const page of [
+    serviceView(runningClock),
+    serviceView(runningClock, alarm, { member: false }),
+    serviceView(runningClock, { ...alarm, status: undefined }),
+    serviceView(runningClock, alarm, {}, { ssh: { connected: false } }),
+    serviceView(runningClock, alarm, {}, { discovery: { allowed: false, devices: [] } }),
+  ])
+    expect(page).not.toMatch(/Service alerts|Health timeline|Heartbeat expired|Acknowledge alert/);
+});

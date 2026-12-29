@@ -33,6 +33,36 @@ export type ServiceHealth = {
   failures: number;
   checkedAt: number | null;
 };
+const diagnosticCodes = [
+  "ready",
+  "recovered",
+  "dependency",
+  "startup-timeout",
+  "process-exit",
+  "process-unavailable",
+  "tcp-connect",
+  "http-connect",
+  "http-timeout",
+  "http-status",
+  "http-invalid",
+  "http-too-large",
+  "json-invalid",
+  "json-field",
+  "json-mismatch",
+  "heartbeat-missing",
+  "heartbeat-stale",
+  "launch-failed",
+] as const;
+export type ServiceDiagnostic = {
+  id: string;
+  at: number;
+  state: Exclude<ServiceHealth["state"], "stopped">;
+  code: (typeof diagnosticCodes)[number];
+  failures: number;
+  httpStatus?: number;
+  exitCode?: number;
+  dependency?: number;
+};
 export type ServiceStatus = ProjectTarget & {
   available: boolean;
   linger: boolean | null;
@@ -48,6 +78,7 @@ export type ServiceStatus = ProjectTarget & {
   startedAt: number | null;
   orchestration?: ServiceOrchestration;
   health?: ServiceHealth;
+  diagnostics?: ServiceDiagnostic[];
 };
 
 /** A null expected revision means create only. The Runner resolves the Python
@@ -73,6 +104,38 @@ export function serviceTarget(input: ProjectTarget) {
   return destination(input);
 }
 
+const probeFields = {
+  process: [],
+  tcp: ["port"],
+  http: ["port", "path", "jsonField", "expected"],
+  heartbeat: ["maxAgeSeconds"],
+} satisfies Record<ServiceHealthCheck["type"], string[]>;
+
+/** The Core expands YAML defaults. Requests and observations must include every setting explicitly. */
+function readProbe(value: unknown): ServiceHealthCheck | undefined {
+  const type = value && typeof value === "object" && "type" in value ? value.type : undefined;
+  if (type !== "process" && type !== "tcp" && type !== "http" && type !== "heartbeat") return;
+  if (!fields(value, ["type", "intervalSeconds", "timeoutSeconds", "retries", ...probeFields[type]])) return;
+  const { intervalSeconds, timeoutSeconds, retries, port, path, jsonField, expected, maxAgeSeconds } = value;
+  if (!positive(intervalSeconds, 30) || !positive(timeoutSeconds, 120) || !positive(retries, 10)) return;
+  const common: ServiceHealthCheck = { type, intervalSeconds, timeoutSeconds, retries };
+  if (type === "process") return common;
+  if (type === "heartbeat") return positive(maxAgeSeconds, 300) ? { ...common, maxAgeSeconds } : undefined;
+  if (!positive(port, 65535)) return;
+  if (type === "tcp") return { ...common, port };
+  if (
+    typeof path !== "string" ||
+    path.length > 96 ||
+    !/^\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(path) ||
+    typeof jsonField !== "string" ||
+    !/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(jsonField) ||
+    typeof expected !== "string" ||
+    !/^[A-Za-z0-9_-]{1,32}$/.test(expected)
+  )
+    return;
+  return { ...common, port, path, jsonField, expected };
+}
+
 /** Copy only validated targets and probe settings. Device addresses, commands and aliases stay off the wire. */
 function readOrchestration(target: ProjectTarget, value: unknown): ServiceOrchestration | undefined {
   if (
@@ -81,17 +144,8 @@ function readOrchestration(target: ProjectTarget, value: unknown): ServiceOrches
     value.dependsOn.length > 16
   )
     return;
-  const { health } = value;
-  if (!fields(health, ["type", "port", "intervalSeconds", "timeoutSeconds", "retries"])) return;
-  const { type, port, intervalSeconds, timeoutSeconds, retries } = health;
-  if (
-    (type !== "process" && type !== "tcp") ||
-    (type === "tcp" ? !positive(port, 65535) : Object.hasOwn(health, "port")) ||
-    !positive(intervalSeconds, 30) ||
-    !positive(timeoutSeconds, 120) ||
-    !positive(retries, 10)
-  )
-    return;
+  const health = readProbe(value.health);
+  if (!health) return;
   const dependsOn: ProjectTarget[] = [];
   // A unit is unique by project UUID and environment, regardless of its deployment directory.
   const seen = new Set([target.projectId + "/" + target.environment]);
@@ -107,10 +161,7 @@ function readOrchestration(target: ProjectTarget, value: unknown): ServiceOrches
     seen.add(key);
     dependsOn.push(dependency);
   }
-  return {
-    dependsOn,
-    health: { type, ...(typeof port === "number" ? { port } : {}), intervalSeconds, timeoutSeconds, retries },
-  };
+  return { dependsOn, health };
 }
 
 function readHealth(value: unknown): ServiceHealth | undefined {
@@ -124,6 +175,73 @@ function readHealth(value: unknown): ServiceHealth | undefined {
   )
     return;
   return { state, failures, checkedAt };
+}
+
+const httpResponses = [
+  "http-status",
+  "http-invalid",
+  "http-too-large",
+  "json-invalid",
+  "json-field",
+  "json-mismatch",
+];
+
+/** Retain device order across clock corrections. Never forward arbitrary probe or application text. */
+function readDiagnostics(policy: ServiceOrchestration, value: unknown): ServiceDiagnostic[] | undefined {
+  if (!Array.isArray(value) || value.length > 16) return;
+  const result: ServiceDiagnostic[] = [];
+  const ids = new Set<string>();
+  const { type } = policy.health;
+  for (const item of value) {
+    if (!fields(item, ["id", "at", "state", "code", "failures", "httpStatus", "exitCode", "dependency"]))
+      return;
+    const { id, at, failures, httpStatus, exitCode, dependency } = item;
+    const state = healthStates.find((s) => s === item.state);
+    const code = diagnosticCodes.find((c) => c === item.code);
+    if (
+      typeof id !== "string" ||
+      !/^[0-9a-f]{16}$/.test(id) ||
+      ids.has(id) ||
+      !positive(at, 8_640_000_000_000_000) ||
+      !state ||
+      state === "stopped" ||
+      (failures !== 0 && !positive(failures, 1_000_000)) ||
+      !code ||
+      (code === "tcp-connect" && type !== "tcp") ||
+      ((code.startsWith("http-") || code.startsWith("json-")) && type !== "http") ||
+      (code.startsWith("heartbeat-") && type !== "heartbeat")
+    )
+      return;
+    ids.add(id);
+    const event: ServiceDiagnostic = { id, at, state, code, failures };
+    if ("httpStatus" in item) {
+      if (!httpResponses.includes(code) || !positive(httpStatus, 599) || httpStatus < 100) return;
+      event.httpStatus = httpStatus;
+    }
+    if ("exitCode" in item) {
+      if (
+        code !== "process-exit" ||
+        typeof exitCode !== "number" ||
+        !Number.isInteger(exitCode) ||
+        Math.abs(exitCode) > 255
+      )
+        return;
+      event.exitCode = exitCode;
+    }
+    if ("dependency" in item) {
+      if (
+        code !== "dependency" ||
+        typeof dependency !== "number" ||
+        !Number.isInteger(dependency) ||
+        dependency < 0 ||
+        dependency >= policy.dependsOn.length
+      )
+        return;
+      event.dependency = dependency;
+    }
+    result.push(event);
+  }
+  return result;
 }
 
 export function serviceInstall(input: ServiceInstall): ServiceInstall {
@@ -153,6 +271,11 @@ export function serviceInstall(input: ServiceInstall): ServiceInstall {
   if (Object.hasOwn(input, "orchestration")) {
     const orchestration = readOrchestration(target, input.orchestration);
     if (!orchestration) throw Error("Invalid service orchestration request.");
+    if (
+      orchestration.health.type === "heartbeat" &&
+      Object.hasOwn(request.runtime.env, "JETANVIL_HEARTBEAT_FD")
+    )
+      throw Error("JETANVIL_HEARTBEAT_FD is reserved for the heartbeat supervisor.");
     request.orchestration = orchestration;
   }
   return request;
@@ -201,6 +324,7 @@ export function serviceStatusResult(
       "startedAt",
       "orchestration",
       "health",
+      "diagnostics",
     ]) ||
     !sameTarget(request, value)
   )
@@ -248,6 +372,12 @@ export function serviceStatusResult(
     if (!revision || !orchestration || !health) throw invalid();
     managed = { orchestration, health };
   }
+  let diagnostics: ServiceDiagnostic[] | undefined;
+  if (Object.hasOwn(value, "diagnostics")) {
+    if (!managed) throw invalid();
+    diagnostics = readDiagnostics(managed.orchestration, value.diagnostics);
+    if (!diagnostics) throw invalid();
+  }
 
   if (
     "runtime" in request &&
@@ -282,6 +412,7 @@ export function serviceStatusResult(
     restarts,
     startedAt,
     ...managed,
+    ...(diagnostics && { diagnostics }),
   };
 }
 

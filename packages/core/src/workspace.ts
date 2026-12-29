@@ -4,6 +4,7 @@ import {
   type InterfaceSpec,
   type LocalSettingsV1,
   type WorkspaceProfile,
+  type WorkspaceServiceHealth,
   type WorkspaceV1,
   validateLocalSettingsStructure,
   validateWorkspaceStructure,
@@ -20,9 +21,7 @@ export interface WorkspaceSelection {
   members: Record<string, string | undefined>;
   services?: WorkspaceServicePlan[];
 }
-export interface ServiceHealthCheck {
-  type: "process" | "tcp";
-  port?: number;
+export interface ServiceHealthCheck extends WorkspaceServiceHealth {
   intervalSeconds: number;
   timeoutSeconds: number;
   retries: number;
@@ -85,7 +84,15 @@ function planServices(
     pending.set(alias, {
       alias,
       dependsOn: dependsOn.toSorted(),
-      health: { type: "process", intervalSeconds: 2, timeoutSeconds: 20, retries: 3, ...health },
+      health: {
+        type: "process",
+        intervalSeconds: 2,
+        timeoutSeconds: 20,
+        retries: 3,
+        ...(health?.type === "http" && { path: "/health", jsonField: "status", expected: "ok" }),
+        ...(health?.type === "heartbeat" && { maxAgeSeconds: 10 }),
+        ...health,
+      },
     });
   }
   // Always choose the first ready alias, independently of YAML key order.

@@ -19,6 +19,7 @@
     "vscode:smoke": "node apps/vscode/test/host/smoke.mjs",
     "vscode:projects": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --projects",
     "vscode:processes": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --processes --projects",
+    "vscode:diagnostics": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --diagnostics --orchestration --services --projects",
     "vscode:orchestration": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --orchestration --services --projects",
     "vscode:services": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --services --projects",
     "vscode:ssh-smoke": "/usr/bin/python3 apps/vscode/test/host/loopback.py"
