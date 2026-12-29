@@ -6,9 +6,12 @@ import {
   type LockResolution,
   type LockTarget,
   type LockV1,
+  type LockedWheel,
+  type PythonLockEntry,
 } from "@jetanvil/contracts";
 import { freeze } from "./immutable.ts";
-import { isolationPlan } from "./isolation.ts";
+import { conflictsWithPythonVersion, isolationPlan, type EnvironmentRequest } from "./isolation.ts";
+import { planPythonEnvironment } from "./python-environment.ts";
 import { order } from "./packages.ts";
 import type { ProjectDocument } from "./project-document.ts";
 import { canonical, type Registry } from "./registry.ts";
@@ -46,12 +49,95 @@ function partitionDigest(lock: LockV1, resolution: LockResolution) {
   });
 }
 
+/** The controller supplies arrays whose non-empty shape we verify at the contract boundary. */
+export type PythonLockInput = Pick<PythonLockEntry, "mode" | "source"> & {
+  requirements: string[];
+  lock: { pythonVersion: string; platform: string; packages: LockedWheel[] };
+};
+
+function pythonDigest(projectId: string, environment: string, input: PythonLockInput) {
+  return digest({ projectId, environment, input });
+}
+
+function verifyPythonPartition(projectId: string, environment: string, entry: PythonLockEntry) {
+  const { digest: expected, ...input } = entry;
+  if (expected !== pythonDigest(projectId, environment, input))
+    throw new Error("Python lock partition digest mismatch for " + environment);
+  const versions = new Map<string, string>();
+  let previous = "";
+  for (const { name, version } of input.lock.packages) {
+    if (name <= previous) throw new Error("Expected unique Python wheels sorted by distribution name");
+    versions.set(name, version);
+    previous = name;
+  }
+  previous = "";
+  const direct = new Set<string>();
+  for (const requirement of input.requirements) {
+    const name = requirement.split(/[<>=]/, 1)[0]!;
+    const bounds = requirement.slice(name.length);
+    const normalized = [...new Set(bounds.split(","))].sort().join(",");
+    if (requirement <= previous || direct.has(name) || normalized !== bounds)
+      throw new Error("Expected canonical Python requirements for " + environment);
+    direct.add(name);
+    previous = requirement;
+    const version = versions.get(name);
+    if (!version) throw new Error("Missing locked wheel for " + name);
+    if (conflictsWithPythonVersion(bounds, version))
+      throw new Error("Locked version does not satisfy " + requirement);
+  }
+}
+
+/** Replace only one Python partition. Installation state and device paths never enter the lock. */
+export function withPythonLock(
+  existing: LockV1 | undefined,
+  projectId: string,
+  environment: string,
+  input: PythonLockInput,
+): LockV1 {
+  if (existing && verify(existing).projectId !== projectId) throw new Error("Lock project identity mismatch");
+  const { integrity: _, ...base } = existing ?? {
+    lockVersion: 1,
+    projectId,
+    generator: { name: "jetanvil", version: "0.2.23", resolverVersion: "1", normalizationVersion: 1 },
+    sources: {},
+    targets: {},
+    packages: {},
+    artifacts: {},
+    resolutions: {},
+    integrity: undefined,
+  };
+  const { digest: supplied, ...selection } = input as PythonLockInput & { digest?: string };
+  const hash = pythonDigest(projectId, environment, selection);
+  if (supplied !== undefined && supplied !== hash) throw new Error("Python lock partition digest mismatch");
+  const content = {
+    ...base,
+    python: { ...existing?.python, [environment]: { ...selection, digest: hash } },
+  };
+  return parseLock(canonical({ ...content, integrity: { algorithm: "sha256", digest: digest(content) } }));
+}
+
+/** Validate only Python. A matching wheel set says nothing about native libraries or ROS interfaces. */
+export function checkPythonLock(lock: LockV1, request: EnvironmentRequest): PythonLockEntry {
+  if (verify(lock).projectId !== request.projectId) throw new Error("Lock project identity mismatch");
+  const { environment } = request;
+  if (!lock.python || !Object.hasOwn(lock.python, environment))
+    throw new Error("Missing Python lock partition for " + environment);
+  const entry = lock.python[environment]!;
+  const plan = planPythonEnvironment(request);
+  if (plan.blocked) throw new Error(plan.blocked);
+  if (entry.mode !== plan.mode || canonical(entry.requirements) !== canonical(plan.requirements))
+    throw new Error("Python lock requirements changed for " + environment);
+  return entry;
+}
+
 function verify(data: unknown): LockV1 {
   const result = validateLockStructure(data);
   if (!result.ok)
     throw new Error("Invalid lock at " + result.issues[0]?.path + ": " + result.issues[0]?.message);
   const { integrity, ...content } = result.value;
   if (digest(content) !== integrity.digest) throw new Error("Lock integrity mismatch");
+  for (const [environment, entry] of Object.entries(content.python ?? {}))
+    verifyPythonPartition(content.projectId, environment, entry);
   for (const [id, file] of Object.entries(content.artifacts)) {
     required(content.sources, file.sourceRef);
     if (id.includes(":sha256:") && id !== file.type + ":sha256:" + file.sha256)
@@ -301,6 +387,26 @@ export function checkLock(
   environment: string,
   expected?: LockV1,
 ): void {
+  const entry = project.environments.get(environment);
+  if (entry && project.source.version === 2) {
+    const { settings } = entry;
+    const packages = Object.values(settings.dependencies ?? {}).flat();
+    if (packages.some((item) => item.kind === "python")) {
+      const request = { projectId: project.source.project.id, environment, settings };
+      const selected = checkPythonLock(lock, request);
+      // A Python partition alone cannot satisfy an unresolved native or interface requirement.
+      if (
+        packages.some((item) => item.kind !== "python") ||
+        settings.inference ||
+        Object.values(settings.capabilities ?? {}).some((items) => items.length) ||
+        Object.keys(project.source.interfaces?.requires ?? {}).length
+      )
+        throw new Error("Unresolved non-Python dependencies for " + environment);
+      if (expected && selected.digest !== checkPythonLock(expected, request).digest)
+        throw new Error("Frozen lock resolution differs for " + environment);
+      return;
+    }
+  }
   const { platform, requirementsDigest, policy } = inputs(project, environment);
   function find(input: LockV1) {
     verify(input);

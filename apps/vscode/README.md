@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-Version 0.2.22 adds dependency checks and isolated Python environments in Device Explorer. Check host load, clocks, temperature and power without running inference. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
+Version 0.2.23 adds Python dependency locks, update previews and rollback in Device Explorer. Check host load, clocks, temperature and power without running inference. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
 
 ## Choose a workspace
 
@@ -55,7 +55,20 @@ Use a trusted Project v2 workspace and a Linux SSH host with `/usr/bin/python3`,
 3. Choose **Install dependencies** and confirm the host, member, source and versions. First launch, debug, restart and Bash sessions can also prompt to install. Packages can execute code with your SSH account's permissions.
 4. Use **Check environment** and expand **Environment details** to inspect the interpreter, fingerprint and actual versions. A **Changed** environment is preserved and blocked. Review the files and select a new environment name or restore the verified contents before retrying.
 
-Managed interpreters live under `~/.jetanvil/environments/`. Changing a requirement selects a separate directory. Existing processes keep their interpreter until restarted. With no Python requirements or explicit `system` mode, the host interpreter stays in use. The `system-site` mode allows runtime access to system packages. Installation supports wheels only. Frozen locks and container targets do not support automatic installation.
+Managed interpreters live under `~/.jetanvil/environments/`. Changing a requirement selects a separate directory. Existing processes keep their interpreter until restarted. With no Python requirements or explicit `system` mode, the host interpreter stays in use. The `system-site` mode allows runtime access to system packages. Installation supports wheels only. Container targets require a separate runtime.
+
+## Lock, update and roll back Python environments
+
+With a Project v2 member selected, look for `jetanvil.lock` under **Python environment**. Each environment has a separate lock entry. **Install dependencies** still works without creating a lock in an unfrozen project.
+
+1. **Preview lock** resolves the saved constraints in a temporary directory on the SSH host. Review the exact versions, interpreter, platform and wheel SHA-256 values for all direct and transitive packages. Check the source before confirming. PyPI can download the files twice, once for resolution and again for installation.
+2. **Apply lock** verifies the wheels, installs a separate environment and checks the result before writing `jetanvil.lock` next to the project manifest. Commit the lock with the project. A checked-in lock never enables network downloads by itself.
+3. **Check for updates** resolves the constraints again. Review additions, removals, version changes and changed wheel hashes. **Apply update** prepares a new environment before switching the lock. **Discard preview** keeps the old selection.
+4. Under **Previous locks**, choose **Preview rollback** and **Roll back**. The extension verifies the earlier environment on the connected host without downloading packages. If the environment is missing or changed, the current lock stays in effect.
+
+New sessions use the selected environment. Restart a running application or reopen its terminal to switch interpreters. The extension remembers up to five previous Python locks in this VS Code workspace and offers those matching the current requirements. Rollback leaves source files, system packages and data untouched.
+
+Set `lock.mode` to `frozen` to require a matching lock and prevent lock edits. A Python entry does not cover ROS 2, native libraries or interface requirements. For a different Python version or platform, use a separate project environment. Reconnects default to offline wheels. Select the original source again to reuse a directory created with PyPI.
 
 ## Run and debug Project v2 applications
 

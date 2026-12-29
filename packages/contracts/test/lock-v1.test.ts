@@ -112,3 +112,63 @@ it.each(invalid)("rejects malformed or device-specific lock data %#", (value) =>
   if (result.ok) throw new Error("Unexpected valid lock");
   expect(result.issues.length).toBeGreaterThan(0);
 });
+
+const pyWheel = { name: "demo-pkg", version: "1.0", sha256: sha };
+const closure = { platform: "linux-aarch64", pythonVersion: "3.10.12", packages: [pyWheel] };
+const pyEntry = {
+  mode: "isolated",
+  source: "wheelhouse",
+  requirements: ["demo-pkg<2,>=1"],
+  lock: closure,
+  digest: sha,
+};
+const pyOnly = {
+  ...lock,
+  sources: {},
+  targets: {},
+  packages: {},
+  artifacts: {},
+  resolutions: {},
+  python: { dev: pyEntry },
+};
+it("allows wheel-only documents and additional Python partitions on existing locks", () => {
+  expect(check(pyOnly)).toBe(true);
+  expect(check({ ...lock, python: pyOnly.python })).toBe(true);
+});
+const invalidPythonTables: object[] = [
+  { ...pyOnly, python: {} },
+  { ...pyOnly, python: { constructor: pyEntry } },
+  { ...pyOnly, python: { "dev/foo": pyEntry } },
+  { ...pyOnly, sources: lock.sources },
+  { ...pyOnly, targets: lock.targets },
+  { ...pyOnly, packages: lock.packages },
+  { ...pyOnly, artifacts: lock.artifacts },
+  { ...pyOnly, resolutions: lock.resolutions },
+];
+it.each(invalidPythonTables)("rejects invalid Python partitions or incomplete native tables %#", (value) => {
+  expect(check(value)).toBe(false);
+});
+it.each([
+  { source: "https://repo.local" },
+  { mode: "system" },
+  { requirements: [] },
+  { requirements: ["demo-pkg @ file:///wheel"] },
+  { requirements: ["demo-pkg==1 --pre"] },
+  { requirements: ["Demo-Pkg"] },
+  { requirements: ["p".repeat(257)] },
+  { requirements: Array.from({ length: 129 }, (_, i) => "pkg" + i) },
+  { lock: { ...closure, pythonVersion: "3.10" } },
+  { lock: { ...closure, platform: "../../wheel" } },
+  { lock: { ...closure, packages: [] } },
+  { lock: { ...closure, packages: Array(513).fill(pyWheel) } },
+  ...[
+    { name: "a_b" },
+    { version: ">=1" },
+    { version: "latest" },
+    { sha256: "f" },
+    { url: "https://other.host" },
+  ].map((edit) => ({ lock: { ...closure, packages: [{ ...pyWheel, ...edit }] } })),
+])("rejects unsafe or partial Python wheel declarations %#", (edit) => {
+  const doc = { ...pyOnly, python: { dev: { ...pyEntry, ...edit } } };
+  expect(validateLockStructure(doc).ok).toBe(false);
+});

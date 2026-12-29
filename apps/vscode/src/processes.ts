@@ -213,6 +213,7 @@ export class ProjectSessions {
     label: string,
     request: RemoteProcessRequest,
     signal: AbortSignal,
+    pythonLock?: string,
   ) {
     if (key !== request.projectId + "/" + request.environment) throw Error("Project identity changed.");
     const id = keyFor(key, request.mode === "shell" ? "shell" : "app");
@@ -233,6 +234,7 @@ export class ProjectSessions {
       },
       this.logs,
     );
+    if (pythonLock) session.view.pythonLock = pythonLock;
     this.sessions.set(id, session);
     this.logs.lifecycle(key, session.view);
     this.update();

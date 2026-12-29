@@ -6,7 +6,8 @@ import {
   type EnvironmentRequest,
   type ProjectDocument,
 } from "@jetanvil/core";
-import type { PythonEnvironmentSpec, SSHConnection } from "@jetanvil/controller";
+import { PythonVersions } from "./python-lock.ts";
+import type { PythonEnvironmentSpec, PythonEnvironmentResult, SSHConnection } from "@jetanvil/controller";
 import type { Catalog } from "./foundation.ts";
 import type { EnvironmentView, ExplorerView } from "./protocol.ts";
 
@@ -32,7 +33,11 @@ export class ProjectEnvironment {
   readonly key: string;
   readonly signature: string;
   readonly spec?: PythonEnvironmentSpec;
-  readonly blocked?: string;
+  readonly versions?: PythonVersions;
+  private readonly planError?: string;
+  get blocked() {
+    return this.planError ?? this.versions?.view.blocked;
+  }
   view: EnvironmentView;
 
   constructor(
@@ -48,13 +53,14 @@ export class ProjectEnvironment {
       (d) => !d.requirements.length || d.requirements.some((r) => r.owner === this.key),
     );
     const { mode, requirements, blocked } = planPythonEnvironment(request, assessments);
-    this.blocked = blocked;
+    this.planError = blocked;
     const error =
       blocked ??
       (mode === "system" && requirements.length
         ? "System Python is managed manually. JetAnvil will not install packages into it."
         : undefined);
     if (!error && requirements.length && mode !== "system") this.spec = { mode, source, requirements };
+    if (this.spec) this.versions = new PythonVersions(request, file);
     this.view = {
       mode,
       source,
@@ -68,15 +74,39 @@ export class ProjectEnvironment {
       project.name,
       this.key,
       this.view,
+      request.settings.lock?.mode,
       catalog?.config.workspace.id,
       catalog?.plan.profile,
     ]);
+  }
+
+  bindLock(result?: PythonEnvironmentResult) {
+    if (!this.spec || !this.versions) return;
+    const { current, state } = this.versions.view;
+    if (state === "locked" && current) {
+      this.spec.lock = this.versions.current!.lock;
+      // Only an explicit update can change the session source. Loading a file
+      // never authorizes network access.
+      if (result) this.spec.source = current.source;
+    } else delete this.spec.lock;
+    this.clearObservation();
+    if (result) this.observe(result);
+  }
+
+  clearObservation() {
+    const { mode, requirements, assessments } = this.view;
+    this.view = { mode, requirements, assessments, source: this.spec!.source, status: "unchecked" };
+  }
+  private observe(result: PythonEnvironmentResult) {
+    const { status, directory, pythonVersion, fingerprint, packages, reused } = result;
+    this.view = { ...this.view, status, directory, pythonVersion, fingerprint, packages, reused };
   }
 
   get summary() {
     return [
       this.view.mode,
       this.view.source === "pypi" ? "PyPI (network)" : "~/.jetanvil/wheels (offline)",
+      ...(this.versions?.current ? ["Lock " + this.versions.current.digest.slice(0, 12)] : []),
       ...this.view.requirements,
     ].join(" · ");
   }
@@ -87,14 +117,15 @@ export class ProjectEnvironment {
     signal: AbortSignal,
     publish?: () => void,
   ) {
+    if (this.blocked) throw Error(this.blocked);
     if (!this.spec) throw Error(this.view.error ?? "No managed Python requirements.");
     if (install && this.view.status === "changed")
       throw Error("Inspect the changed environment before installing.");
     signal.throwIfAborted();
     const { projectId, environment } = this.request;
     const input = { projectId, environment, ...this.spec };
-    const { assessments } = this.view;
-    const base = { ...this.spec, assessments };
+    const { assessments, mode, source, requirements } = this.view;
+    const base = { mode, source, requirements, assessments };
     this.view = { ...base, status: install ? "installing" : "checking" };
     publish?.();
     try {
@@ -102,8 +133,7 @@ export class ProjectEnvironment {
         ? client.installEnvironment(input, signal)
         : client.inspectEnvironment(input, signal));
       signal.throwIfAborted();
-      const { status, directory, pythonVersion, fingerprint, packages, reused } = result;
-      this.view = { ...base, status, directory, pythonVersion, fingerprint, packages, reused };
+      this.observe(result);
       return result;
     } catch (error) {
       this.view = signal.aborted
@@ -155,7 +185,16 @@ export class ProjectEnvironments {
     this.entries = entries;
   }
 
+  async loadLocks(storage: Parameters<PythonVersions["load"]>[0]) {
+    for (const entry of this.entries.values()) {
+      if (await entry.versions?.load(storage)) entry.bindLock();
+    }
+  }
+  lockFor(path: string) {
+    return [...this.entries.values()].find((e) => e.versions?.path === path)?.versions;
+  }
   reset() {
+    // Detach late replies from any operation on the old host.
     this.entries.clear();
     if (this.definitions) this.configure(...this.definitions);
   }
@@ -168,11 +207,15 @@ export class ProjectEnvironments {
     const old = this.get(key);
     if (!old?.spec || old.spec.source === source) return;
     old.spec.source = source;
-    old.view = { ...old.spec, assessments: old.view.assessments, status: "unchecked" };
+    old.versions?.discard();
+    old.clearObservation();
   }
 
   decorate(view: ExplorerView) {
-    for (const row of view.rows) if (row.member) row.dependencies = this.get(row.key)?.view;
+    for (const row of view.rows) {
+      const entry = row.member && this.get(row.key);
+      if (entry) row.dependencies = { ...entry.view, versions: entry.versions?.view };
+    }
   }
 
   async inspectAll(
@@ -180,7 +223,7 @@ export class ProjectEnvironments {
     signal: AbortSignal,
   ) {
     for (const entry of this.entries.values()) {
-      if (entry.spec) {
+      if (entry.spec && !entry.blocked) {
         // Each failed inspection is displayed on its own row. Others remain usable.
         try {
           await entry.update(client, false, signal);

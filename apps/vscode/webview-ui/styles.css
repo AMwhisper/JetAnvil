@@ -625,6 +625,23 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 .environment-install { margin-top: 3px; }
 .environment-install > :last-child { margin-inline-start: auto; }
 .environment-packages { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0 0 16px; list-style: none; padding: 0; }
+.python-lock, .lock-preview {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; overflow-wrap: anywhere;
+}
+.python-lock { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 9px; }
+.python-lock .row > .controls { gap: 4px 8px; }
+.lock-preview { padding: 8px 10px; border-inline-start: 2px solid var(--link); background: var(--tint); }
+.lock-preview > .muted { font-size: .94em; }
+.wheel-inventory, .wheel-changes {
+  list-style: none; margin: 0; padding: 0; max-height: 16em; overflow-y: auto; overscroll-behavior: contain;
+}
+.wheel-inventory { margin-inline-start: 16px; }
+.wheel-inventory li, .wheel-changes li { padding: 4px 0; }
+.wheel-inventory li + li, .wheel-changes li + li { border-top: 1px solid var(--line); }
+.wheel-inventory li > div { font-size: .94em; }
+.wheel-inventory li > div code { color: var(--muted); }
+.wheel-changes li { gap: 3px 10px; }
+.wheel-changes button { margin-inline-start: auto; }
 .explorer-session details { margin-top: 4px; }
 .explorer-session .warning { margin-top: 5px; }
 .explorer-logs { flex: 1; border-top: 1px solid var(--line); background: var(--vscode-terminal-background, var(--canvas)); }

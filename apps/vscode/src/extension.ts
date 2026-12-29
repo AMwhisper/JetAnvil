@@ -826,7 +826,12 @@ class Workspace {
       "explorer",
       async (signal) => {
         await this.explorer.inspect(client, signal);
-        if (this.remote.client === client) await this.environments.inspectAll(client, signal);
+        if (this.remote.client === client) {
+          // Workspace members may be outside the VS Code file watchers.
+          await this.environments.loadLocks(this.context.workspaceState);
+          signal.throwIfAborted();
+          await this.environments.inspectAll(client, signal);
+        }
         const delivery = this.delivery;
         if (client !== this.remote.client || !delivery?.release) return;
         const row = this.explorer.view(true).rows.find((r) => r.key === delivery.key);
@@ -843,7 +848,7 @@ class Workspace {
     if (!file || !environment) throw Error("Refresh the project first.");
     const selection = this.selection;
     const catalog = selection && (await loadCatalog(selection, this.approvedRoots, true));
-    const manifests = new Set([file, selection?.path]);
+    const manifests = new Set([file, selection?.path, entry.versions?.path]);
     for (const root of catalog?.roots.values() ?? []) manifests.add(join(root, "jetanvil.yaml"));
     if (
       workspace.textDocuments.some((d) => d.isDirty && d.uri.scheme === "file" && manifests.has(d.uri.fsPath))
@@ -851,6 +856,8 @@ class Workspace {
       throw Error("Save project and workspace manifests before managing dependencies.");
     const saved = new ProjectEnvironments();
     saved.configure(parseProjectV2(await readManifest(file)), environment, file, catalog);
+    if (entry.versions && !(await entry.versions.unchanged()))
+      throw Error("jetanvil.lock changed. Refresh the workspace before continuing.");
     signal.throwIfAborted();
     if (
       !workspace.isTrusted ||
@@ -859,6 +866,133 @@ class Workspace {
       saved.get(entry.key)?.signature !== entry.signature
     )
       throw Error("The Python environment plan changed. Refresh the workspace and review dependencies.");
+  }
+
+  private async versionAction(
+    entry: ProjectEnvironment,
+    intent: Extract<EnvironmentMessage, { action: "resolve" | "discard" | "apply" | "rollback" }>,
+    label: string,
+  ) {
+    const versions = entry.versions;
+    const spec = entry.spec;
+    const state = this.current!;
+    const client = this.remote.client;
+    if (!client || !versions?.mutable || !spec) return;
+    if (versions.view.proposal && (intent.action === "resolve" || intent.action === "rollback")) return;
+    const { action, key } = intent;
+    if (action === "discard" || action === "rollback") {
+      if (action === "discard") versions.discard();
+      else if (intent.action !== "rollback" || !versions.rollback(intent.digest)) return;
+      this.publish({ ...state, revision: ++this.revision });
+      return true;
+    }
+
+    const proposal = versions.view.proposal;
+    const applying = intent.action === "apply";
+    if (applying && (!proposal || proposal.target.digest !== intent.digest)) return;
+    const rollback = applying && proposal?.kind === "rollback";
+    const target = applying ? proposal?.target : undefined;
+    const option = {
+      label: !applying
+        ? "Resolve Python packages"
+        : rollback
+          ? "Roll back environment"
+          : "Install and save jetanvil.lock",
+      description: [this.remote.label, label].join(" · "),
+      detail: target
+        ? [
+            target.source === "pypi" ? "PyPI" : "Offline wheels",
+            target.platform,
+            "Python " + target.pythonVersion,
+            "Lock " + target.digest.slice(0, 12),
+            target.packages.length + " wheels",
+            ...proposal!.changes.map(
+              (c) =>
+                c.name +
+                " " +
+                (c.from ?? "new") +
+                " → " +
+                (c.to ?? "removed") +
+                (c.repacked ? " (new SHA-256)" : ""),
+            ),
+          ].join(" · ")
+        : entry.summary,
+    };
+    this.confirming = true;
+    try {
+      const answer = await window.showQuickPick([option, { label: "Cancel" }], {
+        title: "JetAnvil · " + option.description,
+        placeHolder: !applying
+          ? "Resolve trusted wheels in a temporary directory on the SSH host? This will not change the lock."
+          : rollback
+            ? "Verify the previous environment and restore its lock for new sessions? Running processes keep their interpreter."
+            : "Install trusted wheels in a separate environment and write the local lock? Running processes will not restart.",
+      });
+      if (answer !== option) return;
+    } finally {
+      this.confirming = false;
+    }
+    const guard = () => {
+      if (
+        this.stopped ||
+        !workspace.isTrusted ||
+        this.remote.client !== client ||
+        this.environments.get(key) !== entry ||
+        this.current?.foundation?.explorer?.selected !== key ||
+        this.current.tab !== "device" ||
+        workspace.textDocuments.some(
+          (d) => d.isDirty && d.uri.scheme === "file" && d.uri.fsPath === versions.path,
+        )
+      )
+        throw Error("Project or SSH session changed. Review the lock again.");
+    };
+    if (state.revision !== this.revision || this.probe) return;
+    guard();
+    const reply = await this.deviceOperation(
+      "environment",
+      async (signal) => {
+        versions.view.busy = !applying ? "resolving" : rollback ? "restoring" : "applying";
+        versions.view.message = versions.view.error = undefined;
+        this.publish(this.current!, false);
+        const validate = () => this.validateEnvironment(entry, signal);
+        try {
+          if (intent.action === "apply") {
+            const result = await versions.apply(client, intent.digest, signal, validate, guard);
+            entry.bindLock(result);
+            if (client === this.remote.client && this.environments.get(key) === entry) {
+              this.sessions.logs.event(
+                key,
+                (rollback ? "Restored Python lock " : "Applied Python lock ") + intent.digest.slice(0, 12),
+              );
+              if (this.delivery?.key === key && this.current?.foundation)
+                this.current.foundation.lock = this.delivery.lockStatus();
+            }
+            return result;
+          }
+          await validate();
+          guard();
+          await versions.resolve(client, spec, signal);
+          await validate();
+          guard();
+          return versions.view.proposal ?? true;
+        } catch (error) {
+          if (!applying) versions.discard();
+          versions.view.error = signal.aborted
+            ? "Lock operation canceled. Check the environment before retrying."
+            : message(error);
+          if (client === this.remote.client && this.environments.get(key) === entry)
+            this.sessions.logs.event(
+              key,
+              signal.aborted ? "Python lock operation canceled." : "Python lock operation failed.",
+            );
+          return;
+        } finally {
+          versions.view.busy = undefined;
+        }
+      },
+      false,
+    );
+    return reply?.result;
   }
 
   private async environmentAction(intent: EnvironmentMessage) {
@@ -887,10 +1021,19 @@ class Workspace {
     )
       return;
     if (action === "source") {
+      if (entry.versions?.view.state === "invalid" || entry.versions?.view.proposal) return;
       this.environments.setSource(key, intent.source);
       this.publish({ ...state, revision: ++this.revision });
       return true;
     }
+    if (
+      intent.action === "resolve" ||
+      intent.action === "discard" ||
+      intent.action === "rollback" ||
+      intent.action === "apply"
+    )
+      return this.versionAction(entry, intent, [row.alias ?? row.name, row.environment].join(" · "));
+    if (entry.blocked || entry.versions?.view.proposal) return;
     const install = action === "install" && entry.view.status !== "ready";
     if (install) {
       if (entry.view.status === "changed") return;
@@ -1166,7 +1309,14 @@ class Workspace {
           this.stopped
         )
           throw Error("Session changed. Verify the release again.");
-        const started = await this.sessions.launch(client, delivery.key, label, request, signal);
+        const started = await this.sessions.launch(
+          client,
+          delivery.key,
+          label,
+          request,
+          signal,
+          python ? (python.versions?.current?.digest ?? "unlocked") : undefined,
+        );
         this.output.appendLine(label + " · " + started.status + (started.pid ? " · PID " + started.pid : ""));
         return started;
       },
@@ -1737,6 +1887,18 @@ class Workspace {
   }
 
   private changed(uri: vscode.Uri) {
+    const lock = this.environments.lockFor(uri.fsPath);
+    if (lock && this.current?.foundation) {
+      if (lock.writing) return;
+      // Atomic replacements can produce a create and a change event after commit.
+      // Ignore an identical snapshot without invalidating an approved release.
+      const check = async () => {
+        if (await lock.unchanged().catch(() => false)) return;
+        if (this.environments.lockFor(uri.fsPath) === lock && !lock.writing) this.manifestChanged();
+      };
+      void this.safe(check);
+      return;
+    }
     if (!same(this.uri, uri)) {
       const groupChange =
         this.selection && (this.selection.path === uri.fsPath || uri.path.endsWith("/jetanvil.yaml"));
@@ -1746,6 +1908,10 @@ class Workspace {
         uri.fsPath === join(dirname(this.uri.fsPath), "jetanvil.lock");
       if (!groupChange && !lockChange) return;
     }
+    this.manifestChanged();
+  }
+
+  private manifestChanged() {
     if (this.controller.activeId) {
       this.reload = true;
       return;
@@ -1814,6 +1980,11 @@ class Workspace {
           foundation.delivery = this.delivery.view;
           this.explorer.configure(project, env, catalog, this.directories);
           this.environments.configure(project, env, file.fsPath, catalog);
+          await this.environments.loadLocks(this.context.workspaceState);
+          if (revision !== this.revision) return;
+          this.delivery.python = this.environments.get(this.delivery.key);
+          if (this.delivery.python?.versions?.view.state === "locked")
+            foundation.lock = this.delivery.lockStatus();
         }
         this.diagnostics.delete(file);
         this.publish({

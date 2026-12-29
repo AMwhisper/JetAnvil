@@ -65,7 +65,6 @@ export function planPythonEnvironment(
   const interpreter = settings.isolation?.python?.interpreter;
   if (interpreter && interpreter !== "/usr/bin/python3" && interpreter !== "python3")
     return block("This runner supports /usr/bin/python3 only. Review the interpreter setting.");
-  if (settings.lock?.mode === "frozen")
-    return block("Frozen mode requires a verified Python lock. Automatic Python installation is disabled.");
+  // Frozen and automatic deployments share a plan. The host verifies a matching lock before use.
   return plan;
 }

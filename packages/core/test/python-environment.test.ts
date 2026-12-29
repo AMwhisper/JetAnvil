@@ -36,14 +36,14 @@ it("allows disjoint isolated pins and blocks conflicts in the same environment o
   const shared = [req("==1", "a", "system"), req("==2", "b", "system")];
   expect(planPythonEnvironment(shared[0]!, analyzeDependencies(shared)).blocked).toMatch(/Shared/);
 });
-it("refuses inconsistent platform targets, frozen requirements and unsupported interpreters", () => {
+it("normalizes frozen input and refuses inconsistent targets or unsupported interpreters", () => {
   const a = req("==1"),
     b = req("==2", "second");
   a.settings.target = { architecture: "arm64" };
   b.settings.target = { architecture: "amd64" };
   expect(planPythonEnvironment(a, analyzeDependencies([a, b])).blocked).toMatch(/platform/);
   a.settings.lock = { mode: "frozen" };
-  expect(planPythonEnvironment(a).blocked).toMatch(/Frozen/);
+  expect(planPythonEnvironment(a)).toEqual({ mode: "isolated", requirements: ["demo-pkg==1"] });
   delete a.settings.lock;
   a.settings.isolation!.python!.interpreter = "/other/python";
   expect(planPythonEnvironment(a).blocked).toMatch(/interpreter/);

@@ -178,6 +178,7 @@ export type ProjectDeliveryView = {
 export const processActions = ["start", "debug", "restart", "stop", "focus", "shell", "closeShell"] as const;
 export type ProcessAction = (typeof processActions)[number];
 export type ProcessView = {
+  pythonLock?: string;
   mode: "run" | "debug" | "shell";
   status: "starting" | "running" | "stopping" | "stopped" | "exited" | "lost";
   releaseId: string;
@@ -205,7 +206,30 @@ export const processPhases = {
   lost: "Connection lost",
 } satisfies Record<ProcessView["status"], string>;
 
+export type PythonVersionView = {
+  digest: string;
+  platform: string;
+  pythonVersion: string;
+  source: "wheelhouse" | "pypi";
+  packages: { name: string; version: string; sha256: string }[];
+};
+export type VersionsView = {
+  state: "invalid" | "stale" | "unlocked" | "locked";
+  frozen: boolean;
+  current?: PythonVersionView;
+  history: { digest: string; label: string }[];
+  proposal?: {
+    kind: "lock" | "update" | "rollback";
+    target: PythonVersionView;
+    changes: { name: string; from?: string; to?: string; repacked?: boolean }[];
+  };
+  busy?: "resolving" | "applying" | "restoring";
+  error?: string;
+  message?: string;
+  blocked?: string;
+};
 export type EnvironmentView = {
+  versions?: VersionsView;
   requirements: string[];
   mode: "isolated" | "system-site" | "system";
   source: "wheelhouse" | "pypi";
@@ -220,6 +244,8 @@ export type EnvironmentView = {
   reused?: boolean;
 };
 export type EnvironmentMessage =
+  | { type: "environmentAction"; action: "resolve" | "discard"; key: string }
+  | { type: "environmentAction"; action: "apply" | "rollback"; key: string; digest: string }
   | { type: "environmentAction"; action: "check" | "install"; key: string }
   | { type: "environmentAction"; action: "source"; source: EnvironmentView["source"]; key: string };
 export type ExplorerRow = {

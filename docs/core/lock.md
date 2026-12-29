@@ -28,9 +28,9 @@ npm run --silent inspect -- --project examples/cuda-tool-v2/jetanvil.yaml --chec
 
 ## 能够锁定哪些依赖
 
-[Lock Schema v1](../../contracts/lock/v1.schema.json) 可描述多种软件生态。当前[生成器](../../packages/core/src/lock.ts)只处理现有 Registry 求解器能完整解释的原生 ARM64 Debian 依赖图。它要求持久化的 Project v2 UUID、匹配的目标与 Registry 快照、完整的能力需求和可以确认来源的制品。
+[Lock Schema v1](../../contracts/lock/v1.schema.json) 可描述多种软件生态。原生 CLI [生成器](../../packages/core/src/lock.ts)只处理现有 Registry 求解器能完整解释的原生 ARM64 Debian 依赖图。它要求持久化的 Project v2 UUID、匹配的目标与 Registry 快照、完整的能力需求和可以确认来源的制品。
 
-工程仍有 `pending` 项时不会生成正式锁。例如，存在尚未求解的显式 Python 包、待确认的接口依赖、缺少平台信息或后端暂不受支持。设备清单中无法关联 Registry 制品的包也不能作为已锁定依赖。Project v1 可以继续读取和求解，创建锁前需由用户确认升级并保存 UUID。
+原生 CLI 遇到仍有 `pending` 项的工程时不会生成完整锁。例如，存在尚未求解的显式 Python 包、待确认的接口依赖、缺少平台信息或后端暂不受支持。设备清单中无法关联 Registry 制品的包也不能作为已锁定依赖。Project v1 可以继续读取和求解，创建锁前需由用户确认升级并保存 UUID。
 
 | 字段 | 记录内容 |
 | --- | --- |
@@ -43,6 +43,12 @@ npm run --silent inspect -- --project examples/cuda-tool-v2/jetanvil.yaml --chec
 依赖边保存在各分区中，允许同一软件包在不同环境选择不同的备选依赖。分区摘要覆盖本分区引用的目标、软件包、制品及来源。单独调整开发环境时，发布环境可以保留原有分区摘要。
 
 [Core 对照测试](../../packages/core/test/lock.test.ts)使用升级后的双环境样例。开发和发布分别选择 45 个和 39 个包。模拟设备装齐发布依赖后，只需新增 6 个和 0 个包。只要最终选中的依赖图相同，生成的锁文件保持逐字节一致。
+
+### P2.23 的 Python 分区
+
+**Device Explorer** 可以独立创建 [Python 锁](../vscode/python-lock.md)。可选字段 `python[environment]` 保存归一化要求、隔离模式、解析来源、Python 版本、Linux 平台和全部 wheel 的名称、精确版本与 SHA-256。分区摘要包含工程 UUID 和环境名。只有 Python 依赖的锁保留空的原生表。更新一个环境时保留其他环境以及已有原生分区。省略 `python` 的原生锁仍按原协议校验。
+
+`checkPythonLock` 单独核对 Python 声明。若仍有原生包、接口或能力未锁定，`checkLock` 会报告缺少证据。原生 CLI 不在本机代替目标主机解析 Python wheel。历史选择保存在 VS Code 工作区状态中。锁文件本身不包含主机路径或历史记录。
 
 ### 三层校验
 

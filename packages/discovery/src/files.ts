@@ -157,7 +157,7 @@ export async function scan(input: string, options: FileSelection, inspect: boole
         exclude(path, "Generated");
         continue;
       }
-      if (/^jetanvil(?:\.workspace)?\.(?:yaml|lock)$/.test(name) || name === ".gitignore") {
+      if (/^jetanvil(?:\.workspace)?\.(?:yaml|lock)$/.test(name) || name === "jetanvil.lock.writing" || name === ".gitignore") {
         exclude(path, "Metadata");
         continue;
       }

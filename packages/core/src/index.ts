@@ -42,7 +42,15 @@ export {
   type ReleaseRevision,
   type RevisionCheck,
 } from "./isolation.ts";
-export { generateLock, parseLock, checkLock } from "./lock.ts";
+export {
+  generateLock,
+  parseLock,
+  checkLock,
+  checkPythonLock,
+  withPythonLock,
+  type PythonLockInput,
+} from "./lock.ts";
+export type { LockV1, PythonLockEntry } from "@jetanvil/contracts";
 export { parseWorkspace, parseLocalSettings, selectWorkspaceProfile, resolveWorkspace } from "./workspace.ts";
 export { checkDeploymentDirectory } from "./deployment-path.ts";
 export { planPythonEnvironment, type PythonEnvironmentPlan } from "./python-environment.ts";

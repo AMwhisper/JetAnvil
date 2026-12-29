@@ -12,6 +12,8 @@
 
 ## 查看主机实时读数
 
+从 0.2.23 起，**Python environment** 下的 `jetanvil.lock` 支持[锁定、更新和回滚](python-lock.md)。当运行中应用或 Shell 使用的锁与新选择不同时，面板会提示重启或重新打开终端。切换锁不会终止已有进程。
+
 从 0.2.22 起，选择工程行后可在 **Python environment** 查看依赖冲突、安装独立环境并核对包版本。打开或刷新时只做检查。**Install dependencies** 只影响所选成员，切换行不会更换正在运行的解释器。详见[环境管理指南](environments.md)。
 
 从 0.2.21 起，连接后即可在工程列表上方查看 **Device monitoring**。所有工程共用一组主机读数。选择另一行或固定项目日志不会重置图表。采样不依赖推理和部署状态，按 **Pause** 只暂停监控。详见[设备监控指南](monitoring.md)。

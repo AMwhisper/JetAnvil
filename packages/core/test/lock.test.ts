@@ -8,6 +8,7 @@ import {
   Resolver,
   checkLock,
   generateLock,
+  withPythonLock,
   parseLock,
   registrySnapshotId,
   parseProjectDocument,
@@ -125,4 +126,20 @@ it("detects a changed snapshot when comparing a fresh resolution against the fro
   const changed = new Registry(next);
   const candidate = generateLock(changed, cuda, [{ ...cudaPlan, snapshotId: changed.snapshotId }]);
   expect(() => checkLock(cudaLock, cuda, "default", candidate)).toThrow(/Frozen lock resolution/);
+});
+
+it("appends Python wheel data without changing a native lock partition", () => {
+  const mixed = withPythonLock(cudaLock, id, "scripts", {
+    mode: "isolated",
+    source: "pypi",
+    requirements: ["packaging"],
+    lock: {
+      pythonVersion: "3.10.12",
+      platform: "linux-aarch64",
+      packages: [{ name: "packaging", version: "24.0", sha256: "b".repeat(64) }],
+    },
+  });
+  expect(mixed.resolutions).toEqual(cudaLock.resolutions);
+  expect(mixed.integrity.digest).not.toBe(cudaLock.integrity.digest);
+  checkLock(parseLock(JSON.stringify(mixed)), cuda, "default", cudaLock);
 });

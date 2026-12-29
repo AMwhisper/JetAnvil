@@ -45,7 +45,7 @@ export async function prepareProjects(workspace, remote, roots, processes) {
       (config.dependencies.run ??= []).push({
         kind: "python",
         name: "ja_fixture",
-        version: index ? "==2.0" : "==1.0",
+        version: index ? "==2.0" : ">=1.0,<2",
       });
       // A fresh subdirectory prevents project modules or pdb startup files from shadowing the probe.
       mkdirSync(join(dir, "ja-probe"));

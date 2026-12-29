@@ -40,6 +40,9 @@ export {
 } from "./process.ts";
 export {
   validatePythonEnvironmentSpec,
+  validatePythonPackageLock,
+  type PythonPackageLock,
+  type PythonEnvironmentResolution,
   type PythonEnvironmentSpec,
   type PythonEnvironmentRequest,
   type PythonEnvironmentResult,

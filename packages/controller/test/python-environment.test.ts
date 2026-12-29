@@ -5,10 +5,12 @@ import { expect, it, vi } from "vitest";
 import {
   validateProcessRequest,
   validatePythonEnvironmentSpec,
+  validatePythonPackageLock,
+  type PythonPackageLock,
   type PythonEnvironmentSpec,
   type RemoteProcessRequest,
 } from "../src/index.ts";
-import { environmentResult } from "../src/python-environment.ts";
+import { environmentResolution, environmentResult } from "../src/python-environment.ts";
 
 const project = { projectId: "f0a795f9-763c-47eb-87b5-d44ab65128a2", environment: "dev" };
 const spec: PythonEnvironmentSpec = {
@@ -251,6 +253,7 @@ it.each([
   [-32021, /installation failed/],
   [-32022, /missing or has changed/],
   [-32023, /busy/],
+  [-32024, /interpreter version or platform/],
 ] as const)("sanitizes Runner error %s", async (code, expected) => {
   const { connection } = setup(
     peer +
@@ -393,4 +396,184 @@ it("times out only the dedicated environment check and releases the channel", as
   await check;
   expect(stub.mock.results[1]?.value.signalCode).toBe("SIGKILL");
   await expect(connection.inspect("local")).resolves.toEqual({ deviceId: "local" });
+});
+
+const lockedPackages = [...ready.packages, { name: "helper", version: "0.2.3rc1" }];
+const lock: PythonPackageLock = {
+  platform: "linux-aarch64",
+  pythonVersion: ready.pythonVersion,
+  packages: lockedPackages.map((pkg, index) => ({ ...pkg, sha256: String(index).repeat(64) })),
+};
+const resolution = { ...project, lock };
+const lockedInput = { ...input, lock };
+const lockedShell = { ...shell, pythonEnvironment: { ...spec, lock } };
+// Precomputed with Python json.dumps(sort_keys=True, separators=(",", ":")).
+const lockedFingerprint = "6917c839c3916886cf66976decfd094402833384e89e4016fe2b84fa53242885";
+const lockedReady = {
+  ...ready,
+  packages: lockedPackages,
+  fingerprint: lockedFingerprint,
+  directory: ready.directory.replace(fingerprint, lockedFingerprint),
+};
+
+it("checks bounded canonical wheel locks and rejects unknown fields and missing direct requirements", () => {
+  const copy = validatePythonPackageLock(lock, input.requirements);
+  expect(copy).toEqual(lock);
+  expect(copy.packages[0]).not.toBe(lock.packages[0]);
+  const [first, second] = lock.packages;
+  const group = Array.from({ length: 512 }, (_, i) => ({
+    ...first!,
+    name: "pkg-" + String(i).padStart(3, "0"),
+  }));
+  expect(validatePythonPackageLock({ ...lock, packages: group }, ["pkg-000"]).packages).toHaveLength(512);
+  expect(() =>
+    validatePythonPackageLock({ ...lock, packages: [...group, { ...first!, name: "pkg-512" }] }, ["pkg-000"]),
+  ).toThrow();
+  for (const invalid of [
+    undefined,
+    null,
+    {},
+    { ...lock, path: "/tmp" },
+    { ...lock, platform: "linux-../../other" },
+    { ...lock, platform: "linux-" },
+    { ...lock, pythonVersion: "3.10" },
+    { ...lock, pythonVersion: "2.7.0" },
+    ...[null, [], [first], [first, first, second], [second, first], [null, ...lock.packages]].map(
+      (packages) => ({ ...lock, packages }),
+    ),
+    ...[
+      { name: "Demo_pkg" },
+      { name: "d".repeat(257) },
+      { version: ">=3" },
+      { version: "1\n" },
+      { version: "1 @ file:///pkg" },
+      { sha256: "F".repeat(64) },
+      { sha256: "0".repeat(63) },
+      { url: "hidden" },
+    ].map((change) => ({ ...lock, packages: [first, { ...second, ...change }] })),
+  ]) {
+    expect(() => validatePythonEnvironmentSpec({ ...spec, lock: invalid })).toThrow(/lock/);
+    expect(() => environmentResolution(input, { ...project, lock: invalid })).toThrow(/lock/);
+  }
+  for (const change of [{ projectId: "foreign" }, { environment: "release" }, { extra: "unknown" }])
+    expect(() => environmentResolution(input, { ...resolution, ...change })).toThrow(/response/);
+});
+
+it("matches the canonical locked fingerprint, exact interpreter and full installed closure", () => {
+  expect(environmentResult(lockedInput, lockedReady, "environment.install")).toEqual(lockedReady);
+  const order = lockedReady.packages.toReversed();
+  expect(
+    environmentResult(lockedInput, { ...lockedReady, packages: order }, "environment.inspect").packages,
+  ).toEqual(order);
+  const next = structuredClone(lockedInput);
+  next.lock.packages[2]!.sha256 = "f".repeat(64);
+  expect(() => environmentResult(next, lockedReady, "environment.inspect")).toThrow(/response/);
+  const otherPython = "3d93553be512b6299537aa893762cec6942d6ed470c4402a6a13c73f2bf72679";
+  const differentPlatform = { ...lockedInput, lock: { ...lock, platform: "linux-x86_64" } };
+  expect(() => environmentResult(differentPlatform, lockedReady, "environment.inspect")).toThrow(/response/);
+  for (const result of [
+    ready,
+    { ...lockedReady, packages: ready.packages },
+    { ...lockedReady, packages: [...lockedPackages, { name: "extra", version: "1" }] },
+    { ...lockedReady, packages: [...ready.packages, { name: "helper", version: "0.2.3" }] },
+    {
+      ...lockedReady,
+      pythonVersion: "3.11.1",
+      fingerprint: otherPython,
+      directory: ready.directory.replace(fingerprint, otherPython),
+    },
+  ])
+    expect(() => environmentResult(lockedInput, result, "environment.inspect")).toThrow(/response/);
+});
+
+const supportsLocks = current + '\nhello["capabilities"].append("environment.resolve")\n';
+it.each([false, true])(
+  "never sends a lock or resolution to a peer without lock support (secondary only: %s)",
+  async (secondary) => {
+    const { connection } = setup(
+      current +
+        (secondary
+          ? `
+if not os.path.exists("initialized"):
+    hello["capabilities"].append("environment.resolve")
+open("initialized","w").close()
+`
+          : "") +
+        "send(hello)\nsys.stdin.read()",
+    );
+    await connection.connect();
+    await expect(connection.resolveEnvironment(input)).rejects.toThrow(/lacks.*lock/);
+    await expect(connection.inspectEnvironment(lockedInput, new AbortController().signal)).rejects.toThrow(
+      /lacks.*lock/,
+    );
+    await expect(connection.installEnvironment(lockedInput)).rejects.toThrow(/lacks.*lock/);
+    await expect(connection.startProcess(lockedShell, vi.fn())).rejects.toThrow(/lacks.*lock/);
+    expect(stub).toHaveBeenCalledTimes(secondary ? 5 : 1);
+    expect(connection.connected).toBe(true);
+  },
+);
+
+it("resolves a new candidate separately and sends the copied lock on install, inspect and process start", async () => {
+  const { connection } = setup(
+    supportsLocks +
+      `
+send(hello)
+while line := sys.stdin.buffer.readline():
+    req=json.loads(line)
+    method,params,idx=req["method"],req["params"],req["id"]
+    if method=="environment.resolve":
+        assert idx==2 and params==${JSON.stringify(input)}
+        send(${JSON.stringify(resolution)},idx)
+    elif method=="process.start":
+        assert params==${JSON.stringify(lockedShell)}
+        print(json.dumps({"jsonrpc":"2.0","id":idx,"error":{"code":-32022,"message":"private"}}))
+    else:
+        assert method in ("environment.inspect","environment.install")
+        assert params==${JSON.stringify(lockedInput)}
+        send(json.loads('${JSON.stringify(lockedReady)}'),idx)
+`,
+  );
+  await connection.connect();
+  await expect(connection.resolveEnvironment(lockedInput)).rejects.toThrow(/existing lock/);
+  await expect(connection.resolveEnvironment(input, AbortSignal.abort())).rejects.toMatchObject({
+    name: "AbortError",
+  });
+  const candidate = await connection.resolveEnvironment(input);
+  expect(candidate).toEqual(resolution);
+  const installing = connection.installEnvironment({ ...input, lock: candidate.lock });
+  candidate.lock.packages[0]!.version = "9";
+  await expect(installing).resolves.toEqual(lockedReady);
+  await expect(connection.inspectEnvironment(lockedInput)).resolves.toEqual(lockedReady);
+  await expect(connection.startProcess(lockedShell, vi.fn())).rejects.toThrow(/missing or has changed/);
+  expect(stub).toHaveBeenCalledTimes(4);
+  expect(connection.connected).toBe(true);
+});
+
+it("cancels wheel resolution cleanly without blocking the parent connection", async () => {
+  const { connection, dir } = setup(
+    supportsLocks +
+      `
+send(hello)
+req=read()
+if req["method"]=="environment.resolve":
+    open("pending","w").close()
+    sys.stdin.read()
+    open("eof","w").close()
+else:
+    send(req["params"],req["id"])
+    sys.stdin.read()
+`,
+  );
+  await connection.connect();
+  const control = new AbortController();
+  const running = expect(connection.resolveEnvironment(input, control.signal)).rejects.toMatchObject({
+    name: "AbortError",
+  });
+  await vi.waitFor(() => expect(existsSync(join(dir, "pending"))).toBe(true));
+  await expect(connection.resolveEnvironment(input)).rejects.toThrow(/already/);
+  await expect(connection.inspect("local")).resolves.toEqual({ deviceId: "local" });
+  control.abort();
+  await running;
+  expect(existsSync(join(dir, "eof"))).toBe(true);
+  expect(connection.connected).toBe(true);
 });

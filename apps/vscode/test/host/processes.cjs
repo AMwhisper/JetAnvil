@@ -119,6 +119,38 @@ module.exports = async function processes({
     installed.packages.map((p) => p.name),
     ["ja-fixture", "ja-leaf"],
   );
+  const lockFile = (key) => join(__dirname, "../workspace", key, "jetanvil.lock");
+  const versions = (key) => deps(key).versions;
+  const resolve = async (key) => {
+    await confirm("deviceExplorer", envIntent("resolve", key));
+    assert.equal(versions(key).error, undefined, JSON.stringify(versions(key)));
+    return versions(key).proposal;
+  };
+  const apply = async (key, digest = versions(key).proposal.target.digest) =>
+    confirm("deviceExplorer", { ...envIntent("apply", key), digest });
+  async function lock(key) {
+    const proposal = await resolve(key);
+    assert.equal(proposal.kind, "lock");
+    assert(!existsSync(lockFile(key)));
+    assert.equal(
+      await command("deviceExplorer", { ...envIntent("apply", key), digest: "0".repeat(64) }),
+      undefined,
+    );
+    assert.equal((await apply(key))?.status, "ready", JSON.stringify(versions(key)));
+    const current = versions(key).current;
+    assert.equal(versions(key).state, "locked");
+    const doc = JSON.parse(readFileSync(lockFile(key), "utf8"));
+    assert.equal(doc.projectId, row(key).projectId);
+    assert.equal(doc.python[row(key).environment].digest, current.digest);
+    assert.deepEqual(
+      current.packages.map((p) => p.name),
+      ["ja-fixture", "ja-leaf"],
+    );
+    assert(current.packages.every((p) => /^[a-f0-9]{64}$/.test(p.sha256)));
+    return current.digest;
+  }
+  const initialLock = await lock("first");
+  assert.notEqual(deps("first").directory, installed.directory);
   assert.equal(deps("second").status, "missing");
   assert.equal(await act("back"), true);
   const prefixes = {};
@@ -308,6 +340,77 @@ module.exports = async function processes({
   writeFileSync(copy, original);
   checks.push("Stale restart refused before stopping either process");
 
+  await open();
+  const bothLive = () => assert(alive(runs.first.pid) && alive(runs.second.pid));
+  assert.equal(await act("select", "second"), true);
+  const secondLock = await lock("second");
+  prefixes.second = deps("second").directory;
+  const secondBytes = readFileSync(lockFile("second"), "utf8");
+  bothLive();
+  assert.equal(await act("select", "first"), true);
+  assert.equal(await resolve("first"), undefined);
+  assert.match(versions("first").message, /up to date/);
+  const firstBytes = readFileSync(lockFile("first"), "utf8");
+  const nextWheel = join(home, ".jetanvil/wheels/ja_fixture-1.1-py3-none-any.whl");
+  const held = join(home, "next.whl");
+  renameSync(held, nextWheel);
+  const candidate = await resolve("first");
+  assert.equal(candidate.kind, "update");
+  assert.deepEqual(
+    candidate.changes.map((c) => [c.name, c.from, c.to]),
+    [["ja-fixture", "1.0", "1.1"]],
+  );
+  // A reviewed wheel can disappear before installation. Never select a different version.
+  renameSync(nextWheel, held);
+  assert.equal(await apply("first"), undefined);
+  assert(versions("first").error);
+  assert.equal(readFileSync(lockFile("first"), "utf8"), firstBytes);
+  bothLive();
+  renameSync(held, nextWheel);
+  const newer = await apply("first");
+  assert.equal(newer?.status, "ready", JSON.stringify(versions("first")));
+  assert.notEqual(newer.directory, prefixes.first);
+  assert.equal(row("first").app.pythonLock, initialLock);
+  assert.equal(versions("first").current.digest, candidate.target.digest);
+  assert.equal(versions("first").history[0].digest, initialLock);
+  bothLive();
+  const restartFirst = async (version, prefix, digest) => {
+    assert.equal(await act("back"), true);
+    await verify();
+    const prior = runs.first;
+    runs.first = await launch("processRestart", "run");
+    const report = await phase("first", runs.first.pid, "ready");
+    assert.equal(report.version, version);
+    assert.equal(report.prefix, prefix);
+    assert.equal(app().pythonLock, digest);
+    assert(!alive(prior.pid));
+    bothLive();
+    await open();
+  };
+  await restartFirst("1.1", newer.directory, candidate.target.digest);
+  const rollback = (digest) => command("deviceExplorer", { ...envIntent("rollback", "first"), digest });
+  assert.equal(await rollback(secondLock), undefined);
+  assert.equal(await rollback(initialLock), true);
+  assert.equal(versions("first").proposal.kind, "rollback");
+  const changed = join(prefixes.first, "drift-test");
+  writeFileSync(changed, "unexpected", { flag: "wx" });
+  assert.equal(await apply("first"), undefined);
+  assert.equal(versions("first").current.digest, candidate.target.digest);
+  bothLive();
+  unlinkSync(changed);
+  // Remove the original archive: rollback must verify and reuse the original prefix.
+  unlinkSync(join(home, ".jetanvil/wheels/ja_fixture-1.0-py3-none-any.whl"));
+  assert.equal((await apply("first"))?.directory, prefixes.first, JSON.stringify(versions("first")));
+  assert.equal(row("first").app.pythonLock, candidate.target.digest);
+  assert.equal(readFileSync(lockFile("first"), "utf8"), firstBytes);
+  await restartFirst("1.0", prefixes.first, initialLock);
+  assert.equal(readFileSync(lockFile("second"), "utf8"), secondBytes);
+  assert.equal(row("second").app.pid, runs.second.pid);
+  assert.equal(await act("back"), true);
+  checks.push(
+    "Python locks · direct and transitive hashes, failed update, 1.0 → 1.1, damaged rollback refused, offline 1.1 → 1.0, independent member preserved",
+  );
+
   for (const key of ["first", "second"]) {
     const other = key === "first" ? "second" : "first";
     await select(key);
@@ -395,6 +498,9 @@ module.exports = async function processes({
   await command("sshReconnect");
   assert.equal(row("first").releaseId, runs.first.releaseId);
   assert.equal(row("second").releaseId, replacement.previous);
+  assert.equal(versions("first").current.digest, initialLock);
+  assert.equal(versions("first").history[0].digest, candidate.target.digest);
+  assert.equal(versions("second").current.digest, secondLock);
   for (const key of ["first", "second"]) assert.equal(deps(key).directory, prefixes[key]);
   assert(explorer().rows.every((r) => r.integrity === "verified" && !r.app && !r.busy));
   assert.equal(current().delivery.plan, undefined);

@@ -70,9 +70,16 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
       break;
     }
     case "environmentAction": {
-      const { action, key, source } = raw as Record<string, unknown>;
+      const { action, key, source, digest } = raw as Record<string, unknown>;
       if (!isProjectKey(key)) return;
-      if (action === "check" || action === "install") return { type, action, key };
+      if (action === "check" || action === "install" || action === "resolve" || action === "discard")
+        return { type, action, key };
+      if (
+        (action === "apply" || action === "rollback") &&
+        typeof digest === "string" &&
+        /^[a-f0-9]{64}$/.test(digest)
+      )
+        return { type, action, key, digest };
       if (action === "source" && (source === "wheelhouse" || source === "pypi"))
         return { type, action, key, source };
       break;

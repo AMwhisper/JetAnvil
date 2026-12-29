@@ -2,10 +2,17 @@ import { createHash } from "node:crypto";
 import { digest, fields } from "./jobs.ts";
 import { projectIdentity } from "./project.ts";
 
+export type PythonPackageLock = {
+  pythonVersion: string;
+  platform: string;
+  packages: { name: string; version: string; sha256: string }[];
+};
+export type PythonEnvironmentResolution = { projectId: string; environment: string; lock: PythonPackageLock };
 export type PythonEnvironmentSpec = {
   mode: "isolated" | "system-site";
   source: "wheelhouse" | "pypi";
   requirements: string[];
+  lock?: PythonPackageLock;
 };
 export type PythonEnvironmentRequest = PythonEnvironmentSpec & { projectId: string; environment: string };
 export type PythonEnvironmentResult = {
@@ -19,8 +26,9 @@ export type PythonEnvironmentResult = {
   reused: boolean;
 };
 
-const specFields = ["mode", "source", "requirements"];
+const specFields = ["mode", "source", "requirements", "lock"];
 const packageName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const pythonRelease = /^3\.\d{1,3}\.\d{1,3}$/;
 // Accept only canonical names with optional comma-separated numeric bounds, never pip flags or URLs.
 const requirement =
   /^[a-z0-9]+(?:-[a-z0-9]+)*(?:(?:<=|>=|==|<|>)[0-9]+(?:\.[0-9]+)*(?:,(?:<=|>=|==|<|>)[0-9]+(?:\.[0-9]+)*)*)?$/;
@@ -35,21 +43,89 @@ export function validatePythonEnvironmentSpec(input: unknown): PythonEnvironment
   const copy = [...requirements];
   if (!copy.every((item) => typeof item === "string" && item.length <= 256 && requirement.test(item)))
     throw new Error("Expected canonical Python package names with optional numeric version constraints.");
-  return { mode, source, requirements: copy };
+  return {
+    mode,
+    source,
+    requirements: copy,
+    ...("lock" in input && { lock: validatePythonPackageLock(input.lock, copy) }),
+  };
+}
+
+/** Only exact, ordered wheel inventories may be used for a new prefix. */
+export function validatePythonPackageLock(
+  input: unknown,
+  requirements: readonly string[],
+): PythonPackageLock {
+  const invalid = () => new Error("Invalid Python dependency lock.");
+  if (!fields(input, ["pythonVersion", "platform", "packages"])) throw invalid();
+  const { pythonVersion, platform, packages } = input;
+  if (
+    typeof pythonVersion !== "string" ||
+    !pythonRelease.test(pythonVersion) ||
+    typeof platform !== "string" ||
+    !/^linux-[a-z0-9][a-z0-9._-]{0,63}$/.test(platform) ||
+    !Array.isArray(packages) ||
+    !packages.length ||
+    packages.length > 512
+  )
+    throw invalid();
+  const copy = [];
+  const direct = new Set(requirements.map((item) => item.split(/[<>=]/, 1)[0]!));
+  let previous = "";
+  for (const pkg of packages) {
+    if (!fields(pkg, ["name", "version", "sha256"])) throw invalid();
+    const { name, version, sha256 } = pkg;
+    if (
+      typeof name !== "string" ||
+      name.length > 256 ||
+      !packageName.test(name) ||
+      name <= previous ||
+      typeof version !== "string" ||
+      !/^[0-9][A-Za-z0-9!+_.-]{0,127}$/.test(version) ||
+      !digest(sha256)
+    )
+      throw invalid();
+    copy.push({ name, version, sha256 });
+    previous = name;
+    direct.delete(name);
+  }
+  if (direct.size) throw invalid();
+  return { pythonVersion, platform, packages: copy };
 }
 
 export function environmentRequest(input: PythonEnvironmentRequest): PythonEnvironmentRequest {
   if (!fields(input, ["projectId", "environment", ...specFields]))
     throw new Error("Invalid Python environment request.");
-  const { mode, source, requirements } = input;
-  return { ...projectIdentity(input), ...validatePythonEnvironmentSpec({ mode, source, requirements }) };
+  const { projectId, environment, ...spec } = input;
+  return { ...projectIdentity({ projectId, environment }), ...validatePythonEnvironmentSpec(spec) };
+}
+
+export function environmentResolution(
+  request: PythonEnvironmentRequest,
+  value: unknown,
+): PythonEnvironmentResolution {
+  const { projectId, environment, requirements } = request;
+  if (
+    !fields(value, ["projectId", "environment", "lock"]) ||
+    value.projectId !== projectId ||
+    value.environment !== environment
+  )
+    throw new Error("Unexpected SSH Runner Python resolution response.");
+  return { projectId, environment, lock: validatePythonPackageLock(value.lock, requirements) };
 }
 
 // Match the Runner's canonical JSON (sorted keys, unique ASCII requirements).
 function environmentFingerprint(request: PythonEnvironmentRequest, pythonVersion: string) {
-  const { projectId, environment, mode, source, requirements } = request;
+  const { projectId, environment, mode, source, requirements, lock } = request;
   const data = {
     environment,
+    ...(lock && {
+      lock: {
+        packages: lock.packages.map(({ name, sha256, version }) => ({ name, sha256, version })),
+        platform: lock.platform,
+        pythonVersion: lock.pythonVersion,
+      },
+    }),
     mode,
     projectId,
     pythonVersion,
@@ -84,7 +160,8 @@ export function environmentResult(
     projectId !== request.projectId ||
     environment !== request.environment ||
     typeof pythonVersion !== "string" ||
-    !/^3\.\d{1,3}\.\d{1,3}$/.test(pythonVersion) ||
+    !pythonRelease.test(pythonVersion) ||
+    (request.lock && request.lock.pythonVersion !== pythonVersion) ||
     !digest(fingerprint) ||
     fingerprint !== environmentFingerprint(request, pythonVersion) ||
     typeof directory !== "string" ||
@@ -104,7 +181,7 @@ export function environmentResult(
     (status !== "ready" && packages.length !== 0)
   )
     throw invalid();
-  const installed = new Set<string>();
+  const installed = new Map<string, string>();
   const snapshot = [];
   for (const pkg of packages) {
     if (!fields(pkg, ["name", "version"])) throw invalid();
@@ -118,10 +195,17 @@ export function environmentResult(
       !/^[A-Za-z0-9][A-Za-z0-9!+_.-]{0,127}$/.test(version)
     )
       throw invalid();
-    installed.add(name);
+    installed.set(name, version);
     snapshot.push({ name, version });
   }
   if (status === "ready" && request.requirements.some((item) => !installed.has(item.split(/[<>=]/, 1)[0]!)))
+    throw invalid();
+  if (
+    status === "ready" &&
+    request.lock &&
+    (installed.size !== request.lock.packages.length ||
+      request.lock.packages.some(({ name, version }) => installed.get(name) !== version))
+  )
     throw invalid();
   return {
     projectId,

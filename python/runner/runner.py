@@ -17,6 +17,8 @@ import stat
 import struct
 import subprocess
 import sys
+import sysconfig
+import tempfile
 import termios
 import threading
 import time
@@ -39,6 +41,7 @@ INSPECT = "device.inspect"
 DEVICE_SAMPLE = "device.sample"
 ENV_INSPECT = "environment.inspect"
 ENV_INSTALL = "environment.install"
+ENV_RESOLVE = "environment.resolve"
 STATUS = "workspace.status"
 PREPARE = "workspace.prepare"
 ART_STATUS = "artifact.status"
@@ -78,7 +81,7 @@ METHODS = [DISCOVER, INSPECT]
 if BUNDLE is not None:
     METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS, *ENGINE_METHODS, *DEPLOY_METHODS, DEPLOY_FRAME,
                     *VIDEO_METHODS, *PROJECT_METHODS, *PROCESS_METHODS, PROJECT_INSPECT, DEVICE_SAMPLE,
-                    ENV_INSPECT, ENV_INSTALL))
+                    ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -2584,6 +2587,7 @@ PY_CONSTRAINT = r"(?:==|<=|>=|<|>)[0-9]+(?:\.[0-9]+)*"
 PY_REQUIREMENT = re.compile(rf"({PY_NAME})(?:{PY_CONSTRAINT}(?:,{PY_CONSTRAINT})*)?")
 PY_VERSION = ".".join(map(str, sys.version_info[:3]))
 PY_LIB = f"python{sys.version_info.major}.{sys.version_info.minor}"
+PY_PLATFORM = sysconfig.get_platform()
 
 
 class PythonEnvironmentError(Exception):
@@ -2592,6 +2596,7 @@ class PythonEnvironmentError(Exception):
         -32021: "Wheel resolution, installation or dependency verification failed.",
         -32022: "Python environment is missing, changed or inaccessible.",
         -32023: "Python environment is busy.",
+        -32024: "Python lock requires a different Python version or platform.",
     }
 
     def __init__(self, code):
@@ -2599,13 +2604,41 @@ class PythonEnvironmentError(Exception):
         self.code = code
 
 
+def validate_python_lock(lock, requirements):
+    if (not isinstance(lock, dict) or lock.keys() != {"pythonVersion", "platform", "packages"}
+            or not isinstance(lock["pythonVersion"], str)
+            or not re.fullmatch(r"3\.[0-9]{1,3}\.[0-9]{1,3}", lock["pythonVersion"])
+            or not isinstance(lock["platform"], str)
+            or not re.fullmatch(r"linux-[a-z0-9][a-z0-9._-]{0,63}", lock["platform"])
+            or not isinstance(lock["packages"], list) or not 1 <= len(lock["packages"]) <= 512):
+        raise ValueError
+    previous = ""
+    names = set()
+    for item in lock["packages"]:
+        if (not isinstance(item, dict) or item.keys() != {"name", "version", "sha256"}
+                or not isinstance(item["name"], str) or len(item["name"]) > 256
+                or not re.fullmatch(PY_NAME, item["name"])
+                or item["name"] <= previous or not isinstance(item["version"], str)
+                or not re.fullmatch(r"[0-9][A-Za-z0-9!+_.-]{0,127}", item["version"])
+                or not isinstance(item["sha256"], str) or not SHA256.fullmatch(item["sha256"])):
+            raise ValueError
+        previous = item["name"]
+        names.add(previous)
+    if any(PY_REQUIREMENT.fullmatch(r)[1] not in names for r in requirements):
+        raise ValueError
+    if lock["pythonVersion"] != PY_VERSION or lock["platform"] != PY_PLATFORM:
+        raise PythonEnvironmentError(-32024)
+
+
 def environment_spec(spec):
-    if (not isinstance(spec, dict) or spec.keys() != {"mode", "source", "requirements"}
+    if (not isinstance(spec, dict) or spec.keys() - {"lock"} != {"mode", "source", "requirements"}
             or spec["mode"] not in ("isolated", "system-site") or spec["source"] not in ("wheelhouse", "pypi")
             or not isinstance(spec["requirements"], list) or not 1 <= len(spec["requirements"]) <= 128
             or any(not isinstance(r, str) or len(r) > 256 or not PY_REQUIREMENT.fullmatch(r)
                    for r in spec["requirements"])):
         raise ValueError
+    if "lock" in spec:
+        validate_python_lock(spec["lock"], spec["requirements"])
 
 
 # Ubuntu can supply python3-pip without ensurepip. Import the system tool in
@@ -2707,27 +2740,113 @@ def verify_interpreter(root, folder):
         raise ValueError
 
 
-def install_packages(root, folder, identity, check):
-    source = identity["source"]
+def python_index(source):
     if source == "wheelhouse":
         wheels = Path(os.environ["HOME"], ".jetanvil", "wheels")
         # Never let pip read an HTML link index, directory alias or symlink here.
-        if (wheels.is_symlink() or not wheels.is_dir() or wheels.stat().st_uid != os.geteuid()
+        if (wheels.parent.is_symlink() or not wheels.parent.is_dir()
+                or wheels.parent.stat().st_uid != os.geteuid() or stat.S_IMODE(wheels.parent.stat().st_mode) != 0o700
+                or wheels.is_symlink() or not wheels.is_dir() or wheels.stat().st_uid != os.geteuid()
                 or any(p.is_symlink() or not p.is_file() or p.suffix != ".whl" for p in wheels.iterdir())):
             raise PythonEnvironmentError(-32021)
-        index = ["--no-index", "--find-links=" + str(wheels)]
-    else:
-        index = ["--index-url=https://pypi.org/simple"]
+        return ["--no-index", "--find-links=" + str(wheels)]
+    return ["--index-url=https://pypi.org/simple"]
+
+
+def create_python_venv(root, folder, check):
     # The final path matters: generated console scripts embed an absolute interpreter.
     environment_command(["/usr/bin/python3", "-I", "-B", "-m", "venv", "--without-pip", str(root)],
                         root, check, -32020)
     verify_interpreter(root, folder)
-    pip = [str(root / "bin/python"), "-I", "-B", "-S", "-c", PIP_BOOTSTRAP, str(root), source,
-           "--isolated", "--disable-pip-version-check", "--no-input", "--no-cache-dir", "--retries=1"]
-    environment_command([*pip, "install", "--ignore-installed", "--only-binary=:all:", "--no-compile",
-                         *index, *identity["requirements"]], root, check, -32021)
+
+
+def run_pip(root, check, source, *args):
+    environment_command([str(root / "bin/python"), "-I", "-B", "-S", "-c", PIP_BOOTSTRAP, str(root), source,
+                         "--isolated", "--disable-pip-version-check", "--no-input", "--no-cache-dir",
+                         "--retries=1", *args], root, check, -32021)
+
+
+def wheel_lock(wheels, requirements, check):
+    """Use the selected archive's metadata and exact bytes, never its filename as a package assertion."""
+    from email.parser import BytesHeaderParser
+    from zipfile import BadZipFile, ZipFile
+    from zlib import error as CompressionError
+
+    packages = []
+    try:
+        for path in wheels.iterdir():
+            check()
+            if path.is_symlink() or not path.is_file() or path.suffix != ".whl" or len(packages) >= 512:
+                raise ValueError
+            with path.open("rb") as stream:
+                digest = hashlib.sha256()
+                while chunk := stream.read(1024 * 1024):
+                    digest.update(chunk)
+                    check()
+                with ZipFile(stream) as archive:
+                    metadata, = [item for item in archive.infolist()
+                                 if re.fullmatch(r"[^/]+\.dist-info/METADATA", item.filename)]
+                    if metadata.file_size > 8 * 1024 * 1024:
+                        raise ValueError
+                    headers = BytesHeaderParser().parsebytes(archive.read(metadata))
+                name, = headers.get_all("Name", [])
+                version, = headers.get_all("Version", [])
+                packages.append({"name": re.sub(r"[-_.]+", "-", str(name)).lower(),
+                                 "version": str(version), "sha256": digest.hexdigest()})
+        packages.sort(key=lambda p: p["name"])
+        lock = {"pythonVersion": PY_VERSION, "platform": PY_PLATFORM, "packages": packages}
+        validate_python_lock(lock, requirements)
+        return lock
+    except (BadZipFile, CompressionError, OSError, ValueError, RuntimeError, EOFError):
+        raise PythonEnvironmentError(-32021)
+
+
+def resolve_python_environment(project, spec):
+    """Resolve against the target interpreter without creating a persistent generation."""
+    check = environment_guard(True)
+    try:
+        with ExitStack() as stack:
+            for sig in (signal.SIGHUP, signal.SIGTERM):
+                stack.callback(signal.signal, sig, signal.signal(sig, disconnect_terminal))
+            home, _ = environment_home(stack)
+            index = python_index(spec["source"])
+            root = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=home, prefix=".jetanvil-resolve-")))
+            fd = os.open(root, DIR_FLAGS)
+            stack.callback(os.close, fd)
+            create_python_venv(root, fd, check)
+            wheels = root / "wheels"
+            run_pip(root, check, spec["source"], "download", "--only-binary=:all:", "--dest", str(wheels),
+                    *index, *spec["requirements"])
+            lock = wheel_lock(wheels, spec["requirements"], check)
+            return {"projectId": project["projectId"], "environment": project["environment"], "lock": lock}
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        raise PythonEnvironmentError(-32021)
+
+
+def install_packages(root, folder, identity, check):
+    source = identity["source"]
+    index = python_index(source)
+    create_python_venv(root, folder, check)
+    with ExitStack() as stack:
+        if "lock" in identity:
+            # Fetch only the approved pins, then resolve the original roots against
+            # this verified directory offline. Missing transitive wheels cannot fall
+            # back to the index. An extra unrelated pin fails the inventory check.
+            stage = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=root)))
+            pins = stage / "pins.txt"
+            pins.write_text("".join(f"{p['name']}=={p['version']} --hash=sha256:{p['sha256']}\n"
+                                    for p in identity["lock"]["packages"]), encoding="ascii")
+            wheels = stage / "wheels"
+            run_pip(root, check, source, "download", "--only-binary=:all:", "--require-hashes", "--no-deps",
+                    "--dest", str(wheels), *index, "-r", str(pins))
+            if wheel_lock(wheels, identity["requirements"], check) != identity["lock"]:
+                raise PythonEnvironmentError(-32021)
+            source = "wheelhouse"
+            index = ["--no-index", "--find-links=" + str(wheels)]
+        run_pip(root, check, source, "install", "--ignore-installed", "--only-binary=:all:", "--no-compile",
+                *index, *identity["requirements"])
     verify_interpreter(root, folder)
-    environment_command([*pip, "check"], root, check, -32021)
+    run_pip(root, check, source, "check")
     # System packages are optional at runtime; declared wheels and their
     # dependencies must always resolve inside this project's private prefix.
     if identity["mode"] == "system-site":
@@ -2784,30 +2903,38 @@ def environment_receipt(folder, identity, check):
     if any(PY_REQUIREMENT.fullmatch(r)[1] not in packages for r in identity["requirements"]):
         raise ValueError
     inventory = [{"name": name, "version": packages[name]} for name in sorted(packages)]
+    if "lock" in identity and inventory != [{"name": p["name"], "version": p["version"]}
+                                             for p in identity["lock"]["packages"]]:
+        raise ValueError
     return {"identity": identity, "packages": inventory, "sha256": digest.hexdigest()}
+
+
+def environment_home(stack):
+    home = Path(os.environ.get("HOME", ""))
+    if (not home.is_absolute() or home == Path("/") or home.resolve(strict=True) != home
+            or not str(home).isprintable() or ":" in str(home)):
+        raise ValueError
+    fd = os.open(home, DIR_FLAGS)
+    stack.callback(os.close, fd)
+    info = os.fstat(fd)
+    if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise ValueError
+    return home, fd
 
 
 def python_environment(project, spec, install=False):
     identity = {"version": 1, "pythonVersion": PY_VERSION, "projectId": project["projectId"],
                 "environment": project["environment"], **spec, "requirements": sorted(set(spec["requirements"]))}
     fingerprint = hashlib.sha256(canonical(identity)).hexdigest()
-    home = Path(os.environ.get("HOME", ""))
     parts = (".jetanvil", "environments", project["projectId"], project["environment"])
-    root = home.joinpath(*parts, fingerprint)
-    result = {"projectId": project["projectId"], "environment": project["environment"], "reused": False,
-              "pythonVersion": PY_VERSION, "directory": str(root), "fingerprint": fingerprint,
-              "status": "missing", "packages": []}
     check = environment_guard(install)
     try:
         with ExitStack() as stack:
-            if (not home.is_absolute() or home == Path("/") or home.resolve(strict=True) != home
-                    or not str(home).isprintable() or ":" in str(home)):
-                raise ValueError
-            parent = os.open(home, DIR_FLAGS)
-            stack.callback(os.close, parent)
-            home_info = os.fstat(parent)
-            if home_info.st_uid != os.geteuid() or home_info.st_mode & 0o022:
-                raise ValueError
+            home, parent = environment_home(stack)
+            root = home.joinpath(*parts, fingerprint)
+            result = {"projectId": project["projectId"], "environment": project["environment"], "reused": False,
+                      "pythonVersion": PY_VERSION, "directory": str(root), "fingerprint": fingerprint,
+                      "status": "missing", "packages": []}
             for part in parts:
                 parent = directory(stack, parent, part, install)
                 if parent is None:
@@ -2842,7 +2969,10 @@ def python_environment(project, spec, install=False):
                 raise ValueError
             try:
                 install_packages(root, folder, identity, check)
-                receipt = environment_receipt(folder, identity, check)
+                try:
+                    receipt = environment_receipt(folder, identity, check)
+                except ValueError:
+                    raise PythonEnvironmentError(-32021)
                 check()
                 atomic_write(folder, ENV_RECEIPT, canonical(receipt))
             except BaseException:
@@ -3329,7 +3459,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.22",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.23",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
@@ -3346,7 +3476,7 @@ class Session:
                 return packet(rid, code=-32018, message="Invalid runtime, terminal or process session.")
         if self.process_used:
             return packet(rid, code=-32017, message="This connection is dedicated to a process.")
-        if method in (ENV_INSPECT, ENV_INSTALL):
+        if method in (ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE):
             if self.transfer is not None or self.job is not None or self.frame is not None:
                 return packet(rid, code=-32023, message="Another operation is active.")
             try:
@@ -3354,7 +3484,11 @@ class Session:
                     raise ValueError
                 project_identity_params(params)
                 spec = {k: v for k, v in params.items() if k not in ("projectId", "environment")}
+                if method == ENV_RESOLVE and "lock" in spec:
+                    raise ValueError
                 environment_spec(spec)
+                if method == ENV_RESOLVE:
+                    return packet(rid, result=resolve_python_environment(params, spec))
                 return packet(rid, result=python_environment(params, spec, method == ENV_INSTALL))
             except ValueError:
                 return packet(rid, code=-32602, message="Invalid Python environment parameters.")

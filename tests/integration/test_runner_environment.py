@@ -8,6 +8,8 @@ import subprocess
 import time
 from pathlib import Path
 
+import pytest
+
 from fixture_wheel import wheel
 from test_runner_artifacts import session
 from test_runner_process import START, launch, read, stop
@@ -16,6 +18,7 @@ from test_runner_workspace import BOOTSTRAP, BUNDLE, DEV, INIT
 
 INSPECT = "environment.inspect"
 INSTALL = "environment.install"
+RESOLVE = "environment.resolve"
 SPEC = {"mode": "isolated", "source": "wheelhouse", "requirements": ["demo-pkg>=1.0,<2"]}
 REQUEST = {"projectId": FIRST, "environment": DEV, **SPEC}
 
@@ -149,26 +152,28 @@ def test_offline_transitive_direct_reference_is_rejected(tmp_path):
         assert call(INSPECT, REQUEST)["status"] == "missing"
 
 
-def test_shutdown_during_install_removes_only_incomplete_generation(tmp_path):
+@pytest.mark.parametrize("operation", [INSTALL, RESOLVE])
+def test_shutdown_removes_only_incomplete_work(tmp_path, operation):
     wheel(tmp_path)
     with session(tmp_path) as call:
         root = Path(call(INSPECT, REQUEST)["directory"])
+    pattern = str(root.relative_to(tmp_path)) if operation == INSTALL else ".jetanvil-resolve-*"
     with subprocess.Popen(["/usr/bin/python3", "-I", "-B", "-S", "-u", "-c", BOOTSTRAP], cwd=tmp_path,
                           env={"HOME": str(tmp_path), "PATH": ""}, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
         try:
             child.stdin.write(json.dumps(BUNDLE).encode() + b"\n")
-            for rid, (method, params) in enumerate((INIT, (INSTALL, REQUEST))):
+            for rid, (method, params) in enumerate((INIT, (operation, REQUEST))):
                 rpc = {"jsonrpc": "2.0", "id": rid, "method": method, "params": params}
                 child.stdin.write(json.dumps(rpc).encode() + b"\n")
             child.stdin.flush()
             deadline = time.monotonic() + 4
-            while not (root / "pyvenv.cfg").exists() and time.monotonic() < deadline:
+            while not list(tmp_path.glob(pattern + "/pyvenv.cfg")) and time.monotonic() < deadline:
                 time.sleep(0.005)
-            assert root.is_dir()
+            assert list(tmp_path.glob(pattern + "/pyvenv.cfg"))
             child.stdin.close()
             assert child.wait(timeout=2) == 0 and not child.stderr.read()
-            assert not root.exists()
+            assert not list(tmp_path.glob(pattern))
         finally:
             if child.poll() is None:
                 child.kill()

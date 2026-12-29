@@ -25,13 +25,11 @@
     "generator": { "$ref": "#/$defs/LockGenerator" },
     "sources": {
       "type": "object",
-      "minProperties": 1,
       "propertyNames": { "$ref": "#/$defs/LockRef" },
       "additionalProperties": { "$ref": "#/$defs/LockSource" }
     },
     "targets": {
       "type": "object",
-      "minProperties": 1,
       "propertyNames": { "$ref": "#/$defs/LockRef" },
       "additionalProperties": { "$ref": "#/$defs/LockTarget" }
     },
@@ -47,9 +45,15 @@
     },
     "resolutions": {
       "type": "object",
-      "minProperties": 1,
       "propertyNames": { "$ref": "#/$defs/LockRef" },
       "additionalProperties": { "$ref": "#/$defs/LockResolution" }
+    },
+    "python": {
+      "description": "Managed Python wheel closures by environment. The source records provenance and never grants network access.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/LockEnvironment" },
+      "additionalProperties": { "$ref": "#/$defs/PythonLockEntry" }
     },
     "integrity": {
       "description": "Digest of the canonical document with the entire integrity member omitted.",
@@ -62,7 +66,77 @@
       }
     }
   },
+  "if": { "properties": { "resolutions": { "type": "object", "maxProperties": 0 } } },
+  "then": {
+    "required": ["python"],
+    "properties": {
+      "python": {},
+      "sources": { "type": "object", "maxProperties": 0 },
+      "targets": { "type": "object", "maxProperties": 0 },
+      "packages": { "type": "object", "maxProperties": 0 },
+      "artifacts": { "type": "object", "maxProperties": 0 }
+    }
+  },
+  "else": {
+    "properties": {
+      "sources": { "type": "object", "minProperties": 1 },
+      "targets": { "type": "object", "minProperties": 1 }
+    }
+  },
   "$defs": {
+    "LockEnvironment": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_-]*$",
+      "not": { "enum": ["constructor", "prototype"] }
+    },
+    "PythonLockEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "source", "requirements", "lock", "digest"],
+      "properties": {
+        "mode": { "enum": ["isolated", "system-site"] },
+        "source": { "enum": ["wheelhouse", "pypi"] },
+        "requirements": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 256,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*(?:(?:<=|>=|==|<|>)[0-9]+(?:\\.[0-9]+)*(?:,(?:<=|>=|==|<|>)[0-9]+(?:\\.[0-9]+)*)*)?$"
+          }
+        },
+        "lock": { "$ref": "#/$defs/PythonWheelLock" },
+        "digest": { "$ref": "#/$defs/LockDigest" }
+      }
+    },
+    "PythonWheelLock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pythonVersion", "platform", "packages"],
+      "properties": {
+        "pythonVersion": { "type": "string", "pattern": "^3\\.[0-9]{1,3}\\.[0-9]{1,3}$" },
+        "platform": { "type": "string", "pattern": "^linux-[a-z0-9][a-z0-9._-]{0,63}$" },
+        "packages": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 512,
+          "items": { "$ref": "#/$defs/LockedWheel" }
+        }
+      }
+    },
+    "LockedWheel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "sha256"],
+      "properties": {
+        "name": { "type": "string", "maxLength": 256, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        "version": { "type": "string", "pattern": "^[0-9][A-Za-z0-9!+_.-]{0,127}$" },
+        "sha256": { "$ref": "#/$defs/LockDigest" }
+      }
+    },
     "LockRef": {
       "type": "string",
       "maxLength": 256,
@@ -221,12 +295,7 @@
         "digest"
       ],
       "properties": {
-        "environment": {
-          "type": "string",
-          "maxLength": 64,
-          "pattern": "^[a-z][a-z0-9_-]*$",
-          "not": { "enum": ["constructor", "prototype"] }
-        },
+        "environment": { "$ref": "#/$defs/LockEnvironment" },
         "targetRef": { "$ref": "#/$defs/LockRef" },
         "requirementsDigest": { "$ref": "#/$defs/LockDigest" },
         "isolation": { "$ref": "#/$defs/LockIsolation" },

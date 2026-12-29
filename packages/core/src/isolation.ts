@@ -63,7 +63,7 @@ function compare(a: Bound, b: Bound) {
   }
   return 0;
 }
-function overlap(requirements: Requirement[]): "unknown" | "empty" | "possible" {
+function overlap(requirements: Pick<Requirement, "kind" | "version">[]): "unknown" | "empty" | "possible" {
   let lower: Bound | undefined, upper: Bound | undefined;
   let unknown = false;
   for (const item of requirements) {
@@ -99,6 +99,14 @@ function overlap(requirements: Requirement[]): "unknown" | "empty" | "possible" 
   )
     return "empty";
   return unknown ? "unknown" : "possible";
+}
+
+/** Reuse the declaration comparator for numeric releases. pip checks other PEP 440 forms. */
+export function conflictsWithPythonVersion(bounds: string, version: string) {
+  return overlap([
+    { kind: "python", version: bounds },
+    { kind: "python", version: "==" + version.split("+", 1)[0] },
+  ]) === "empty";
 }
 
 /** Evaluate all selected and protected environments together. Do not upgrade a shared package to repair one request. */

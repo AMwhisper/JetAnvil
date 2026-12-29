@@ -9,6 +9,7 @@ export type LockUrl = string;
 export type LockVersionString = string;
 export type LockRefs = LockRef[];
 export type LockDigest = string;
+export type LockEnvironment = string;
 export type LockPhase = "build" | "deploy" | "run" | "verify";
 
 /**
@@ -32,6 +33,12 @@ export interface LockV1 {
   };
   resolutions: {
     [k: string]: LockResolution;
+  };
+  /**
+   * Managed Python wheel closures by environment. The source records provenance and never grants network access.
+   */
+  python?: {
+    [k: string]: PythonLockEntry;
   };
   /**
    * Digest of the canonical document with the entire integrity member omitted.
@@ -98,7 +105,7 @@ export interface LockArtifact {
  * Selected graph for one environment and target. Dependencies can differ across resolutions of the same package.
  */
 export interface LockResolution {
-  environment: string;
+  environment: LockEnvironment;
   targetRef: LockRef;
   requirementsDigest: LockDigest;
   isolation: LockIsolation;
@@ -137,4 +144,29 @@ export interface LockEdge {
   kind: "depends_on" | "pre_depends_on";
   relationId?: LockRef;
   group?: number;
+}
+export interface PythonLockEntry {
+  mode: "isolated" | "system-site";
+  source: "wheelhouse" | "pypi";
+  /**
+   * @minItems 1
+   * @maxItems 128
+   */
+  requirements: [string, ...string[]];
+  lock: PythonWheelLock;
+  digest: LockDigest;
+}
+export interface PythonWheelLock {
+  pythonVersion: string;
+  platform: string;
+  /**
+   * @minItems 1
+   * @maxItems 512
+   */
+  packages: [LockedWheel, ...LockedWheel[]];
+}
+export interface LockedWheel {
+  name: string;
+  version: string;
+  sha256: LockDigest;
 }

@@ -33,9 +33,9 @@ import {
 } from "./process.ts";
 import {
   environmentRequest,
+  environmentResolution,
   environmentResult,
   type PythonEnvironmentRequest,
-  type PythonEnvironmentResult,
 } from "./python-environment.ts";
 import { deviceSample, type DeviceMonitor } from "./telemetry.ts";
 import type { DeviceCandidate } from "./runner.ts";
@@ -63,8 +63,10 @@ export type RemoteWorkspace = {
 };
 
 type WorkspaceMethod = "workspace.status" | "workspace.prepare";
+type EnvironmentMethod = "environment.inspect" | "environment.install" | "environment.resolve";
 type Method =
   | WorkspaceMethod
+  | EnvironmentMethod
   | ProjectMethod
   | ProcessMethod
   | "initialize"
@@ -72,8 +74,6 @@ type Method =
   | "device.inspect"
   | "device.sample"
   | "project.inspect"
-  | "environment.inspect"
-  | "environment.install"
   | (typeof artifactMethods)[number]
   | JobMethod;
 const required = [
@@ -107,9 +107,12 @@ const rpcReasons: Record<number, string> = {
   [-32019]:
     "Cannot verify the remote release or read its application lock. Check permissions and /proc/locks.",
   [-32020]: "Python environment support is unavailable. Check python3-venv and pip on the device.",
-  [-32021]: "Python dependency installation failed. Check package versions, wheel availability and storage.",
+  [-32021]:
+    "Python dependency installation failed. Check package versions, wheel availability, locked hashes and storage.",
   [-32022]: "Python environment is missing or has changed. Check the installation and directory permissions.",
   [-32023]: "Python environment is busy. Wait for installation to finish and check running sessions.",
+  [-32024]:
+    "Python lock requires a different interpreter version or platform. Check the selected lock and SSH host.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
@@ -249,6 +252,7 @@ function handshake(value: unknown) {
     inspection: methods.includes("project.inspect"),
     monitoring: methods.includes("device.sample"),
     environments: methods.includes("environment.inspect") && methods.includes("environment.install"),
+    pythonLocks: methods.includes("environment.resolve"),
     processes: processMethods.every((method) => methods.includes(method)),
   };
 }
@@ -356,6 +360,7 @@ export class SSHConnection {
   #inspection = false;
   #monitoring = false;
   #environments = false;
+  #pythonLocks = false;
   #monitor?: DeviceMonitor;
   #processes = false;
   #graceful = false;
@@ -394,6 +399,7 @@ export class SSHConnection {
     this.#inspection = capabilities.inspection;
     this.#monitoring = capabilities.monitoring;
     this.#environments = capabilities.environments;
+    this.#pythonLocks = capabilities.pythonLocks;
     this.#processes = capabilities.projects && capabilities.processes;
     if (this.#error || child.exitCode !== null)
       throw this.#error ?? new Error("SSH Runner closed during initialization.");
@@ -572,39 +578,52 @@ export class SSHConnection {
     );
   }
 
-  #requireEnvironments() {
+  #requireEnvironments(locked: boolean) {
     if (!this.connected) throw new Error("Connect to the SSH host first.");
     if (!this.#environments) throw new Error("SSH Runner lacks Python environment support.");
+    if (locked && !this.#pythonLocks) throw new Error("SSH Runner lacks Python dependency lock support.");
   }
 
   inspectEnvironment(input: PythonEnvironmentRequest, signal?: AbortSignal) {
-    return this.#environment("environment.inspect", input, signal);
+    return this.#environment("environment.inspect", input, signal, (request, value) =>
+      environmentResult(request, value, "environment.inspect"),
+    );
   }
 
   installEnvironment(input: PythonEnvironmentRequest, signal?: AbortSignal) {
-    return this.#environment("environment.install", input, signal);
+    return this.#environment("environment.install", input, signal, (request, value) =>
+      environmentResult(request, value, "environment.install"),
+    );
   }
 
-  /** Hashing a large venv can take minutes. Separate cancellable checks and all
-   * installations so interrupting one will never drop the parent or its PTYs. */
-  async #environment(
-    method: "environment.inspect" | "environment.install",
+  resolveEnvironment(input: PythonEnvironmentRequest, signal?: AbortSignal) {
+    return this.#environment("environment.resolve", input, signal, environmentResolution);
+  }
+
+  /** Use independent channels for pip and cancellable checks. Interrupting
+   * either must leave the parent connection and its active PTYs running. */
+  async #environment<T>(
+    method: EnvironmentMethod,
     input: PythonEnvironmentRequest,
-    signal?: AbortSignal,
-  ): Promise<PythonEnvironmentResult> {
-    this.#requireEnvironments();
+    signal: AbortSignal | undefined,
+    parse: (request: PythonEnvironmentRequest, value: unknown) => T,
+  ): Promise<T> {
     if (signal?.aborted) throw canceled();
     const request = environmentRequest(input);
-    const decode = (value: unknown) => environmentResult(request, value, method);
+    if (method === "environment.resolve" && request.lock)
+      throw new Error("Resolve Python dependencies from requirements without an existing lock.");
+    const locked = method === "environment.resolve" || !!request.lock;
+    this.#requireEnvironments(locked);
+    const decode = (value: unknown) => parse(request, value);
     if (method === "environment.inspect" && !signal) return this.#request(method, request, decode);
 
     const scope = [request.projectId, request.environment, method].join("/");
     const { channel, lifetime, dispose } = this.#session(scope, signal);
     try {
       await channel.connect(lifetime);
-      channel.#requireEnvironments();
-      // Only the installer owns child processes that need a graceful EOF.
-      channel.#graceful = method === "environment.install";
+      channel.#requireEnvironments(locked);
+      // Both resolution and installation own a pip subprocess.
+      channel.#graceful = method !== "environment.inspect";
       return await channel.#request(method, request, decode, lifetime);
     } finally {
       await dispose();
@@ -642,7 +661,7 @@ export class SSHConnection {
     if (typeof onOutput !== "function") throw new Error("Expected a terminal output handler.");
     if (signal?.aborted) throw canceled();
     const request = validateProcessRequest(input);
-    if (request.pythonEnvironment) this.#requireEnvironments();
+    if (request.pythonEnvironment) this.#requireEnvironments(!!request.pythonEnvironment.lock);
     const scope = [request.projectId, request.environment, request.mode === "shell" ? "shell" : "app"].join(
       "/",
     );
@@ -650,7 +669,7 @@ export class SSHConnection {
     try {
       await channel.connect(lifetime);
       if (!channel.#processes) throw new Error("Dedicated SSH Runner lacks process management support.");
-      if (request.pythonEnvironment) channel.#requireEnvironments();
+      if (request.pythonEnvironment) channel.#requireEnvironments(!!request.pythonEnvironment.lock);
       channel.#graceful = true;
       return await startRemoteProcess(
         request,

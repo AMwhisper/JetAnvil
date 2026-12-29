@@ -2,6 +2,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import type {
   EnvironmentView,
+  PythonVersionView,
+  VersionsView,
   ExplorerRow,
   ExplorerView,
   FoundationView,
@@ -506,4 +508,153 @@ it("keeps monitor lifecycle controls independent of release actions and marks st
   expect(error).toContain("Retry");
   expect(error).toContain("Last sample · 12:07:04 UTC");
   expect(error).toContain("Show terminal");
+});
+
+const current = {
+  digest: "d".repeat(64),
+  pythonVersion: "3.10.12",
+  platform: "linux-aarch64",
+  source: "pypi",
+  packages: [{ name: "demo-util", version: "2.0", sha256: "e".repeat(64) }],
+} satisfies PythonVersionView;
+const prior = { digest: "1".repeat(64), label: "demo-util 1.9" };
+const versions: VersionsView = { state: "locked", frozen: false, current, history: [prior] };
+const proposal: NonNullable<VersionsView["proposal"]> = {
+  kind: "update",
+  target: {
+    ...current,
+    digest: "f".repeat(64),
+    packages: [{ name: "demo-util", version: "2.1", sha256: "2".repeat(64) }],
+  },
+  changes: [
+    { name: "demo-util", from: "2.0", to: "2.1" },
+    { name: "new", to: "1.1" },
+    { name: "old", from: "1.9" },
+    { name: "rebuilt", from: "0.8", to: "0.8", repacked: true },
+  ],
+};
+
+it("separates portable lock evidence, remote installation state and per-member history", () => {
+  const html = environment({ versions, status: "missing" });
+  for (const label of [
+    "Missing",
+    "jetanvil.lock",
+    "Locked",
+    "Current lock",
+    "Python 3.10.12",
+    "linux-aarch64",
+    "PyPI",
+    current.digest,
+    current.packages[0]!.sha256,
+    "demo-util==2.0",
+    "Check for updates",
+    "Previous locks · 1",
+    prior.label,
+    "Preview rollback",
+  ])
+    expect(html).toContain(label);
+  expect(html).not.toMatch(/Apply update|Reusable on next launch/);
+  const unlocked = environment({ versions: { state: "unlocked", frozen: false, history: [] } });
+  expect(unlocked).toContain("Preview lock");
+  expect(unlocked).not.toContain("Check for updates");
+  const offline = environment({ versions }, { ssh: { connected: false } });
+  expect(offline).toContain("Current lock");
+  expect(offline).not.toMatch(/Check for updates|Preview rollback|Apply lock|Install dependencies/);
+});
+
+it.each([
+  ["lock", "Lock preview", "Apply lock"],
+  ["update", "Update preview", "Apply update"],
+  ["rollback", "Rollback preview", "Roll back"],
+] as const)("requires review and approval before %s", (kind, title, button) => {
+  const html = environment({ versions: { ...versions, proposal: { ...proposal, kind } } });
+  for (const label of [
+    title,
+    button,
+    "Discard preview",
+    "Proposed lock",
+    proposal.target.digest,
+    proposal.target.packages[0]!.sha256,
+    "2.0 → 2.1",
+    "Add 1.1",
+    "Remove 1.9",
+    "0.8 · Wheel hash changed",
+    "Running sessions keep their current interpreter.",
+  ])
+    expect(html).toContain(label);
+  expect(html).toContain('disabled="">Install dependencies');
+  expect(html).not.toMatch(/Check for updates|Preview rollback/);
+});
+
+it("blocks installation for mismatched locks but still allows an explicit update outside frozen mode", () => {
+  const stale: VersionsView = { ...versions, state: "stale", blocked: "Review requirements." };
+  const html = environment({ versions: stale });
+  expect(html).toContain("Review requirements.");
+  expect(html).toContain('disabled="">Check environment');
+  expect(html).toContain('disabled="">Install dependencies');
+  expect(html).toContain('class="secondary">Check for updates');
+  for (const item of [
+    { ...stale, frozen: true },
+    { ...stale, state: "invalid" as const },
+    { ...versions, frozen: true },
+  ]) {
+    const readOnly = environment({ versions: { ...item, proposal } });
+    expect(readOnly).toContain(item.frozen ? "Frozen" : "Invalid");
+    expect(readOnly).not.toMatch(/Check for updates|Preview rollback|Apply update|Discard preview/);
+  }
+  expect(environment({ versions: { ...versions, frozen: true } })).toContain(
+    'class="primary">Install dependencies',
+  );
+  expect(environment({ versions }, { dirty: true })).toContain('disabled="">Check for updates');
+});
+
+it.each(["resolving", "applying", "restoring"] as const)("allows cancellation while %s", (busy) => {
+  const html = environment(
+    { versions: { ...versions, busy, proposal: busy === "resolving" ? undefined : proposal } },
+    {
+      discovery: { allowed: true, devices: [], busy: "environment" },
+    },
+  );
+  expect(html).toContain('class="stop">Cancel</button>');
+  expect(html).toContain('disabled="">Check environment');
+  expect(html).not.toMatch(/Apply update|Discard preview|Check for updates/);
+});
+
+it("only requests restart for running Python sessions with a different selection", () => {
+  const show = (appLock: string | undefined, shellLock: string, status: "running" | "exited" = "running") =>
+    render({
+      selected: second.key,
+      pinned: true,
+      rows: [
+        first,
+        {
+          ...second,
+          app: { ...second.app!, pythonLock: appLock, status },
+          shell: { ...second.shell!, pythonLock: shellLock, status },
+          dependencies: { ...python, versions },
+        },
+      ],
+    });
+  const html = show("unlocked", prior.digest);
+  expect(html).toContain("Restart it to use this selection.");
+  expect(html).toContain("Close and reopen it to use this selection.");
+  for (const noChange of [
+    show(undefined, current.digest),
+    show(current.digest, current.digest),
+    show("unlocked", prior.digest, "exited"),
+  ])
+    expect(noChange).not.toContain("different dependencies");
+});
+it("escapes errors and distinguishes source-only previews from package changes", () => {
+  const html = environment({
+    versions: {
+      ...versions,
+      error: "Failed <unexpected>",
+      message: "Review <changes>",
+      proposal: { ...proposal, changes: [] },
+    },
+  });
+  expect(html).toContain("Package versions and wheel hashes are unchanged");
+  expect(html).toContain("Failed &lt;unexpected&gt;");
+  expect(html).toContain("Review &lt;changes&gt;");
 });

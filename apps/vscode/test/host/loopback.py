@@ -316,6 +316,7 @@ Host ja-loopback ja-untrusted
             wheel(remote, "ja_leaf")
             for version in ("1.0", "2.0"):
                 wheel(remote, "ja_fixture", version, "ja-leaf==1.0")
+            wheel(remote, "ja_fixture", "1.1", "ja-leaf==1.0").rename(remote / "next.whl")
             env["JETANVIL_PROCESS_TEST"] = "1"
         if args.projects is not None:
             env["JETANVIL_PROJECT_TEST"] = json.dumps([str(Path(p).resolve(strict=True)) for p in args.projects])

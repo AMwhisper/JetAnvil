@@ -1,4 +1,5 @@
 import type { EnvironmentView, ExplorerRow, ViewMessage, ViewState } from "../src/protocol.ts";
+import { PythonVersions } from "./python-versions.tsx";
 import { Chevron } from "./ui.tsx";
 
 type Assessments = EnvironmentView["assessments"];
@@ -97,7 +98,10 @@ export function PythonEnvironment({
   const managed = mode !== "system" && requirements.length > 0 && status !== "blocked" && status !== "empty";
   const observed = managed && connected && row.member;
   const busy = status === "installing" || status === "checking";
-  const locked = state.loading || state.dirty || !!state.discovery?.busy || busy;
+  const { versions } = environment;
+  const locked = state.loading || state.dirty || !!state.discovery?.busy || busy || !!versions?.busy;
+  const pendingReview = !!versions?.proposal;
+  const blocked = !!versions?.blocked;
   const ready = status === "ready";
   const [label, tone] = states[status];
   return (
@@ -115,7 +119,7 @@ export function PythonEnvironment({
         {observed && (
           <button
             className="secondary"
-            disabled={locked}
+            disabled={locked || blocked || pendingReview}
             onClick={() => send({ type: "environmentAction", action: "check", key: row.key })}
           >
             Check environment
@@ -147,7 +151,7 @@ export function PythonEnvironment({
           <div className="controls environment-install">
             <select
               aria-label="Package source"
-              disabled={locked}
+              disabled={locked || pendingReview || versions?.state === "invalid"}
               value={source}
               onChange={(event) =>
                 send({
@@ -169,7 +173,7 @@ export function PythonEnvironment({
               <span className="warning">Allows downloads from PyPI on the SSH host</span>
             )}
             {ready ? (
-              <span className="succeeded">Reusable on next launch</span>
+              !blocked && !pendingReview && <span className="succeeded">Reusable on next launch</span>
             ) : busy && state.discovery?.busy === "environment" ? (
               <button className="stop" onClick={() => send({ type: "cancelProbe" })}>
                 {status === "installing" ? "Cancel installation" : "Cancel check"}
@@ -177,7 +181,7 @@ export function PythonEnvironment({
             ) : (
               <button
                 className="primary"
-                disabled={locked || status === "changed"}
+                disabled={locked || blocked || pendingReview || status === "changed"}
                 onClick={() => send({ type: "environmentAction", action: "install", key: row.key })}
               >
                 Install dependencies
@@ -190,13 +194,16 @@ export function PythonEnvironment({
               jetanvil.yaml.
             </div>
           )}
-          {(status === "unchecked" || status === "missing") && (
+          {!blocked && !pendingReview && (status === "unchecked" || status === "missing") && (
             <div className="muted">
               Starting, debugging or opening a shell can also install missing packages after confirmation.
             </div>
           )}
           <EnvironmentDetails environment={environment} />
         </>
+      )}
+      {versions && row.member && managed && (
+        <PythonVersions versions={versions} row={row} connected={connected} disabled={locked} send={send} />
       )}
     </section>
   );

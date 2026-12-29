@@ -1,0 +1,260 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseProjectV2, parseLock, withPythonLock, type EnvironmentRequest } from "@jetanvil/core";
+import type { PythonEnvironmentRequest, PythonEnvironmentResult } from "@jetanvil/controller";
+import { ProjectEnvironments } from "../src/environments.ts";
+import { PythonVersions } from "../src/python-lock.ts";
+import { parseMessage } from "../src/bridge.ts";
+
+const roots: string[] = [];
+const projectId = "c3754b22-febc-4924-acc3-5231097a58ee";
+const environment = "dev";
+const request: EnvironmentRequest = {
+  projectId,
+  environment,
+  settings: { dependencies: { run: [{ kind: "python", name: "demo", version: ">=1" }] } },
+};
+const spec = { mode: "isolated", source: "wheelhouse", requirements: ["demo>=1"] } as const;
+const wheel = (version: string, hash = "a") => ({
+  pythonVersion: "3.10.12",
+  platform: "linux-x86_64",
+  packages: [{ name: "demo", version, sha256: hash.repeat(64) }],
+});
+afterEach(async () => {
+  for (const dir of roots.splice(0)) await rm(dir, { recursive: true, force: true });
+});
+
+async function fixture() {
+  const dir = await mkdtemp(join(tmpdir(), "ja-lock-"));
+  roots.push(dir);
+  const path = join(dir, "jetanvil.lock");
+  const stored = new Map<string, unknown>();
+  const storage = {
+    get: (key: string) => stored.get(key),
+    update: async (key: string, value: unknown) => {
+      stored.set(key, structuredClone(value));
+    },
+  } as Parameters<PythonVersions["load"]>[0];
+  const fresh = async (input = request) => {
+    const item = new PythonVersions(input, join(dir, "jetanvil.yaml"));
+    await item.load(storage);
+    return item;
+  };
+  const observe = async (r: PythonEnvironmentRequest): Promise<PythonEnvironmentResult> => ({
+    projectId,
+    environment,
+    pythonVersion: r.lock!.pythonVersion,
+    directory: "/tmp/venv",
+    status: "ready",
+    fingerprint: "b".repeat(64),
+    reused: false,
+    packages: r.lock!.packages,
+  });
+  let lock = wheel("1.0");
+  const client = {
+    installEnvironment: vi.fn(observe),
+    inspectEnvironment: vi.fn(observe),
+    resolveEnvironment: vi.fn(async (_r: PythonEnvironmentRequest) => ({ projectId, environment, lock })),
+  };
+  const versions = await fresh();
+  const signal = new AbortController().signal;
+  const preview = async (version: string, hash = "a") => {
+    lock = wheel(version, hash);
+    await versions.resolve(client, { ...spec, requirements: [...spec.requirements] }, signal);
+    return versions.view.proposal?.target.digest;
+  };
+  const guard = vi.fn();
+  const apply = (digest: string, check = async () => {}) =>
+    versions.apply(client, digest, signal, check, guard);
+  return { versions, path, preview, apply, client, stored, storage, fresh, signal, guard };
+}
+
+it("previews before writing and only changes the chosen Python partition", async () => {
+  const { versions, path, preview, apply, client, fresh } = await fixture();
+  const first = (await preview("1.0"))!;
+  expect(versions.view.proposal?.kind).toBe("lock");
+  await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(apply("0".repeat(64))).rejects.toThrow(/preview/);
+  expect(client.installEnvironment).not.toHaveBeenCalled();
+  await apply(first);
+  expect((await fresh()).current?.digest).toBe(first);
+  const text = await readFile(path, "utf8");
+  expect(parseLock(text).python?.dev?.lock.packages[0].version).toBe("1.0");
+  expect(await preview("1.0")).toBeUndefined();
+  expect(versions.view.message).toMatch(/up to date/);
+  const second = (await preview("1.0", "b"))!;
+  expect(second).not.toEqual(first);
+  expect(versions.view.proposal?.changes[0]?.repacked).toBe(true);
+  await apply(second);
+  const reopened = await fresh();
+  expect(reopened.rollback(first)).toBe(true);
+  expect(reopened.view.proposal?.kind).toBe("rollback");
+  await reopened.apply(
+    client,
+    first,
+    new AbortController().signal,
+    async () => {},
+    () => {},
+  );
+  expect(await readFile(path, "utf8")).toBe(text);
+  expect(client.inspectEnvironment).toHaveBeenCalledTimes(1);
+  expect(client.installEnvironment).toHaveBeenCalledTimes(2);
+  expect(reopened.view.history.map((h) => h.digest)).toEqual([second]);
+});
+it("keeps the current lock if the target is damaged or an installation fails", async () => {
+  const { versions, path, preview, apply, client } = await fixture();
+  const first = (await preview("1"))!;
+  await apply(first);
+  const second = (await preview("2"))!;
+  client.installEnvironment.mockRejectedValueOnce(Error("Missing wheel"));
+  await expect(apply(second)).rejects.toThrow("Missing wheel");
+  expect(parseLock(await readFile(path, "utf8")).python!.dev!.digest).toBe(first);
+  await apply(second);
+  expect(versions.rollback(first)).toBe(true);
+  client.inspectEnvironment.mockImplementationOnce(async (r) => ({
+    projectId,
+    environment,
+    pythonVersion: r.lock!.pythonVersion,
+    directory: "/tmp/bad",
+    status: "changed",
+    packages: [],
+    reused: false,
+    fingerprint: "d".repeat(64),
+  }));
+  await expect(apply(first)).rejects.toThrow(/missing or changed/);
+  expect(parseLock(await readFile(path, "utf8")).python!.dev!.digest).toBe(second);
+});
+it("guards against stale approvals, competing local writers and a replaced manifest", async () => {
+  const { path, preview, apply, versions, guard } = await fixture();
+  const first = (await preview("1"))!;
+  await writeFile(path + ".writing", "other");
+  await expect(apply(first)).rejects.toMatchObject({ code: "EEXIST" });
+  expect(await readFile(path + ".writing", "utf8")).toBe("other");
+  await rm(path + ".writing");
+  guard
+    .mockImplementationOnce(() => {})
+    .mockImplementationOnce(() => {})
+    .mockImplementationOnce(() => {
+      throw Error("Session lost");
+    });
+  await expect(apply(first)).rejects.toThrow(/Session lost/);
+  await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(readFile(path + ".writing")).rejects.toMatchObject({ code: "ENOENT" });
+  await apply(first);
+  const second = (await preview("2"))!;
+  let checks = 0;
+  await expect(
+    apply(second, async () => {
+      if (++checks === 2) await writeFile(path, "other");
+    }),
+  ).rejects.toThrow(/changed/);
+  expect(await readFile(path, "utf8")).toBe("other");
+  expect(await versions.unchanged()).toBe(false);
+});
+it("does not follow a symlink or silently replace a corrupt or foreign lock", async () => {
+  const { path, fresh } = await fixture();
+  const foreign = withPythonLock(undefined, "fe3c4000-9dde-4772-9ec4-d54c794bc240", environment, {
+    ...spec,
+    requirements: ["demo>=1"],
+    lock: wheel("1"),
+  });
+  await writeFile(path, JSON.stringify(foreign));
+  expect((await fresh()).view.state).toBe("invalid");
+  await writeFile(path, "{");
+  expect((await fresh()).mutable).toBe(false);
+  await rm(path);
+  await symlink(path + ".absent", path);
+  expect((await fresh()).view.state).toBe("invalid");
+});
+it("requires matching frozen pins, refuses edits and ignores stale or forged history", async () => {
+  const { preview, apply, fresh, stored, client, signal } = await fixture();
+  const frozen = { ...request, settings: { ...request.settings, lock: { mode: "frozen" as const } } };
+  expect((await fresh(frozen)).view.blocked).toMatch(/Frozen/);
+  await apply((await preview("1"))!);
+  await apply((await preview("2"))!);
+  const readOnly = await fresh(frozen);
+  expect(readOnly.view.state).toBe("locked");
+  expect(readOnly.mutable).toBe(false);
+  await expect(readOnly.resolve(client, { ...spec, requirements: ["demo>=1"] }, signal)).rejects.toThrow(
+    /read-only/,
+  );
+  const stale = await fresh({
+    ...request,
+    settings: { dependencies: { run: [{ kind: "python", name: "demo", version: "==3" }] } },
+  });
+  expect(stale.view.state).toBe("stale");
+  expect(stale.view.history).toEqual([]);
+  const [entry] = [...stored.values()][0] as { digest: string }[];
+  entry!.digest = "e".repeat(64);
+  expect((await fresh()).view.history).toEqual([]);
+});
+it("limits local history to five previous locks", async () => {
+  const { preview, apply, fresh } = await fixture();
+  for (let i = 1; i <= 7; i++) await apply((await preview(String(i)))!);
+  expect((await fresh()).view.history.map((h) => h.label)).toEqual([
+    "demo 6",
+    "demo 5",
+    "demo 4",
+    "demo 3",
+    "demo 2",
+  ]);
+});
+it("allows only a revisioned opaque digest, never pins, local paths or commands, in apply requests", () => {
+  const key = projectId + "/dev",
+    digest = "b".repeat(64);
+  const raw = {
+    type: "environmentAction",
+    action: "apply",
+    key,
+    revision: 17,
+    digest,
+    lock: wheel("1"),
+    path: "/etc",
+    command: "ignored",
+  };
+  expect(parseMessage(raw, 17)).toEqual({ type: raw.type, action: "apply", key, digest });
+  expect(parseMessage({ ...raw, digest: "invalid" }, 17)).toBeUndefined();
+  expect(parseMessage({ ...raw, action: "rollback" }, 16)).toBeUndefined();
+});
+it("binds frozen launches to the verified lock and requires explicit network selection", async () => {
+  const { path, storage, client, signal } = await fixture();
+  const env = new ProjectEnvironments();
+  const key = projectId + "/" + environment;
+  const project = parseProjectV2(
+    JSON.stringify({
+      version: 2,
+      project: { id: projectId, name: "example" },
+      environment,
+      dependencies: request.settings.dependencies,
+      lock: { mode: "frozen" },
+    }),
+  );
+  env.configure(project, environment, join(path, "..", "jetanvil.yaml"));
+  await env.loadLocks(storage);
+  const entry = env.get(key)!;
+  await expect(entry.update(client, true, signal)).rejects.toThrow(/Frozen/);
+  expect(client.installEnvironment).not.toHaveBeenCalled();
+  const doc = withPythonLock(undefined, projectId, environment, {
+    ...spec,
+    source: "pypi",
+    requirements: ["demo>=1"],
+    lock: wheel("2.0"),
+  });
+  await writeFile(path, JSON.stringify(doc));
+  await env.loadLocks(storage);
+  expect(entry.blocked).toBeUndefined();
+  expect(entry.versions?.mutable).toBe(false);
+  await entry.update(client, true, signal);
+  expect(client.installEnvironment.mock.calls[0]![0]).toMatchObject({
+    source: "wheelhouse",
+    lock: wheel("2.0"),
+  });
+  env.setSource(key, "pypi");
+  expect(entry.spec).toMatchObject({ source: "pypi", lock: wheel("2.0") });
+  await writeFile(path, "{}");
+  await env.loadLocks(storage);
+  await expect(entry.update(client, true, signal)).rejects.toThrow(/Cannot verify/);
+  expect(client.installEnvironment).toHaveBeenCalledTimes(1);
+});

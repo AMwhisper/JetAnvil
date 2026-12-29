@@ -67,6 +67,19 @@ export class ProjectDelivery {
     }
   }
 
+  lockStatus() {
+    const lock = this.python?.versions?.activeDocument;
+    if (!lock) return "Not created";
+    try {
+      checkLock(lock, this.project, this.environment);
+      return "Requirements match";
+    } catch {
+      return this.python?.versions?.view.state === "locked"
+        ? "Python locked · review other dependencies"
+        : "Needs review";
+    }
+  }
+
   get pending() {
     return this.approved && !this.approved.current ? this.approved : undefined;
   }
