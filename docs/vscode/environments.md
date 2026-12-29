@@ -32,9 +32,15 @@ dependencies:
 
 1. 目标 Linux 主机需提供 `/usr/bin/python3` 3.10+、标准库 `venv` 和系统 pip。验证使用 Ubuntu 22.04、Python 3.10.12 与 pip 22.0.2。扩展使用系统 pip 在私有环境中安装，无需给环境预装 pip。
 2. **Offline wheels** 是默认选项。使用 SSH 账号在**目标主机**准备 `~/.jetanvil/wheels/`。首次创建可用 `(umask 077 && mkdir -p ~/.jetanvil/wheels)`。请核实 `~/.jetanvil` 及其环境目录归该账号所有、权限为 `0700`。wheel 目录中仅放该账号信任的普通 `.whl` 文件及全部传递依赖，不能混放索引页面、子目录或符号链接。示例需要一份满足 23.x 的 `packaging` wheel 和一份满足 24 或更高版本的 wheel。原生扩展需要匹配目标机的 Python ABI 和架构。
-3. 若允许目标机联网，可在当前工程行选择 **PyPI**。确认时会显示来源。Runner 只从 PyPI 的 HTTPS 索引及其文件主机下载 wheel。没有从离线模式自动切换到网络的机制。断开连接后默认恢复离线来源。安装的包可以用 SSH 账号的权限执行代码，确认前请检查来源及名称。
+3. 若允许目标机联网，可在当前工程行选择 **PyPI**。确认时会显示来源。Runner 只从 PyPI 的 HTTPS 索引及其文件主机下载 wheel。缺少离线文件时不会自动切换来源。安装的包可以用 SSH 账号的权限执行代码，确认前请检查来源及名称。
 4. 在受信任的窗口连接主机。选择工程，点击 **Check environment**。**Missing** 时选择 **Install dependencies**，在 VS Code 原生确认框核对主机、成员、环境与版本。该操作可在发布文件之前执行。**Deploy Files** 只发布文件。选择另一行可以准备该工程，无需切换当前编辑的成员。
 5. **Ready** 表示本次校验通过。展开 **Environment details** 查看解释器、指纹和已安装版本。新启动的 Python 应用、`pdb` 和 Bash 都绑定相应解释器，可在终端运行 `python -c "print(__import__('sys').prefix)"` 对照目录。二进制入口保持原来的启动方式。
+
+## 重连时的来源选择
+
+从 0.2.41 开始，VS Code 在当前工作区按 SSH 目标、工程 UUID 和环境名记录 **Package source**。在 **PyPI** 和 **Offline wheels** 之间切换即可更新偏好。首次使用、换到新目标或保存的值无效时，默认使用离线 wheel。旧版本没有保存来源，升级后需要为原先使用 PyPI 的环境选择一次 **PyPI**，再点击 **Check environment**。
+
+扩展按连接时使用的 SSH 别名或地址、端口、配置文件路径和跳板划分目标。若 SSH 别名改指另一台机器且这些设置保持不变，先检查来源。打开 Device Explorer 会重新检查实际环境，重连不会自动下载或安装依赖。偏好只保存在 VS Code 工作区状态中，项目配置和锁文件都不能自行打开联网下载。
 
 ## 复用、更新与失败处理
 

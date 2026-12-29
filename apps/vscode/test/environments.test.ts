@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
+import { parseProjectV2 } from "@jetanvil/core";
 import { inspectWorkspace } from "@jetanvil/discovery/workspace";
 import type {
   PythonEnvironmentRequest as Request,
@@ -37,6 +38,90 @@ function fixture() {
   };
   return { env, client, signal: new AbortController().signal };
 }
+function preferences(scope: string, values = new Map<string, unknown>()) {
+  return {
+    scope,
+    storage: {
+      get: <T>(key: string, fallback?: T) => (values.has(key) ? values.get(key) : fallback) as T,
+      update: async (key: string, value: unknown) => {
+        values.set(key, value);
+      },
+    },
+  };
+}
+
+it("restores an explicit source across reconnects and reloads but never restores approval or observations", async () => {
+  const { env, client, signal } = fixture();
+  const preferencesA = preferences("A");
+  const open = (target: ProjectEnvironments, prefs = preferencesA) =>
+    target.configure(a!.project, a!.environment.name, "unused", catalog, prefs);
+  const manifest = env.get(first)!.signature;
+  open(env);
+  env.setSource(first, "pypi");
+  const prior = env.get(first)!;
+  await env.rememberSource(prior);
+  await prior.update(client, true, signal);
+  env.reset();
+  expect(env.get(first)!.view.source).toBe("wheelhouse");
+  open(env);
+  const restored = env.get(first)!;
+  expect(restored).not.toBe(prior);
+  expect(restored.view).toMatchObject({ status: "unchecked", source: "pypi" });
+  expect(restored.view.directory).toBeUndefined();
+  expect(restored.signature).toBe(manifest);
+  expect(env.get(second)!.view.source).toBe("wheelhouse");
+  client.inspectEnvironment.mockClear();
+  await env.inspectAll(client, signal);
+  expect(client.inspectEnvironment).toHaveBeenCalledTimes(2);
+  expect(client.inspectEnvironment).toHaveBeenCalledWith(
+    expect.objectContaining({ projectId: a!.project.id, source: "pypi" }),
+    signal,
+  );
+  expect(client.installEnvironment).toHaveBeenCalledTimes(1);
+  const reopened = new ProjectEnvironments();
+  open(reopened);
+  expect(reopened.get(first)!.spec!.source).toBe("pypi");
+  open(reopened, { ...preferencesA, scope: "B" });
+  expect(reopened.get(first)!.spec!.source).toBe("wheelhouse");
+  open(reopened, preferences("A"));
+  expect(reopened.get(first)!.spec!.source).toBe("wheelhouse");
+  open(reopened);
+  expect(reopened.get(first)!.spec!.source).toBe("pypi");
+  reopened.setSource(first, "wheelhouse");
+  await reopened.rememberSource(reopened.get(first)!);
+  await reopened.rememberSource(prior);
+  reopened.reset();
+  open(reopened);
+  expect(reopened.get(first)!.spec!.source).toBe("wheelhouse");
+});
+
+it("keeps different environments independent and rejects invalid saved sources", async () => {
+  const env = new ProjectEnvironments();
+  const values = new Map<string, unknown>();
+  const prefs = preferences("host", values);
+  const project = parseProjectV2(
+    JSON.stringify({
+      version: 2,
+      project: { id: a!.project.id, name: "demo" },
+      defaultEnvironment: "dev",
+      defaults: { dependencies: { run: [{ kind: "python", name: "packaging" }] } },
+      environments: { dev: {}, release: {} },
+    }),
+  );
+  const open = (name: string) => {
+    env.configure(project, name, "unused", undefined, prefs);
+    return env.get(project.id + "/" + name)!;
+  };
+  const dev = open("dev");
+  env.setSource(dev.key, "pypi");
+  await env.rememberSource(dev);
+  expect(open("release").spec!.source).toBe("wheelhouse");
+  expect(open("dev").spec!.source).toBe("pypi");
+  expect([...values.values()]).toEqual(["pypi"]);
+  values.set([...values.keys()][0]!, "https://other");
+  env.reset();
+  expect(open("dev").spec!.source).toBe("wheelhouse");
+});
 it("keeps the source and observations scoped to a current member, plan and host", async () => {
   const { env, client, signal } = fixture();
   const rows = [

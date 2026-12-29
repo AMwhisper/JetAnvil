@@ -288,8 +288,8 @@ export function resolveRosProvider(
   if (!member || member.project.id === projectId)
     throw Error("Choose a different active workspace member as the ROS 2 provider: " + alias + ".");
   const config = member.environment.settings;
-  if (config.build?.system !== "colcon" || config.build.location === "target")
-    throw Error("The ROS 2 provider must publish a local colcon build: " + alias + ".");
+  if (config.build?.system !== "colcon")
+    throw Error("The ROS 2 provider must publish a colcon build: " + alias + ".");
   if ((config.target?.rosDistribution ?? "humble") !== (settings.target?.rosDistribution ?? "humble"))
     throw Error("The ROS 2 distribution must match the provider " + alias + ".");
   return member;

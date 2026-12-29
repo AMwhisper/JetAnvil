@@ -57,7 +57,7 @@ function DependencyChecks({ items, ready }: { items: Assessments; ready: boolean
         These checks compare declared requirements.
         {ready && " See Environment details for installed versions."}
         {items.some(({ key }) => !key.startsWith("python:")) &&
-          " System and ROS 2 packages require manual setup."}
+          " Check system and ROS 2 packages separately in Device Explorer."}
       </div>
       <DependencyList items={items} />
     </details>
@@ -172,7 +172,7 @@ export function PythonEnvironment({
                 ~/.jetanvil/wheels
               </code>
             ) : (
-              <span className="warning">Allows downloads from PyPI on the SSH host</span>
+              <span className="warning">The SSH host downloads from PyPI only after confirmation.</span>
             )}
             {ready ? (
               !blocked &&
@@ -194,6 +194,9 @@ export function PythonEnvironment({
                 Install dependencies
               </button>
             )}
+          </div>
+          <div className="muted">
+            This workspace remembers the package source for each SSH target, project and environment.
           </div>
           {differentLock && (
             <div className="warning">

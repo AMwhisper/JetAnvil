@@ -255,7 +255,7 @@ export class ProjectDelivery {
     const approved = this.verified;
     if (!approved?.previous) throw Error("Verify the active release first.");
     try {
-      const { target, sources, root, debugSources } = await this.inputs(signal);
+      const { target, sources, root, debugSources } = await this.inputs(signal, client);
       const binding = await this.deploymentBinding();
       const latest = await new ProjectTransport(client, root).preview(
         target,
@@ -314,13 +314,13 @@ export class ProjectDelivery {
     return this.project;
   }
 
-  async runBuild(signal: AbortSignal, onLog: (line: string) => void) {
+  async runBuild(signal: AbortSignal, onLog: (line: string) => void, target?: SSHConnection) {
     if (!this.build?.plan) throw Error("Select a supported build system in jetanvil.yaml.");
     this.clear();
     await this.checkConfig();
     const sources = await projectInputs(this.root, this.settings);
     signal.throwIfAborted();
-    await this.build.run(sources, signal, onLog);
+    await this.build.run(sources, signal, onLog, target);
     await this.checkConfig();
   }
 
@@ -333,7 +333,7 @@ export class ProjectDelivery {
     }
   }
 
-  private async inputs(signal: AbortSignal, architecture?: string) {
+  private async inputs(signal: AbortSignal, client: SSHConnection, architecture?: string) {
     await this.checkSaved();
     // Always rescan, including on confirmation. A newly included source must invalidate the old plan.
     signal.throwIfAborted();
@@ -344,7 +344,7 @@ export class ProjectDelivery {
       environment: this.environment,
       directory: this.view.directory,
     };
-    const built = await this.build?.verified(sources, signal, architecture);
+    const built = await this.build?.verified(sources, signal, architecture, client);
     return {
       target,
       sources: built?.sources ?? sources,
@@ -363,7 +363,7 @@ export class ProjectDelivery {
     const approved = this.pending;
     if (this.view.blocked || (write && !approved)) throw Error(this.view.blocked ?? "Preview changes again.");
     this.clear();
-    const { target, sources, root } = await this.inputs(signal, architecture);
+    const { target, sources, root } = await this.inputs(signal, client, architecture);
     const binding = await this.deploymentBinding();
     const metadata =
       write && approved?.current

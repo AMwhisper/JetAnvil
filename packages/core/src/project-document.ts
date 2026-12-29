@@ -152,15 +152,13 @@ function assess(config: ProjectV2, name: string, layer: Layer, report: Fail): Ex
   const origin = (field: string) => origins[field] ?? path + field;
   const fail: Fail = (field, msg, code) => report(origin(field), msg, code);
   checkTasks(settings, fail);
-  // Validate only after inheritance. Keep declarations for future backends editable.
-  if (settings.build?.location !== "target") {
-    try {
-      projectBuildPlan(settings);
-    } catch (error) {
-      const issue = error instanceof ProjectConfigError && error.issues[0];
-      if (!issue) throw error;
-      fail(issue.path, issue.message, issue.code);
-    }
+  // Validate both hosts after inheritance, before any connection or build approval.
+  try {
+    projectBuildPlan(settings);
+  } catch (error) {
+    const issue = error instanceof ProjectConfigError && error.issues[0];
+    if (!issue) throw error;
+    fail(issue.path, issue.message, issue.code);
   }
   const { target, capabilities, inference, models, isolation, deployment } = settings;
   const { runtime } = settings;

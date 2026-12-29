@@ -41,7 +41,7 @@ export async function inspectProjectRos(
 ) {
   const settings = project.environments.get(environment)!.settings;
   const adapter = project.source.version === 2 && project.source.adapters?.ros2;
-  const colcon = settings.build?.system === "colcon" && settings.build.location !== "target";
+  const colcon = settings.build?.system === "colcon";
   const enabled = colcon || !!settings.runtime?.ros2 || settings.runtime?.type === "ros2";
   if (!enabled && !adapter) return;
   const view: RosView = {

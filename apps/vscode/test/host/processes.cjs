@@ -726,6 +726,18 @@ module.exports = async function processes({
   checks.push(
     "Stable mark survived reconnect · Cancel by default · explicit single release deletion preserved both links and venv",
   );
+  // Inspect a different source without resolving, installing or downloading packages.
+  assert.equal(await command("deviceExplorer", envIntent("source", "first", "pypi")), true);
+  await command("sshDisconnect");
+  await command("sshReconnect");
+  assert.equal(deps("first").source, "pypi");
+  assert.equal(deps("first").status, "missing");
+  assert.equal(deps("second").source, "wheelhouse");
+  assert.equal(deps("second").directory, prefixes.second);
+  assert.equal(await act("select", "first"), true);
+  assert.equal(await command("deviceExplorer", envIntent("source", "first", "wheelhouse")), true);
+  assert.equal((await command("deviceExplorer", envIntent("check", "first"))).directory, prefixes.first);
+  checks.push("Reconnect restored each member's package source and rechecked the locked environment");
   await command("sshDisconnect");
   checks.push(
     "Disconnect reaped both applications and cleared logs. Reconnect restored both versions without launch approval.",

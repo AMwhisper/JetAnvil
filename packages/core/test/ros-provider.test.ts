@@ -20,7 +20,7 @@ function members(clientPatch = {}, providerPatch = {}) {
   ]);
 }
 
-it("selects only the named active local colcon provider, with Humble as the default", () => {
+it("selects only the named active colcon provider, with Humble as the default", () => {
   const plan = resolveWorkspace(workspace, members({ target: {} }));
   expect(plan.ok).toBe(true);
   const [dashboard, sensors] = plan.members;
@@ -35,11 +35,18 @@ it("selects only the named active local colcon provider, with Humble as the defa
   ).toBeUndefined();
 });
 
+it("accepts a verified target colcon provider", () => {
+  const plan = resolveWorkspace(workspace, members({}, { build: { system: "colcon", location: "target" } }));
+  expect(plan.ok).toBe(true);
+  expect(
+    resolveRosProvider(plan.members[0]!.environment.settings, client.project.id, plan.members)?.alias,
+  ).toBe("sensors");
+});
+
 it.each([
   [{ runtime: { ros2: { provider: "missing" } } }, {}, "different active workspace member"],
   [{ runtime: { ros2: { provider: "dashboard" } } }, {}, "different active workspace member"],
-  [{}, { build: { system: "python" } }, "local colcon build"],
-  [{}, { build: { system: "colcon", location: "target" } }, "local colcon build"],
+  [{}, { build: { system: "python" } }, "colcon build"],
   [{}, { target: { rosDistribution: "jazzy" } }, "distribution must match"],
 ])(
   "surfaces invalid providers as issues even with a valid interface binding %#",

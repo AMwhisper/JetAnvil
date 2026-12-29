@@ -55,6 +55,7 @@ import {
 } from "./foundation.ts";
 import { PreviewClient } from "./client.ts";
 import { inspectProjectRos } from "./ros-workspace.ts";
+import { RosInstallation } from "./ros-install.ts";
 import { WorkspaceBuilds } from "./project-build.ts";
 import { ProjectDelivery, directoryError, deliveryReview, deliverySummary } from "./project-delivery.ts";
 import { LoginTerminal } from "./login-terminal.ts";
@@ -80,6 +81,7 @@ import type {
   OrchestrationMessage,
   UserManagerMessage,
   AptMessage,
+  RosInstallMessage,
   RegistryMessage,
   EnvironmentMessage,
   MonitorMessage,
@@ -137,6 +139,7 @@ class Workspace {
   private readonly approvedRoots = new Set<string>();
   private readonly directories = new Map<string, string>();
   private readonly builds = new WorkspaceBuilds();
+  private readonly rosInstallation = new RosInstallation();
   private readonly releaseDiff: ReleaseDiffDocuments;
   private delivery?: ProjectDelivery;
   private readonly debugpy = new DebugpySetup();
@@ -367,6 +370,7 @@ class Workspace {
       if (intent?.type === "serviceAction") return this.serviceAction(intent);
       if (intent?.type === "releaseAction") return this.releaseAction(intent);
       if (intent?.type === "projectUninstall") return this.uninstallProject(intent.key);
+      if (intent?.type === "rosInstall") return this.manageRos(intent);
       if (intent?.type === "aptAction") return this.aptAction(intent);
       if (intent?.type === "registryAction") return this.registryAction(intent);
       if (intent?.type === "environmentAction") return this.environmentAction(intent);
@@ -722,6 +726,11 @@ class Workspace {
           error: this.forwardingError,
         };
       this.environments.decorate(foundation.explorer);
+      explorer.rosInstall = this.rosInstallation.view(
+        this.delivery,
+        this.remote.client,
+        foundation.alias ?? state.project,
+      );
       this.decorateHealth(
         foundation.explorer.rows,
         !state.loading && !this.probe && !this.confirming && state.revision === this.revision,
@@ -925,6 +934,8 @@ class Workspace {
   }
 
   private async resetConnection() {
+    this.rosInstallation.clear();
+    void this.builds.disconnect();
     this.debugpy.clear();
     this.releaseDiff.clear();
     this.delivery?.clearDetails();
@@ -932,7 +943,9 @@ class Workspace {
     this.forwardingError = undefined;
     if (
       this.probe &&
-      ["environment", "apt", "process", "explorer", "service", "files"].includes(this.probe.kind)
+      ["environment", "apt", "rosInstall", "process", "explorer", "service", "files"].includes(
+        this.probe.kind,
+      )
     )
       this.cancelProbe();
     this.monitoring.bind(undefined, false);
@@ -1371,6 +1384,7 @@ class Workspace {
                 this.current.foundation.lock = this.delivery.lockStatus();
                 this.delivery.clear("Python lock changed. Preview changes to publish a new version.");
               }
+              await this.rememberPythonSource(entry);
             }
             return result;
           }
@@ -1488,7 +1502,7 @@ class Workspace {
       description: p.version,
       detail:
         apt.declarations
-          .filter((d) => d.name === p.name && d.phase !== "build")
+          .filter((d) => d.name === p.name && (d.phase !== "build" || d.targetBuild))
           .map((d) => d.owner)
           .join(", ") || "Dependency added by APT",
     }));
@@ -1511,10 +1525,78 @@ class Workspace {
       "APT · " + host + " · Verified " + plan.install.map((p) => p.name + "=" + p.version).join(", ");
     this.output.appendLine(line);
     for (const key of new Set(
-      apt.definition.declarations.filter((d) => d.phase !== "build").map((d) => d.owner),
+      apt.definition.declarations.filter((d) => d.phase !== "build" || d.targetBuild).map((d) => d.owner),
     ))
       this.sessions.logs.event(key, line);
     return result;
+  }
+
+  private async manageRos(intent: RosInstallMessage) {
+    const state = this.current;
+    const delivery = this.delivery;
+    const client = this.remote.client;
+    const host = this.remote.label;
+    if (
+      !workspace.isTrusted ||
+      !state?.foundation?.explorer?.rosInstall ||
+      state.tab !== "device" ||
+      state.dirty ||
+      !client?.connected ||
+      !host ||
+      !delivery?.ros ||
+      this.confirming
+    )
+      return;
+
+    const reply = await this.deviceOperation(
+      "rosInstall",
+      async (signal) => {
+        const validate = async () => {
+          await delivery.savedProject();
+          await this.validateRequirements(signal);
+          if (delivery !== this.delivery || client !== this.remote.client || !workspace.isTrusted)
+            throw Error("Device or project changed. Preview ROS 2 again.");
+        };
+        await validate();
+        if (intent.action === "install") {
+          const plan = this.rosInstallation.review(delivery, client, intent.digest);
+          const option = {
+            label: "Install ROS 2 " + plan.distribution,
+            description: host + " · " + plan.architecture,
+            detail:
+              plan.packages!.length +
+              " signed packages · /opt/ros/" +
+              plan.distribution +
+              " · " +
+              intent.digest.slice(0, 12),
+          };
+          this.confirming = true;
+          try {
+            const choice = await window.showQuickPick(
+              [{ label: "Cancel" }, option, ...plan.packages!.map((label) => ({ label }))],
+              {
+                title: "JetAnvil · Install a shared ROS 2 environment on " + host + "?",
+                placeHolder:
+                  "Review the versions below. Requires root. Existing installations will be preserved.",
+              },
+            );
+            if (choice !== option) return;
+          } finally {
+            this.confirming = false;
+          }
+          await validate();
+          await this.requireTarget(signal);
+        }
+        const result = await this.rosInstallation.run(delivery, client, intent, signal, (line) => {
+          if (line) this.output.appendLine("ROS 2 · " + host + " · " + line);
+          if (this.current) this.publish(this.current, false);
+        });
+        this.output.appendLine("ROS 2 · " + host + " · " + (result.error ?? result.status));
+        return result;
+      },
+      false,
+    );
+    return reply?.result;
   }
 
   private async aptAction(intent: AptMessage) {
@@ -1547,7 +1629,7 @@ class Workspace {
   }
 
   /** Check declared deployment/runtime prerequisites before writes or stopping an existing process. */
-  private async prepareTarget(key: string, phase: "deploy" | "run", signal: AbortSignal) {
+  private async prepareTarget(key: string, phase: "build" | "deploy" | "run", signal: AbortSignal) {
     const apt = this.environments.apt;
     await this.requireTarget(signal, apt?.affects(key, phase) ? apt : undefined);
     if (!apt?.affects(key, phase)) return;
@@ -1569,6 +1651,16 @@ class Workspace {
     if (needed.every((d) => plan.packages.some((p) => p.name === d.name && p.status === "installed"))) return;
     if (!(await this.approveApt(apt, plan.digest, signal)))
       throw Error("System package installation canceled. Review System packages in Device Explorer.");
+  }
+
+  private async rememberPythonSource(entry: ProjectEnvironment) {
+    try {
+      await this.environments.rememberSource(entry);
+    } catch {
+      void window.showWarningMessage(
+        "JetAnvil could not save the Python package source. Check the selection after reconnecting.",
+      );
+    }
   }
 
   private async environmentAction(intent: EnvironmentMessage) {
@@ -1603,6 +1695,7 @@ class Workspace {
       if (changed && entry.versions?.current && this.delivery?.key === key)
         this.delivery.clear("Package source changed. Preview changes to verify the selected environment.");
       this.publish({ ...state, revision: ++this.revision });
+      await this.rememberPythonSource(entry);
       return true;
     }
     if (
@@ -3239,18 +3332,25 @@ class Workspace {
       return;
 
     const selection = this.selection;
+    const target = build.plan.location === "target" ? this.remote.client : undefined;
+    if (build.plan.location === "target" && !target) {
+      void window.showWarningMessage("Connect to the ARM64 SSH device before building.");
+      return;
+    }
+    const host = target ? this.remote.label + " · Linux/arm64" : build.view.host;
     const tag = [state.project, state.environment, build.plan.system].join(" · ");
     const option = {
       label: "Build Project",
-      description: build.view.host + " · " + delivery.root,
+      description: host + " · " + delivery.root,
       detail: build.plan.commands.map(({ argv }) => JSON.stringify(argv)).join(" → "),
     };
     this.confirming = true;
     try {
       const answer = await window.showQuickPick([option, { label: "Cancel" }], {
         title: "JetAnvil · Build " + tag + "?",
-        placeHolder:
-          "Build scripts run with your account permissions on the extension host. Only build trusted code.",
+        placeHolder: target
+          ? "Upload selected files and run build scripts as the SSH user? Only build trusted code."
+          : "Build scripts run with your account permissions on the extension host. Only build trusted code.",
       });
       if (answer !== option) return;
     } finally {
@@ -3261,15 +3361,24 @@ class Workspace {
     const reply = await this.deviceOperation("build", async (signal) => {
       await this.checkMember(delivery, selection);
       signal.throwIfAborted();
-      this.output.appendLine(tag + " · Building on " + build.view.host);
+      if (target) {
+        if (target !== this.remote.client) throw Error("The SSH build device changed.");
+        await this.prepareTarget(delivery.key, "build", signal);
+      }
+      this.output.appendLine(tag + " · Building on " + host);
       let last = 0;
-      await delivery.runBuild(signal, (line) => {
-        if (signal.aborted || delivery !== this.delivery || !this.current) return;
-        this.output.appendLine(line);
-        if (Date.now() - last < 100) return;
-        last = Date.now();
-        this.publish(this.current, false);
-      });
+      await delivery.runBuild(
+        signal,
+        (line) => {
+          if (signal.aborted || delivery !== this.delivery || !this.current) return;
+          this.output.appendLine(line);
+          if (Date.now() - last < 100) return;
+          last = Date.now();
+          this.publish(this.current, false);
+        },
+        target,
+      );
+      if (target && target !== this.remote.client) throw Error("The SSH build device changed.");
       await this.checkMember(delivery, selection);
       signal.throwIfAborted();
       this.output.appendLine(
@@ -4063,7 +4172,14 @@ class Workspace {
           );
           foundation.delivery = this.delivery.view;
           this.explorer.configure(project, env, catalog, this.directories);
-          this.environments.configure(project, env, file.fsPath, catalog);
+          const scope = this.remote.checkpointScope;
+          this.environments.configure(
+            project,
+            env,
+            file.fsPath,
+            catalog,
+            scope ? { scope, storage: this.context.workspaceState } : undefined,
+          );
           await this.environments.loadLocks(this.context.workspaceState);
           if (revision !== this.revision) return;
           this.delivery.python = this.environments.get(this.delivery.key);
@@ -4279,6 +4395,7 @@ class Workspace {
     if (m.type === "serviceAction") return this.serviceAction(m);
     if (m.type === "releaseAction") return this.releaseAction(m);
     if (m.type === "projectUninstall") return this.uninstallProject(m.key);
+    if (m.type === "rosInstall") return this.manageRos(m);
     if (m.type === "aptAction") return this.aptAction(m);
     if (m.type === "registryAction") return this.registryAction(m);
     if (m.type === "environmentAction") return this.environmentAction(m);

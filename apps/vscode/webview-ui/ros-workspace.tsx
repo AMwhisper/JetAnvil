@@ -80,7 +80,7 @@ export function RosWorkspace({ ros }: { ros: RosView }) {
           </dl>
         ) : (
           <div className="muted">
-            Runtime inactive. Configure runtime.ros2 or a local colcon build to enable ROS 2.
+            Runtime inactive. Configure runtime.ros2 or a colcon build to enable ROS 2.
           </div>
         )}
         {ros.blocked && (

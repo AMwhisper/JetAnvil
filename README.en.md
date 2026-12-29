@@ -4,7 +4,7 @@
 
 **JetAnvil is an open-source remote development platform for NVIDIA Jetson.** From VS Code on an Ubuntu workstation, inspect device dependencies, build projects, deploy changed files over SSH and debug Python and C++ side by side. Run projects in separate terminals or as systemd user services. Python scripts and prebuilt programs can run without an AI model.
 
-**VS Code extension 0.2.40** · [Git status and local time](#restore-a-deployment) · [Uninstall a remote project](#uninstall-a-remote-project)
+**VS Code extension 0.2.41** · [Build on Jetson](#build-two-projects-on-jetson) · [Git status and local time](#restore-a-deployment) · [Uninstall a remote project](#uninstall-a-remote-project)
 
 **8 of 12 [roadmap milestones](#roadmap) have shipped**, from background services in P2.25 through workspace orchestration in P2.32. Recent releases improved Jetson compatibility, local editing and deployment management. Remote desktop access (P2.33) remains paused.
 
@@ -42,14 +42,14 @@
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in 0.2.40 |
+| Goal | Available in 0.2.41 |
 | --- | --- |
 | Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
 | Check a workspace | Select project environments by profile and verify UUIDs, interface bindings, target constraints and file selections |
 | Match JetPack releases | Compare 19 JetPack, channel and L4T combinations. Check the module, memory, Ubuntu and declared CUDA, TensorRT and cuDNN versions |
 | Manage system packages | Combine APT requirements for the active profile, compare installed and candidate versions, and install missing packages and their dependencies after approval |
 | Manage ROS 2 workspaces | Discover packages from `package.xml`, review dependency order, build with colcon and set the distribution, domain ID and interface release for applications, terminals and services |
-| Build projects | Select Python, CMake or a custom command per environment. Follow the log, inspect artifact hashes and publish the results with selected sources |
+| Build projects | On the Linux extension host or the ARM64 SSH device, select Python, CMake or a custom command per environment. Follow the log, inspect artifact hashes and publish the results with selected sources |
 | Publish project files | Give each project and environment a dedicated directory, compare files by SHA-256 and upload only changed content. After verification, switch that directory’s `current` link |
 | Manage projects on one device | Compare deployed and running releases in **Device Explorer**, inspect PIDs and logs, and switch between application, debugger and Bash terminals |
 | Monitor a device | Track CPU and GPU usage, memory, temperature, CPU and GPU clocks and power across the last 60 samples, even when no application or inference task is running |
@@ -124,8 +124,8 @@ Projects that declare only capabilities support configuration checks and depende
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. To build from source, use Node.js 24 or 26 and run `npm ci` and `npm run vsix` from the repository root. Git does not include the generated `dist/` directory. If you already have the VSIX, use **Extensions → … → Install from VSIX…** or verify and install it from the command line.
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.40.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.40.vsix
+(cd dist && sha256sum -c jetanvil-0.2.41.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.41.vsix
 ```
 
 ### Work from the sidebar
@@ -203,7 +203,16 @@ Open the [two-project APT example](examples/apt/jetanvil.workspace.yaml) with **
 2. Switch to `conflict`. The second project now requires `python3 <<3.10`. The two requirements have no overlap, so the panel shows **Blocked** even offline.
 3. Select `workstation` for Ubuntu amd64 or `orin` for Orin Nano 8GB. Connect via SSH and choose **Check packages** to compare installed versions, candidates and the proposed APT transaction.
 
-For your own projects, add explicit `kind: apt` entries to `dependencies.deploy`, `run` or `verify`. Every project requesting a missing package must opt in with `isolation.system.allowChanges: true` before you can choose **Install missing**. Deploying or launching a project can also prompt for missing dependencies in the corresponding phase. **Every system installation requires separate confirmation. Package scripts can run as root.** JetAnvil accepts only plans that add packages and preserve installed versions. Rolling back a release leaves system packages in place. See [version constraints, device permissions and isolated testing](docs/vscode/apt.md).
+For your own projects, add explicit `kind: apt` entries to `dependencies.deploy`, `run` or `verify`. With `build.location: target`, APT entries in `dependencies.build` also enter the device conflict checks and the pre-build installation plan. Every project requesting a missing package must opt in with `isolation.system.allowChanges: true` before you can choose **Install missing**. Deploying or launching a project can also prompt for missing dependencies in the corresponding phase. **Every system installation requires separate confirmation. Package scripts can run as root.** JetAnvil accepts only plans that add packages and preserve installed versions. Rolling back a release leaves system packages in place. See [version constraints, device permissions and isolated testing](docs/vscode/apt.md).
+
+### Build two projects on Jetson
+
+The Orin Nano Super replay test used `target.architecture: arm64` and `target.rosDistribution: jazzy` in both environments. The workstation did not need Jazzy. The bundled Humble example still builds locally by default.
+
+1. **Prepare the device.** Select a ROS 2 member, connect over SSH and use **Device Explorer → ROS 2 → Check ROS 2** offline. If Jazzy is missing on Ubuntu 24.04 ARM64, connect as root and choose **Preview installation**. Review the package names, versions, size and digest fetched online. **Install ROS 2…** requires native mode, `isolation.system.allowChanges: true` and an unfrozen lock. JetAnvil checks signed indexes and archive hashes, tests the staged installation and publishes to `/opt/ros/jazzy`. Existing installations and system dpkg records are preserved. Removing a project leaves the shared underlay in place. See [requirements and scope](docs/vscode/ros2.md#检查和安装设备上的-ros-2).
+2. **Deploy the provider first.** In the `comm_node` environment, use `build: { system: colcon, location: target, source: src/interface, directory: ros }`. Select the interface package in the file groups and prepare the compiler on the device. Review the sources and commands. Choose **Build → Preview Changes → Deploy Files** and verify the release in **Device Explorer**.
+3. **Deploy the client.** For Autoaim_2026, use `build: { system: python, location: target, directory: wheels }` and `runtime.ros2: { provider: comm_node, domainId: 42 }`. Set domain ID 42 on the provider too. Declare runtime dependencies such as PyYAML and NumPy in both environments. Publishing a wheel does not install it. Replay starts from the deployed Python source.
+4. **Run the receiver before the replay client.** Builds run as the SSH user in a temporary directory. Artifacts return to the extension host for SHA-256 verification. Deployment needs separate confirmation. Rebuild before publishing after a reconnect. The test exchanged frame numbers and digests over a Unix socket and checked ROS 2 messages with a local serialization round trip.
 
 ### Build and share ROS 2 interfaces
 
@@ -213,7 +222,7 @@ The [ROS 2 example](examples/ros2/jetanvil.workspace.yaml) has a multi-package w
 2. Prepare ROS 2 Humble and the required packages on both hosts. Review the scripts and choose **Project Actions → Build**. Colcon creates one merged install on the Linux extension host. Check **Build artifacts** in the project overview. Choose **Device → Connect via SSH**, then **Project Actions → Preview Changes → Deploy Files** to publish the source and `ros/`. Choose **Start** to run `telemetry_reader/check_reading`. It decodes one message and exits.
 3. Select [dashboard](examples/ros2/client/jetanvil.yaml), build its wheel and deploy to the same host. Refresh **Device Explorer**. Check the `sensors` release under **ROS 2 client** in the project overview and choose **Start** to print the interface path and reading. Use **Project Actions → Project Shell** and run `ros2 pkg prefix telemetry_interfaces`. Look for that same release ID in the path. This example needs no long-running nodes.
 
-The client explicitly selects `runtime.ros2.provider: sensors`. Both members set `runtime.ros2.domainId` to `42`. Running sessions keep their paths when the provider changes. Use a compatible ARM64 build host for Orin Nano, for example through Remote SSH. Ubuntu amd64 builds require a matching target. See the [ROS 2 workspace and runtime guide](docs/vscode/ros2.md).
+The client explicitly selects `runtime.ros2.provider: sensors`. Both members set `runtime.ros2.domainId` to `42`. Running sessions keep their paths when the provider changes. You can build directly on the Orin Nano. Ubuntu amd64 builds require a matching target. See the [ROS 2 workspace and runtime guide](docs/vscode/ros2.md).
 
 ### Build and deploy projects
 
@@ -221,7 +230,7 @@ The client explicitly selects `runtime.ros2.provider: sensors`. Both members set
 2. Follow the build in **Output → JetAnvil** and expand a file under **Build artifacts** in the project overview to check its SHA-256. Python produces `wheels/*.whl`. Select [native](examples/builds/native/jetanvil.yaml) and build with CMake to produce `artifacts/bin/status`. Switch to the `archive` profile and build `native` again to create `artifacts/sources.zip` with a custom script.
 3. Choose **Device → Connect via SSH**. For each member and environment you want to publish, choose **Project Actions → Preview Changes → Deploy Files**. Confirm the source and artifact list for the same release. Rebuild after changing selected inputs. Projects without a `build` section retain the direct preview and deployment workflow.
 
-Builds run on the Ubuntu workstation or, with VS Code Remote SSH, on the machine hosting the extension. Use an ARM64 build host or a matching cross-toolchain for native programs on Orin. JetAnvil blocks detected amd64/arm64 ELF mismatches with the SSH host. Check wheel contents, runtime libraries and ABI compatibility separately. See the [extension guide](apps/vscode/README.md#build-a-project).
+The default `build.location: local` uses the Linux extension host. That is the workstation in a local window or the remote VS Code host in a Remote SSH window. Choose `target` to build on the ARM64 device connected to JetAnvil. JetAnvil blocks detected amd64/arm64 ELF mismatches with the SSH host. Check wheel contents, runtime libraries and ABI compatibility separately. See the [extension guide](apps/vscode/README.md#build-a-project).
 
 ### Browse remote files and forward ports
 
@@ -281,7 +290,7 @@ To clean up, choose **Stop service**, **Disable autostart** if enabled, then **R
 Open the [dashboard and metrics workspace](examples/workspace/jetanvil.workspace.yaml) in a trusted window and select `development`. The SSH host needs `/usr/bin/python3` with `venv` and system pip.
 
 1. Connect over SSH, open **Device → Device Explorer** and select `dashboard`. Expand **Python environment → Dependency checks**. This project needs `packaging>=23,<24` while `metrics` needs `packaging>=24`. **Isolated** means separate installations can coexist. Incompatible requirements within one environment produce **Conflict** and block installation.
-2. Place trusted compatible wheels, including transitive dependencies, in `~/.jetanvil/wheels/` on the SSH host. Alternatively, select **PyPI** to allow network downloads. Choose **Install dependencies**, review the host, member, source and requirements, then confirm. Repeat for the other member.
+2. Place trusted compatible wheels, including transitive dependencies, in `~/.jetanvil/wheels/` on the SSH host. Alternatively, select **PyPI** to allow network downloads. Choose **Install dependencies**, review the host, member, source and requirements, then confirm. Repeat for the other member. VS Code remembers the choice in this workspace per SSH endpoint, config path, jump host, project ID and environment. A new combination defaults to offline wheels. Reconnecting rechecks the environment. A lock file alone never enables PyPI.
 3. When both show **Ready**, compare their interpreters and installed versions in **Environment details**. Once the files are deployed, select and verify each member in **Projects**. Use **Project Actions → Project Shell** and run `python -c "print(__import__('packaging').__version__)"` to compare versions.
 
 For projects with a Python entry point, **Start**, **Advanced → Debug with pdb** and **Restart** can prepare dependencies after confirmation. Python dependencies use project environments. APT packages have separate checks and approval. See [environment setup and troubleshooting](docs/vscode/environments.md).
@@ -448,19 +457,20 @@ Select **Change input → Release packages installed** and choose **Run + Verify
 
 P2.25–P2.32 have shipped, P2.33 is paused and P2.34–P2.36 are planned. The 8/12 count excludes follow-up releases and gives each milestone equal weight, regardless of effort.
 
-**Why is the extension at 0.2.40 while the roadmap is at P2.32?** Extension versions follow release order. Versions [0.2.26](docs/vscode/orchestration.md) and [0.2.27](docs/vscode/diagnostics.md) introduced service ordering and application health checks. Version 0.2.34 delivered workspace orchestration. Versions 0.2.35–0.2.40 built on that milestone.
+**Why is the extension at 0.2.41 while the roadmap is at P2.32?** Extension versions follow release order. Versions [0.2.26](docs/vscode/orchestration.md) and [0.2.27](docs/vscode/diagnostics.md) introduced service ordering and application health checks. Version 0.2.34 delivered workspace orchestration. Versions 0.2.35–0.2.41 built on that milestone.
 
 ### Validation coverage
 
 | Platform and version | Verified | Still to verify |
 | --- | --- | --- |
+| [Orin Nano Super, 0.2.41](#build-two-projects-on-jetson) | Installed Jazzy on Ubuntu 24.04 ARM64. Built the comm_node interface and a wheel for the Autoaim_2026 replay subset on the device. Separate environments used `packaging` 24.2 and 25.0. Both processes passed local message serialization and the 85-frame replay receipt check | Full application dependencies, ROS 2 node communication, camera, serial and control paths |
 | [Ubuntu workstation, 0.2.40](#test-the-packaged-extension) | Installed the VSIX and deployed copies of Autoaim_2026 and comm_node over loopback SSH. Checked Git status and uninstall scope. Diagnostic programs exercised concurrent processes, breakpoints and rollback | Running and debugging both original applications together on one Jetson with camera and serial hardware |
 | [Orin Nano Super, 0.2.34 baseline and compatibility build](docs/vscode/orin-super-acceptance.md#0234-基线验收范围) | Incremental deployment, monitoring, SSH terminal, health checks and coordinated source rollback for the `clock` and `reader` services | Coordinated Python environment changes on hardware, startup at boot and recovery after power loss |
 | [Orin Nano Super, 0.2.35](#run-yolov8n-on-orin-nano-super) | Built and reused a YOLOv8n engine with TensorRT 11. Both environments passed single-image inference. A separate test exercised a temporary systemd user session | Sustained video workloads, camera input and other inference backends |
 
 ### Before you deploy
 
-- Project v2 runs [Python, CMake and custom builds](docs/vscode/builds.md) and [colcon](docs/vscode/ros2.md) on the **VS Code extension host**. To deploy native programs from x86 to Jetson, use an ARM64 build host or a suitable cross-toolchain. The TensorRT example builds its engine on the device.
+- Project v2 supports [Python, CMake and custom builds](docs/vscode/builds.md) and [colcon](docs/vscode/ros2.md) on the extension host or the ARM64 SSH device. Scripts run with the selected account’s permissions. The TensorRT example builds its engine on the device.
 - The **[compatibility catalog](docs/registry/compatibility.md)** lists 19 platform combinations. Check the device repositories, package candidates and version conflicts before installation. [APT](docs/vscode/apt.md) adds missing packages only after confirmation.
 - **[Native debugging](docs/vscode/debug.md)** supports launching Python and C++ programs. Attaching by PID is unavailable.
 - **[Workspace rollback](docs/vscode/workspace-rollback.md)** requires retained releases and environments. It leaves system packages, shared files and databases unchanged.
@@ -483,6 +493,7 @@ P2.25–P2.32 have shipped, P2.33 is paused and P2.34–P2.36 are planned. The 8
 | P2.32.2 follow-up | SSH Login & Project Links | Full device login, release-relative prompts and named links that follow rollbacks | 0.2.38 |
 | P2.32.2 follow-up | Deployment History | Numbered releases, names and notes, Git provenance, stable marks, rollback diffs and protected deletion | 0.2.39 |
 | P2.32.2 follow-up | Remote Project Uninstall | Git status in preview and history, local time and itemized cross-environment removal | 0.2.40 |
+| P2.32.3 | Two-project Jetson validation | Saved Python package sources, managed Jazzy installation, on-device builds and replay | 0.2.41 |
 | P2.33 | Remote Desktop & Application Access | Remote desktops and graphical applications. TCP forwarding already provides access to web apps | Paused |
 | P2.34 | Container Deployment | Docker, Compose and container isolation. Current deployments run natively and support Python virtual environments | Planned |
 | P2.35 | Universal AI Runtime | Extend the YOLOv8 ONNX and TensorRT workflow to other model types and inference backends | Planned |

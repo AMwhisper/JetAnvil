@@ -8,7 +8,7 @@ const base = {
 };
 const parse = (patch: object) => parseProjectV2(JSON.stringify({ ...base, ...patch })).environments;
 
-it("leaves source-only projects unchanged and defers unsupported backends until build planning", () => {
+it("leaves source-only projects unchanged and inherits validated target commands", () => {
   expect(projectBuildPlan({})).toBeUndefined();
   expect(projectBuildPlan({ build: {} })).toBeUndefined();
   const environments = parse({
@@ -20,9 +20,16 @@ it("leaves source-only projects unchanged and defers unsupported backends until 
     },
   });
   expect(projectBuildPlan(environments.get("regular")!.settings)).toBeUndefined();
-  expect(() => projectBuildPlan(environments.get("remote")!.settings)).toThrow(
-    /Target builds are not supported/,
-  );
+  expect(projectBuildPlan(environments.get("remote")!.settings)).toMatchObject({
+    location: "target",
+    commands: [{ argv: ["mytool"] }],
+  });
+  expect(() =>
+    parse({ build: { system: "custom", location: "target", command: ["tool"], outputs: ["../bad"] } }),
+  ).toThrow();
+  expect(() =>
+    parse({ target: { architecture: "amd64" }, build: { system: "cmake", location: "target" } }),
+  ).toThrow();
 });
 
 it("defers colcon commands until discovery and keeps the inherited workspace source in expanded settings", () => {
@@ -89,7 +96,10 @@ it("defers colcon commands until discovery and keeps the inherited workspace sou
     packages: [{ name: "root_pkg", path: "." }],
   });
   expect(release?.commands[0]?.argv).toContain(".");
-  expect(() => projectBuildPlan({ build: { ...build, location: "target" } })).toThrow(/Target builds/);
+  expect(projectBuildPlan({ build: { ...build, location: "target" } })).toMatchObject({
+    location: "target",
+    commands: [],
+  });
 });
 
 it("checks the discovered package list again before generating colcon arguments", () => {

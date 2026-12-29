@@ -7,6 +7,7 @@ export type AptEnvironmentPlan = {
     name: string;
     owner: string;
     phase: keyof Dependencies;
+    targetBuild?: boolean;
     version?: string;
     allowChanges: boolean;
   }[];
@@ -36,18 +37,19 @@ export function planAptEnvironment(requests: readonly EnvironmentRequest[]): Apt
     const first = row.requirements[0];
     if (first?.kind !== "apt") continue;
     let allowChanges = true;
-    for (const { name, owner, phase, version } of row.requirements) {
-      const allow = phase !== "build" && permissions.get(owner) === true;
+    for (const { name, owner, phase, version, scope } of row.requirements) {
+      const allow = scope !== "build-host" && permissions.get(owner) === true;
       allowChanges &&= allow;
       declarations.push({
         name,
         owner,
         phase,
+        ...(phase === "build" && scope !== "build-host" && { targetBuild: true }),
         ...(version !== undefined && { version }),
         allowChanges: allow,
       });
     }
-    if (first.phase === "build") continue;
+    if (first.scope === "build-host") continue;
     if (!row.aptConstraints) {
       blocked ??= row.key + " · " + row.reason;
       continue;

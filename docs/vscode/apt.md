@@ -38,16 +38,19 @@ isolation:
 
 | 配置 | 生效范围 |
 | --- | --- |
-| `build` | 列入 **Build host only**，由构建机单独准备。不会发送给设备安装 |
+| `build`，`build.location` 省略或为 `local` | 列入 **Build host only**，由扩展宿主机单独准备，不发送给设备安装 |
+| `build`，`build.location: target` | 从 0.2.41 起纳入设备共享清单。确认 **Build Project** 后、上传构建输入前检查 |
 | `deploy` | **Deploy Files** 确认后、传输前检查。仅预览文件不会安装 |
 | `run` | 应用启动、调试、重启、启动已部署版本和安装后台服务时检查。打开普通终端不会触发安装 |
 | `verify` | 纳入共享清单，可从 **System packages** 手动发起检查和批量安装 |
-| `isolation.system.allowChanges` | 默认 `false`。同一缺失包的全部请求方必须显式允许变更。冻结环境只读 |
+| `isolation.system.allowChanges` | 默认 `false`。同一缺失包的全部设备请求方必须显式允许变更。仅支持原生环境，冻结环境只读 |
 | `target.architecture` | 设备架构需匹配声明。工作站验收请显式指定 `amd64`，Jetson 使用 `arm64` |
+
+例如，上面的 `cmake >=3.22` 默认只约束扩展宿主机。改为[在 ARM64 设备上构建](builds.md#在-arm64-设备上构建)后，它会和当前 Profile 中所有成员在设备上的同名包要求一起检查。若另一成员运行时要求 `cmake <<3`，两个范围不相交，**System packages** 会显示 **Blocked**。切换构建位置后请重新核对清单。
 
 填写原生二进制包名。当前拒绝通配符、选项、架构后缀、文件路径、URL 和以 `+` 或 `-` 结尾的名字。可使用裸版本、`=`、`==`、`>=`、`<=`、`<<`、`>>` 或简写 `<`、`>`，逗号表示同时满足。比较按 Debian 的 epoch、上游版本和修订号处理，包括 `~` 排序。每个设备计划最多 128 个直接包，每包最多 32 个不同约束，安装清单最多 512 个包。
 
-`python` 仍由[独立 Python 环境](environments.md)处理。`ros2`、`library`、`sdk`、`tool` 和导入时推断的模块都不会被擅自转换成 APT 包。由工程生成的 [ROS 2 接口](ros2.md)使用发布版本中的 overlay。容器依赖需要在镜像里准备。
+`python` 仍由[独立 Python 环境](environments.md)处理。`ros2`、`library`、`sdk`、`tool` 和导入时推断的模块都不会被擅自转换成 APT 包。由工程生成的 [ROS 2 接口](ros2.md)使用发布版本中的 overlay。[ROS 2 Jazzy 受管安装](ros2.md#检查和安装设备上的-ros-2)将文件解包到独立前缀，不登记为 dpkg 系统包。请仅在确实需要系统包时声明对应的 `kind: apt`。容器依赖需要在镜像里准备。
 
 对声明 Jetson 平台的工程，扩展还会在安装前复查 [JetPack 兼容性](jetpack.md)。如设备证据不足、版本冲突或新增清单会破坏已声明的约束，请先处理兼容性问题。
 
@@ -55,8 +58,8 @@ isolation:
 
 确认信任工程、目标机及其软件源后，在需要安装的工程中将 `isolation.system.allowChanges` 改为 `true` 并保存。**这只是允许提出写入请求，每次实际安装仍需确认。**
 
-- 展开 **Proposed installation**，核对主机、架构、所有直接和间接包及其精确版本。在 **Install missing** 确认列表中选择同名操作。默认选项是 **Cancel**。
-- 执行上表所列操作时，若对应阶段有缺失包，扩展也会提出安装请求。它显示当前 Profile 的完整设备计划，可能包含其他成员及验证阶段的缺失包。取消后不继续本次部署或启动。对已满足的阶段，不会仅因为其他工程缺包而自动安装。
+- 展开 **Proposed installation**，核对主机、架构、所有直接和间接包及其精确版本。点击 **Install missing**，在确认列表中选择 **Install missing packages**。默认选项是 **Cancel**。
+- 执行上表所列操作时，若对应阶段有缺失包，扩展也会提出安装请求。它显示当前 Profile 的完整设备计划，可能包含其他成员、设备构建及验证阶段的缺失包。取消后不继续本次构建、部署或启动。对已满足的阶段，不会仅因为其他工程缺包而自动安装。
 - 系统包对设备所有用户和工程生效，安装脚本可能以 root 运行。需要已具备权限的 SSH 账号，或目标系统允许非交互 `sudo -n` 运行相应的 APT 命令并保留 `DEBIAN_FRONTEND`。扩展不接收密码，也不修改 sudo 配置。权限不足时请交由管理员准备依赖，再重新检查。
 
 ## 冲突和恢复

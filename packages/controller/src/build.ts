@@ -5,6 +5,7 @@ import { access, mkdir, mkdtemp, open, opendir, readdir, rm, stat } from "node:f
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isDeepStrictEqual, stripVTControlCharacters } from "node:util";
+import type { SSHConnection } from "./ssh.ts";
 import { LocalExecutor } from "./executor.ts";
 import { checkInputs, stream, verifyProjectRoot, type LocalInput } from "./local-input.ts";
 import {
@@ -319,10 +320,12 @@ export async function buildProject(
   input: ProjectBuildPlan,
   signal: AbortSignal,
   onLog: (line: string) => void,
+  target?: Pick<SSHConnection, "executeTargetBuild">,
 ): Promise<BuiltProject> {
   verifyProjectRoot(root);
   signal.throwIfAborted();
   const plan = validatePlan(input);
+  if (plan.location === "target" && !target) throw Error("Connect to the ARM64 SSH device before building.");
   const selected = selectProjectSources(sources);
   if (plan.workspace) {
     const inputs = new Set(selected.map(({ path }) => path));
@@ -348,7 +351,13 @@ export async function buildProject(
       }
       const inputs = [...frozen.values()];
       await checkInputs(root, inputs, active);
-      await execute(plan, work, active, onLog);
+      // Both routes publish from the same pinned inputs. Target builds never execute on this host.
+      let buildRoot = work;
+      if (plan.location === "target") {
+        buildRoot = await target!.executeTargetBuild(plan, work, active, buildLog(onLog));
+      } else {
+        await execute(plan, work, active, onLog);
+      }
 
       const output = join(work, "output");
       const available = new Set(await tree(output, active));
@@ -379,13 +388,15 @@ export async function buildProject(
       const generated = [];
       const artifacts: ProjectFile[] = [];
       const architectures = new Set<string>();
-      const privatePath = plan.workspace ? Buffer.from(work) : undefined;
+      const privatePath = plan.workspace ? Buffer.from(buildRoot) : undefined;
       for (const path of outputs) {
         const target = plan.directory + "/" + path;
         const input = await copy(output, path, join(release, target), active, architectures, privatePath);
         generated.push(input);
         artifacts.push(manifest(input, target));
       }
+      if (plan.location === "target" && architectures.has("amd64"))
+        throw Error("The ARM64 build produced an amd64 ELF. Check the target toolchain.");
       await checkInputs(output, generated, active);
       await checkInputs(root, inputs, active);
       const published = [...files, ...artifacts].sort(byPath);
@@ -413,7 +424,7 @@ export async function buildProject(
       let cleanup: Promise<void> | undefined;
       return {
         root: release,
-        compiledSourceRoot: join(work, "source"),
+        compiledSourceRoot: join(buildRoot, "source"),
         sources: destinations.map((path) => ({ source: path, path })),
         artifacts: structuredClone(artifacts),
         architectures: [...architectures].sort(),

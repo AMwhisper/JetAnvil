@@ -3,10 +3,10 @@ import { ProjectConfigError } from "./yaml.ts";
 
 type Workspace = { source: string; packages: readonly { name: string; path: string }[] };
 
-/** Declarative local commands. The executor owns the private work and output directories. */
+/** Declarative build commands. The executor owns the private work and output directories. */
 export type ProjectBuildPlan = {
   system: "python" | "cmake" | "custom" | "colcon";
-  location: "local";
+  location: "local" | "target";
   source: string;
   directory: string;
   profile: string;
@@ -187,8 +187,10 @@ export function projectBuildPlan(
     command,
   } = build;
   if (system === "none" || !Object.keys(build).length) return;
-  if (location !== "local")
-    invalid("location", "Target builds are not supported yet. Set build.location to local.");
+  if (location !== "local" && location !== "target")
+    invalid("location", "Choose local or target for build.location.");
+  if (location === "target" && settings.target?.architecture === "amd64")
+    invalid("location", "Remote builds require an ARM64 SSH target.");
   if (system !== "python" && system !== "cmake" && system !== "custom" && system !== "colcon")
     invalid("system", "Choose a supported build.system.");
   if (source !== ".") path("source", source);

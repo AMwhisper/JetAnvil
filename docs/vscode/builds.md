@@ -17,7 +17,24 @@
 3. 在 **Connect via SSH** 连接已验证的 Linux 主机，使用 **Preview changes** 核对要上传、复用或移出的文件。选择 **Deploy Files** 并确认目标。重复预览应显示 **Up to date**。选择 **Device Explorer → Remote files → Current release** 可以浏览实际文件。
 4. 为另一个成员重复以上步骤。切换 Profile 时，工程和环境各自拥有一份构建结果及部署目录。切回已有构建时仍须重新预览后才能部署。发布新版本不会重启服务或进程。
 
-**仅构建可信项目。** Python 构建后端、CMake 工程和自定义程序都使用扩展宿主机当前账号的权限。临时源码副本可以避免常见构建过程污染原目录，脚本仍能访问账号可读写的文件和网络。请检查脚本、环境变量和外部依赖。不要把凭据写入工程清单、参数、日志或待发布文件。
+**仅构建可信项目。** 本地构建使用扩展宿主机账号，设备构建使用 SSH 登录账号。临时源码副本可以避免常见构建过程污染原目录，脚本仍能访问账号可读写的文件和网络。请检查脚本、环境变量和外部依赖。不要把凭据写入工程清单、参数、日志或待发布文件。
+
+## 在 ARM64 设备上构建
+
+从 0.2.41 开始，`python`、`cmake`、`custom` 和 [`colcon`](ros2.md) 都可以通过 SSH 在 Linux ARM64 设备上执行。例如，从 amd64 工作站为 Orin Nano 编译上面的 `native` 示例时，可在 `environments.dev` 下合并以下字段，保留原有的 `build.system`、`source` 和其他选项。
+
+```yaml
+target:
+  architecture: arm64
+build:
+  location: target
+```
+
+1. 在设备上准备 `/usr/bin/python3` 和所选工具链，给设备的 `/tmp` 和扩展宿主机都留出暂存空间。保存配置并选择 **Connect via SSH**。核对 **Project build → Build location** 中的主机，建议使用普通 SSH 账号。
+2. 核对 **File preview** 和命令后确认 **Build Project**。如果在 `dependencies.build` 中声明了 [APT 包](apt.md)，扩展会先检查设备上的版本。缺包且允许变更时，安装需要单独确认。设备端构建程序检查实际架构，通过后才接收选中的输入并在私有的 `/tmp/jetanvil-build-*` 目录中执行。
+3. 输入和返回的产物分别校验 SHA-256，每个方向合计最多 8 GiB。输出树最多 2,000 个文件，不能包含符号链接、硬链接或特殊文件。扩展将产物与原始源码暂存在扩展宿主机。核对 **Build artifacts** 后，再执行 **Preview changes → Deploy Files**。单独构建不会切换设备上的发布版本。
+
+**升级旧工程时请检查 `build.location`。** 原来用 `target` 仅发布源码的工程现在需要先构建成功。仍需直接发布源码时，请省略 `build` 或设置 `build.system: none`。
 
 ## 配置方法
 
@@ -68,21 +85,20 @@ build:
 
 | 字段 | 行为 |
 | --- | --- |
-| `location` | 默认 `local`，指 Linux VS Code 扩展宿主机。通过 Remote SSH 打开窗口时，扩展可能在远端运行。JetAnvil 的 SSH 部署连接独立选择 |
-| `source` | 默认 `.`，相对于暂存工程根目录的工作目录。只复制 [文件规则](projects.md#目录和文件选择)及部署文件组选中的输入，保留原始目录结构，包含所需脚本及配置 |
+| `location` | 默认 `local`，指 Linux VS Code 扩展宿主机。通过 Remote SSH 打开窗口时，扩展可能在远端运行。`target` 使用 JetAnvil 当前连接的 Linux ARM64 设备 |
+| `source` | 相对于暂存工程根目录的工作目录，默认 `.`。`colcon` 使用此字段选择包的源码目录，默认 `src`。只复制[文件规则](projects.md#目录和文件选择)及部署文件组选中的输入，保留原始目录结构，请包含所需脚本及配置 |
 | `directory` | 发布版本内的相对子目录，默认 `artifacts`。工程在设备上的根目录由 `deployment.directory` 决定 |
 | `outputs` | 临时输出目录内的相对文件名列表，最多 1,024 项，不能使用 glob、隐藏路径、绝对路径或父级跳转。Python 与 CMake 省略或留空时收集全部输出 |
-| `env` | 最多 128 个字符串键值，可声明编译器、工具链和 ROS 前缀。默认使用宿主机 PATH 中的绝对目录，提供临时 HOME 和 TMPDIR。构建不会自动加载交互终端的 shell 配置 |
-| `timeoutSeconds` | 单次构建总时限，默认 600 秒，范围为 1 到 3,600 秒 |
+| `env` | 最多 128 个字符串键值，可声明编译器和工具链。默认使用宿主机 PATH 中的绝对目录，设备端默认使用 `/usr/local/bin:/usr/bin:/bin`。`colcon` 单独设置 ROS 前缀和搜索路径。构建提供临时 HOME 和 TMPDIR，不自动加载交互终端的 shell 配置 |
+| `timeoutSeconds` | 单次构建总时限，包含设备构建的输入和产物传输。默认 600 秒，范围为 1 到 3,600 秒 |
 
 扩展为构建设置 `JETANVIL_BUILD_DIR` 和 `JETANVIL_OUTPUT_DIR`，分别存放中间文件和产物。禁止在 `env` 覆盖 `JETANVIL_*`。界面中的 `@BUILD@` 和 `@OUTPUT@` 表示自动生成命令中的临时路径，自定义命令不替换这些标记。日志面板保留最近 100 行，每行最多 2,048 个字符。构建日志总量超过 1,000 行或 256 KiB 后停止记录，构建继续。
 
 ## 发布校验与排错
 
 - **构建后输入有变化**。预览、确认上传和使用本地工程启动前，扩展重新扫描文件选择，检查原文件和暂存发布树。输入清单、内容、执行权限或产物变化时需重新构建。发布目录不能有重名或文件与目录冲突。源码和产物合计最多 2,000 个文件，清单最多 480 KiB。输出目录须使用普通文件，避免链接和特殊文件。
-- **重新打开 VS Code**。已构建文件仅供本次会话使用。切换成员或重连时可以复用，替换结果或正常关闭工作区时清理临时文件。每次手动构建都在干净目录执行。指纹包含构建计划、选定输入映射和发布文件摘要，不追踪系统工具链版本。SSH 上传仍按文件摘要增量传输。
-- **目标架构冲突**。从 x86_64 工作站向 Orin Nano 8GB 部署原生程序时，使用 ARM64 扩展宿主机，或在 `build.options.CMAKE_TOOLCHAIN_FILE` 指定宿主机上可用的交叉工具链。扩展对直接生成的 amd64 和 arm64 ELF 文件与已探测的 SSH 主机架构进行比对。目标配置和模拟设备不会改变编译器架构。归档内文件、ABI、设备库版本及 GPU 兼容性需要另行验证。
-- **Unsupported build**。`location: target` 仍仅发布源码。从 0.2.30 起，`system: colcon` 使用[ROS 2 多包构建和运行环境](ros2.md)。只想发布源码时可省略 `build` 或设置 `system: none`。
+- **重连或重新打开 VS Code**。已构建文件仅供本次会话使用。切换成员时可以复用，替换结果或正常关闭工作区时清理临时文件。本地构建结果可跨 SSH 重连复用，设备构建结果只在当前连接有效，即使重连同一台设备也要重新构建。每次手动构建都在干净目录执行。指纹包含构建计划、选定输入映射和发布文件摘要，不追踪系统工具链版本。部署仍按文件摘要增量传输。
+- **目标架构冲突**。`location: target` 与 `target.architecture: amd64` 不兼容，设备构建发现直接生成的 amd64 ELF 时也会失败。选择本地构建时，可使用 ARM64 扩展宿主机，或在 `build.options.CMAKE_TOOLCHAIN_FILE` 指定宿主机上可用的交叉工具链。扩展会比对直接生成的 amd64 和 arm64 ELF 文件与已探测的 SSH 主机架构。归档内文件、ABI、设备库版本及 GPU 兼容性需要另行验证。
 - **构建失败或取消**。原部署保持不变，先检查 **Build log** 和 **Output → JetAnvil**。确认构建脚本已被选中、工具可从 PATH 找到、Python 后端可用、CMake 安装规则生成了声明的文件。移除失败原因后重新执行 **Build Project**。
 
 ## 工作站验收

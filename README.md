@@ -4,7 +4,7 @@
 
 **JetAnvil 是面向 NVIDIA Jetson 的开源远程开发平台。** 在 Ubuntu 工作站上，你可以在 VS Code 中检查设备依赖、构建工程、通过 SSH 增量发布多个工程，并用编辑器断点调试 Python 和 C++，或让 systemd 在后台运行它们。普通 Python 工程和预编译程序无需 AI 模型。
 
-**VS Code 扩展 0.2.40** · [Git 状态与本机时间](#查看和回滚部署版本) · [卸载远端工程](#卸载远端工程)
+**VS Code 扩展 0.2.41** · [在 Jetson 上构建](#在-jetson-上构建两个工程) · [Git 状态与本机时间](#查看和回滚部署版本) · [卸载远端工程](#卸载远端工程)
 
 **[开发路线](#开发路线)中的 12 个主里程碑已交付 8 个**，从 P2.25 后台服务推进到 P2.32 多工程编排。近期版本改进了 Jetson 真机兼容性、本机代码编辑和部署管理。P2.33 远程桌面仍暂停。
 
@@ -42,14 +42,14 @@
 
 新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
-| 目标 | 0.2.40 已支持 |
+| 目标 | 0.2.41 已支持 |
 | --- | --- |
 | 导入已有工程 | 静态检查源码和清单，预览 v2 配置，确认后创建新文件。已有 v1 文件保持原样 |
 | 检查多工程工作区 | 按 Profile 选择各工程的环境，检查 UUID、接口绑定、目标约束和文件筛选结果 |
 | 匹配 JetPack | 对照 19 组 JetPack、渠道和 L4T 组合，核对模块、内存、Ubuntu 及声明的 CUDA、TensorRT、cuDNN 版本 |
 | 管理系统包 | 合并当前 Profile 的 APT 需求，检查已装版本、候选和间接依赖。仅在明确允许并确认后自动安装缺失包 |
 | 管理 ROS 2 工作区 | 从 `package.xml` 识别多包依赖、查看构建顺序、运行 colcon，给进程、终端和服务指定发行版、Domain ID 和接口发布版本 |
-| 构建工程 | 按工程和环境选择 Python、CMake 或自定义命令，跟踪日志，核对产物和 SHA-256，随选定源码一起发布 |
+| 构建工程 | 在 Linux 扩展宿主机或 ARM64 SSH 设备上按环境选择 Python、CMake 或自定义命令，跟踪日志，核对产物和 SHA-256，随选定源码一起发布 |
 | 发布工程文件 | 给每个工程和环境指定独立目录，按 SHA-256 比较文件，只传输需要更新的内容。校验后切换该目录下的 `current` |
 | 在同一台设备上管理多个工程 | 在 **Device Explorer** 对照部署版本与运行版本，查看 PID 和日志，在应用、调试器和 Bash 终端间切换 |
 | 实时监控设备 | 无需启动推理或应用即可查看 CPU、GPU、内存、温度、CPU 与 GPU 频率和功耗，以及最近 60 次采样的趋势 |
@@ -124,8 +124,8 @@ npm run demo -- --project examples/cuda-tool/jetanvil.yaml --why cuda-cudart-12-
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。已有 VSIX 时，使用 **Extensions → … → Install from VSIX…** 选择安装包，或使用下面的校验和安装命令。若从源码构建，先在仓库根目录用 Node.js 24 或 26 运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.40.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.40.vsix
+(cd dist && sha256sum -c jetanvil-0.2.41.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.41.vsix
 ```
 
 ### 从侧栏操作工程
@@ -203,7 +203,16 @@ Project v2 的日常操作会保留 VS Code 的源码编辑器。工程概览和
 2. 切换到 `conflict` Profile。`reporter` 改为要求 `python3 <<3.10`，两个工程无法共用同一个版本。界面会显示 **Blocked**，无需连接设备。
 3. 在 Ubuntu amd64 上切回 `workstation`，在 Orin Nano 8GB 上选择 `orin`。连接 SSH，点击 **Check packages**，核对已安装版本、候选版本和 APT 模拟给出的新增清单。
 
-自己的工程可在 `dependencies.deploy`、`run` 或 `verify` 中声明 `kind: apt`。缺失包的所有请求方都要允许 `isolation.system.allowChanges: true`，才可选择 **Install missing**。部署或启动时也能按相应阶段检查并提示安装。**每次系统安装都需单独确认，包安装脚本可能以 root 运行。** 扩展仅接受新增包的计划，保留已安装版本。系统包不会随工程回滚。详见[版本约束、设备权限和隔离测试](docs/vscode/apt.md)。
+自己的工程可在 `dependencies.deploy`、`run` 或 `verify` 中声明 `kind: apt`。使用 `build.location: target` 时，`dependencies.build` 里的 APT 包也会纳入设备冲突检查和构建前的安装计划。缺失包的所有请求方都要允许 `isolation.system.allowChanges: true`，才可选择 **Install missing**。部署或启动时也能按相应阶段检查并提示安装。**每次系统安装都需单独确认，包安装脚本可能以 root 运行。** 扩展仅接受新增包的计划，保留已安装版本。系统包不会随工程回滚。详见[版本约束、设备权限和隔离测试](docs/vscode/apt.md)。
+
+### 在 Jetson 上构建两个工程
+
+下面是 Orin Nano Super 回放验收的配置要点。两个工程都把 `target.architecture` 设为 `arm64`，把 `target.rosDistribution` 设为 `jazzy`。工作站无需安装 Jazzy。仓库中的 Humble 示例仍使用默认的本机构建。
+
+1. **准备设备**。选择 ROS 2 工程并连接 SSH，在 **Device Explorer → ROS 2 → Check ROS 2** 离线检查基础环境。Ubuntu 24.04 ARM64 缺少 Jazzy 时，可用 root 账号选择 **Preview installation**，联网核对包名、版本、下载大小和摘要。在原生环境中，只有显式允许 `isolation.system.allowChanges: true` 且未冻结锁时才能确认 **Install ROS 2…**。扩展校验签名索引和包摘要，测试通过后才发布到 `/opt/ros/jazzy`，保留已有安装和系统 dpkg 记录。共享安装不会随工程卸载。详见[安装范围与前提](docs/vscode/ros2.md#检查和安装设备上的-ros-2)。
+2. **先发布提供方**。给 `comm_node` 的环境配置 `build: { system: colcon, location: target, source: src/interface, directory: ros }`，文件组包含接口包。确认设备已具备编译工具。检查所选源码与命令，再执行 **Build → Preview Changes → Deploy Files**。在 **Device Explorer** 核对当前发布版本。
+3. **再发布客户端**。给 Autoaim_2026 配置 `build: { system: python, location: target, directory: wheels }` 和 `runtime.ros2: { provider: comm_node, domainId: 42 }`，提供方也使用 Domain ID 42。两个工程分别声明 PyYAML、NumPy 等运行依赖。部署 wheel 不会自动安装它，回放从已发布的 Python 源码入口运行。
+4. **验证运行**。先启动接收端，再启动回放端。构建使用 SSH 账号权限和临时目录，产物传回扩展宿主机核验 SHA-256，发布需另行确认。重新连接后，再次发布前需重新构建。验收用 Unix 套接字传递帧序号和摘要，ROS 2 只验证本地消息往返。
 
 ### 构建并共享 ROS 2 接口
 
@@ -213,7 +222,7 @@ Project v2 的日常操作会保留 VS Code 的源码编辑器。工程概览和
 2. 两端准备好 ROS 2 Humble 和依赖。核对构建脚本，点击 **Project Actions → Build**。colcon 在 Linux 扩展宿主机合并安装各包。在工程概览中查看 **Build artifacts**，通过 **Device → Connect via SSH** 连接设备后，用 **Project Actions → Preview Changes → Deploy Files** 发布源码和 `ros/`。**Start** 会运行示例入口 `telemetry_reader/check_reading`，解码一次消息后退出。
 3. 切到 [dashboard](examples/ros2/client/jetanvil.yaml)，构建 wheel 并发布到同一主机。刷新 **Device Explorer**，在工程概览的 **ROS 2 client** 核对 `sensors` 的版本，点击 **Start** 查看接口路径和读数。打开 **Project Actions → Project Shell**，运行 `ros2 pkg prefix telemetry_interfaces`，路径应包含相同的版本 ID。示例无需启动常驻节点。
 
-客户端用 `runtime.ros2.provider: sensors` 显式选择提供方。两个工程的 `runtime.ros2.domainId` 都设为 `42`。切换提供方版本后，已有进程仍使用原来的路径。Ubuntu amd64 的构建产物只用于匹配的目标机。给 Orin Nano 部署时，建议通过 Remote SSH 在兼容的 ARM64 宿主机构建。详见[ROS 2 工作区与运行环境](docs/vscode/ros2.md)。
+客户端用 `runtime.ros2.provider: sensors` 显式选择提供方。两个工程的 `runtime.ros2.domainId` 都设为 `42`。切换提供方版本后，已有进程仍使用原来的路径。Ubuntu amd64 的构建产物只用于匹配的目标机。可以直接在 Orin Nano 上构建。详见[ROS 2 工作区与运行环境](docs/vscode/ros2.md)。
 
 ### 构建并发布工程
 
@@ -221,7 +230,7 @@ Project v2 的日常操作会保留 VS Code 的源码编辑器。工程概览和
 2. 在 **Output → JetAnvil** 查看进度。成功后展开工程概览的 **Build artifacts** 中的文件核对 SHA-256。Python 生成 `wheels/*.whl`。选择 [native](examples/builds/native/jetanvil.yaml) 再构建一次，CMake 将生成 `artifacts/bin/status`。切到 `archive` Profile 再构建 `native`，自定义脚本会生成 `artifacts/sources.zip`。
 3. 在 **Device → Connect via SSH** 连接设备。对每个工程和环境，分别选择 **Project Actions → Preview Changes → Deploy Files**，核对清单并确认。源码与产物使用同一发布版本。改动选定输入后要重新构建。未声明 `build` 的工程继续直接预览和部署。
 
-在普通 Ubuntu 窗口，构建发生在工作站。使用 VS Code Remote SSH 时，构建发生在运行扩展的主机。向 Orin 发布原生程序时，请使用 ARM64 构建机或匹配的交叉工具链。扩展会拦截已识别的 amd64 与 arm64 ELF 产物和 SSH 主机架构冲突。wheel 内容、运行库和 ABI 兼容性仍需单独验证。详见[构建配置与排错](docs/vscode/builds.md)。
+默认的 `build.location: local` 使用运行扩展的 Linux 主机。在普通 Ubuntu 窗口里是工作站，在 Remote SSH 窗口里是远程扩展宿主机。`target` 使用 JetAnvil 当前连接的 ARM64 设备。扩展会拦截已识别的 amd64 与 arm64 ELF 产物和 SSH 主机架构冲突。wheel 内容、运行库和 ABI 兼容性仍需单独验证。详见[构建配置与排错](docs/vscode/builds.md)。
 
 ### 浏览远程文件与转发端口
 
@@ -281,7 +290,7 @@ Project v2 的日常操作会保留 VS Code 的源码编辑器。工程概览和
 在受信任的 VS Code 窗口中打开 [dashboard 和 metrics 工作区](examples/workspace/jetanvil.workspace.yaml)，选择 `development`。SSH 主机需要 `/usr/bin/python3`、`venv` 和系统 pip。
 
 1. 连接 SSH，打开 **Device → Device Explorer** 并选中 `dashboard`。展开 **Python environment → Dependency checks**。它要求 `packaging>=23,<24`，而 `metrics` 要求 `packaging>=24`。**Isolated** 表示可以分开安装。同一环境内的互斥版本会显示 **Conflict** 并阻止安装。
-2. 默认从 SSH 账号的 `~/.jetanvil/wheels/` 读取可信的兼容 wheel，包括传递依赖。也可以选 **PyPI** 允许目标机联网。选择 **Install dependencies**，核对主机、成员、来源和版本后确认。对另一个成员重复操作。
+2. 默认从 SSH 账号的 `~/.jetanvil/wheels/` 读取可信的兼容 wheel，包括传递依赖。也可以选 **PyPI** 允许目标机联网。选择 **Install dependencies**，核对主机、成员、来源和版本后确认。对另一个成员重复操作。VS Code 在本工作区按 SSH 目标、配置文件路径、跳板、工程 ID 和环境分别记住来源。新组合默认离线，重连会重新检查环境。仅打开锁文件不会启用 PyPI。
 3. 两边都显示 **Ready** 后，展开 **Environment details** 对照解释器路径与实际版本。发布文件后，依次在 **Projects** 中选择并核验两个工程，分别在 **Project Actions → Project Shell** 中运行 `python -c "print(__import__('packaging').__version__)"`。
 
 有 Python 入口的工程也可以在 **Start**、**Advanced → Debug with pdb** 或 **Restart** 时确认自动准备依赖。Python 依赖保存在工程虚拟环境内。APT 依赖单独检查和确认。参见[环境配置、离线准备与故障排查](docs/vscode/environments.md)。
@@ -448,19 +457,20 @@ runtime:
 
 P2.25–P2.32 已交付，P2.33 暂停，P2.34–P2.36 待开发。统计范围为 P2.25–P2.36，增补版本不重复计数。各阶段工作量不同，8/12 只表示已交付的里程碑数。
 
-**为什么扩展已到 0.2.40，路线仍在 P2.32？** 版本号按交付顺序递增。[0.2.26](docs/vscode/orchestration.md) 和 [0.2.27](docs/vscode/diagnostics.md) 先交付了服务编排和应用健康检查。0.2.34 完成工作区编排，0.2.35–0.2.40 是在此基础上的增补。
+**为什么扩展已到 0.2.41，路线仍在 P2.32？** 版本号按交付顺序递增。[0.2.26](docs/vscode/orchestration.md) 和 [0.2.27](docs/vscode/diagnostics.md) 先交付了服务编排和应用健康检查。0.2.34 完成工作区编排，0.2.35–0.2.41 是在此基础上的增补。
 
 ### 已验证的范围
 
 | 环境与版本 | 已验证 | 仍需验证 |
 | --- | --- | --- |
+| [Orin Nano Super，0.2.41](#在-jetson-上构建两个工程) | Ubuntu 24.04 ARM64，安装 Jazzy，在设备构建 comm_node 的接口和 Autoaim_2026 回放子集的 wheel。独立虚拟环境分别使用 `packaging` 24.2 和 25.0，两个进程均通过本地消息序列化和 85 帧回放回执检查 | 完整业务依赖、ROS 2 节点通信、相机、串口与控制链路 |
 | [Ubuntu 工作站，0.2.40](#验收安装版扩展) | 安装 VSIX，通过回环 SSH 部署 Autoaim_2026 和 comm_node 的副本，核对 Git 状态与卸载范围。诊断程序验证了双进程、断点与回滚 | 两个原工程的业务入口在同一台 Jetson 上联合运行和调试，相机与串口联调 |
 | [Orin Nano Super，0.2.34 基线与兼容性测试包](docs/vscode/orin-super-acceptance.md#0234-基线验收范围) | 增量部署、监控、SSH 终端、`clock` 与 `reader` 两个服务的健康检查和源码联合回滚 | 真机上的 Python 虚拟环境联合换版、开机自启和断电恢复 |
 | [Orin Nano Super，0.2.35](#在-orin-nano-super-上运行-yolov8n) | 在 TensorRT 11 上构建和复用 YOLOv8n Engine，两个环境均通过单图推理。另验证了临时 systemd 用户会话 | 持续视频负载、相机输入和其他推理后端 |
 
 ### 部署前需要确认
 
-- Project v2 的**构建位置**取决于扩展宿主机。[Python、CMake、自定义构建](docs/vscode/builds.md)和 [colcon](docs/vscode/ros2.md) 都在这里执行。从 x86 工作站发布原生程序到 Jetson 时，需准备 ARM64 构建机或合适的交叉工具链。TensorRT 示例在设备上构建 Engine。
+- Project v2 的 [Python、CMake、自定义构建](docs/vscode/builds.md)和 [colcon](docs/vscode/ros2.md) 支持在扩展宿主机或 ARM64 SSH 设备上执行。构建脚本具有对应账号的权限。TensorRT 示例在设备上构建 Engine。
 - **[兼容性目录](docs/registry/compatibility.md)** 提供 19 组平台匹配信息。安装前仍需检查设备上的软件源、候选包及版本冲突。[APT 安装](docs/vscode/apt.md)仅在确认后补齐缺包。
 - **[原生调试](docs/vscode/debug.md)** 支持通过 `launch` 启动 Python 和 C++ 程序，暂不支持按 PID 附加。
 - **[工作区回滚](docs/vscode/workspace-rollback.md)** 需要保留对应的发布和依赖环境，不恢复系统包、共享文件或数据库。
@@ -483,6 +493,7 @@ P2.25–P2.32 已交付，P2.33 暂停，P2.34–P2.36 待开发。统计范围�
 | P2.32.2 增补 | SSH Login & Project Links | 设备登录终端、工程相对路径提示符与随版本切换的自定义软链接 | 0.2.38 |
 | P2.32.2 增补 | Deployment History | 独立部署编号、版本名称和备注、Git 关联、稳定标记、回滚差异与受保护删除 | 0.2.39 |
 | P2.32.2 增补 | Remote Project Uninstall | Git 状态预览与历史、本机时间、跨环境卸载预览与逐项确认 | 0.2.40 |
+| P2.32.3 | Jetson 双工程真机验收 | 记住 Python 包来源，管理 Jazzy 安装，在设备上构建并验证双工程回放 | 0.2.41 |
 | P2.33 | Remote Desktop & Application Access | 远程桌面与图形应用访问。已有 TCP 端口转发可访问设备上的 Web 应用 | 暂停 |
 | P2.34 | Container Deployment | Docker、Compose 和容器隔离。当前支持原生部署与 Python 虚拟环境 | 待开发 |
 | P2.35 | Universal AI Runtime | 将现有 YOLOv8 ONNX 与 TensorRT 流程扩展到更多模型类型及推理后端 | 待开发 |

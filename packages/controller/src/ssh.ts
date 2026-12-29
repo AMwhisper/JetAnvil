@@ -1,3 +1,6 @@
+import { rosInstall, type RosInstallRequest } from "./ros-install.ts";
+import type { ProjectBuildPlan } from "@jetanvil/core";
+import { executeTargetBuild } from "./target-build.ts";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -340,6 +343,21 @@ function frame(value: unknown) {
   return line;
 }
 
+/** Detect a redirected SSH alias or a reboot before a worker can receive sources or install files. */
+export function workerCommand(source: string, target: string | undefined) {
+  if (!digest(target)) throw Error("Cannot verify the SSH worker target. Reconnect to the device.");
+  const preamble = `import os, hashlib
+from pathlib import Path
+root = os.stat("/")
+identity = Path("/proc/sys/kernel/random/boot_id").read_bytes()
+identity += f":{os.geteuid()}:{root.st_dev}:{root.st_ino}".encode()
+if hashlib.sha256(identity).hexdigest() != "${target}":
+    print('{"error":"SSH target changed. Reconnect to the device."}', flush=True)
+    raise SystemExit(1)
+`;
+  return "/usr/bin/python3 -I -B -S -u -c '" + (preamble + source).replaceAll("'", "'\"'\"'") + "'";
+}
+
 function launch(directory: string, profile: SSHProfile) {
   if (process.platform !== "linux") throw new Error("SSH connections require a Linux workspace host.");
   const read = (name: string) => readFileSync(join(directory, name), "utf8");
@@ -404,6 +422,7 @@ function handshake(value: unknown) {
       "SSH Runner lacks required device, workspace, artifact, engine, deployment or video methods.",
     );
   return {
+    workerTarget: digest(value.workerTarget) ? value.workerTarget : undefined,
     projects: projectMethods.every((method) => methods.includes(method)),
     files: remoteFileMethods.every((method) => methods.includes(method)),
     manager: managerMethods.every((method) => methods.includes(method)),
@@ -601,6 +620,7 @@ export class SSHConnection {
       stream.on("error", () => this.#fail(new Error(disconnectReason(this.#stderr, child.exitCode))));
     child.stdin.write(bundle);
     const capabilities = await this.#request("initialize", { protocolVersion: 1 }, handshake, signal);
+    this.#workerTarget = capabilities.workerTarget;
     this.#projects = capabilities.projects;
     this.#files = capabilities.files;
     this.#manager = capabilities.manager;
@@ -1324,6 +1344,46 @@ export class SSHConnection {
     return Promise.all(pending);
   }
 
+  #workerTarget?: string;
+  #rosApproval?: { distribution: string; digest: string };
+  async manageRos(request: RosInstallRequest, signal: AbortSignal, log: (line: string) => void) {
+    if (!this.connected) throw Error("Connect to the SSH device first.");
+    const approved = this.#rosApproval;
+    this.#rosApproval = undefined;
+    if (
+      request.action === "install" &&
+      (!approved || approved.distribution !== request.distribution || approved.digest !== request.digest)
+    )
+      throw Error("Review this ROS 2 installation on the connected device first.");
+    const active = AbortSignal.any([signal, this.#disconnected.signal]);
+    const result = await rosInstall(this.#directory, this.#profile, request, active, log, this.#workerTarget);
+    active.throwIfAborted();
+    if (request.action === "plan" && result.status === "planned" && result.digest)
+      this.#rosApproval = { distribution: result.distribution, digest: result.digest };
+    return result;
+  }
+
+  async executeTargetBuild(
+    plan: ProjectBuildPlan,
+    work: string,
+    signal: AbortSignal,
+    log: (line: string) => void,
+  ) {
+    if (!this.connected || plan.location !== "target") throw Error("Connect to the SSH build device.");
+    const active = AbortSignal.any([signal, this.#disconnected.signal]);
+    const remote = await executeTargetBuild(
+      this.#directory,
+      this.#profile,
+      plan,
+      work,
+      active,
+      log,
+      this.#workerTarget,
+    );
+    active.throwIfAborted();
+    return remote;
+  }
+
   executeEngine(input: EngineRequest, signal: AbortSignal, onLog?: (log: JobLog) => void) {
     return this.#exclusive("engine", (rpc) => runJob(rpc, engineJob, input, signal, onLog));
   }
@@ -1370,6 +1430,7 @@ export class SSHConnection {
   }
 
   async close(): Promise<void> {
+    this.#disconnected.abort(new Error("SSH connection closed."));
     if (this.#state === "new" || this.#state === "closed") {
       this.#state = "closed";
       await this.#stopSessions();

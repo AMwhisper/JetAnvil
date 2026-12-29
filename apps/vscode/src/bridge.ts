@@ -148,6 +148,13 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
       if (action === "local" || action === "ssh" || action === "sample") return { type, action };
       break;
     }
+    case "rosInstall": {
+      const { action, digest } = raw as Record<string, unknown>;
+      if (action === "check" || action === "plan") return { type, action };
+      if (action === "install" && typeof digest === "string" && /^[a-f0-9]{64}$/.test(digest))
+        return { type, action, digest };
+      break;
+    }
     case "aptAction": {
       const { action, digest } = raw as Record<string, unknown>;
       if (action === "check") return { type, action };

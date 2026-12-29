@@ -7480,8 +7480,16 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.40",
-                                       "capabilities": METHODS})
+            result = {"protocolVersion": 1, "runnerVersion": "0.2.41", "capabilities": METHODS}
+            if BUNDLE is not None:
+                # Bind separate SSH workers to this boot, root filesystem and login.
+                # Older or restricted targets can still use the main connection.
+                with suppress(OSError):
+                    root = os.stat("/")
+                    identity = Path("/proc/sys/kernel/random/boot_id").read_bytes()
+                    identity += f":{os.geteuid()}:{root.st_dev}:{root.st_ino}".encode()
+                    result["workerTarget"] = hashlib.sha256(identity).hexdigest()
+            return packet(rid, result=result)
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
         if method in PROCESS_METHODS or method in DEBUG_METHODS:

@@ -7,11 +7,10 @@ const phases = {
   building: ["Building…", "running"],
   built: ["Build succeeded", "succeeded"],
   failed: ["Build failed", "failed"],
-  unsupported: ["Unsupported build", "warning"],
 } as const;
 
 export function buildBlocker(build?: Build) {
-  if (!build || build.status === "built" || build.status === "unsupported") return;
+  if (!build || build.status === "built") return;
   if (build.status === "building") return "Wait for the build to finish before previewing changes.";
   if (build.status === "failed") return "Resolve the build error and rebuild before previewing changes.";
   return "Build this project before previewing changes.";
@@ -111,7 +110,6 @@ export function ProjectBuild({
   // The host publishes the busy flag before checking the saved project and clearing the previous run.
   const log = status === "building" && build.status !== "building" ? [] : build.log;
   const [label, tone] = phases[status];
-  const supported = status !== "unsupported";
   const systemName =
     system === "cmake" ? "CMake" : system === "python" ? "Python" : system === "custom" ? "Custom" : system;
   return (
@@ -129,7 +127,11 @@ export function ProjectBuild({
             <div>
               <dt>{location === "local" ? "Extension host" : "Build location"}</dt>
               <dd>
-                <code>{location === "local" ? host : location}</code>
+                <code>
+                  {location === "local"
+                    ? host
+                    : "ARM64 · " + (state.ssh?.connected ? state.ssh.host : "SSH required")}
+                </code>
               </dd>
             </div>
             <div>
@@ -138,33 +140,31 @@ export function ProjectBuild({
                 <code>{source}</code>
               </dd>
             </div>
-            {supported && (
-              <div>
-                <dt>Artifact folder in release</dt>
-                <dd>
-                  <code>{directory}</code>
-                </dd>
-              </div>
-            )}
+            <div>
+              <dt>Artifact folder in release</dt>
+              <dd>
+                <code>{directory}</code>
+              </dd>
+            </div>
           </dl>
           {status === "building" ? (
             <button className="stop" onClick={() => send({ type: "cancelProbe" })}>
               Cancel build
             </button>
           ) : (
-            supported && (
-              <button
-                className={status === "built" ? "secondary" : "primary"}
-                aria-describedby="build-scope"
-                disabled={!!busy || state.dirty || !commands.length}
-                onClick={() => send({ type: "projectBuild" })}
-              >
-                Build Project
-              </button>
-            )
+            <button
+              className={status === "built" ? "secondary" : "primary"}
+              aria-describedby="build-scope"
+              disabled={
+                !!busy || state.dirty || !commands.length || (location === "target" && !state.ssh?.connected)
+              }
+              onClick={() => send({ type: "projectBuild" })}
+            >
+              Build Project
+            </button>
           )}
         </div>
-        {supported && commands.length > 0 && (
+        {commands.length > 0 && (
           <ol className="build-commands" aria-label="Build commands">
             {commands.map((args, index) => (
               <li key={index}>
@@ -173,7 +173,7 @@ export function ProjectBuild({
             ))}
           </ol>
         )}
-        {supported && commands.length > 0 && status !== "built" && (
+        {commands.length > 0 && status !== "built" && (
           <div className="build-outputs">
             <span className="muted">
               Expected outputs in <code>{system === "custom" ? "JETANVIL_OUTPUT_DIR" : "@OUTPUT@"}</code>
@@ -185,19 +185,19 @@ export function ProjectBuild({
             )}
           </div>
         )}
-        {supported && (status === "building" || log.length > 0) && <BuildLog lines={log} send={send} />}
+        {(status === "building" || log.length > 0) && <BuildLog lines={log} send={send} />}
         {status === "built" && <BuildResult {...build} />}
         {build.error && status !== "building" && (
-          <div className={supported ? "blocked" : "warning"} role="alert">
+          <div className="blocked" role="alert">
             {build.error}
           </div>
         )}
-        {supported && state.dirty && <div className="warning">Save jetanvil.yaml before building.</div>}
+        {state.dirty && <div className="warning">Save jetanvil.yaml before building.</div>}
       </div>
       <div id="build-scope" className="scope">
-        {supported
-          ? "Builds run locally on the VS Code extension host after confirmation. Cross-compiling native code requires a toolchain for the device."
-          : "Source-only preview available. Deployment excludes build artifacts."}
+        {location === "target"
+          ? "Selected sources are built in a private directory on the SSH device. Review the returned artifacts before deployment. Rebuild after reconnecting."
+          : "Builds run locally on the VS Code extension host after confirmation. Cross-compiling native code requires a toolchain for the device."}
       </div>
     </section>
   );

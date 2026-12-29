@@ -273,3 +273,20 @@ it("blocks a workspace request larger than the transport even when each member f
   );
   expect(planAptEnvironment(members).blocked).toMatch(/480 KiB/);
 });
+
+it("checks ARM64 build packages against every user of the device package database", () => {
+  const owner = project("first", {
+    build: { system: "cmake", location: "target" },
+    isolation: allow,
+    dependencies: { build: [apt("cmake", ">=3.22")] },
+  });
+  const plan = planAptEnvironment([owner]);
+  expect(plan.declarations).toMatchObject([{ phase: "build", targetBuild: true, allowChanges: true }]);
+  expect(plan.requirements).toMatchObject([{ name: "cmake", allowChanges: true }]);
+  const conflicting = planAptEnvironment([
+    owner,
+    project("other", { dependencies: { run: [apt("cmake", "<<3")] } }),
+  ]);
+  expect(conflicting.blocked).toContain("apt:cmake");
+  expect(conflicting.requirements).toHaveLength(0);
+});

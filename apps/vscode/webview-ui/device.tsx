@@ -24,6 +24,7 @@ const operations = {
   process: "Checking remote process…",
   environment: "Preparing Python environment",
   apt: "Checking system packages…",
+  rosInstall: "Managing ROS 2…",
   explorer: "Checking project releases…",
   service: "Managing background service…",
   files: "Accessing remote files…",

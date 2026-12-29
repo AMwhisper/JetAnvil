@@ -19,16 +19,26 @@ npm run --silent inspect -- --discover examples/ros2/workspace
 - 当前支持格式 2、3 及显式 `ament_cmake`、`ament_python` 的直接依赖。图包含构建、导出、执行和检查阶段声明。已选包之间按依赖拓扑排列，同时就绪的包按名称排序。未选中的依赖列在外部依赖中。
 - 重名、嵌套、循环依赖、带条件或版本约束的依赖和组依赖需要人工检查。请保留工程真正需要的条件，用受支持的配置或自行管理的构建流程。构建前包图变化时，先执行 **Refresh preview** 重新核对。
 
+## 检查和安装设备上的 ROS 2
+
+从 0.2.41 开始，在受信任的窗口保存 ROS 2 工程并连接 SSH 后，可展开 **Device → Device Explorer → ROS 2 · 发行版**。发行版取自当前成员的 `target.rosDistribution`，默认 `humble`。
+
+1. **Check ROS 2** 离线检查设备的 `/opt/ros/<发行版>`、目录权限、`rclpy`、`geometry_msgs`、`ament_cmake` 和 `rosidl_default_generators` 的 ament 索引、当前 Python 对应的 rclpy 和 geometry_msgs 类型支持库以及 colcon 可执行文件。**Existing · Ready** 表示已有安装通过上述检查，**Managed · Ready** 表示还核对了 JetAnvil 的安装记录。**Missing** 表示目录不存在。已有目录不完整或权限不符合要求时会显示 **Blocked**，请先由管理员检查。
+2. **Preview installation** 仅为缺少 **Jazzy** 的 **Ubuntu 24.04 ARM64** 设备生成安装计划。预览和安装都需要以 **root** 身份连接 SSH。设备需有 `curl`、`gpgv`、Ubuntu 归档密钥、APT 和 `dpkg-deb`。预览会联网获取 ROS 签名密钥，在临时目录中刷新 ROS 和 Ubuntu 的软件包索引并校验签名。展开计划核对包名、精确版本、下载大小和摘要，最多 512 个包、合计 512 MiB。
+3. **Install ROS 2…** 还要求当前工程使用原生环境、`isolation.system.allowChanges: true` 且 `lock.mode` 未冻结。核对 SSH 主机和清单后，在确认框选择 **Install ROS 2 jazzy**。扩展会重新计算计划，校验摘要和下载文件的 SHA-256，解包到暂存目录，检查 `colcon build --help` 和 `geometry_msgs.msg.Point` 的序列化及反序列化，再发布到 `/opt/ros/jazzy`。已有目录不会被覆盖。计划变化、重连或操作中断后，先重新检查，仍缺少时再预览。
+
+该操作为设备上的工程提供共享 ROS 2 基础环境和前缀内的私有 colcon 工具。它使用独立的 APT 缓存，只下载并解包，不改写系统软件源或 dpkg 安装记录。**System packages** 仍按设备的 dpkg 清单检查 [APT 声明](apt.md)。请按工程需要另外准备编译器、构建工具和外部依赖。安装自检只验证共享绑定。它使用系统 Python 和已校验包中可用的 PyYAML、NumPy，临时路径随自检结束清理。应用不会继承这些临时路径或私有 colcon 模块。请在每个隔离环境中声明 PyYAML、NumPy 等依赖，直接使用系统 Python 时需自行准备这些模块。构建不会自动安装 ROS 2，工程回滚也不会撤销共享安装。准备完成后，建议换回普通 SSH 账号再构建工程。
+
 ## 构建和部署
 
-在 Linux 扩展宿主机上提前准备 ROS 2、colcon、CMake、编译器、ament、rosidl 生成器和 Python 打包工具。SSH 主机需要对应的 ROS 2 运行库、rclpy 和应用的外部依赖。示例在 Ubuntu 22.04、系统 Python 3.10 和 `/opt/ros/humble` 上验证。扩展不会运行 `rosdep install`。从 0.2.31 起，可将已核实的设备包显式声明为 [APT 依赖](apt.md)，在确认后安装。
+示例默认在 Linux 扩展宿主机上构建，使用 Ubuntu 22.04、系统 Python 3.10 和 `/opt/ros/humble`。请在构建机上提前准备 ROS 2、colcon、CMake、编译器、ament、rosidl 生成器和 Python 打包工具。SSH 主机需要对应的 ROS 2 运行库、rclpy 和应用的外部依赖。扩展不会运行 `rosdep install`。从 0.2.31 起，可将已核实的设备包显式声明为 [APT 依赖](apt.md)，在确认后安装。
 
 1. 选择 [sensors](../../examples/ros2/workspace/jetanvil.yaml)。检查 **File preview**、**Project build** 和脚本，再点击 **Build Project**。脚本使用扩展宿主机账号的权限。构建使用选中源码的临时副本，不要求先连接 SSH。
 2. 查看 **Build log** 和 **Build artifacts**。colcon 仅选择已检查的包目录和包名，使用 `--merge-install` 和 `--executor sequential`。安装树需要包含每个包的 ament 索引和 `share/<包名>/package.xml`。扩展会排除生成的安装入口脚本和 Python 缓存，拒绝包含构建临时目录的产物。依赖自行编写的环境钩子或固定路径的包需要单独适配。
 3. 选择 **Connect via SSH → Preview changes → Deploy Files**。检查发布目标、源码、安装树、可执行权限和 SHA-256。`sensors` 的 **Start** 从 `ros/lib/telemetry_reader/check_reading` 启动示例。预期输出含 `Decoded telemetry_interfaces.msg.Reading(value=12.5)`，随后进程退出。
-4. 选择 [dashboard](../../examples/ros2/client/jetanvil.yaml)，构建 wheel 并发布到同一台主机的独立目录。此处直接运行源码，部署不会自动安装 wheel。刷新 **Device Explorer** 并在 **ROS 2 client** 核对 `Workspace provider` 的版本。点击 **Start**，查看消息所在路径和读数。打开 **Project Actions → Project Shell**，执行 `ros2 pkg prefix telemetry_interfaces` 核对同一条路径。
+4. 选择 [dashboard](../../examples/ros2/client/jetanvil.yaml)，构建 wheel 并发布到同一台主机的独立目录。此处直接运行源码，部署不会自动安装 wheel。刷新 **Device Explorer** 并在 **ROS 2 client** 核对 `Workspace provider` 的版本。点击 **Start**，查看消息所在路径和读数。如果设备安装了 ROS 2 命令行工具，可打开 **Project Actions → Project Shell**，执行 `ros2 pkg prefix telemetry_interfaces` 核对同一条路径。
 
-构建架构取决于运行扩展的主机。amd64 上的 ROS 消息生成会产生原生库。给 Orin Nano 8GB 发布时，建议用 Remote SSH 在具有匹配 ROS、Python 和系统 ABI 的 ARM64 主机上运行扩展。检测到 amd64 与 arm64 的 ELF 不匹配时会阻止部署。架构相同也要检查外部库版本和设备权限。`build.location: target` 仍仅发布源码。
+**在 ARM64 设备上生成消息接口。** amd64 上的 ROS 消息生成会产生本机原生库。要直接在设备上编译，请在 `sensors` 原有的 `build` 中增加 `location: target`，保留 `system: colcon`，先连接设备再按[设备构建流程](builds.md#在-arm64-设备上构建)操作。扩展仍在本地检查包图，设备使用所选发行版和可用的私有 colcon 工具构建。产物回传并通过验证后，仍需预览和部署。`dashboard` 可使用这份已发布的 overlay。若使用 Jazzy，两个工程的 `target.rosDistribution` 都要改为 `jazzy`。架构相同也要检查 Python 和系统 ABI、外部库版本及设备权限。
 
 ## 工程配置
 
@@ -37,15 +47,16 @@ npm run --silent inspect -- --discover examples/ros2/workspace
 | 字段 | 作用 |
 | --- | --- |
 | `adapters.ros2.mode` | `workspace` 或 `client` 用于描述工程。仅声明适配器不会启动运行环境 |
-| `target.rosDistribution` | 默认 `humble`。在两端选用 `/opt/ros/<发行版>`，共享接口的工程需一致 |
-| `build.system`、`build.source` | `colcon` 在扩展宿主机执行。源码目录依次取 `build.source`、`adapters.ros2.sourceDirectory`、`src`。包直接位于根目录时用 `.` |
+| `target.rosDistribution` | 默认 `humble`。构建和运行时选用 `/opt/ros/<发行版>`，共享接口的工程需一致 |
+| `build.system`、`build.location` | `colcon` 默认在扩展宿主机执行。`target` 在当前 Linux ARM64 SSH 设备执行，扩展宿主机无需安装 ROS 2 |
+| `build.source` | 源码目录依次取 `build.source`、`adapters.ros2.sourceDirectory`、`src`。包直接位于根目录时用 `.` |
 | `build.directory`、`build.options` | 合并安装树在发布目录下的相对前缀，默认 `artifacts`，示例用 `ros`。选项传给 CMake。保留整个安装树，请勿设置 `build.outputs` 过滤文件 |
 | `runtime.type`、`runtime.entry` | `ros2` 使用本工程已发布的 `包名/可执行文件`，核对 ament 索引和执行位。`python` 和 `binary` 仍使用发布目录内的相对路径，可同时启用 ROS 2 |
 | `runtime.ros2.domainId` | 整数 0–232，默认 0。示例使用 42。需要通过 DDS 通信时，请同时检查各端的 Domain ID、网络和中间件配置 |
-| `runtime.ros2.provider` | 选填，同一活动 Profile 中另一个工程的别名。只引入一份已发布的 colcon 安装树，不递归加载对方的提供方或 Python 虚拟环境 |
-| `isolation.ros2.mode` | `overlay` 使用发布目录。`system` 仅使用系统发行版，不能设置提供方，也不能用本地 overlay 的节点入口 |
+| `runtime.ros2.provider` | 选填，同一活动 Profile 中另一个工程的别名。只引入一份已发布的 colcon 安装树，可来自本地或设备构建，不递归加载对方的提供方或 Python 虚拟环境 |
+| `isolation.ros2.mode` | `overlay` 使用发布目录。`system` 仅使用系统发行版，不能设置提供方，也不能用工程 overlay 的节点入口 |
 
-声明本机构建的 `colcon`、`runtime.type: ros2` 或 `runtime.ros2` 都可启用 ROS 环境。客户端只需使用系统 ROS 时可填写 `runtime.ros2: {}`。原有仅传输源码的工程如需继续跳过构建，请省略 `build` 或设置 `build.system: none`。
+声明 `build.system: colcon`、`runtime.type: ros2` 或 `runtime.ros2` 都可启用 ROS 环境。客户端只需使用系统 ROS 时可填写 `runtime.ros2: {}`。原有仅传输源码的工程如需继续跳过构建，请省略 `build` 或设置 `build.system: none`。
 
 ## 运行版本与故障排查
 

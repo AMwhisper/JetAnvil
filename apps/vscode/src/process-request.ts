@@ -129,7 +129,7 @@ function buildRequest(
   let entry = runtime.entry;
   if (runtime.type === "ros2") {
     if (!ros2?.overlay || !/^[a-zA-Z][a-zA-Z0-9_-]*\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(entry))
-      throw Error("Use a local colcon overlay and set runtime.entry to package/executable.");
+      throw Error("Use a colcon overlay and set runtime.entry to package/executable.");
     const pkg = entry.split("/")[0]!;
     if (
       !release.files.some(

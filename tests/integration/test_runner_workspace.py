@@ -47,7 +47,11 @@ def rpc(home, *operations):
     assert child.returncode == 0 and not child.stderr
     replies = list(map(json.loads, child.stdout.splitlines()))
     assert [r["id"] for r in replies] == list(range(len(frames)))
-    assert replies[0]["result"] == {"protocolVersion": 1, "runnerVersion": "0.2.40",
+    root = os.stat("/")
+    identity = Path("/proc/sys/kernel/random/boot_id").read_bytes()
+    identity += f":{os.geteuid()}:{root.st_dev}:{root.st_ino}".encode()
+    assert replies[0]["result"].pop("workerTarget") == sha256(identity).hexdigest()
+    assert replies[0]["result"] == {"protocolVersion": 1, "runnerVersion": "0.2.41",
                                     "capabilities": ["device.discover", "device.inspect", STATUS, PREPARE,
                                                      "artifact.status", "artifact.begin", "artifact.chunk",
                                                      "artifact.commit", "artifact.abort",

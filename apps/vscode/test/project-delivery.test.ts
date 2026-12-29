@@ -206,13 +206,13 @@ it("blocks an amd64 ELF for a detected arm64 SSH host, independent of the select
   expect(call).toHaveBeenCalledOnce();
 });
 
-it("keeps target builds readable and explicitly previews sources only", async () => {
-  const { open, call, client, signal, root } = await buildFixture({ system: "colcon", location: "target" });
+it("never falls back to source deployment for an unbuilt target project", async () => {
+  const { open, call, client, signal } = await buildFixture({ system: "cmake", location: "target" });
   const delivery = open();
-  expect(delivery.view.build?.status).toBe("unsupported");
-  await expect(delivery.runBuild(signal, vi.fn())).rejects.toThrow(/supported build system/);
-  await delivery.transfer(client, false, signal, vi.fn());
-  expect(call.mock.calls[0]![0].root).toBe(root);
+  expect(delivery.view.build?.status).toBe("ready");
+  await expect(delivery.runBuild(signal, vi.fn())).rejects.toThrow(/ARM64 SSH/);
+  await expect(delivery.transfer(client, false, signal, vi.fn())).rejects.toThrow(/Build the project/);
+  expect(call).not.toHaveBeenCalled();
 });
 
 it("scopes project links to a safe folder and distinct environment names", () => {

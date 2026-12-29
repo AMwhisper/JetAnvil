@@ -170,7 +170,7 @@ function projectRows(state: ViewState) {
 
 function requiresBuild(delivery?: FoundationView["delivery"]) {
   const build = delivery?.build;
-  return build && build.status !== "built" && build.status !== "unsupported";
+  return build && build.status !== "built";
 }
 
 function verified(state: ViewState) {
@@ -205,7 +205,7 @@ function projectActions(state: ViewState, f: FoundationView) {
           "projectBuild",
           "Build",
           "tools",
-          build.system + " · " + build.status,
+          build.system + (build.location === "target" ? " · SSH ARM64" : "") + " · " + build.status,
           "projectBuild",
           stamp,
           build.error,
@@ -902,6 +902,7 @@ export class NativeViews {
           inspect: "Inspecting device",
           environment: "Preparing Python environment",
           apt: "Managing system packages",
+          rosInstall: "Managing ROS 2",
           explorer: "Checking project releases",
           service: "Managing background service",
           files: "Accessing remote files",

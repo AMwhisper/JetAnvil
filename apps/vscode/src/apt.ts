@@ -4,7 +4,7 @@ import type { Catalog } from "./foundation.ts";
 import type { AptView } from "./protocol.ts";
 
 type Channel = Pick<SSHConnection, "inspectApt" | "installApt">;
-type Phase = "deploy" | "run";
+type Phase = "build" | "deploy" | "run";
 
 /** Device-wide, never keyed just by the selected row. Only this host retains owner identities. */
 export class WorkspaceApt {
@@ -75,14 +75,14 @@ export class WorkspaceApt {
   }
 
   affects(key: string, phase: Phase) {
-    return this.definition.declarations.some((d) => d.owner === key && d.phase === phase);
+    return this.definition.declarations.some((d) => d.owner === key && d.phase === phase && (phase !== "build" || d.targetBuild === true));
   }
 
   private restriction(plan: AptPlan) {
     if (plan.status !== "missing") return;
     const missing = new Set(plan.packages.filter((p) => p.status === "missing").map((p) => p.name));
     const denied = this.declarations.filter(
-      (d) => d.phase !== "build" && !d.allowChanges && missing.has(d.name),
+      (d) => (d.phase !== "build" || d.targetBuild) && !d.allowChanges && missing.has(d.name),
     );
     if (denied.length)
       return (

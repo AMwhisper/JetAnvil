@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef } from "react";
 import type { ExplorerRow, ExplorerView, ProcessView, ViewMessage, ViewState } from "../src/protocol.ts";
 import { DiscoveryControl } from "./device.tsx";
 import { ServiceAlerts } from "./diagnostics.tsx";
+import { RosInstallation } from "./ros-install.tsx";
 import { SystemPackages } from "./apt.tsx";
 import { JetPackCompatibility } from "./jetpack.tsx";
 import { PythonEnvironment } from "./environment.tsx";
@@ -661,6 +662,10 @@ export function DeviceExplorer({
             disabled={disabled || state.dirty}
             send={send}
           />
+        )}
+        {connected && explorer.rosInstall && (
+          <RosInstallation view={explorer.rosInstall} disabled={disabled || !!state.dirty}
+            busy={state.discovery?.busy === "rosInstall"} send={send} />
         )}
         {explorer.apt && (
           <SystemPackages

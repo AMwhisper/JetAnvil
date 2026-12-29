@@ -343,7 +343,7 @@ it("keeps static conflicts, system Python and ROS 2 separate from automatic inst
     ],
   });
   expect(blocked).toContain("2 conflicts");
-  expect(blocked).toContain("System and ROS 2 packages require manual setup");
+  expect(blocked).toContain("Check system and ROS 2 packages separately in Device Explorer.");
   expect(blocked).toContain("Inspect &lt;unsafe&gt; &amp; retry.");
   const system = environment({ mode: "system" });
   expect(system).toContain("System Python · review only");
@@ -365,7 +365,10 @@ it("labels remote downloads and installation failures, and keeps pending actions
   expect(html).toContain("Venv with system packages");
   expect(html).toContain("1 for review");
   expect(html).toContain('<option value="pypi" selected="">PyPI');
-  expect(html).toContain("Allows downloads from PyPI on the SSH host");
+  expect(html).toContain("The SSH host downloads from PyPI only after confirmation.");
+  expect(html).toContain(
+    "This workspace remembers the package source for each SSH target, project and environment.",
+  );
   expect(html).toContain("No matching wheel.");
   expect(html).not.toContain("~/.jetanvil/wheels");
   for (const status of ["checking", "installing"] as const) {

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { Memento } from "vscode";
 import {
   analyzeDependencies,
   planPythonEnvironment,
@@ -12,6 +13,9 @@ import { PythonVersions } from "./python-lock.ts";
 import type { PythonEnvironmentSpec, PythonEnvironmentResult, SSHConnection } from "@jetanvil/controller";
 import type { Catalog } from "./foundation.ts";
 import type { EnvironmentView, ExplorerView } from "./protocol.ts";
+
+type SourcePreferences = { scope: string; storage: Pick<Memento, "get" | "update"> };
+const sourceKey = (scope: string, key: string) => "pythonSource.v1." + scope + "." + key;
 
 export function dependencyViews(
   dependencies: DependencyAssessment[],
@@ -30,7 +34,7 @@ export function dependencyViews(
   }));
 }
 
-/** A choice of package source lives only for the current host and unchanged plan. */
+/** A live observation belongs to one connection and one unchanged plan. */
 export class ProjectEnvironment {
   readonly key: string;
   readonly signature: string;
@@ -87,8 +91,8 @@ export class ProjectEnvironment {
     const { current, state } = this.versions.view;
     if (state === "locked" && current) {
       this.spec.lock = this.versions.current!.lock;
-      // Only an explicit update can change the session source. Loading a file
-      // never authorizes network access.
+      // Reading a lock never opts a host into PyPI. A confirmed update or
+      // rollback selects the source of the environment just verified.
       if (result) this.spec.source = current.source;
     } else delete this.spec.lock;
     this.clearObservation();
@@ -154,9 +158,19 @@ export class ProjectEnvironments {
   registry?: WorkspaceJetPack;
   apt?: WorkspaceApt;
   private entries = new Map<string, ProjectEnvironment>();
+  private preferences?: SourcePreferences;
   private definitions?: [ProjectDocument, string, string, Catalog | undefined];
 
-  configure(active: ProjectDocument, name: string, file: string, catalog?: Catalog) {
+  configure(
+    active: ProjectDocument,
+    name: string,
+    file: string,
+    catalog?: Catalog,
+    preferences?: SourcePreferences,
+  ) {
+    if (preferences?.scope !== this.preferences?.scope || preferences?.storage !== this.preferences?.storage)
+      this.entries.clear();
+    this.preferences = preferences;
     this.definitions = [active, name, file, catalog];
     this.registry = new WorkspaceJetPack(active, name, catalog);
     this.apt = new WorkspaceApt(active, name, file, catalog);
@@ -177,7 +191,21 @@ export class ProjectEnvironments {
         catalog,
       );
       const old = this.get(next.key);
-      entries.set(next.key, old?.signature === next.signature ? old : next);
+      if (old?.signature === next.signature) {
+        entries.set(next.key, old);
+        return;
+      }
+      // Keep the preference out of the manifest signature. Unknown stored values
+      // and workspaces without an authenticated target stay offline.
+      if (
+        next.spec &&
+        preferences?.scope &&
+        preferences.storage.get(sourceKey(preferences.scope, next.key)) === "pypi"
+      ) {
+        next.spec.source = "pypi";
+        next.clearObservation();
+      }
+      entries.set(next.key, next);
     };
     if (catalog) {
       for (const m of catalog.plan.members)
@@ -217,6 +245,13 @@ export class ProjectEnvironments {
     old.spec.source = source;
     old.versions?.discard();
     old.clearObservation();
+  }
+
+  async rememberSource(entry: ProjectEnvironment) {
+    const prefs = this.preferences;
+    if (!prefs?.scope || !entry.spec || this.get(entry.key) !== entry) return;
+    const key = sourceKey(prefs.scope, entry.key);
+    if (prefs.storage.get(key) !== entry.spec.source) await prefs.storage.update(key, entry.spec.source);
   }
 
   decorate(view: ExplorerView) {

@@ -34,10 +34,10 @@ export function SystemPackages({
   const pending = status === "installing" || status === "checking";
   const blocked = !!apt.installBlocked || status === "blocked" || status === "error";
   const declarations = Map.groupBy(
-    apt.declarations.filter((d) => d.phase !== "build"),
+    apt.declarations.filter((d) => d.phase !== "build" || d.targetBuild),
     (d) => d.name,
   );
-  const build = apt.declarations.filter((d) => d.phase === "build");
+  const build = apt.declarations.filter((d) => d.phase === "build" && !d.targetBuild);
   const results = new Map(plan?.packages.map((p) => [p.name, p]));
   const additions = plan?.install.length ? plan.install : installed;
   return (

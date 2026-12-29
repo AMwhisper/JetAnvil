@@ -1,5 +1,6 @@
 import type {
   AptPlan,
+  RosInstallResult,
   ArtifactPlan,
   ArtifactRole,
   ArtifactSource,
@@ -135,6 +136,7 @@ export type Discovery = {
     | "files"
     | "environment"
     | "apt"
+    | "rosInstall"
     | "engine"
     | "deployment"
     | "image"
@@ -189,7 +191,7 @@ export type ProjectBuildView = {
   directory: string;
   commands: string[][];
   outputs?: string[];
-  status: "ready" | "building" | "built" | "failed" | "unsupported";
+  status: "ready" | "building" | "built" | "failed";
   error?: string;
   artifacts?: { path: string; size: number; sha256: string }[];
   fingerprint?: string;
@@ -555,10 +557,21 @@ export type ForwardingView = {
 export type ForwardPortMessage =
   | { type: "forwardPort"; action: "start"; localPort: number; remotePort: number }
   | { type: "forwardPort"; action: "stop"; localPort: number };
+export type RosInstallMessage =
+  | { type: "rosInstall"; action: "check" | "plan" }
+  | { type: "rosInstall"; action: "install"; digest: string };
+export type RosInstallView = {
+  distribution: string;
+  member: string;
+  blocked?: string;
+  result?: RosInstallResult;
+  progress?: string;
+  error?: string;
+};
 export type AptMessage =
   { type: "aptAction"; action: "check" } | { type: "aptAction"; action: "install"; digest: string };
 export type AptView = {
-  declarations: { name: string; owner: string; phase: string; version?: string; allowChanges: boolean }[];
+  declarations: { name: string; owner: string; phase: string; targetBuild?: boolean; version?: string; allowChanges: boolean }[];
   status: "empty" | "unchecked" | "checking" | "installing" | "error" | AptPlan["status"];
   plan?: AptPlan;
   error?: string;
@@ -574,6 +587,7 @@ export type ExplorerView = {
   userManager?: UserManagerView;
   jetpack?: JetPackView;
   apt?: AptView;
+  rosInstall?: RosInstallView;
   files?: RemoteFilesView;
   forwarding?: ForwardingView;
   focusDiagnostics?: number;
@@ -690,6 +704,7 @@ export type ViewMessage =
   | ReleaseMessage
   | RegistryMessage
   | AptMessage
+  | RosInstallMessage
   | EnvironmentMessage
   | MonitorMessage
   | ExplorerMessage

@@ -1,4 +1,9 @@
-import { buildProject, type BuiltProject, type ProjectSource } from "@jetanvil/controller";
+import {
+  buildProject,
+  type SSHConnection,
+  type BuiltProject,
+  type ProjectSource,
+} from "@jetanvil/controller";
 import { projectBuildPlan, type ProjectBuildPlan, type ExpandedEnvironment } from "@jetanvil/core";
 import { isDeepStrictEqual } from "node:util";
 import { inspectRosWorkspace } from "@jetanvil/discovery";
@@ -31,6 +36,12 @@ export class WorkspaceBuilds {
     return build;
   }
 
+  async disconnect() {
+    await Promise.all(
+      [...this.members.values()].filter((b) => b.plan?.location === "target").map((b) => b.resetTarget()),
+    );
+  }
+
   async clear() {
     const entries = [...this.members.values()];
     this.members.clear();
@@ -42,6 +53,7 @@ export class ProjectBuild {
   readonly view: ProjectBuildView;
   readonly plan?: ProjectBuildPlan;
   private result?: BuiltProject;
+  private builtOn?: SSHConnection;
   readonly workspace?: RosView["workspace"];
 
   constructor(
@@ -53,7 +65,7 @@ export class ProjectBuild {
     const build = settings.build!;
     this.view = {
       system: build.system!,
-      host: process.platform + "/" + process.arch,
+      host: build.location === "target" ? "SSH · Linux/arm64" : process.platform + "/" + process.arch,
       location: build.location ?? "local",
       source: build.source ?? ".",
       directory: build.directory ?? "artifacts",
@@ -62,7 +74,7 @@ export class ProjectBuild {
       status: "ready",
     };
     try {
-      if (build.system === "colcon" && build.location !== "target") {
+      if (build.system === "colcon") {
         if (!ros?.workspace) throw Error(ros?.issue ?? "Inspect the ROS 2 workspace before building.");
         this.workspace = ros.workspace;
         this.view.source = this.workspace.source;
@@ -71,13 +83,20 @@ export class ProjectBuild {
       this.view.commands = this.plan!.commands.map(({ argv }) => [...argv]);
       this.view.outputs = [...this.plan!.outputs];
     } catch (error) {
-      // Preserve source-only deployment for pre-existing, declarative build systems.
-      this.view.status = build.location === "target" ? "unsupported" : "failed";
+      this.view.status = "failed";
       this.view.error = message(error);
     }
   }
 
+  async resetTarget() {
+    this.view.status = "ready";
+    this.view.log = [];
+    delete this.view.error;
+    await this.dispose();
+  }
+
   async dispose() {
+    this.builtOn = undefined;
     const result = this.result;
     this.result = undefined;
     delete this.view.fingerprint;
@@ -91,7 +110,12 @@ export class ProjectBuild {
     await this.dispose();
   }
 
-  async run(sources: ProjectSource[], signal: AbortSignal, onLog: (line: string) => void) {
+  async run(
+    sources: ProjectSource[],
+    signal: AbortSignal,
+    onLog: (line: string) => void,
+    target?: SSHConnection,
+  ) {
     if (!this.plan) throw Error(this.view.error);
     this.view.status = "building";
     this.view.log = [];
@@ -103,11 +127,19 @@ export class ProjectBuild {
         if (!isDeepStrictEqual(latest, this.workspace))
           throw Error("The ROS 2 package graph changed. Refresh the project and review the build order.");
       }
-      const result = await buildProject(this.root, sources, this.plan, signal, (line) => {
-        this.view.log.push(line.slice(0, 2048));
-        if (this.view.log.length > 100) this.view.log.shift();
-        onLog(line);
-      });
+      const result = await buildProject(
+        this.root,
+        sources,
+        this.plan,
+        signal,
+        (line) => {
+          this.view.log.push(line.slice(0, 2048));
+          if (this.view.log.length > 100) this.view.log.shift();
+          onLog(line);
+        },
+        target,
+      );
+      this.builtOn = this.plan.location === "target" ? target : undefined;
       this.result = result;
       signal.throwIfAborted();
       this.view.status = "built";
@@ -119,8 +151,14 @@ export class ProjectBuild {
     }
   }
 
-  async verified(sources: ProjectSource[], signal: AbortSignal, architecture?: string) {
-    if (this.view.status === "unsupported") return;
+  async verified(
+    sources: ProjectSource[],
+    signal: AbortSignal,
+    architecture?: string,
+    client?: SSHConnection,
+  ) {
+    if (this.builtOn && (client !== this.builtOn || !client.connected))
+      throw Error("The SSH build device changed. Build the project again.");
     const result = this.result;
     if (!result || this.view.status !== "built")
       throw Error("Build the project successfully before previewing or deploying files.");

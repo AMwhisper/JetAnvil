@@ -453,16 +453,16 @@ it("publishes build results with file digests only after success and offers a se
   );
 });
 
-it("permits source-only deployment when a configured backend or build location is unsupported", () => {
-  for (const patch of [{ system: "colcon", location: "target" }, { location: "target" }]) {
-    const page = deployPage({
-      plan,
-      build: { ...build, ...patch, status: "unsupported", error: "Not supported." },
-    });
-    expect(page).toContain("Source-only preview");
-    expect(page).toContain("Not supported.");
-    expect(page).toContain("Deploy Files");
-    expect(page).not.toMatch(/Build Project|Build commands|Expected outputs|disabled="">Preview changes/);
+it("target builds need SSH and never bypass the artifact check with a source-only deployment", () => {
+  for (const system of ["colcon", "cmake"]) {
+    const target = { ...build, system, location: "target" as const };
+    const disconnected = deployPage({ build: target }, { ssh: undefined });
+    expect(disconnected).toContain("ARM64 · SSH required");
+    expect(disconnected).toContain('disabled="">Build Project');
+    const page = deployPage({ plan, build: target });
+    expect(page).toContain('disabled="">Preview changes');
+    expect(page).toContain("Rebuild after reconnecting");
+    expect(page).not.toMatch(/Source-only preview|Deploy Files|disabled="">Build Project/);
   }
 });
 

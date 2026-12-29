@@ -46,7 +46,8 @@ if (createHash("sha256").update(installed).digest("hex") !== "6767a743b29fbe7ecb
 const native = JSON.parse(installed.toString());
 for (const { packageName, path } of native.providers) catalog.push({ packageName, path });
 await writeFile("dist/runner/catalog.json", JSON.stringify(catalog) + "\n");
-await copyFile("../../python/runner/runner.py", "dist/runner/runner.py");
+for (const helper of ["runner.py", "ros_install.py", "target_build.py"])
+  await copyFile("../../python/runner/" + helper, "dist/runner/" + helper);
 await copyFile("src/image.py", "dist/image.py");
 await copyFile("../../examples/yolov8-tensorrt/images/coffee.png", "dist/data/coffee.png");
 await copyFile("../../examples/yolov8-tensorrt/videos/coffee-pan.mp4", "dist/data/coffee-pan.mp4");

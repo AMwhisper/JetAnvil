@@ -232,7 +232,8 @@ it("binds frozen launches to the verified lock and requires explicit network sel
       lock: { mode: "frozen" },
     }),
   );
-  env.configure(project, environment, join(path, "..", "jetanvil.yaml"));
+  const preferences = { scope: "test-host", storage };
+  env.configure(project, environment, join(path, "..", "jetanvil.yaml"), undefined, preferences);
   await env.loadLocks(storage);
   const entry = env.get(key)!;
   await expect(entry.update(client, true, signal)).rejects.toThrow(/Frozen/);
@@ -272,9 +273,15 @@ it("binds frozen launches to the verified lock and requires explicit network sel
   expect(delivery.view.plan?.version?.kind).toBe("locked");
   expect(delivery.view.plan).not.toHaveProperty("binding");
   env.setSource(key, "pypi");
-  expect(entry.spec).toMatchObject({ source: "pypi", lock: wheel("2.0") });
+  await env.rememberSource(entry);
+  env.reset();
+  env.configure(project, environment, manifest, undefined, preferences);
+  await env.loadLocks(storage);
+  const restored = env.get(key)!;
+  expect(restored.spec).toMatchObject({ source: "pypi", lock: wheel("2.0") });
+  expect(restored.versions?.mutable).toBe(false);
   await writeFile(path, "{}");
   await env.loadLocks(storage);
-  await expect(entry.update(client, true, signal)).rejects.toThrow(/Cannot verify/);
+  await expect(restored.update(client, true, signal)).rejects.toThrow(/Cannot verify/);
   expect(client.installEnvironment).toHaveBeenCalledTimes(1);
 });

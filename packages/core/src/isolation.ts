@@ -173,7 +173,7 @@ export function analyzeDependencies(requests: readonly EnvironmentRequest[]): De
         const normalized =
           item.kind === "python" ? item.name.toLowerCase().replace(/[-_.]+/g, "-") : item.name;
         // A local build and the SSH deployment can have different package universes.
-        const buildHost = item.kind === "apt" && phase === "build";
+        const buildHost = item.kind === "apt" && phase === "build" && request.settings.build?.location !== "target";
         const key = (buildHost ? "build:" : "") + item.kind + ":" + normalized;
         const group = rows.get(key) ?? [];
         group.push({
