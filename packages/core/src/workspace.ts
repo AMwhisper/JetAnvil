@@ -3,6 +3,7 @@ import {
   type DeviceSlot,
   type InterfaceSpec,
   type LocalSettingsV1,
+  type WorkspaceProfile,
   type WorkspaceV1,
   validateLocalSettingsStructure,
   validateWorkspaceStructure,
@@ -17,6 +18,19 @@ export interface WorkspaceSelection {
   device?: string;
   /** Undefined selects that project's default only when the workspace has no profiles. */
   members: Record<string, string | undefined>;
+  services?: WorkspaceServicePlan[];
+}
+export interface ServiceHealthCheck {
+  type: "process" | "tcp";
+  port?: number;
+  intervalSeconds: number;
+  timeoutSeconds: number;
+  retries: number;
+}
+export interface WorkspaceServicePlan {
+  alias: string;
+  dependsOn: string[];
+  health: ServiceHealthCheck;
 }
 export interface WorkspaceBindingResult {
   consumer: string;
@@ -32,11 +46,60 @@ export interface WorkspaceResolution {
   deviceId?: string;
   target?: DeviceSlot["target"];
   members: { alias: string; project: ProjectDocument; environment: ExpandedEnvironment }[];
+  /** Selected services in startup order. Omitted for profiles without orchestration. */
+  services?: WorkspaceServicePlan[];
   bindings: WorkspaceBindingResult[];
   issues: ProjectIssue[];
 }
 
 const owner = (endpoint: string) => endpoint.slice(0, endpoint.indexOf("."));
+
+/** Explicit services only. Interface bindings never imply startup dependencies. */
+function planServices(
+  name: string,
+  { services, members }: WorkspaceProfile,
+  locate?: ReturnType<typeof readYaml>["locate"],
+) {
+  if (!services) return;
+  const root = "/profiles/" + name + "/services";
+  const fail = (path: string, code: string, message: string): never => {
+    throw new ProjectConfigError([{ path, code, message, ...locate?.(path) }]);
+  };
+  const aliases = Object.keys(services).sort();
+  const pending = new Map<string, WorkspaceServicePlan>();
+  for (const alias of aliases) {
+    const path = root + "/" + alias;
+    if (!Object.hasOwn(members, alias))
+      fail(
+        path,
+        "unknown-service-member",
+        "Select " + alias + " in this profile before declaring its service",
+      );
+    const { dependsOn = [], health } = services[alias]!;
+    for (const [index, dependency] of dependsOn.entries()) {
+      const edge = path + "/dependsOn/" + index;
+      if (dependency === alias) fail(edge, "self-dependency", "A service cannot depend on itself");
+      if (!Object.hasOwn(services, dependency))
+        fail(edge, "unknown-service", "Declare " + dependency + " as a service in this profile");
+    }
+    pending.set(alias, {
+      alias,
+      dependsOn: dependsOn.toSorted(),
+      health: { type: "process", intervalSeconds: 2, timeoutSeconds: 20, retries: 3, ...health },
+    });
+  }
+  // Always choose the first ready alias, independently of YAML key order.
+  const ordered: WorkspaceServicePlan[] = [];
+  while (pending.size) {
+    const next = aliases.find((alias) => pending.get(alias)?.dependsOn.every((dep) => !pending.has(dep)));
+    if (next === undefined)
+      return fail(root, "service-cycle", "Service dependency cycle blocks " + [...pending.keys()].join(", "));
+    ordered.push(pending.get(next)!);
+    pending.delete(next);
+  }
+  freeze(ordered);
+  return ordered;
+}
 
 export function parseLocalSettings(text: string): LocalSettingsV1 {
   // Retain the same duplicate-key checks, size limits and error positions as project files.
@@ -85,7 +148,8 @@ export function parseWorkspace(text: string): WorkspaceV1 {
   }
   if (defaultProfile ? !Object.hasOwn(profiles, defaultProfile) : Object.keys(profiles).length > 1)
     fail("/defaultProfile", "default-profile", "Choose an existing default profile");
-  for (const [name, { members, device }] of Object.entries(profiles)) {
+  for (const [name, profile] of Object.entries(profiles)) {
+    const { members, device } = profile;
     const path = "/profiles/" + name;
     if (device && !Object.hasOwn(workspace.devices ?? {}, device))
       fail(path + "/device", "unknown-device", "Unknown device slot " + device);
@@ -94,6 +158,7 @@ export function parseWorkspace(text: string): WorkspaceV1 {
       if (!Object.hasOwn(projects, alias)) fail(key, "unknown-member", "Unknown project " + alias);
       if (projects[alias]?.enabled === false) fail(key, "disabled-member", "Disabled project " + alias);
     }
+    planServices(name, profile, locate);
   }
   const consumers = new Set<string>();
   for (const [i, binding] of bindings.entries()) {
@@ -127,7 +192,9 @@ export function selectWorkspaceProfile(workspace: WorkspaceV1, name?: string): W
       { path: "/profiles", code: "unknown-profile", message: "Unknown profile " + id },
     ]);
   const profile = profiles[id]!;
-  return { name: id, device: profile.device, members: { ...profile.members } };
+  const selection: WorkspaceSelection = { name: id, device: profile.device, members: { ...profile.members } };
+  if (profile.services) selection.services = planServices(id, profile);
+  return selection;
 }
 
 function matchInterfaces(
@@ -223,6 +290,7 @@ export function resolveWorkspace(
     bindings: [],
     issues: [],
   };
+  if (profile.services) result.services = profile.services;
   const target = device ? { ...workspace.devices![device]!.target } : undefined;
   for (const alias of Object.keys(members).sort()) {
     const project = projectsByAlias.get(alias);

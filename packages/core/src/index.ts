@@ -51,6 +51,15 @@ export {
   type PythonLockInput,
 } from "./lock.ts";
 export type { LockV1, PythonLockEntry } from "@jetanvil/contracts";
-export { parseWorkspace, parseLocalSettings, selectWorkspaceProfile, resolveWorkspace } from "./workspace.ts";
+export {
+  parseWorkspace,
+  parseLocalSettings,
+  selectWorkspaceProfile,
+  resolveWorkspace,
+  type ServiceHealthCheck,
+  type WorkspaceServicePlan,
+  type WorkspaceResolution,
+  type WorkspaceSelection,
+} from "./workspace.ts";
 export { checkDeploymentDirectory } from "./deployment-path.ts";
 export { planPythonEnvironment, type PythonEnvironmentPlan } from "./python-environment.ts";

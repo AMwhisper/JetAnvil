@@ -56,6 +56,8 @@ export {
 } from "./python-environment.ts";
 export type {
   ServiceStatus,
+  ServiceOrchestration,
+  ServiceHealth,
   ServiceSelection,
   ServiceInstall,
   ServiceControl,

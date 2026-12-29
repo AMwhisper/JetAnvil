@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import type { ServiceHealthCheck } from "@jetanvil/core";
 import { digest, fields } from "./jobs.ts";
 import { destination, type ProjectTarget } from "./project.ts";
 import { validateProcessRequest, type RemoteProcessRequest } from "./process.ts";
@@ -21,6 +23,16 @@ const states = [
 ] as const;
 
 type RestartPolicy = "no" | "on-failure";
+export type ServiceOrchestration = {
+  dependsOn: ProjectTarget[];
+  health: ServiceHealthCheck;
+};
+const healthStates = ["stopped", "waiting", "starting", "healthy", "degraded", "unhealthy"] as const;
+export type ServiceHealth = {
+  state: (typeof healthStates)[number];
+  failures: number;
+  checkedAt: number | null;
+};
 export type ServiceStatus = ProjectTarget & {
   available: boolean;
   linger: boolean | null;
@@ -34,6 +46,8 @@ export type ServiceStatus = ProjectTarget & {
   pid: number | null;
   restarts: number;
   startedAt: number | null;
+  orchestration?: ServiceOrchestration;
+  health?: ServiceHealth;
 };
 
 /** A null expected revision means create only. The Runner resolves the Python
@@ -43,6 +57,7 @@ export type ServiceInstall = ProjectTarget & {
   releaseId: string;
   runtime: NonNullable<RemoteProcessRequest["runtime"]>;
   restart: RestartPolicy;
+  orchestration?: ServiceOrchestration;
 };
 export type ServiceSelection = ProjectTarget & { expected: string };
 export type ServiceControl = ServiceSelection & { action: (typeof actions)[number] };
@@ -58,9 +73,62 @@ export function serviceTarget(input: ProjectTarget) {
   return destination(input);
 }
 
+/** Copy only validated targets and probe settings. Device addresses, commands and aliases stay off the wire. */
+function readOrchestration(target: ProjectTarget, value: unknown): ServiceOrchestration | undefined {
+  if (
+    !fields(value, ["dependsOn", "health"]) ||
+    !Array.isArray(value.dependsOn) ||
+    value.dependsOn.length > 16
+  )
+    return;
+  const { health } = value;
+  if (!fields(health, ["type", "port", "intervalSeconds", "timeoutSeconds", "retries"])) return;
+  const { type, port, intervalSeconds, timeoutSeconds, retries } = health;
+  if (
+    (type !== "process" && type !== "tcp") ||
+    (type === "tcp" ? !positive(port, 65535) : Object.hasOwn(health, "port")) ||
+    !positive(intervalSeconds, 30) ||
+    !positive(timeoutSeconds, 120) ||
+    !positive(retries, 10)
+  )
+    return;
+  const dependsOn: ProjectTarget[] = [];
+  // A unit is unique by project UUID and environment, regardless of its deployment directory.
+  const seen = new Set([target.projectId + "/" + target.environment]);
+  for (const item of value.dependsOn) {
+    let dependency: ProjectTarget;
+    try {
+      dependency = serviceTarget(item);
+    } catch {
+      return;
+    }
+    const key = dependency.projectId + "/" + dependency.environment;
+    if (seen.has(key)) return;
+    seen.add(key);
+    dependsOn.push(dependency);
+  }
+  return {
+    dependsOn,
+    health: { type, ...(typeof port === "number" ? { port } : {}), intervalSeconds, timeoutSeconds, retries },
+  };
+}
+
+function readHealth(value: unknown): ServiceHealth | undefined {
+  if (!fields(value, ["state", "failures", "checkedAt"])) return;
+  const state = healthStates.find((s) => s === value.state);
+  const { failures, checkedAt } = value;
+  if (
+    !state ||
+    (failures !== 0 && !positive(failures, 1_000_000)) ||
+    (checkedAt !== null && !positive(checkedAt, 8_640_000_000_000_000))
+  )
+    return;
+  return { state, failures, checkedAt };
+}
+
 export function serviceInstall(input: ServiceInstall): ServiceInstall {
   if (
-    !fields(input, [...targetKeys, "expected", "releaseId", "runtime", "restart"]) ||
+    !fields(input, [...targetKeys, "expected", "releaseId", "runtime", "restart", "orchestration"]) ||
     (input.expected !== null && !digest(input.expected)) ||
     !policy(input.restart)
   )
@@ -75,7 +143,19 @@ export function serviceInstall(input: ServiceInstall): ServiceInstall {
     cols: 80,
     rows: 24,
   });
-  return { ...target, expected: input.expected, releaseId, runtime: runtime!, restart: input.restart };
+  const request: ServiceInstall = {
+    ...target,
+    expected: input.expected,
+    releaseId,
+    runtime: runtime!,
+    restart: input.restart,
+  };
+  if (Object.hasOwn(input, "orchestration")) {
+    const orchestration = readOrchestration(target, input.orchestration);
+    if (!orchestration) throw Error("Invalid service orchestration request.");
+    request.orchestration = orchestration;
+  }
+  return request;
 }
 
 export function serviceSelection(input: ServiceSelection): ServiceSelection {
@@ -119,6 +199,8 @@ export function serviceStatusResult(
       "pid",
       "restarts",
       "startedAt",
+      "orchestration",
+      "health",
     ]) ||
     !sameTarget(request, value)
   )
@@ -159,12 +241,21 @@ export function serviceStatusResult(
     if (revision || releaseId || lockDigest || enabled || pid || restarts || startedAt) throw invalid();
   } else if (!revision || !releaseId) throw invalid();
 
+  let managed: { orchestration: ServiceOrchestration; health: ServiceHealth } | undefined;
+  if (Object.hasOwn(value, "orchestration") || Object.hasOwn(value, "health")) {
+    const orchestration = readOrchestration(request, value.orchestration);
+    const health = readHealth(value.health);
+    if (!revision || !orchestration || !health) throw invalid();
+    managed = { orchestration, health };
+  }
+
   if (
     "runtime" in request &&
     (!revision ||
       revision === request.expected ||
       (request.expected === null && enabled) ||
       request.releaseId !== releaseId ||
+      !isDeepStrictEqual(request.orchestration, managed?.orchestration) ||
       restart !== request.restart)
   )
     throw invalid();
@@ -190,6 +281,7 @@ export function serviceStatusResult(
     pid,
     restarts,
     startedAt,
+    ...managed,
   };
 }
 

@@ -124,7 +124,9 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
     assert.equal(await command("projectDeploy"), undefined);
   }
   if (expected.processes)
-    return require(expected.services ? "./services.cjs" : "./processes.cjs")({
+    return require(
+      expected.groupPort ? "./orchestration.cjs" : expected.services ? "./services.cjs" : "./processes.cjs",
+    )({
       api,
       command,
       checks,

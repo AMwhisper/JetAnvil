@@ -12,6 +12,7 @@ import type {
   DeviceSample,
   ReleaseSummary,
   ServiceStatus,
+  ServiceOrchestration,
   ServiceControl,
   VideoFrame,
   VideoResult,
@@ -294,6 +295,18 @@ export function serviceBadge(row: ExplorerRow) {
   const status = row.service?.status;
   if (!row.member || !status?.revision || (row.busy && !serviceRunning(status))) return;
   if (row.app && ["starting", "running", "stopping"].includes(row.app.status)) return;
+  if (status.health && status.health.state !== "stopped") {
+    const health = status.health.state;
+    const tone =
+      health === "healthy"
+        ? "succeeded"
+        : health === "unhealthy"
+          ? "failed"
+          : health === "starting"
+            ? "running"
+            : "warning";
+    return { label: "Service " + health, tone };
+  }
   const [label, tone] = serviceStates[status.state];
   return { label: "Service " + label.toLowerCase(), tone };
 }
@@ -305,7 +318,22 @@ export type ServiceMessage =
       key: string;
       action: ServiceControl["action"] | "refresh" | "logs" | "clearLogs";
     };
+export type OrchestrationMessage = { type: "orchestrationAction"; action: "start" | "stop" };
+export type OrchestrationView = {
+  order: string[];
+  busy?: OrchestrationMessage["action"];
+  current?: string;
+  startBlocked?: string;
+  stopBlocked?: string;
+  error?: string;
+  message?: string;
+};
 export type ServiceView = {
+  plan?: ServiceOrchestration;
+  dependencies?: string[];
+  mismatch?: boolean;
+  removeBlocked?: string;
+  startBlocked?: string;
   status?: ServiceStatus;
   busy?: ServiceMessage["action"];
   error?: string;
@@ -349,6 +377,7 @@ export type MonitorMessage =
   | { type: "monitor"; action: "pause" | "resume" }
   | { type: "monitor"; action: "interval"; interval: MonitorInterval };
 export type ExplorerView = {
+  orchestration?: OrchestrationView;
   monitor?: MonitorView;
   rows: ExplorerRow[];
   selected: string;
@@ -446,6 +475,7 @@ export type HostMessage =
     };
 export type ViewMessage =
   | ServiceMessage
+  | OrchestrationMessage
   | ReleaseMessage
   | EnvironmentMessage
   | MonitorMessage

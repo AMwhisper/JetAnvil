@@ -23,6 +23,7 @@ import { readManifest } from "@jetanvil/discovery/import";
 import { ProjectEnvironments, type ProjectEnvironment } from "./environments.ts";
 import { allowedServiceAction, serviceInstallBlock, servicePrompt } from "./service.ts";
 import { serviceRunning } from "./protocol.ts";
+import { serviceGroup, type ServiceGroup } from "./orchestration.ts";
 import { DeviceExplorer } from "./device-explorer.ts";
 import { parseMessage, isDeviceId, isScenario, isSelection, isTask } from "./bridge.ts";
 import { ArtifactSelection, pickedSource, transferBytes } from "./artifacts.ts";
@@ -57,6 +58,7 @@ import type {
   ExplorerRow,
   ReleaseMessage,
   ServiceMessage,
+  OrchestrationMessage,
   EnvironmentMessage,
   MonitorMessage,
   EngineOperation,
@@ -98,7 +100,7 @@ class Workspace {
   private reload = false;
   private rescan = false;
   private stopped = false;
-  private pendingServices?: Promise<boolean>;
+  private pendingServices?: ReturnType<DeviceExplorer["pollServices"]>;
   private readonly serviceTimer: NodeJS.Timeout;
   private busy?: boolean;
   private enabled?: boolean;
@@ -275,6 +277,7 @@ class Workspace {
       if (arg === undefined) return this.explorerAction({ type: "explorer", action: "open" });
       const intent = parseMessage(arg, this.current?.revision);
       if (intent?.type === "monitor") return this.monitorAction(intent);
+      if (intent?.type === "orchestrationAction") return this.groupAction(intent);
       if (intent?.type === "serviceAction") return this.serviceAction(intent);
       if (intent?.type === "releaseAction") return this.releaseAction(intent);
       if (intent?.type === "environmentAction") return this.environmentAction(intent);
@@ -573,7 +576,9 @@ class Workspace {
       if (row?.service) {
         row.service.defaultRestart =
           this.delivery.settings.runtime?.restart === "never" ? "no" : "on-failure";
-        row.service.installBlocked = serviceInstallBlock(row, this.delivery);
+        row.service.installBlocked ??= serviceInstallBlock(row, this.delivery);
+        if (row.service.removeBlocked && row.service.status?.orchestration && !row.service.plan)
+          row.service.installBlocked ??= row.service.removeBlocked;
       }
       const conflict = "Stop the background service before launching an interactive application.";
       if (serviceBusy && foundation.process) {
@@ -1205,10 +1210,126 @@ class Workspace {
     const pending = this.explorer.pollServices(client, canPoll);
     this.pendingServices = pending;
     try {
-      if ((await pending) && canPoll()) this.publish({ ...this.current!, revision: ++this.revision });
+      const update = await pending;
+      if (!update || !canPoll()) return;
+      if (update === "changed") this.publish({ ...this.current!, revision: ++this.revision });
+      else this.publish(this.current!, false);
     } finally {
       this.pendingServices = undefined;
     }
+  }
+
+  private async checkSavedGroup(group?: ServiceGroup) {
+    const selection = this.selection;
+    if (!selection && !group) return;
+    if (selection) {
+      const catalog = await loadCatalog(selection, this.approvedRoots, true);
+      const saved = serviceGroup(catalog, this.directories);
+      if (!saved && !group) return;
+      const manifests = new Set([
+        selection.path,
+        ...[...catalog.roots.values()].map((p) => join(p, "jetanvil.yaml")),
+      ]);
+      if (
+        workspace.textDocuments.some(
+          (d) => d.isDirty && d.uri.scheme === "file" && manifests.has(d.uri.fsPath),
+        )
+      )
+        throw Error("Save the workspace and project manifests before changing service orchestration.");
+      if (group?.matches(saved)) return;
+    }
+    throw Error(
+      "The service graph or deployment directories changed. Reopen the workspace before continuing.",
+    );
+  }
+
+  private async groupAction({ action }: OrchestrationMessage) {
+    const state = this.current;
+    const view = state?.foundation?.explorer;
+    const client = this.remote.client;
+    const host = this.remote.label;
+    const group = this.explorer.group;
+    if (!state || !view?.orchestration || !group || !host || !client || state.dirty || state.loading) return;
+    const live = () =>
+      workspace.isTrusted &&
+      !this.stopped &&
+      this.remote.client === client &&
+      client.connected &&
+      this.explorer.group === group &&
+      this.current?.tab === "device";
+    const ready = () =>
+      live() &&
+      !this.probe &&
+      !this.confirming &&
+      !this.controller.activeId &&
+      this.revision === state.revision;
+    if (!ready()) return;
+    if (this.pendingServices) await this.pendingServices;
+    if (!ready()) return;
+    const members = group.prepare(action, view.rows, (key) => this.explorer.service(key));
+    if (!members) return;
+    const option = {
+      label: action === "start" ? "Start group" : "Stop group",
+      description: host + " · " + (state.foundation?.profile ?? "Workspace"),
+      detail: members
+        .map(
+          (s) =>
+            s.alias +
+            "/" +
+            s.target.environment +
+            " (" +
+            (s.service.view.status?.releaseId?.slice(0, 12) ?? "not installed") +
+            ")",
+        )
+        .join(" → "),
+    };
+    this.confirming = true;
+    try {
+      const answer = await window.showQuickPick([option, { label: "Cancel" }], {
+        title: "JetAnvil · Service orchestration",
+        placeHolder:
+          action === "start"
+            ? "Start pinned releases in order? Healthy services stay running. A failed check stops further starts."
+            : "Stop installed services in reverse order? Autostart settings stay unchanged.",
+      });
+      if (answer !== option) return;
+    } finally {
+      this.confirming = false;
+    }
+    if (!ready()) return;
+    const result = await this.deviceOperation(
+      "service",
+      async (signal) => {
+        const guard = () => {
+          signal.throwIfAborted();
+          if (
+            !live() ||
+            this.probe?.abort.signal !== signal ||
+            members.some((m) => this.explorer.service(m.key) !== m.service)
+          )
+            throw Error("The workspace or SSH connection changed.");
+        };
+        try {
+          await this.checkSavedGroup(group);
+          guard();
+        } catch (error) {
+          group.progress.message = undefined;
+          group.progress.error = message(error);
+          return;
+        }
+        return group.run(
+          action,
+          members,
+          client,
+          signal,
+          guard,
+          () => this.publish(this.current!, false),
+          (key, text) => this.sessions.logs.event(key, text),
+        );
+      },
+      false,
+    );
+    return result?.result;
   }
 
   private async serviceAction(intent: ServiceMessage) {
@@ -1276,7 +1397,7 @@ class Workspace {
     )
       return;
     if (action !== "refresh" && observed) {
-      const prompt = servicePrompt(intent, observed, delivery)!;
+      const prompt = servicePrompt(intent, observed, delivery, row.service)!;
       const option = {
         label: prompt.label,
         description: host + " · " + observed.unit,
@@ -1311,6 +1432,7 @@ class Workspace {
         };
         const history = this.explorer.history(key);
         const validate = async () => {
+          await this.checkSavedGroup(this.explorer.group);
           await this.checkMember(delivery, this.selection);
           await delivery.checkSaved();
           const lock = row.history?.releases.find((r) => r.releaseId === row.releaseId)?.lockDigest;
@@ -1324,7 +1446,7 @@ class Workspace {
             intent,
             signal,
             guard,
-            history && { history, delivery, validate },
+            history && { history, delivery, validate, plan: row.service?.plan },
           );
           guard();
           if (action !== "logs" && action !== "refresh") {
@@ -1334,7 +1456,7 @@ class Workspace {
           return reply;
         } catch (error) {
           service.clearLogs();
-          if (action !== "logs") service.view.status = undefined;
+          if (action !== "logs") service.invalidate();
           service.view.error = signal.aborted
             ? "Action interrupted. Refresh the service before retrying."
             : message(error);
@@ -2592,6 +2714,7 @@ class Workspace {
     if (m.type === "monitor") return this.monitorAction(m);
     if (m.type === "liveInput" && !this.current.foundation) return this.liveInput(m.action);
     if (this.probe && !["tab", "cancelProbe", "showLogs"].includes(m.type)) return;
+    if (m.type === "orchestrationAction") return this.groupAction(m);
     if (m.type === "serviceAction") return this.serviceAction(m);
     if (m.type === "releaseAction") return this.releaseAction(m);
     if (m.type === "environmentAction") return this.environmentAction(m);

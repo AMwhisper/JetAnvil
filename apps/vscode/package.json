@@ -2,8 +2,8 @@
   "name": "jetanvil",
   "license": "MIT",
   "displayName": "JetAnvil",
-  "description": "Deploy and debug projects on Jetson over SSH. Run verified releases as systemd user services with autostart, crash recovery and persistent logs.",
-  "version": "0.2.25",
+  "description": "Deploy and debug projects on Jetson over SSH. Start systemd services in dependency order, monitor health and recover from failures.",
+  "version": "0.2.26",
   "private": true,
   "publisher": "jetanvil",
   "engines": {

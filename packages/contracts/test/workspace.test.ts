@@ -63,6 +63,64 @@ function rejectLocal(input: unknown) {
   expect(validateLocalSettingsStructure(input).ok).toBe(false);
 }
 
+const withServices = (services: unknown) => ({
+  ...base,
+  profiles: { dev: { members: { ui: "dev", logger: "default" }, services } },
+});
+
+it("accepts optional profile services and bounded health checks without injecting defaults", () => {
+  const input = withServices({
+    ui: { dependsOn: ["logger"], health: { type: "process" } },
+    logger: { health: { type: "tcp", port: 65535, intervalSeconds: 30, timeoutSeconds: 120, retries: 10 } },
+  });
+  const copy = structuredClone(input);
+  expect(workspace(input)).toBe(true);
+  expect(validateWorkspaceStructure(input)).toStrictEqual({ ok: true, value: copy });
+  expect(validateWorkspaceStructure(withServices({ logger: {}, ui: { dependsOn: [] } })).ok).toBe(true);
+  rejectWorkspace({ ...base, services: { logger: {} } });
+});
+
+const names = Array.from({ length: 33 }, (_, i) => "svc-" + i);
+it("bounds the number of services and direct dependencies independently", () => {
+  const services = Object.fromEntries(names.map((key) => [key, {}]));
+  rejectWorkspace(withServices(services));
+  delete services["svc-32"];
+  services["svc-0"] = { dependsOn: names.slice(1, 17) };
+  expect(validateWorkspaceStructure(withServices(services)).ok).toBe(true);
+  services["svc-0"] = { dependsOn: names.slice(1, 18) };
+  rejectWorkspace(withServices(services));
+});
+
+it.each([
+  null,
+  {},
+  { ui: null },
+  { ui: { command: "start" } },
+  { ui: { dependsOn: "logger" } },
+  { ui: { dependsOn: ["logger", "logger"] } },
+  { ui: { dependsOn: ["prototype"] } },
+  { "invalid.alias": {} },
+])("rejects malformed service maps %#", (services) => rejectWorkspace(withServices(services)));
+
+it.each([
+  {},
+  { type: "http" },
+  { type: "tcp" },
+  { type: "tcp", port: 0 },
+  { type: "tcp", port: 65536 },
+  { type: "tcp", port: "443" },
+  { type: "tcp", port: 80, host: "example.com" },
+  { type: "process", port: 80 },
+  { type: "process", command: "check" },
+  { type: "process", intervalSeconds: 0 },
+  { type: "process", intervalSeconds: 31 },
+  { type: "process", timeoutSeconds: 0 },
+  { type: "process", timeoutSeconds: 121 },
+  { type: "process", retries: 0 },
+  { type: "process", retries: 11 },
+  { type: "process", retries: 1.5 },
+])("rejects invalid health probes %#", (health) => rejectWorkspace(withServices({ ui: { health } })));
+
 it.each([
   { ...base, version: "1" },
   { ...base, version: 2 },

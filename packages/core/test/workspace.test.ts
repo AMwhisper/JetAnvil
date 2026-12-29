@@ -69,6 +69,83 @@ const base = { version: 1, workspace: lab.workspace, projects: lab.projects };
 const workspace = (extra: object = {}) => parseWorkspace(JSON.stringify({ ...base, ...extra }));
 const profile = { members: { dashboard: "orin-nano-release", metrics: "default" } };
 const binding = lab.bindings![0]!;
+
+it("orders declared services only in the selected profile and normalizes health checks", () => {
+  const services = {
+    dashboard: { dependsOn: ["metrics"], health: { type: "tcp", port: 9080, retries: 5 } },
+    metrics: {},
+  };
+  const config = workspace({
+    profiles: { dev: { ...profile, services }, standalone: profile },
+    bindings: [binding],
+    defaultProfile: "dev",
+  });
+  const plan = resolveWorkspace(config, sample);
+  expect(plan.ok).toBe(true);
+  expect(plan.members.map((member) => member.alias)).toEqual(["dashboard", "metrics"]);
+  expect(plan.services).toStrictEqual([
+    {
+      alias: "metrics",
+      dependsOn: [],
+      health: { type: "process", intervalSeconds: 2, timeoutSeconds: 20, retries: 3 },
+    },
+    {
+      alias: "dashboard",
+      dependsOn: ["metrics"],
+      health: { type: "tcp", port: 9080, intervalSeconds: 2, timeoutSeconds: 20, retries: 5 },
+    },
+  ]);
+  expect(selectWorkspaceProfile(config).services).toStrictEqual(plan.services);
+  expect(Object.isFrozen(plan.services![0]!.health)).toBe(true);
+  expect(config.profiles!.dev!.services).toStrictEqual(services);
+  expect(resolveWorkspace(config, sample, { profile: "standalone" })).not.toHaveProperty("services");
+  expect(resolveWorkspace(workspace(), sample)).not.toHaveProperty("services");
+});
+
+it("uses stable alias order for independent services and visits shared dependencies once", () => {
+  const services = {
+    dashboard: { dependsOn: ["right", "left"] },
+    right: { dependsOn: ["metrics"] },
+    left: { dependsOn: ["metrics"] },
+    metrics: { health: { type: "process", timeoutSeconds: 1, intervalSeconds: 1 } },
+  };
+  const projects = {
+    ...lab.projects,
+    right: { projectId: "362f1494-e85d-4ff3-9a3f-b632b6309032" },
+    left: { projectId: "362f1494-e85d-4ff3-9a3f-b632b6309033" },
+  };
+  const members = { ...profile.members, left: "default", right: "default" };
+  const selected = selectWorkspaceProfile(workspace({ projects, profiles: { dev: { services, members } } }));
+  expect(selected.services!.map(({ alias }) => alias)).toEqual(["metrics", "left", "right", "dashboard"]);
+  expect(selected.services!.at(-1)!.dependsOn).toEqual(["left", "right"]);
+  expect(selected.services![0]!.health).toEqual({
+    type: "process",
+    intervalSeconds: 1,
+    timeoutSeconds: 1,
+    retries: 3,
+  });
+});
+
+it.each([
+  [{ missing: {} }, "unknown-service-member"],
+  [{ metrics: { dependsOn: ["metrics"] } }, "self-dependency"],
+  [{ metrics: { dependsOn: ["dashboard"] } }, "unknown-service"],
+  [{ metrics: { dependsOn: ["dashboard"] }, dashboard: { dependsOn: ["metrics"] } }, "service-cycle"],
+  [{ metrics: { dependsOn: ["dashboard", "dashboard"] }, dashboard: {} }, "schema"],
+])("checks the whole graph even for an unselected profile %#", (services, code) => {
+  expect(() =>
+    workspace({
+      profiles: { good: profile, bad: { ...profile, services } },
+      defaultProfile: "good",
+    }),
+  ).toThrow(new RegExp("/profiles/bad/services.*" + code));
+});
+
+it("rejects a known project omitted from the service profile's member selection", () => {
+  const other = { members: { metrics: "default" }, services: { dashboard: {} } };
+  expect(() => workspace({ profiles: { other } })).toThrow("/profiles/other/services/dashboard");
+});
+
 const invalid: [object, string][] = [
   [{ projects: { metrics: { projectId: id }, copy: { projectId: id } } }, "duplicate-project"],
   [{ defaultProfile: "bad" }, "default-profile"],

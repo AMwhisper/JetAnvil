@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-Version 0.2.25 adds systemd user services, crash recovery and persistent logs to Device Explorer. Check host load, clocks, temperature and power without running inference. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
+Version 0.2.26 adds service orchestration and health checks to Device Explorer. Check host load, clocks, temperature and power without running inference. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
 
 ## Choose a workspace
 
@@ -78,6 +78,18 @@ Set `lock.mode` to `frozen` to require a matching lock and prevent lock edits. A
 4. Existing processes keep running. Open the project and use **Restart deployed** or **Start deployed** for the current release. This action uses the saved local Python or binary entry, arguments and working directory. Check their compatibility with the older source. Other members and existing shells keep their sessions.
 
 See the [deployment history guide](https://github.com/AMwhisper/JetAnvil/blob/main/docs/vscode/releases.md) for verification, retention and recovery. System packages, databases and device drivers are outside the rollback.
+
+## Orchestrate a service group
+
+In the source checkout, open `examples/orchestration/jetanvil.workspace.yaml` with **JetAnvil: Open JetAnvil Workspace**. The `development` profile uses two Python programs. Choose a host where loopback port 18765 is available.
+
+1. Deploy `clock`, then choose **Device Explorer → Background service → Install service** with **On failure**. Repeat for `reader`. Install providers before their consumers. Keep each service stopped until ready to start the pair.
+2. Review **Service orchestration → Start group**. The group skips healthy units. After `clock` accepts TCP connections on `127.0.0.1:18765`, `reader` starts. Select a row for its pinned release, supervisor PID, latest health check, failure count and service logs. **Stop group** stops consumers first. Remove them in the same order.
+3. Add a `services` map under a workspace profile to use your own members. Each key is a selected member alias. Use `dependsOn` for a list of provider aliases. A service with `{}` uses process liveness. For TCP use `health: { type: tcp, port: 18765 }`. Use a dedicated port. TCP only checks that the loopback port accepts connections. Neither check verifies application-level correctness.
+4. The device checks health even without VS Code. Defaults are `intervalSeconds: 2`, `timeoutSeconds: 20` for startup and `retries: 3` consecutive failures after readiness. A sustained failure ends the application. **On failure** requests a bounded systemd restart. A consumer that loses its upstream service stops and must see healthy dependencies before it can run again. **Never** requires a manual start after failure.
+5. A group action requires VS Code and SSH. On interruption, reconnect and check each state before continuing. Earlier successful starts stay in place. Use **Stop service → Update service** for changed checks or dependencies. Enable autostart separately for each required service.
+
+To exercise this workflow on Ubuntu, build the VSIX and run `npm run vscode:orchestration` from the checkout. The test temporarily installs two user units, closes a test listener during SSH disconnection, verifies recovery and removes both units.
 
 ## Run a project as a background service
 

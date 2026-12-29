@@ -1,8 +1,14 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import type { ServiceControl, ServiceInstall, ServiceStatus } from "../src/index.ts";
-import { serviceLogsResult, serviceMethods, serviceStatusResult } from "../src/services.ts";
+import type {
+  ServiceControl,
+  ServiceHealth,
+  ServiceInstall,
+  ServiceOrchestration,
+  ServiceStatus,
+} from "../src/index.ts";
+import { serviceInstall, serviceLogsResult, serviceMethods, serviceStatusResult } from "../src/services.ts";
 import { prelude, session, setup, stub } from "./ssh-peer.ts";
 
 const target = {
@@ -54,6 +60,12 @@ const active: ServiceStatus = {
 };
 const logs = { ...target, revision, lines: ["ready", "restarted"], truncated: true };
 const peer = prelude + 'hello["capabilities"].extend(' + JSON.stringify(serviceMethods) + ")\n";
+const dependency = { ...target, projectId: "acec9631-bfaa-43ce-bf27-21d9205a8d26", directory: "apps/comm" };
+const probe = { type: "tcp", port: 9001, intervalSeconds: 2, timeoutSeconds: 20, retries: 3 } as const;
+const orchestration: ServiceOrchestration = { dependsOn: [dependency], health: probe };
+const health: ServiceHealth = { state: "stopped", failures: 0, checkedAt: null };
+const supervised = { ...installed, orchestration, health };
+const request = { ...install, orchestration };
 
 it("negotiates service support without breaking old SSH peers", async () => {
   const { connection } = setup(session + 'send(request["params"],2)\nsys.stdin.read()');
@@ -230,6 +242,140 @@ it("checks returned identity, state and write acknowledgement against the reques
   expect(() =>
     serviceStatusResult({ ...selection, action: "disable" }, { ...installed, enabled: true }),
   ).toThrow();
+});
+
+it("preserves approved dependency targets, reports readiness separately and requires no new RPC", async () => {
+  const ready = {
+    ...active,
+    orchestration,
+    health: { state: "healthy", checkedAt: active.startedAt, failures: 0 },
+  };
+  const { connection } = setup(
+    peer +
+      String.raw`
+send(hello)
+while line:=sys.stdin.buffer.readline():
+    msg=json.loads(line)
+    method,params,idx=msg["method"],msg["params"],msg["id"]
+    if method=="service.install":
+        assert params==json.loads('''${JSON.stringify(request)}''')
+        send(json.loads('''${JSON.stringify(supervised)}'''),idx)
+    elif method=="service.control":
+        assert params==${JSON.stringify(control)}
+        send(json.loads('''${JSON.stringify(ready)}'''),idx)
+    elif method=="service.status":
+        assert params==${JSON.stringify(target)}
+        send(json.loads('''${JSON.stringify(ready)}'''),idx)
+`,
+  );
+  await connection.connect();
+  const local = structuredClone(request);
+  const installing = connection.installService(local);
+  local.orchestration.dependsOn[0]!.directory = "other";
+  local.orchestration.health.port = 80;
+  await expect(installing).resolves.toStrictEqual(supervised);
+  await expect(connection.controlService(control)).resolves.toStrictEqual(ready);
+  await expect(connection.serviceStatus(target)).resolves.toStrictEqual(ready);
+});
+
+it("validates normalized probe fields and unique direct dependencies on requests and responses", () => {
+  const targets = Array.from({ length: 17 }, (_, i) => ({ ...target, environment: "dep-" + i }));
+  const process = { type: "process", intervalSeconds: 30, timeoutSeconds: 120, retries: 10 } as const;
+  for (const dependsOn of [[], targets.slice(0, 16)]) {
+    const input = { ...install, orchestration: { dependsOn, health: process } };
+    expect(serviceInstall(input)).toStrictEqual(input);
+  }
+  for (const invalid of [
+    null,
+    undefined,
+    {},
+    { ...orchestration, alias: "comm" },
+    { health: probe },
+    { dependsOn: [] },
+    ...[
+      targets,
+      [target],
+      [{ ...target, directory: "another" }],
+      [dependency, { ...dependency, directory: "elsewhere" }],
+      [{ ...dependency, directory: "../outside" }],
+      [{ ...dependency, unit: "custom.service" }],
+      [{ ...dependency, environment: "constructor" }],
+      ["comm"],
+    ].map((dependsOn) => ({ dependsOn, health: probe })),
+    ...[
+      { ...probe, type: "http" },
+      { ...probe, type: "process" },
+      { ...probe, host: "127.0.0.1" },
+      { ...probe, port: 0 },
+      { ...probe, port: 65536 },
+      { ...probe, port: "443" },
+      { ...probe, port: undefined },
+      { ...probe, intervalSeconds: 31 },
+      { ...probe, intervalSeconds: 0 },
+      { ...probe, timeoutSeconds: 121 },
+      { ...probe, timeoutSeconds: 0 },
+      { ...probe, retries: 11 },
+      { ...probe, retries: 1.5 },
+      { ...probe, retries: 0 },
+      { type: "process" },
+    ].map((health) => ({ dependsOn: [], health })),
+  ]) {
+    expect(() => serviceInstall({ ...install, orchestration: invalid } as ServiceInstall)).toThrow(
+      /orchestration/,
+    );
+    expect(() => serviceStatusResult(target, { ...supervised, orchestration: invalid })).toThrow(
+      /status response/,
+    );
+  }
+});
+
+it("requires paired health and orchestration only on installed units and checks install acknowledgements", () => {
+  for (const state of ["stopped", "waiting", "starting", "healthy", "degraded", "unhealthy"]) {
+    const status = { ...supervised, health: { ...health, state, failures: 1_000_000 } };
+    expect(serviceStatusResult(target, status)).toStrictEqual(status);
+  }
+  for (const invalid of [
+    { ...absent, orchestration, health },
+    { ...installed, health },
+    { ...installed, orchestration },
+    ...[
+      null,
+      { ...health, extra: true },
+      { ...health, state: "running" },
+      { ...health, failures: 1.5 },
+      { ...health, failures: -1 },
+      { ...health, failures: 1_000_001 },
+      { ...health, checkedAt: 0 },
+      { ...health, checkedAt: Number.MAX_SAFE_INTEGER },
+      { state: "starting", failures: 0 },
+    ].map((health) => ({ ...supervised, health })),
+  ])
+    expect(() => serviceStatusResult(target, invalid)).toThrow(/status response/);
+  expect(() => serviceStatusResult(install, supervised)).toThrow();
+  expect(() => serviceStatusResult(request, installed)).toThrow();
+  for (const changed of [
+    { ...orchestration, dependsOn: [] },
+    { ...orchestration, health: { ...probe, port: 80 } },
+  ])
+    expect(() => serviceStatusResult(request, { ...supervised, orchestration: changed })).toThrow();
+});
+
+it("reports an invalid dependency graph without exposing runner output or dropping the connection", async () => {
+  const { connection } = setup(
+    peer +
+      String.raw`
+send(hello)
+request=read()
+assert request["method"]=="service.install"
+print(json.dumps({"jsonrpc":"2.0","id":2,"error":{"code":-32032,"message":"private details"}}))
+sys.stdin.read()
+`,
+  );
+  await connection.connect();
+  await expect(connection.installService(request)).rejects.toThrow(
+    /^Service dependency is unavailable, invalid or cyclic\. Verify the installed services and refresh\.$/,
+  );
+  expect(connection.connected).toBe(true);
 });
 
 it("limits logs to a bounded, printable tail belonging to the requested service revision", () => {

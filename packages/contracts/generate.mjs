@@ -23,6 +23,8 @@ for (const [kind, version, output = kind] of [
   }
   const result = await compile(schema, schema.title, {
     bannerComment: `// Generated from ${path} by npm run generate.`,
+    // Keep workspace dependency lists as arrays. The schema enforces their length at runtime.
+    ignoreMinAndMaxItems: kind === "workspace",
   });
   if (process.argv.includes("--check")) {
     if (result !== (await readFile(destination, "utf8"))) {

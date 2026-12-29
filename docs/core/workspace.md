@@ -158,6 +158,7 @@ Workspace 的 `workspace.id` 和 `workspace.name` 必填。`projects` 至少有�
 - `projects.<alias>.path` 相对于工作区配置文件所在目录，指向工程目录。可以用 `../` 精确引用另一个仓库。若省略路径，需要通过 Local Settings 指定副本。
 - 没有 `profiles` 时，选择所有启用的成员及其各自的默认环境。多个 Profile 需要 `defaultProfile`。指定 Profile 后仅加载 `members` 明确列出的成员。引用未知、禁用的成员或不存在的环境会产生错误，不回退到其他环境。
 - `profiles.<name>.device` 指向 `devices` 中的逻辑槽位。对同一槽位检查硬件、架构、系统版本和运行模式等约束，最低内存取各项要求中的最大值。选择槽位不会探测设备，也不会改写任何工程的环境。
+- 从 P2.26 起，`profiles.<name>.services` 可单独声明需要编排的成员、`dependsOn` 和 `health`。成员、依赖都使用当前 Profile 内的别名。Core 拒绝循环与缺失依赖，按拓扑顺序返回规范化的 `services`。未声明时，输出保持原来的结构。检查结果不代表设备端已经安装服务。参见[编排示例](../../examples/orchestration/jetanvil.workspace.yaml)与[健康检查指南](../vscode/orchestration.md)。
 - `bindings` 通过 `consumer` 和 `provider` 连接两个工程的 `别名.接口键`。类型、名称必须一致，使用方指定版本时按版本字符串精确匹配。一个使用端只允许一个提供方，不接受工程自绑定。接口关联不会隐式创建进程启动顺序。
 
 未显式指定提供方时，即使只有一个兼容候选，状态仍为 `candidate`。其他未完成的状态包括 `ambiguous`、`missing`、`incompatible` 和 `disabled`。核对双方声明并显式配置后状态才会变为 `resolved`。成员中的 `pending` 保留独立分析时的待确认事项，工作区内的实际绑定结果以 `bindings` 为准。

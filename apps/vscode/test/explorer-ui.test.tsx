@@ -6,6 +6,7 @@ import type {
   ReleaseHistoryView,
   ServiceStatus,
   ServiceView,
+  OrchestrationView,
   VersionsView,
   ExplorerRow,
   ExplorerView,
@@ -976,4 +977,178 @@ it("prevents overlapping requests and escapes service errors", () => {
   const loading = serviceView(absent, {}, {}, { discovery: { devices: [], allowed: true, busy: "service" } });
   expect(loading).toContain('disabled="">Install service');
   expect(loading).toContain('disabled="">Refresh service');
+});
+
+const clockPlan: NonNullable<ServiceView["plan"]> = {
+  dependsOn: [],
+  health: { type: "process", intervalSeconds: 2, timeoutSeconds: 20, retries: 3 },
+};
+const counterPlan: NonNullable<ServiceView["plan"]> = {
+  dependsOn: [{ projectId: first.projectId, environment: first.environment, directory: first.directory! }],
+  health: { type: "tcp", port: 8812, intervalSeconds: 3, timeoutSeconds: 25, retries: 2 },
+};
+const runningClock: ServiceStatus = {
+  ...installed,
+  orchestration: clockPlan,
+  health: { state: "healthy", failures: 0, checkedAt: Date.parse(first.checkedAt!) },
+};
+const idleCounter: ServiceStatus = {
+  ...stopped,
+  projectId: second.projectId,
+  environment: second.environment,
+  directory: second.directory!,
+  unit: "jetanvil-" + second.projectId + "-dev.service",
+  orchestration: counterPlan,
+  health: { state: "stopped", failures: 0, checkedAt: null },
+};
+function groupView(
+  group: Partial<OrchestrationView> = {},
+  counter: Partial<ServiceView> = {},
+  state: Partial<ViewState> = {},
+) {
+  return render(
+    {
+      orchestration: { order: [first.key, second.key], ...group },
+      rows: [
+        {
+          ...second,
+          app: undefined,
+          service: { status: idleCounter, plan: counterPlan, dependencies: ["clock"], ...counter },
+        },
+        { ...first, app: undefined, service: { status: runningClock, plan: clockPlan } },
+      ],
+      selected: second.key,
+    },
+    state,
+  );
+}
+
+it("renders startup order independently of project order and explains readiness gates", () => {
+  const html = groupView();
+  const list = html.split('<ol aria-label="Service startup order">')[1]!.split("</ol>")[0]!;
+  expect(list.indexOf("Inspect Clock")).toBeLessThan(list.indexOf("Inspect Counter"));
+  expect(list).toContain('aria-pressed="true" title="Inspect Counter');
+  for (const label of [
+    "No dependencies",
+    "Process",
+    "Healthy",
+    "After clock",
+    "TCP 127.0.0.1:8812",
+    "Stopped",
+  ])
+    expect(list).toContain(label);
+  for (const label of [
+    "Service orchestration",
+    "1 of 2 ready",
+    "Stop runs in reverse order",
+    'class="primary">Start group',
+    'class="stop">Stop group',
+    "Requires healthy services · clock",
+    "Startup deadline 25s",
+    "check every 3s",
+    "Unhealthy after 2 consecutive failures",
+    "No check recorded",
+  ])
+    expect(html).toContain(label);
+  const missing = groupView({ startBlocked: "Install Counter first." }, { status: absent });
+  expect(missing).toContain("Install required");
+  expect(missing).toContain("Install Counter first.");
+  expect(missing).toContain('disabled="">Start group');
+  expect(missing).toContain('class="stop">Stop group');
+  const absentMember = groupView({ order: [first.key, "another member"] });
+  expect(absentMember).toContain("Refresh Device Explorer to check missing services.");
+  expect(absentMember).toContain('disabled="">Stop group');
+});
+
+it("shows the current group step in either direction and disables conflicting actions", () => {
+  for (const busy of ["start", "stop"] as const) {
+    const page = groupView({ busy, current: second.key, message: "Previous group result" });
+    expect(page).toContain(
+      busy === "start" ? "Starting Counter… · Step 2 of 2" : "Stopping Counter… · Step 1 of 2",
+    );
+    expect(page).toContain('aria-current="step"');
+    expect(page).not.toContain("Previous group result");
+    expect(page).toMatch(/<button [^>]*disabled=""[^>]*>Open project/);
+    for (const action of ["Start group", "Stop group", "Start service", "Refresh service"])
+      expect(page).toContain('disabled="">' + action);
+  }
+  const page = groupView({ error: "Failed <service>", stopBlocked: "Stop individually." });
+  expect(page).toContain("Failed &lt;service&gt;");
+  expect(page).toContain('disabled="">Stop group');
+  expect(page).toContain("Stop individually.");
+  expect(groupView({ message: "Group stopped." })).toContain('role="status">Group stopped.');
+  const dirty = groupView({}, {}, { dirty: true });
+  expect(dirty).toContain("Save the project configuration before managing the group.");
+  expect(dirty).toContain('disabled="">Start group');
+  expect(dirty).toContain('disabled="">Stop group');
+});
+
+it("separates a live supervisor from application health, even outside a group profile", () => {
+  for (const state of ["waiting", "starting", "healthy", "degraded", "unhealthy"] as const) {
+    const page = serviceView({
+      ...runningClock,
+      health: { state, checkedAt: Date.parse(first.checkedAt!), failures: 1 },
+    });
+    for (const label of [
+      "Unit active",
+      "Service " + state,
+      "Supervisor PID",
+      "8500",
+      "Checked 12:05:32 UTC",
+      "Consecutive failures 1",
+      "systemd retries",
+    ])
+      expect(page).toContain(label);
+    expect(page).not.toMatch(/Service running|Start group|Planned health check/);
+  }
+  const failed = serviceView({ ...idleCounter, state: "failed", restart: "no" });
+  expect(failed).toContain("Automatic recovery is off.");
+  expect(failed).toContain("Review service logs");
+  expect(failed).toContain("Updating from this profile removes");
+});
+
+it("previews planned checks before installation and distinguishes them from the device policy", () => {
+  const plan = { ...counterPlan, health: { ...counterPlan.health, retries: 1 } };
+  const page = serviceView(absent, { plan, dependencies: ["timer"] });
+  for (const label of [
+    "Planned health check",
+    "Requires healthy services · timer",
+    "TCP 127.0.0.1:8812",
+    "Unhealthy after 1 failure",
+    "Install service",
+  ])
+    expect(page).toContain(label);
+  expect(page).not.toMatch(/Supervisor PID|Checked .* UTC|Consecutive failures/);
+  const changed = groupView({ startBlocked: "Update Counter." }, { status: runningClock, mismatch: true });
+  expect(changed).toContain("1 of 2 ready");
+  expect(changed).toContain("Update required");
+  expect(changed).toContain("Stop and update the service");
+  expect(changed).toContain("Planned health check</strong><span>TCP");
+  expect(changed).toContain("Health check</strong><span>Process");
+});
+
+it("blocks unsafe individual controls while retaining stop and log access", () => {
+  const blockers = {
+    startBlocked: "Clock is unavailable.",
+    removeBlocked: "Remove dependent services first.",
+  };
+  const active = serviceView(runningClock, blockers);
+  expect(active).toContain('disabled="">Restart service');
+  expect(active).toContain('class="stop">Stop service');
+  expect(active).toContain("View service logs");
+  expect(active).toContain(blockers.startBlocked);
+  expect(active).toContain("can interrupt dependent services.");
+  const idle = serviceView({ ...idleCounter, enabled: false }, blockers);
+  expect(idle).toContain('disabled="">Start service');
+  expect(idle).toContain('disabled="">Remove service');
+  expect(idle).toContain(blockers.removeBlocked);
+});
+
+it("does not leak orchestration from an offline, untrusted or unconfigured workspace", () => {
+  for (const page of [
+    groupView({}, {}, { ssh: { connected: false } }),
+    groupView({}, {}, { discovery: { allowed: false, devices: [] } }),
+    serviceView(installed),
+  ])
+    expect(page).not.toMatch(/Service orchestration|Start group|Health check|Supervisor PID|8812/);
 });

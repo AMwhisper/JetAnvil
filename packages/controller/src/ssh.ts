@@ -149,6 +149,9 @@ const rpcReasons: Record<number, string> = {
   [-32030]: "Service logs are unavailable. Check the service installation and log directory.",
   [-32031]:
     "Could not enable lingering for the SSH account. Ask the host administrator to review the user manager policy.",
+  [-32032]:
+    "Service dependency is unavailable, invalid or cyclic. Verify the installed services and refresh.",
+  [-32033]: "Remove dependent services before removing this service or its health checks.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);

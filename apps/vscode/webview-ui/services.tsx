@@ -1,12 +1,18 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ExplorerRow, ServiceMessage, ServiceView } from "../src/protocol.ts";
 import { serviceStates as states } from "../src/protocol.ts";
+import { CheckPlan } from "./orchestration.tsx";
 import { active } from "./project-process.tsx";
 import { Chevron } from "./ui.tsx";
 
 type Status = NonNullable<ServiceView["status"]>;
 type Action = Exclude<ServiceMessage["action"], "install">;
 type Send = (message: ServiceMessage) => void;
+const recovery = {
+  "on-failure":
+    "systemd retries when the service becomes unhealthy or loses a dependency, up to its start limit.",
+  no: "Automatic recovery is off. Resolve the failure and start the service manually.",
+};
 const pending = {
   refresh: "Checking service…",
   install: "Saving service…",
@@ -53,6 +59,11 @@ function Install({ row, status, dirty, disabled, send }: InstallProps) {
     );
   return (
     <div className="service-install">
+      {!row.service?.plan && status.orchestration && (
+        <div className="warning">
+          Updating from this profile removes the installed health check and service dependencies.
+        </div>
+      )}
       <div className="row">
         <label className="controls">
           Restart policy
@@ -85,6 +96,9 @@ function Install({ row, status, dirty, disabled, send }: InstallProps) {
         Pin <code title={release.releaseId}>{release.releaseId.slice(0, 12)}</code> and use saved local
         runtime settings.
         {installed ? " Start the service after updating." : " Start and enable autostart separately."}
+        {row.service?.plan &&
+          (!status.orchestration || restart !== status.restart) &&
+          " " + recovery[restart]}
       </div>
     </div>
   );
@@ -96,7 +110,7 @@ function ServiceDetails({ status, deployed }: { status: Status; deployed?: strin
     <>
       <dl className="service-fields">
         <div>
-          <dt>PID</dt>
+          <dt>{status.orchestration ? "Supervisor PID" : "PID"}</dt>
           <dd>{status.pid ?? "—"}</dd>
         </div>
         <div>
@@ -173,16 +187,19 @@ function ServiceLogs({ logs }: { logs: NonNullable<ServiceView["logs"]> }) {
 
 export function BackgroundService({
   row,
+  rows,
   disabled,
   dirty,
   send,
 }: {
   row: ExplorerRow;
+  rows: ExplorerRow[];
   disabled: boolean;
   dirty: boolean;
   send: Send;
 }) {
-  const { status, busy, error, message, logs } = row.service ?? {};
+  const { status, busy, error, message, logs, plan, mismatch, dependencies, startBlocked, removeBlocked } =
+    row.service ?? {};
   const blocked = disabled || !!busy;
   const stopped = status?.state === "inactive" || status?.state === "failed";
   const stopping = status?.state === "deactivating";
@@ -193,7 +210,11 @@ export function BackgroundService({
       <div className="row">
         <div className="controls">
           <h3>Background service</h3>
-          <span className={"status " + tone}>{label}</span>
+          {status?.orchestration && status.state === "active" ? (
+            <span className="status muted">Unit active</span>
+          ) : (
+            <span className={"status " + tone}>{label}</span>
+          )}
         </div>
         {busy ? (
           <span className="planned" role="status">
@@ -216,21 +237,52 @@ export function BackgroundService({
           The systemd user manager is unavailable. Check the SSH account's login session.
         </div>
       )}
+      {mismatch && (
+        <div className="warning">
+          The installed service differs from this profile.{" "}
+          {stopped ? "Update the service" : "Stop and update the service"} to apply the planned checks and
+          dependencies.
+        </div>
+      )}
+      {plan && (!status?.revision || mismatch) && (
+        <CheckPlan plan={plan} rows={rows} aliases={dependencies} />
+      )}
       {status?.available && status.revision && (
         <>
           <ServiceDetails status={status} deployed={row.releaseId} />
+          {status.orchestration && (
+            <>
+              <CheckPlan plan={status.orchestration} rows={rows} reading={status.health} />
+              <div className="muted">{recovery[status.restart]}</div>
+              {status.state === "failed" && (
+                <div className="warning">
+                  Review service logs and check dependencies before starting again.
+                </div>
+              )}
+            </>
+          )}
+          {startBlocked && <div className="warning">{startBlocked}</div>}
+          {removeBlocked && !stopped && !stopping && (
+            <div className="warning">
+              Stopping or restarting this service can interrupt dependent services.
+            </div>
+          )}
           <div className="controls" role="group" aria-label="Service controls">
             {stopped && (
               <button
                 className="primary"
-                disabled={blocked || active(row.app) || row.busy}
+                disabled={blocked || !!startBlocked || active(row.app) || row.busy}
                 onClick={() => action("start")}
               >
                 Start service
               </button>
             )}
             {status.state === "active" && (
-              <button className="secondary" disabled={blocked} onClick={() => action("restart")}>
+              <button
+                className="secondary"
+                disabled={blocked || !!startBlocked}
+                onClick={() => action("restart")}
+              >
                 Restart service
               </button>
             )}
@@ -299,9 +351,14 @@ export function BackgroundService({
       {status?.available && stopped && (
         <div className="row">
           <span className="muted">
-            {status.enabled ? "Disable autostart before removal." : "Removal keeps releases and logs."}
+            {removeBlocked ??
+              (status.enabled ? "Disable autostart before removal." : "Removal keeps releases and logs.")}
           </span>
-          <button className="stop" disabled={blocked || status.enabled} onClick={() => action("remove")}>
+          <button
+            className="stop"
+            disabled={blocked || !!removeBlocked || status.enabled}
+            onClick={() => action("remove")}
+          >
             Remove service
           </button>
         </div>

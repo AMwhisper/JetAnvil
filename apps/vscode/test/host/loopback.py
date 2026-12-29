@@ -253,7 +253,7 @@ def run_driver(listener, host, client, remote, resources, env, video):
             worker.join(timeout=5)
 
 
-def run_services(listener, host, client, remote, resources, env):
+def run_services(listener, host, client, remote, resources, env, orchestration):
     """Use two random units in the real user manager's volatile search path only."""
     import uuid
     runtime = Path("/run/user") / str(os.getuid())
@@ -270,6 +270,12 @@ def run_services(listener, host, client, remote, resources, env):
         if status.stdout.strip() != b"LoadState=not-found" or os.path.lexists(root / unit) or os.path.lexists(wants / unit):
             sys.exit("No free temporary systemd unit or user manager unavailable.")
     env["JETANVIL_SERVICE_TEST"] = json.dumps(ids)
+    if orchestration:
+        # Ask the kernel for an ephemeral loopback port. The fixture must bind
+        # it itself before publishing evidence, so a collision fails the test.
+        with socket.socket() as reservation:
+            reservation.bind(("127.0.0.1", 0))
+            env["JETANVIL_GROUP_PORT"] = str(reservation.getsockname()[1])
     try:
         return run_driver(listener, host, client, remote, resources, env, False)
     finally:
@@ -313,8 +319,11 @@ def main():
     parser.add_argument("--projects", nargs="*", metavar="ROOT",
                         help="test two project copies from the VSIX on the loopback host")
     parser.add_argument("--processes", action="store_true", help="exercise interactive PTYs with --projects")
+    parser.add_argument("--orchestration", action="store_true", help="exercise service health and dependency recovery")
     parser.add_argument("--services", action="store_true", help="test two temporary systemd user units with --projects")
     args = parser.parse_args()
+    if args.orchestration and not args.services:
+        parser.error("--orchestration requires --services")
     if args.services and (args.projects is None or args.processes):
         parser.error("--services requires --projects and cannot be used with --processes")
     if args.processes and args.projects is None:
@@ -364,6 +373,7 @@ Host ja-loopback ja-untrusted
         env.pop("JETANVIL_PROJECT_TEST", None)
         env.pop("JETANVIL_PROCESS_TEST", None)
         env.pop("JETANVIL_SERVICE_TEST", None)
+        env.pop("JETANVIL_GROUP_PORT", None)
         if args.processes or args.services:
             sys.path.insert(0, str(ROOT / "tests/integration"))
             from fixture_wheel import wheel
@@ -377,7 +387,7 @@ Host ja-loopback ja-untrusted
             env["JETANVIL_PROJECT_TEST"] = json.dumps([str(Path(p).resolve(strict=True)) for p in args.projects])
         if args.services:
             signal.signal(signal.SIGTERM, interrupted)
-            return run_services(listener, host, client, remote, resources, env)
+            return run_services(listener, host, client, remote, resources, env, args.orchestration)
         return run_driver(listener, host, client, remote, resources, env, args.video)
 
 

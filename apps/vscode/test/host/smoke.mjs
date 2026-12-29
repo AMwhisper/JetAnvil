@@ -65,6 +65,7 @@ async function prepareSmoke() {
   mkdirSync(dir("workspace"));
   let counts;
   const services = process.env.JETANVIL_SERVICE_TEST;
+  const groupPort = services && Number(process.env.JETANVIL_GROUP_PORT);
   const processes = !!process.env.JETANVIL_PROCESS_TEST;
   if (projects) {
     if (!sshConfig || restricted) throw Error("Use the trusted SSH loopback fixture.");
@@ -76,7 +77,10 @@ async function prepareSmoke() {
       roots.length ? roots : ["dashboard", "metrics"].map((name) => join(root, "examples/workspace", name)),
       processes,
       services && JSON.parse(services),
+      groupPort,
     );
+    if (groupPort)
+      copyFileSync(new URL("./orchestration.cjs", import.meta.url), dir("driver/orchestration.cjs"));
     if (services) copyFileSync(new URL("./services.cjs", import.meta.url), dir("driver/services.cjs"));
     if (processes) copyFileSync(new URL("./processes.cjs", import.meta.url), dir("driver/processes.cjs"));
     copyFileSync(new URL("./projects.cjs", import.meta.url), dir("driver/projects.cjs"));
@@ -107,6 +111,7 @@ async function prepareSmoke() {
     restricted,
     counts,
     services: !!services,
+    groupPort,
     processes,
     ssh: !!sshConfig,
     loopbackHome: process.env.JETANVIL_LOOPBACK_HOME,

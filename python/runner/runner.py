@@ -3345,7 +3345,7 @@ def supervise_children():
     return children
 
 
-def stop_children(child, children):
+def stop_children(child, children, *, grace=0.25):
     """Only reap children of this dedicated runner. Never use a PID supplied by an RPC."""
     start = time.monotonic()
     notified = set()
@@ -3365,12 +3365,12 @@ def stop_children(child, children):
                         continue
                 elif os.waitpid(pid, os.WNOHANG)[0]:
                     continue
-                if elapsed >= 0.25:
+                if elapsed >= grace:
                     os.kill(pid, signal.SIGKILL)
                 elif pid not in notified:
                     os.kill(pid, signal.SIGTERM)
                     notified.add(pid)
-        if elapsed > 1.5:
+        if elapsed > grace + 1.25:
             raise TimeoutError
         time.sleep(0.01)
 
@@ -3479,6 +3479,8 @@ class ServiceError(Exception):
         -32029: "The systemd operation failed. Refresh the service before retrying.",
         -32030: "The service logs cannot be read.",
         -32031: "Cannot enable lingering for this SSH account. Contact the administrator.",
+        -32032: "Service dependency is unavailable, invalid or cyclic. Verify the installed services and refresh.",
+        -32033: "Remove dependent services before removing this service or its health checks.",
     }
 
     def __init__(self, code):
@@ -3486,14 +3488,53 @@ class ServiceError(Exception):
         self.code = code
 
 
+def service_name(target):
+    return "jetanvil-{projectId}-{environment}.service".format(**target)
+
+
+SERVICE_NAME = re.compile(rf"jetanvil-({PROJECT_ID.pattern})-({PROJECT_ENV.pattern})\.service")
+
+
+def orchestration_params(params):
+    policy = params["orchestration"]
+    if not isinstance(policy, dict) or policy.keys() != {"dependsOn", "health"}:
+        raise ValueError
+    targets = policy["dependsOn"]
+    if not isinstance(targets, list) or len(targets) > 16:
+        raise ValueError
+    seen = {service_name(params)}
+    for target in targets:
+        if not isinstance(target, dict) or target.keys() != PROJECT_TARGET:
+            raise ValueError
+        project_target(target)
+        project_destination(target)
+        unit = service_name(target)
+        if unit in seen:
+            raise ValueError
+        seen.add(unit)
+    health = policy["health"]
+    if not isinstance(health, dict) or health.get("type") not in ("tcp", "process"):
+        raise ValueError
+    limits = {"intervalSeconds": 30, "timeoutSeconds": 120, "retries": 10}
+    if health["type"] == "tcp":
+        limits["port"] = 65535
+    if health.keys() != {"type", *limits} or any(type(health[k]) is not int or not 1 <= health[k] <= limit
+                                                for k, limit in limits.items()):
+        raise ValueError
+
+
 def service_params(method, params):
     keys = {SERVICE_STATUS: set(), SERVICE_INSTALL: {"expected", "releaseId", "runtime", "restart"},
             SERVICE_CONTROL: {"expected", "action"}, SERVICE_LOGS: {"expected"}}
+    if method == SERVICE_INSTALL and isinstance(params, dict) and "orchestration" in params:
+        keys[method].add("orchestration")
     if not isinstance(params, dict) or params.keys() != PROJECT_TARGET | keys[method]:
         raise ValueError
     project_target(params)
     project_destination(params)
     if method == SERVICE_INSTALL:
+        if "orchestration" in params:
+            orchestration_params(params)
         if params["restart"] not in ("no", "on-failure"):
             raise ValueError
         process_params({**{k: params[k] for k in PROJECT_TARGET | {"releaseId", "runtime"}},
@@ -3510,9 +3551,10 @@ def service_params(method, params):
 # Give systemctl time for both phases of a restart, plus the manager's reply.
 SERVICE_START_SECONDS = 360
 SERVICE_STOP_SECONDS = 10
+SERVICE_SUPERVISED_SECONDS = 2 * 120 + 10
 
 
-def service_command(*args, login=False):
+def service_command(*args, login=False, deadline=None):
     # The user bus is selected by the login session. Never import an executable, a
     # DBus endpoint, a pager or a command line from a project or service request.
     cmd = ["/usr/bin/loginctl" if login else "/usr/bin/systemctl", "--no-ask-password", "--no-pager"]
@@ -3524,7 +3566,13 @@ def service_command(*args, login=False):
             env[key] = os.environ[key]
     failure = -32026 if args[0] == "show" else -32029
     try:
-        timeout = SERVICE_START_SECONDS + SERVICE_STOP_SECONDS + 10 if args[0] in ("start", "restart") else 20
+        timeout = 20
+        if args[0] in ("start", "restart"):
+            timeout += SERVICE_START_SECONDS + SERVICE_SUPERVISED_SECONDS
+        if deadline is not None:
+            timeout = min(timeout, deadline - time.monotonic())
+            if timeout <= 0:
+                raise ServiceError(failure)
         result = subprocess.run([*cmd, *args], cwd="/", stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 env=env, timeout=timeout)
@@ -3543,24 +3591,37 @@ def service_linger():
         return None
 
 
-def service_properties(unit):
+def service_properties(unit, deadline=None):
     fields = ("LoadState,FragmentPath,DropInPaths,NeedDaemonReload,ActiveState,MainPID,"
-              "NRestarts,ExecMainStartTimestampMonotonic")
-    text = service_command("show", "--property=" + fields, unit)
+              "NRestarts,ExecMainStartTimestampMonotonic,StatusText")
+    options = {} if deadline is None else {"deadline": deadline}
+    text = service_command("show", "--property=" + fields, unit, **options)
     result = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
     if not result.get("LoadState"):
         raise ServiceError(-32026)
     return result
 
 
-def service_unit(launcher, revision, restart):
+def service_unit(launcher, revision, restart, orchestration=None):
     # The ':' prefix disables variable expansion. Double literal '%' specifiers.
     # Runtime arguments and environment values live only in a private receipt.
     script = json.dumps(str(launcher).replace("%", "%%"), ensure_ascii=False)
+    # A supervised child must receive SIGTERM only once. In mixed mode the
+    # supervisor forwards TERM and reaps children, while systemd still enforces
+    # the final timeout on the entire cgroup. Keep existing direct units identical.
+    kill_mode = "mixed" if orchestration else "control-group"
+    after = ""
+    start_seconds = SERVICE_START_SECONDS
+    if orchestration:
+        start_seconds += 2 * orchestration["health"]["timeoutSeconds"] + 10
+        if orchestration["dependsOn"]:
+            # Order jobs already requested by the operator. Never pull in or
+            # activate an unapproved unit just because a project mentions it.
+            after = "After=" + " ".join(map(service_name, orchestration["dependsOn"])) + "\n"
     return f"""# JetAnvil service v1 {revision}
 [Unit]
 Description=JetAnvil application
-StartLimitIntervalSec=60
+{after}StartLimitIntervalSec=60
 StartLimitBurst=5
 
 [Service]
@@ -3569,9 +3630,9 @@ ExecStart=:/usr/bin/python3 -I -B -S -u {script} --jetanvil-service {revision}
 UMask=0077
 Restart={restart}
 RestartSec=2
-TimeoutStartSec={SERVICE_START_SECONDS}
+TimeoutStartSec={start_seconds}
 TimeoutStopSec={SERVICE_STOP_SECONDS}
-KillMode=control-group
+KillMode={kill_mode}
 
 [Install]
 WantedBy=default.target
@@ -3625,17 +3686,38 @@ def service_receipt(folder, revision):
     if not raw or hashlib.sha256(raw).hexdigest() != revision:
         raise ValueError
     data = decode(raw.decode())
-    if (not isinstance(data, dict) or data.keys() != {"nonce", "request", "launcher", "lockDigest"}
+    if (not isinstance(data, dict) or data.keys() - {"configHome"} != {"nonce", "request", "launcher", "lockDigest"}
             or not isinstance(data["nonce"], str) or not PROJECT_KEY.fullmatch(data["nonce"])
             or not isinstance(data["launcher"], str) or not SHA256.fullmatch(data["launcher"])
             or (data["lockDigest"] is not None and (not isinstance(data["lockDigest"], str)
                                                    or not SHA256.fullmatch(data["lockDigest"])))):
         raise ValueError
     service_params(SERVICE_INSTALL, data["request"])
+    if "orchestration" in data["request"]:
+        config = data.get("configHome")
+        if not isinstance(config, str) or not config.isprintable() or not Path(config).is_absolute():
+            raise ValueError
+    elif "configHome" in data:
+        raise ValueError
     source = workspace_file(folder, revision + ".py", MAX_RESPONSE)
     if not source or hashlib.sha256(source).hexdigest() != data["launcher"]:
         raise ValueError
     return data
+
+
+def verified_service_unit(root, path, folder, raw):
+    match = re.match(rb"# JetAnvil service v1 ([a-f0-9]{64})\n", raw)
+    if not match or folder is None:
+        raise ValueError
+    revision = match[1].decode()
+    data = service_receipt(folder, revision)
+    request = data["request"]
+    policy = request.get("orchestration")
+    if policy and data["configHome"] != str(root.parents[1]):
+        raise ValueError
+    if raw != service_unit(path / (revision + ".py"), revision, request["restart"], policy):
+        raise ValueError
+    return revision, data
 
 
 def service_plan(stack, request, *, install=False):
@@ -3684,10 +3766,184 @@ def service_output(folder):
         os.close(fd)
 
 
-def notify_service_ready():
+def notify_service(message):
     address = os.environ["NOTIFY_SOCKET"]
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
-        channel.sendto(b"READY=1", "\0" + address[1:] if address.startswith("@") else address)
+        channel.settimeout(1)
+        channel.sendto(message.encode("ascii"), "\0" + address[1:] if address.startswith("@") else address)
+
+
+def notify_service_ready():
+    notify_service("READY=1")
+
+
+def service_health(props, revision, interval):
+    """Only trust a fresh notification from the installed supervisor's current invocation."""
+    active = props["ActiveState"]
+    empty = {"state": "stopped", "checkedAt": None, "failures": 0}
+    if active in ("inactive", "deactivating"):
+        return empty
+    empty["state"] = "starting" if active == "activating" else "unhealthy"
+    match = re.fullmatch(r"JetAnvil ([0-9a-f]{64}) ([1-9][0-9]{0,9}) "
+                         r"(waiting|starting|healthy|degraded|unhealthy) ([0-9]{1,7}) "
+                         r"([0-9]{1,16}) ([0-9]{1,16})", props.get("StatusText", ""))
+    if not match or match[1] != revision:
+        return empty
+    pid, state, failures, checked, tick = match.groups()[1:]
+    main = props.get("MainPID")
+    if (main not in (None, "", "0", pid) or int(failures) > 1000000
+            or not 1 <= int(checked) <= 8640000000000000):
+        return empty
+    if state in ("healthy", "degraded"):
+        # A stopped or hung supervisor must not keep a downstream service ready.
+        age = time.monotonic_ns() // 1000000 - int(tick)
+        if active != "active" or main != pid or not 0 <= age <= (2 * interval + 2) * 1000:
+            return empty
+    if state == "starting" and active == "failed":
+        return empty
+    return {"state": state, "checkedAt": int(checked), "failures": int(failures)}
+
+
+def dependency_status(target, deadline=None):
+    # Close every directory descriptor before following another edge. Reading
+    # immutable receipts needs no control mutex, even during a long restart.
+    try:
+        with ExitStack() as stack:
+            service = UserService(stack, target, False, dependency=True)
+            status = service.inspect(dependency=True, deadline=deadline)
+            if "orchestration" not in status:
+                raise ServiceError(-32032)
+            return status
+    except (ServiceError, OSError, ValueError, RuntimeError, ProjectDestinationError) as exc:
+        raise ServiceError(-32032) from exc
+
+
+def validate_service_graph(request):
+    """Check the installed DAG, including aliases that point at a different deployment directory."""
+    visiting = set()
+    seen = {}
+    deadline = time.monotonic() + 20
+
+    def visit(target, policy=None):
+        unit = service_name(target)
+        if unit in visiting:
+            raise ServiceError(-32032)
+        if unit in seen:
+            if seen[unit] != target:
+                raise ServiceError(-32032)
+            return
+        if len(seen) >= 64:
+            raise ServiceError(-32032)
+        visiting.add(unit)
+        seen[unit] = target
+        if policy is None:
+            policy = dependency_status(target, deadline)["orchestration"]
+        for upstream in policy["dependsOn"]:
+            visit(upstream)
+        visiting.remove(unit)
+
+    visit(request, request["orchestration"])
+
+
+def service_probe(child, health):
+    if child.poll() is not None:
+        return False
+    try:
+        # A traced, stopped or zombie process does not provide liveness.
+        if Path(f"/proc/{child.pid}/stat").read_bytes().rsplit(b") ", 1)[-1][:1] in (b"T", b"t", b"X", b"Z"):
+            return False
+        if health["type"] == "tcp":
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                probe.settimeout(0.5)
+                probe.connect(("127.0.0.1", health["port"]))
+        return child.poll() is None
+    except OSError:
+        return False
+
+
+class ServiceMonitor:
+    """Run under the user manager, independent of the SSH channel that installed the unit."""
+
+    def __init__(self, revision, policy):
+        self.revision = revision
+        self.health = policy["health"]
+        self.targets = policy["dependsOn"]
+        self.state = None
+
+    def report(self, state, failures=0, *, ready=False):
+        now = time.time_ns() // 1000000
+        tick = time.monotonic_ns() // 1000000
+        if self.state != state:
+            print("[JetAnvil] Service health: " + state, flush=True)
+            self.state = state
+        # StatusText is in memory. Avoid writing one heartbeat per interval to
+        # flash. Publish readiness and the first successful probe atomically.
+        status = f"STATUS=JetAnvil {self.revision} {os.getpid()} {state} {failures} {now} {tick}"
+        notify_service(("READY=1\n" if ready else "") + status)
+
+    def dependencies_ready(self, running=False, until=None):
+        deadline = time.monotonic() + 1
+        if until is not None:
+            deadline = min(deadline, until)
+        acceptable = ("healthy", "degraded") if running else ("healthy",)
+        for target in self.targets:
+            try:
+                status = dependency_status(target, deadline)
+            except ServiceError:
+                return False
+            if status["state"] != "active" or status["health"]["state"] not in acceptable:
+                return False
+        return time.monotonic() < deadline
+
+    def wait_for_dependencies(self):
+        deadline = time.monotonic() + self.health["timeoutSeconds"]
+        while not self.dependencies_ready(until=deadline):
+            self.report("waiting")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            time.sleep(min(remaining, 0.5))
+        self.report("starting")
+        return True
+
+    def watch(self, child):
+        ready = False
+        failures = 0
+        deadline = time.monotonic() + self.health["timeoutSeconds"]
+        delay = 0.2
+        while True:
+            try:
+                code = child.wait(timeout=delay)
+            except subprocess.TimeoutExpired:
+                pass
+            else:
+                if ready and code == 0:
+                    return 0
+                self.report("unhealthy", failures + 1)
+                return code if code > 0 else 1
+            if not ready and time.monotonic() >= deadline:
+                self.report("unhealthy", failures)
+                return 1
+            if not self.dependencies_ready(running=ready, until=None if ready else deadline):
+                # Never start/stop an upstream unit. End this invocation and
+                # let the selected Restart policy govern any new attempt.
+                self.report("waiting")
+                return 1
+            passed = service_probe(child, self.health)
+            # A slow connect cannot make a late listener ready.
+            if not ready and time.monotonic() >= deadline:
+                self.report("unhealthy", failures + 1)
+                return 1
+            if passed:
+                self.report("healthy", ready=not ready)
+                ready, failures = True, 0
+            else:
+                failures += 1
+                if ready and failures >= self.health["retries"]:
+                    self.report("unhealthy", failures)
+                    return 1
+                self.report("degraded" if ready else "starting", failures)
+            delay = self.health["intervalSeconds"] if ready else min(0.5, max(0, deadline - time.monotonic()))
 
 
 def service_boot(revision):
@@ -3707,18 +3963,45 @@ def service_boot(revision):
             raise ValueError
         process_lock = lock_process(stack, request)
         service_output(folder)
-        command, cwd, inherit, env, digest = service_plan(stack, request)
-        if digest != receipt["lockDigest"]:
-            raise ValueError
-        env.pop("TERM", None)
-        os.fchdir(cwd)
-        for fd in (*inherit, process_lock):
-            os.set_inheritable(fd, True)
-        print("[JetAnvil] Starting release " + request["releaseId"][:12], flush=True)
-        notify_service_ready()
-        # Replace the launcher so systemd tracks the actual application's PID,
-        # exit status and signal, and owns all descendants via the unit cgroup.
-        os.execve(command[0], command, env)
+        monitor = None
+        if "orchestration" in request:
+            os.environ["XDG_CONFIG_HOME"] = receipt["configHome"]
+            monitor = ServiceMonitor(revision, request["orchestration"])
+            if not monitor.wait_for_dependencies():
+                sys.exit(1)
+        with ExitStack() as pins:
+            command, cwd, inherit, env, digest = service_plan(pins, request)
+            if digest != receipt["lockDigest"]:
+                raise ValueError
+            env.pop("TERM", None)
+            os.fchdir(cwd)
+            if monitor and not monitor.dependencies_ready():
+                monitor.report("waiting")
+                sys.exit(1)
+            print("[JetAnvil] Starting release " + request["releaseId"][:12], flush=True)
+            if monitor is None:
+                # A P2.25 service still executes in place with the original PID.
+                for fd in (*inherit, process_lock):
+                    os.set_inheritable(fd, True)
+                notify_service_ready()
+                os.execve(command[0], command, env)
+            children = supervise_children()
+            child = subprocess.Popen(command, env=env, pass_fds=(*inherit, process_lock))
+        # Release publication locks after the verified child has started. Only
+        # the application mutex stays held for the lifetime of the supervisor.
+        grace = 0.25
+        try:
+            signal.signal(signal.SIGTERM, disconnect_terminal)
+            result = monitor.watch(child)
+        except SystemExit:
+            # On an explicit stop, leave the application time to flush its state
+            # while retaining a margin for reaping before systemd's deadline.
+            grace = SERVICE_STOP_SECONDS - 2
+            raise
+        finally:
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            stop_children(child, children, grace=grace)
+        sys.exit(result)
 
 
 def service_tail(folder):
@@ -3758,13 +4041,13 @@ def service_tail(folder):
 class UserService:
     """Own one exact, revision-checked unit. Never accept arbitrary unit names or systemctl flags."""
 
-    def __init__(self, stack, params, install):
+    def __init__(self, stack, params, install, *, dependency=False):
         self.stack = stack
         self.target = {key: params[key] for key in PROJECT_TARGET}
-        self.unit = "jetanvil-{projectId}-{environment}.service".format(**params)
+        self.unit = service_name(params)
         self.home = environment_home(stack)
         self.path, self.folder = service_data(stack, self.home, params, install)
-        if self.folder is not None:
+        if self.folder is not None and not dependency:
             try:
                 fcntl.flock(self.folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
@@ -3772,14 +4055,14 @@ class UserService:
         self.root, self.units = unit_directory(stack, self.home[0], install)
         self.wants = unit_directory(stack, self.home[0], False, wants=True)[1]
 
-    def inspect(self):
-        props = service_properties(self.unit)
+    def inspect(self, *, dependency=False, deadline=None):
+        props = service_properties(self.unit, deadline)
         self.raw = workspace_file(self.units, self.unit, 4096) if self.units is not None else None
         link = None
         if self.wants is not None:
             with suppress(FileNotFoundError):
                 link = os.readlink(self.unit, dir_fd=self.wants)
-        defaults = {**self.target, "unit": self.unit, "available": True, "linger": service_linger(),
+        defaults = {**self.target, "unit": self.unit, "available": True, "linger": None if dependency else service_linger(),
                     "revision": None, "releaseId": None, "lockDigest": None, "state": "absent",
                     "enabled": False, "restart": "no", "pid": None, "restarts": 0, "startedAt": None}
         if self.raw is None:
@@ -3792,18 +4075,17 @@ class UserService:
                 or props.get("DropInPaths") or props.get("NeedDaemonReload") == "yes"
                 or (link is not None and link != fragment)):
             raise ServiceError(-32027)
-        match = re.match(rb"# JetAnvil service v1 ([a-f0-9]{64})\n", self.raw)
-        if not match:
-            raise ServiceError(-32027)
-        revision = match[1].decode()
-        self.data = service_receipt(self.folder, revision)
+        revision, self.data = verified_service_unit(self.root, self.path, self.folder, self.raw)
         request = self.data["request"]
-        unit = service_unit(self.path / (revision + ".py"), revision, request["restart"])
-        if unit != self.raw or any(request[k] != v for k, v in self.target.items()):
+        policy = request.get("orchestration")
+        if any(request[k] != v for k, v in self.target.items()):
             raise ServiceError(-32027)
         state = props.get("ActiveState")
         if state not in ("inactive", "active", "activating", "deactivating", "failed"):
             raise ServiceError(-32029)
+        if policy:
+            defaults.update(orchestration=policy,
+                            health=service_health(props, revision, policy["health"]["intervalSeconds"]))
         pid = int(props.get("MainPID") or "0") or None
         since = int(props.get("ExecMainStartTimestampMonotonic") or "0")
         started = int((time.time() - time.monotonic() + since / 1e6) * 1000) if since and pid else None
@@ -3836,6 +4118,36 @@ class UserService:
                     service_command("daemon-reload")
             raise
 
+    def require_no_dependents(self):
+        """Protect installed consumers outside the current workspace, even when stopped."""
+        deadline = time.monotonic() + 20
+        unit = self.unit.encode("ascii")
+        # Stream names under the graph lock. Never infer safety from a partial
+        # listing or follow a user-supplied link to a different config tree.
+        with os.scandir(self.units) as entries:
+            for entry in entries:
+                if time.monotonic() >= deadline:
+                    raise ServiceError(-32032)
+                match = SERVICE_NAME.fullmatch(entry.name)
+                if not match or entry.name == self.unit or not entry.is_file(follow_symlinks=False):
+                    continue
+                try:
+                    raw = workspace_file(self.units, entry.name, 4096)
+                    if not raw or not any(line.startswith(b"After=") and unit in line[6:].split()
+                                          for line in raw.splitlines()):
+                        continue
+                    target = {"projectId": match[1], "environment": match[2]}
+                    with ExitStack() as stack:
+                        path, folder = service_data(stack, self.home, target, False)
+                        _, data = verified_service_unit(self.root, path, folder, raw)
+                except (ValueError, ProjectDestinationError):
+                    # Names or After= lines alone do not establish ownership.
+                    continue
+                request = data["request"]
+                targets = request.get("orchestration", {}).get("dependsOn", ())
+                if service_name(request) == entry.name and self.target in targets:
+                    raise ServiceError(-32033)
+
     def update(self, status, install=None):
         if status["state"] not in ("absent", "inactive", "failed") or (install is None and status["enabled"]):
             raise ServiceError(-32028)
@@ -3847,12 +4159,28 @@ class UserService:
                 # Keep the release and application slot reserved through publication.
                 *_, digest = service_plan(self.stack, install, install=True)
                 lock_process(self.stack, install)
+                extra = {"configHome": str(self.root.parents[1])} if "orchestration" in install else {}
                 data = canonical({"nonce": secrets.token_hex(16), "request": install, "lockDigest": digest,
-                                  "launcher": hashlib.sha256(source).hexdigest()})
+                                  "launcher": hashlib.sha256(source).hexdigest(), **extra})
                 revision = hashlib.sha256(data).hexdigest()
                 atomic_write(self.folder, revision + ".py", source)
                 atomic_write(self.folder, revision + ".json", data)
-                raw = service_unit(self.path / (revision + ".py"), revision, install["restart"])
+                raw = service_unit(self.path / (revision + ".py"), revision, install["restart"],
+                                   install.get("orchestration"))
+            # Serialize only graph edits. Concurrent A -> B and B -> A updates
+            # must not both validate against their respective old revisions.
+            base = directory(self.stack, self.home[1], ".jetanvil", False)
+            graph = directory(self.stack, base, "services", False) if base is not None else None
+            if graph is None:
+                raise ServiceError(-32027)
+            try:
+                fcntl.flock(graph, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ServiceError(-32028) from exc
+            if install and "orchestration" in install:
+                validate_service_graph(install)
+            elif "orchestration" in status:
+                self.require_no_dependents()
             if status["state"] == "failed":
                 service_command("reset-failed", self.unit)
             result = self.publish(raw)
@@ -3950,7 +4278,7 @@ def service_request(method, params):
         with ExitStack() as stack:
             if method == SERVICE_INSTALL:
                 # Probe before creating even a private directory on unsupported hosts.
-                service_properties("jetanvil-{projectId}-{environment}.service".format(**params))
+                service_properties(service_name(params))
             service = UserService(stack, params, method == SERVICE_INSTALL)
             status = service.inspect()
             if method == SERVICE_STATUS:
@@ -3965,7 +4293,7 @@ def service_request(method, params):
             return {**service.target, "revision": status["revision"], "lines": lines, "truncated": truncated}
     except ServiceError as exc:
         if method == SERVICE_STATUS and exc.code == -32026:
-            return {**params, "unit": "jetanvil-{projectId}-{environment}.service".format(**params),
+            return {**params, "unit": service_name(params),
                     "available": False, "linger": None, "revision": None, "releaseId": None,
                     "lockDigest": None, "state": "unavailable", "enabled": False, "restart": "no",
                     "pid": None, "restarts": 0, "startedAt": None}
@@ -4150,7 +4478,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.25",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.26",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")

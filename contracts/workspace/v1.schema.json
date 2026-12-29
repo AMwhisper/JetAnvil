@@ -91,8 +91,58 @@
           "minProperties": 1,
           "propertyNames": { "$ref": "#/$defs/Key" },
           "additionalProperties": { "$ref": "#/$defs/Key" }
+        },
+        "services": {
+          "description": "Opt in selected member aliases to service orchestration for this profile only.",
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 32,
+          "propertyNames": { "$ref": "#/$defs/Key" },
+          "additionalProperties": { "$ref": "#/$defs/WorkspaceService" }
         }
       }
+    },
+    "WorkspaceService": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dependsOn": {
+          "description": "Other services in this profile that must become healthy first.",
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/Key" }
+        },
+        "health": { "$ref": "#/$defs/WorkspaceServiceHealth" }
+      }
+    },
+    "WorkspaceServiceHealth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["process", "tcp"] },
+        "port": {
+          "description": "TCP checks connect only to this port on 127.0.0.1 on the device.",
+          "type": "integer", "minimum": 1, "maximum": 65535
+        },
+        "intervalSeconds": { "type": "integer", "minimum": 1, "maximum": 30, "default": 2 },
+        "timeoutSeconds": {
+          "description": "Startup deadline in seconds.",
+          "type": "integer", "minimum": 1, "maximum": 120, "default": 20
+        },
+        "retries": {
+          "description": "Number of consecutive failures that make a ready service unhealthy.",
+          "type": "integer", "minimum": 1, "maximum": 10, "default": 3
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "tcp" } } },
+          "then": { "properties": { "port": true }, "required": ["port"] },
+          "else": { "properties": { "port": false } }
+        }
+      ]
     },
     "InterfaceBinding": {
       "type": "object",

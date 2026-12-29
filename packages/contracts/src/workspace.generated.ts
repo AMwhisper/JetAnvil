@@ -59,6 +59,37 @@ export interface WorkspaceProfile {
   members: {
     [k: string]: Key;
   };
+  /**
+   * Opt in selected member aliases to service orchestration for this profile only.
+   */
+  services?: {
+    [k: string]: WorkspaceService;
+  };
+}
+export interface WorkspaceService {
+  /**
+   * Other services in this profile that must become healthy first.
+   *
+   * @maxItems 16
+   */
+  dependsOn?: Key[];
+  health?: WorkspaceServiceHealth;
+}
+export interface WorkspaceServiceHealth {
+  type: "process" | "tcp";
+  /**
+   * TCP checks connect only to this port on 127.0.0.1 on the device.
+   */
+  port?: number;
+  intervalSeconds?: number;
+  /**
+   * Startup deadline in seconds.
+   */
+  timeoutSeconds?: number;
+  /**
+   * Number of consecutive failures that make a ready service unhealthy.
+   */
+  retries?: number;
 }
 export interface InterfaceBinding {
   consumer: Endpoint;

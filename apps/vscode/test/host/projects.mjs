@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { draftProject, discoverProject } from "@jetanvil/discovery";
 import { projectInputs } from "@jetanvil/discovery/deployment";
 
-export async function prepareProjects(workspace, remote, roots, processes, serviceIds) {
+export async function prepareProjects(workspace, remote, roots, processes, serviceIds, groupPort) {
   if (roots.length !== 2 || !/\/jetanvil-loopback-[^/]+\/remote-home$/.test(remote))
     throw Error("Use the isolated SSH test with exactly two project roots.");
   const projects = {};
@@ -50,7 +50,10 @@ export async function prepareProjects(workspace, remote, roots, processes, servi
       // A fresh subdirectory prevents project modules or pdb startup files from shadowing the probe.
       mkdirSync(join(dir, "ja-probe"));
       copyFileSync(
-        new URL(serviceIds ? "./service-probe.py" : "./probe.py", import.meta.url),
+        new URL(
+          groupPort ? "./orchestration-probe.py" : serviceIds ? "./service-probe.py" : "./probe.py",
+          import.meta.url,
+        ),
         join(dir, "ja-probe/check.py"),
       );
       counts[key]++;
@@ -58,7 +61,7 @@ export async function prepareProjects(workspace, remote, roots, processes, servi
         type: "python",
         entry: "ja-probe/check.py",
         cwd: "ja-probe",
-        args: [key],
+        args: groupPort ? [key, String(groupPort)] : [key],
         env: { JA_MEMBER: key },
         terminal: !serviceIds,
         restart: serviceIds ? "on-failure" : "never",
@@ -67,6 +70,13 @@ export async function prepareProjects(workspace, remote, roots, processes, servi
     }
     writeFileSync(join(dir, "jetanvil.yaml"), JSON.stringify(config));
   }
+  const checks = { intervalSeconds: 1, timeoutSeconds: 20, retries: 2 };
+  const services = groupPort
+    ? {
+        first: { dependsOn: ["second"], health: { type: "process", ...checks } },
+        second: { health: { type: "tcp", port: groupPort, ...checks } },
+      }
+    : undefined;
   writeFileSync(
     join(workspace, "jetanvil.workspace.yaml"),
     JSON.stringify({
@@ -75,7 +85,11 @@ export async function prepareProjects(workspace, remote, roots, processes, servi
       projects,
       devices: { edge: { target: { hardware: "jetson-orin-nano-series", minMemoryMiB: 8192 } } },
       profiles: {
-        development: { device: "edge", members: { first: "orin-nano-dev", second: "orin-nano-dev" } },
+        development: {
+          device: "edge",
+          services,
+          members: { first: "orin-nano-dev", second: "orin-nano-dev" },
+        },
       },
     }),
   );

@@ -1,4 +1,5 @@
-import type { ProjectTarget, ServiceStatus, SSHConnection } from "@jetanvil/controller";
+import { isDeepStrictEqual } from "node:util";
+import type { ProjectTarget, ServiceOrchestration, ServiceStatus, SSHConnection } from "@jetanvil/controller";
 import { serviceRunning } from "./protocol.ts";
 import type { ExplorerRow, ServiceMessage, ServiceView } from "./protocol.ts";
 import type { ProjectDelivery } from "./project-delivery.ts";
@@ -60,18 +61,21 @@ export function allowedServiceAction(intent: ServiceMessage, row: ExplorerRow, d
   switch (intent.action) {
     case "start":
       return (
-        !running && !row.busy && !(row.app && ["starting", "running", "stopping"].includes(row.app.status))
+        !row.service?.startBlocked &&
+        !running &&
+        !row.busy &&
+        !(row.app && ["starting", "running", "stopping"].includes(row.app.status))
       );
     case "stop":
       return ["active", "activating", "failed"].includes(status.state);
     case "restart":
-      return status.state === "active";
+      return !row.service?.startBlocked && status.state === "active";
     case "enable":
       return !status.enabled && status.state !== "deactivating";
     case "disable":
       return status.enabled && status.state !== "deactivating";
     case "remove":
-      return !running && !status.enabled;
+      return !row.service?.removeBlocked && !running && !status.enabled;
     case "linger":
       return status.linger === false;
     case "logs":
@@ -79,7 +83,12 @@ export function allowedServiceAction(intent: ServiceMessage, row: ExplorerRow, d
   }
 }
 
-export function servicePrompt(intent: ServiceMessage, status: ServiceStatus, delivery: ProjectDelivery) {
+export function servicePrompt(
+  intent: ServiceMessage,
+  status: ServiceStatus,
+  delivery: ProjectDelivery,
+  view?: ServiceView,
+) {
   switch (intent.action) {
     case "install": {
       const runtime = delivery.settings.runtime!;
@@ -90,6 +99,14 @@ export function servicePrompt(intent: ServiceMessage, status: ServiceStatus, del
           intent.releaseId.slice(0, 12),
           (runtime.args?.length ?? 0) + " arguments",
           Object.keys(runtime.env ?? {}).length + " variables",
+          ...(view?.plan
+            ? [
+                view.plan.health.type === "tcp" ? "TCP 127.0.0.1:" + view.plan.health.port : "Process check",
+                "After " + (view.dependencies?.join(", ") || "no dependencies"),
+              ]
+            : status.orchestration
+              ? ["Remove health checks and dependencies"]
+              : []),
           intent.restart === "on-failure" ? "Restart on failure" : "No automatic restart",
         ].join(" · "),
         warning:
@@ -138,7 +155,9 @@ export function servicePrompt(intent: ServiceMessage, status: ServiceStatus, del
     case "stop":
       return {
         label: "Stop service",
-        warning: "Stop this background service and its child processes? Autostart settings stay unchanged.",
+        warning: view?.removeBlocked
+          ? "Stopping this service can interrupt dependent services. Continue?"
+          : "Stop this background service and its child processes? Autostart settings stay unchanged.",
       };
   }
 }
@@ -153,6 +172,12 @@ export class BackgroundService {
     return !!this.view.status?.revision || this.retryStatus;
   }
 
+  invalidate() {
+    this.clearLogs();
+    this.retryStatus = this.shouldPoll;
+    this.view.status = undefined;
+  }
+
   async read(client: Pick<Channel, "serviceStatus">, signal: AbortSignal) {
     const before = this.view.status;
     const previousError = this.view.error;
@@ -163,14 +188,19 @@ export class BackgroundService {
       this.retryStatus = false;
       this.view.status = status;
       this.view.error = undefined;
-      return JSON.stringify(before) !== JSON.stringify(status);
+      // A new sample time must not invalidate an in-flight button click. Changes
+      // to a guard, unit, PID, failure count or health state still invalidate it.
+      if (before?.health && status.health && before.health.checkedAt !== status.health.checkedAt) {
+        return !isDeepStrictEqual(
+          { ...before, health: { ...before.health, checkedAt: status.health.checkedAt } },
+          status,
+        );
+      }
+      return !isDeepStrictEqual(before, status);
     } catch (error) {
       signal.throwIfAborted();
-      this.clearLogs();
-      // Never authorize controls on a stale observation. Keep watching known
-      // installations through transient failures such as another client's lock.
-      this.retryStatus = this.shouldPoll;
-      this.view.status = undefined;
+      // Keep watching installed units through transient failures such as another client's lock.
+      this.invalidate();
       this.view.error = error instanceof Error ? error.message : String(error);
       return !!before || previousError !== this.view.error;
     }
@@ -185,7 +215,12 @@ export class BackgroundService {
     intent: ServiceMessage,
     signal: AbortSignal,
     guard: () => void,
-    installation?: { delivery: ProjectDelivery; history: ReleaseHistory; validate: () => Promise<void> },
+    installation?: {
+      delivery: ProjectDelivery;
+      history: ReleaseHistory;
+      validate: () => Promise<void>;
+      plan?: ServiceOrchestration;
+    },
   ) {
     const status = this.view.status;
     const expected = status?.revision;
@@ -211,6 +246,7 @@ export class BackgroundService {
         {
           ...this.target,
           runtime: runtime!,
+          ...(installation.plan && { orchestration: installation.plan }),
           releaseId: verified.releaseId,
           expected: status.revision,
           restart: intent.restart,

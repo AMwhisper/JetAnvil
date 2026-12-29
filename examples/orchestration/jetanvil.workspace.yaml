@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=../../contracts/workspace/v1.schema.json
+version: 1
+workspace:
+  id: "7880c71f-2d0c-46c0-9536-921ceb4ba36b"
+  name: service-pair
+projects:
+  reader:
+    projectId: "05f975b9-62cb-4a31-8508-8d0714266a71"
+    path: reader
+  clock:
+    projectId: "20958f5e-fae3-4cd1-9322-01f48966f6d3"
+    path: clock
+devices:
+  edge:
+    target:
+      hardware: jetson-orin-nano-series
+      minMemoryMiB: 8192
+profiles:
+  development:
+    device: edge
+    members:
+      reader: default
+      clock: default
+    services:
+      reader:
+        dependsOn: [clock]
+        health:
+          type: process
+      clock:
+        health:
+          type: tcp
+          port: 18765
+          intervalSeconds: 2
+          timeoutSeconds: 20
+          retries: 3

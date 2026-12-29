@@ -46,6 +46,8 @@ export type {
   WorkspaceMember,
   DeviceSlot,
   WorkspaceProfile,
+  WorkspaceService,
+  WorkspaceServiceHealth,
   InterfaceBinding,
 } from "./workspace.generated.js";
 export type * from "./local.generated.js";

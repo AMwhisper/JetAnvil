@@ -3,6 +3,7 @@ import type { ExplorerRow, ExplorerView, ProcessView, ViewMessage, ViewState } f
 import { DiscoveryControl } from "./device.tsx";
 import { PythonEnvironment } from "./environment.tsx";
 import { DeviceMonitor } from "./monitor.tsx";
+import { ServiceGroup } from "./orchestration.tsx";
 import { processPhases as phases, serviceBadge, serviceRunning } from "../src/protocol.ts";
 import { active, phaseTone } from "./project-process.tsx";
 import { BackgroundService } from "./services.tsx";
@@ -157,11 +158,12 @@ function Session({ session, row, disabled, send }: PanelProps & { session: Proce
 
 function Deployment({
   row,
+  rows,
   connected,
   state,
   disabled,
   send,
-}: PanelProps & { row: ExplorerRow; connected: boolean; state: ViewState }) {
+}: PanelProps & { row: ExplorerRow; rows: ExplorerRow[]; connected: boolean; state: ViewState }) {
   const directory = row.directory && (row.directory.startsWith("/") ? "" : "~/") + row.directory;
   return (
     <section className="explorer-deployment" aria-label="Selected project">
@@ -271,7 +273,7 @@ function Deployment({
       {row.target && <div className="explorer-target muted">Configured target · {row.target}</div>}
       {connected && row.member && directory && (
         <>
-          <BackgroundService row={row} disabled={disabled} dirty={state.dirty} send={send} />
+          <BackgroundService row={row} rows={rows} disabled={disabled} dirty={state.dirty} send={send} />
           <ReleaseHistory row={row} disabled={disabled} dirty={state.dirty} send={send} />
         </>
       )}
@@ -400,7 +402,7 @@ export function DeviceExplorer({
 }) {
   const { ssh, discovery, foundation } = state;
   const connected = !!(ssh?.connected && ssh.host);
-  const disabled = !!discovery?.busy || state.loading;
+  const disabled = !!discovery?.busy || state.loading || (connected && !!explorer.orchestration?.busy);
   const selected = explorer.rows.find((row) => row.key === explorer.selected);
   const source = explorer.rows.find((row) => row.key === explorer.logKey);
   const sessions = explorer.rows.filter((row) => row.app?.status === "running").length;
@@ -533,6 +535,9 @@ export function DeviceExplorer({
         {connected && explorer.monitor && (
           <DeviceMonitor key={ssh.host} monitor={explorer.monitor} send={send} />
         )}
+        {connected && (
+          <ServiceGroup explorer={explorer} disabled={disabled} dirty={state.dirty} send={send} />
+        )}
         <div className="explorer-body">
           <div className="explorer-sidebar">
             <ProjectList explorer={explorer} connected={connected} disabled={disabled} send={send} />
@@ -542,6 +547,7 @@ export function DeviceExplorer({
               <Deployment
                 key={"project/" + selected.key}
                 row={selected}
+                rows={explorer.rows}
                 connected={connected}
                 state={state}
                 disabled={disabled}

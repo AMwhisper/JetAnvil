@@ -572,6 +572,37 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 .explorer-host svg { color: var(--link); width: 19px; height: 19px; }
 .explorer-host > :last-child { gap: 3px 18px; font-size: .94em; margin-top: 5px; }
 .explorer-host > .row > .controls { font-size: 1em; gap: 6px 12px; }
+.service-group {
+  display: grid; gap: 5px; grid-template-columns: minmax(0, 1fr);
+  padding: 10px var(--inset); border-bottom: 1px solid var(--line);
+}
+.service-group .row > :first-child { font-size: 1em; gap: 5px 14px; }
+.service-group > .muted, .service-check .muted { font-size: .94em; }
+.service-group ol {
+  margin: 1px 0; padding: 0; list-style: none; max-height: max(14em, 35vh);
+  overflow-y: auto; overscroll-behavior: contain;
+}
+.service-group li button {
+  display: grid; align-items: center; width: 100%; text-align: start;
+  grid-template-columns: 1.75em 1fr 1.2fr 1fr 10em; gap: 2px 10px;
+  padding: 5px 8px; overflow-wrap: anywhere;
+}
+.service-group li button[aria-pressed=true] { background: var(--tint); }
+.service-group li[aria-current=step] button { box-shadow: inset 3px 0 var(--link); opacity: 1; }
+.group-index {
+  display: grid; place-items: center; color: var(--muted); font-size: .93em;
+  border: 1px solid var(--line); border-radius: 50%; width: 1.8em; height: 1.8em;
+}
+.service-group li[aria-current=step] .group-index, .service-group button[aria-pressed=true] .group-index {
+  border-color: var(--link); color: var(--link);
+}
+.service-group li .muted { font-size: .94em; }
+.service-group li .status { justify-self: end; }
+.service-check {
+  background: var(--hover); padding: 7px 10px; border-radius: 3px;
+}
+.service-check .controls { font-size: 1em; gap: 3px 12px; }
+.service-check .status { margin-inline-start: auto; }
 .explorer-body { display: grid; grid-template-columns: clamp(210px, 27%, 275px) minmax(0, 1fr); }
 .explorer-sidebar {
   background: var(--vscode-sideBar-background, var(--hover));
@@ -688,6 +719,16 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
   .explorer-fields { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 690px) {
+  .service-group li button {
+    grid-template-columns: 1.75em minmax(0, 1fr) auto;
+    grid-template-areas: "step name status" ". deps deps" ". check check";
+    padding-inline: 4px; gap: 0 6px;
+  }
+  .group-index { grid-area: step; }
+  .service-group li strong { grid-area: name; }
+  .service-group li .status { grid-area: status; }
+  .group-dependencies { grid-area: deps; }
+  .group-check { grid-area: check; }
   .explorer-body { grid-template-columns: minmax(0,1fr); }
   .explorer-sidebar { border: 0; border-bottom: 1px solid var(--line); }
   .explorer-list {

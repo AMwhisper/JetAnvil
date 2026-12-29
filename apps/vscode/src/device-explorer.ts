@@ -1,3 +1,4 @@
+import { serviceGroup, decorateInstalled, type ServiceGroup } from "./orchestration.ts";
 import { BackgroundService } from "./service.ts";
 import { serviceRunning } from "./protocol.ts";
 import { ReleaseHistory } from "./release-history.ts";
@@ -28,6 +29,7 @@ const count = (n: number, label: string) => n + " " + label + (n === 1 ? "" : "s
 
 /** One authenticated host and one workspace. Inspection never grants deployment or launch approval. */
 export class DeviceExplorer {
+  group?: ServiceGroup;
   private projects = new Map<string, Project>();
   private selected = "";
   private pin?: string;
@@ -82,6 +84,7 @@ export class DeviceExplorer {
       if (!entries.has(key) && old)
         entries.set(key, { ...old, active: false, member: false, history: undefined, service: undefined });
     }
+    this.group = serviceGroup(catalog, overrides);
     this.projects = entries;
     this.error = undefined;
     if (!entries.has(this.selected)) this.selected = activeKey;
@@ -90,6 +93,9 @@ export class DeviceExplorer {
 
   reset() {
     this.leave();
+    if (this.group) {
+      this.group.progress.error = this.group.progress.message = undefined;
+    }
     this.error = undefined;
     this.projects = new Map(
       [...this.projects]
@@ -214,6 +220,7 @@ export class DeviceExplorer {
     const scope = this.projects;
     const signal = new AbortController().signal;
     let changed = false;
+    let sampled = false;
     for (const project of scope.values()) {
       const service = project.service;
       if (!project.member || !service?.shouldPoll || service.view.busy) continue;
@@ -223,14 +230,23 @@ export class DeviceExplorer {
         if (scope !== this.projects || service !== project.service) break;
         const status = service.view.status;
         changed = true;
-        if (status && (before?.state !== status.state || before?.pid !== status.pid))
+        if (
+          status &&
+          (before?.state !== status.state ||
+            before?.pid !== status.pid ||
+            before?.health?.state !== status.health?.state)
+        )
           this.sessions.logs.event(
             project.key,
-            "Service · " + status.state + (status.pid ? " · PID " + status.pid : ""),
+            "Service · " +
+              (status.health?.state ?? status.state) +
+              (status.pid ? " · PID " + status.pid : ""),
           );
       }
+      if (before?.health?.checkedAt !== service.view.status?.health?.checkedAt) sampled = true;
     }
-    return changed && scope === this.projects;
+    if (scope !== this.projects) return;
+    return changed ? "changed" : sampled ? "sampled" : undefined;
   }
 
   history(key: string) {
@@ -312,10 +328,12 @@ export class DeviceExplorer {
       }
       rows.push(row);
     }
+    if (connected) decorateInstalled(rows);
     const logKey = this.pin ?? this.selected;
     const logs = connected ? this.sessions.logs.read(logKey) : { events: [] };
     return {
       rows,
+      orchestration: connected ? this.group?.view(rows) : undefined,
       selected: this.selected,
       logKey,
       pinned: !!this.pin,
