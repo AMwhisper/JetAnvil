@@ -15,6 +15,15 @@ JetAnvil 0.2.19 在 VS Code 的原生终端中运行 Project v2 已发布的应�
 
 **Open remote terminal** 在所选发布版本的文件根目录打开 Bash，无需 `runtime.entry`。它不加载用户的 Bash 启动脚本。可以用 `pwd -P` 检查实际发布目录。**Show remote terminal** 聚焦已有 Shell，**Close shell** 结束它。Shell 和应用使用不同的终端，Shell 内的环境变量不会自动传给应用。Shell 具有该 SSH 账号的文件访问权限，发布目录不是安全沙箱。
 
+从 0.2.36 起，新开的 Bash 在第一行显示 SSH 主机、工程、环境、用户名和当前路径，第二行保留权限标记和输入空间。例子中的 `orin-lab` 是已选择的主机别名，`clock` 是工程名，`default` 是环境。运行 `cd /tmp` 后能看到路径更新。
+
+```text
+[orin-lab | clock · default] jetson:/tmp
+$
+```
+
+提示符只作用于交互 Shell。扩展不读取或修改设备上的 Bash 启动文件。显示的是当前真实工作目录，因此进入发布目录时会包含完整发布 ID。重新发布后，已有终端仍指向原来的版本。
+
 ## Python 断点
 
 [计数器](../../examples/processes/counter/main.py)第 7 行打印当前计数。确认 **Debug with pdb** 后，在应用终端的 `(Pdb)` 提示符逐条输入。

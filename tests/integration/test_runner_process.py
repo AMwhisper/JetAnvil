@@ -131,6 +131,45 @@ def test_terminal_binary_and_python_debugger(tmp_path):
         stop(call, start)
 
 
+def test_shell_prompt_shows_device_project_and_live_path_without_reading_profiles(tmp_path):
+    (tmp_path / ".bashrc").write_text("touch \"$HOME/profile-ran\"\n")
+    request = launch(tmp_path, mode="shell")
+    prompt = {"host": "dev@super-test:2222", "project": "Autoaim_2026"}
+    label = f"[super-test:2222 | Autoaim_2026 · {request['environment']}] ".encode()
+    marker = b"\r\n# " if os.geteuid() == 0 else b"\r\n$ "
+    with session(tmp_path) as call:
+        start = call(START, dict(request, shellPrompt=prompt))
+        _, output = read(call, start, marker)
+        release = f"~/{request['directory']}/releases/{request['releaseId']}/files"
+        assert label in output and release.encode() in output
+        _, output = read(call, start, marker, b"cd /tmp\n")
+        assert label in output and b":/tmp" in output
+        assert not (tmp_path / "profile-ran").exists()
+        stop(call, start)
+
+
+def test_shell_prompt_rejects_invalid_labels_and_never_evaluates_project_names(tmp_path):
+    request = launch(tmp_path, mode="shell", directory="$(touch path-trap)")
+    prompt = {"host": "super-test", "project": "comm-replay"}
+    with session(tmp_path) as call:
+        for invalid in [None, {}, {**prompt, "PS1": "custom"}, {**prompt, "project": "\x1b[31m"},
+                        {**prompt, "host": "$(touch trap)"}, {**prompt, "host": "x\n"}]:
+            call(START, dict(request, shellPrompt=invalid), -32018)
+        danger = r"测试 $(touch trap) \n \[ `touch trap`"
+        start = call(START, dict(request, shellPrompt={**prompt, "project": danger}))
+        _, output = read(call, start, b"/files")
+        assert "[super-test | 测试 __touch trap_".encode() in output
+        assert b"$(touch path-trap)" in output
+        assert not list(tmp_path.rglob("trap"))
+        assert not list(tmp_path.rglob("path-trap"))
+        stop(call, start)
+    with session(tmp_path) as call:
+        app = launch(tmp_path, {"src/app.py": b"import os\nprint('PS1' in os.environ)\n"})
+        call(START, dict(app, shellPrompt=prompt), -32018)
+        _, output = read(call, call(START, app))
+        assert output == b"False\r\n"
+
+
 def test_preserves_final_large_and_binary_output(tmp_path):
     request = launch(tmp_path, {"src/app.py": b"import sys\nsys.stdout.buffer.write(b'\\xff' * 152000)"})
     with session(tmp_path) as call:

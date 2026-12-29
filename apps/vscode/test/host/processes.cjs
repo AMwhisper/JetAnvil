@@ -313,7 +313,19 @@ module.exports = async function processes({
     () => existsSync(marker) && readFileSync(marker, "utf8").trim() === realpathSync(upstream.first),
     "interactive Bash in the pinned release",
   );
+  // Ask Bash to render its prompt after cd, without exposing PTY output to the Webview.
+  const prompt = join(home, "shell-prompt");
+  shell.term.sendText('cd /tmp && printf "%s" "${PS1@P}" > "$HOME/shell-prompt"');
+  await waitFor(
+    () => existsSync(prompt) && readFileSync(prompt, "utf8").includes(":/tmp"),
+    "Bash prompt follows the current directory",
+  );
+  const rendered = readFileSync(prompt, "utf8");
+  assert(rendered.startsWith("[ja-loopback | ") && rendered.includes(" · orin-nano-dev] "));
+  const project = api.getState().project;
+  if (/^[\w .+@-]{1,64}$/.test(project)) assert(rendered.includes(" | " + project.trim() + " · "));
   assert(!JSON.stringify(api.getState()).includes("shell-marker"));
+  assert(!JSON.stringify(api.getState()).includes("shell-prompt"));
   await open();
   assert.equal(row("first").shell.pid, shell.pid);
   assert.equal(await act("shell", "first"), true);
@@ -321,7 +333,9 @@ module.exports = async function processes({
   assert.equal(await act("closeShell", "first"), true);
   assert.equal(await act("back"), true);
   await waitFor(() => current().process.shell.status === "stopped" && !alive(shell.pid), "shell cleanup");
-  checks.push("Two live applications, independent terminal input, concurrent shell, terminal close");
+  checks.push(
+    "Two live applications, independent PTYs, shell prompt with SSH host, project, environment and live path",
+  );
 
   // Detect changes after the last observation and before stopping the original process.
   const unexpected = join(prefixes.first, "unexpected");

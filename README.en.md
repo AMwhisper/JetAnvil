@@ -4,7 +4,7 @@
 
 **JetAnvil is an open-source remote development platform for NVIDIA Jetson.** From VS Code on an Ubuntu workstation, inspect device dependencies, build projects, deploy changed files over SSH and debug Python and C++ side by side. Run projects in separate terminals or as systemd user services. Python scripts and prebuilt programs can run without an AI model.
 
-**Current release · VS Code extension 0.2.35 · Roadmap P2.32.1 Jetson Hardware Compatibility**
+**Current release · VS Code extension 0.2.36 · Remote terminal prompts and Python debugger setup**
 
 [Offline installation](#try-the-vs-code-extension-offline) · [Orin Nano Super inference](#run-yolov8n-on-orin-nano-super) · [Workspace rollback](#roll-back-a-workspace) · [Native debugging](#debug-two-projects-in-the-editor) · [Check JetPack compatibility](#check-jetpack-compatibility) · [APT](#manage-shared-apt-packages) · [ROS 2](#build-and-share-ros-2-interfaces) · [Builds](#build-and-deploy-projects) · [Files and ports](#browse-remote-files-and-forward-ports) · [Application diagnostics](#diagnose-application-faults) · [Service orchestration](#orchestrate-services-and-check-health) · [Background services](#run-a-background-service) · [Deployment history](#restore-a-deployment) · [Python locks](#lock-update-and-roll-back-python-environments) · [Python environments](#isolate-python-dependencies) · [Device monitoring](#monitor-device-load-and-power) · [Device Explorer](#manage-projects-in-device-explorer) · [General software projects](#plan-a-project-without-an-ai-model) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
 
@@ -22,7 +22,7 @@
 | Detect an unhealthy endpoint or a stalled work loop | [Try HTTP and heartbeat alerts](#diagnose-application-faults) | A Linux SSH host with systemd user services and free loopback port 18766 |
 | Wait for a provider before launching a consumer | [Orchestrate clock and reader](#orchestrate-services-and-check-health) | An SSH host with systemd user services and an available loopback TCP port |
 | Keep an application running across SSH connections | [Start the heartbeat service](#run-a-background-service) | An SSH host with systemd user services and lingering for operation after the last logout |
-| Debug Python and C++ side by side | [Debug workspace](#debug-two-projects-in-the-editor) | A Linux SSH host with debugpy and LLDB, plus CMake and a C++ compiler on the build host |
+| Debug Python and C++ side by side | [Debug workspace](#debug-two-projects-in-the-editor) | A Linux SSH host with LLDB, plus CMake and a C++ compiler on the build host |
 | Run two programs on one host and debug them independently | [Start clock and counter](#run-and-debug-projects-in-vs-code-terminals) | The extension and a Linux SSH host. An ordinary Ubuntu machine works |
 | Inspect files, interfaces and dependency conflicts locally | [Inspect dashboard and metrics](#inspect-two-projects-locally) | Local Node.js and Python, no SSH needed |
 | Test deployment, restarts and breakpoints automatically | [Run the loopback tests](#test-the-packaged-extension) | An Ubuntu desktop session. The tests start a temporary SSH server |
@@ -32,7 +32,7 @@
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in 0.2.35 |
+| Goal | Available in 0.2.36 |
 | --- | --- |
 | Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
 | Check a workspace | Select project environments by profile and verify UUIDs, interface bindings, target constraints and file selections |
@@ -114,8 +114,8 @@ Projects that declare only capabilities support configuration checks and depende
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. To build from source, use Node.js 24 or 26 and run `npm ci` and `npm run vsix` from the repository root. Git does not include the generated `dist/` directory. If you already have the VSIX, use **Extensions → … → Install from VSIX…** or verify and install it from the command line.
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.35.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.35.vsix
+(cd dist && sha256sum -c jetanvil-0.2.36.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.36.vsix
 ```
 
 ### Run and debug projects in VS Code terminals
@@ -126,11 +126,15 @@ code --install-extension ./dist/jetanvil-0.2.35.vsix
 4. Choose **Start** under **Remote processes** and confirm. Stay connected, switch to `counter` and repeat the preview, deployment and launch. Both projects use the `default` environment without profiles. **No registry capabilities** means the two standard library examples declare no capabilities to resolve.
 5. Press Enter in the `counter` terminal to increment the count. Choose **Restart** and check that the count resets to zero. Switch back to `clock`, choose **Show terminal** and press Enter. Its uptime should have kept increasing. Type `q` to exit either program.
 
+Choose **Open remote terminal** after verifying the deployment. The Bash prompt shows the SSH host, project, environment, user and current directory. Run `cd /tmp` to see the path change. Reopen existing shells to get the new prompt.
+
 **Try a breakpoint.** Return to `counter`, choose **Stop**, then **Preview changes** to verify the release. Select **Debug with pdb**. At successive `(Pdb)` prompts, enter `break 7`, `continue` and `p count`. Expect `0`. Enter `continue` again and press Enter at the application prompt. At the next breakpoint, `p count` should print `1`. Use `quit` to leave the debugger. See [remote terminals and process management](docs/vscode/processes.md).
 
 ### Debug two projects in the editor
 
-Open the [debug workspace](examples/debug/jetanvil.workspace.yaml), select `development` and connect over SSH to a trusted Linux host. The remote interpreter needs `debugpy`. Install `lldb-dap` or `lldb-vscode` and its matching LLDB server on the target. The adapters are separate from the VSIX. The example uses system Python and a native CMake toolchain. Use an ARM64 build host or a suitable cross-toolchain for Orin.
+Open the [debug workspace](examples/debug/jetanvil.workspace.yaml), select `development` and connect over SSH to a trusted Linux host. For C++, install `lldb-dap` or `lldb-vscode` and its matching LLDB server on the target. The adapters are separate from the VSIX. The example uses system Python and a native CMake toolchain. Use an ARM64 build host or a suitable cross-toolchain for Orin.
+
+When a Python release is verified, JetAnvil checks for `debugpy` in the remote interpreter and the SSH account’s tool cache. If it is missing, choose **Install debugpy** in **Remote processes** or **Device Explorer**. Choose PyPI or the offline wheel on the device. The private installation leaves system Python, project environments and lock files unchanged. **Start**, Bash and **Debug with pdb** work without it. [Installation and offline setup](apps/vscode/README.md#debug-python-and-c).
 
 1. Set a breakpoint on line 3 in both [probe.py](examples/debug/sensor/probe.py) and [probe.cpp](examples/debug/worker/src/probe.cpp).
 2. Select `sensor`, choose **Preview changes** and **Deploy Files**, then select **Debug in VS Code** for the active project in **Device Explorer**. Confirm the launch and leave Python paused.
@@ -400,6 +404,7 @@ The table uses roadmap IDs. Install by extension version. Earlier milestones [0.
 | P2.31 | Native Remote Debugging | Native Python and C++ debugging in VS Code | 0.2.33 |
 | P2.32 | Workspace Orchestration | Coordinated startup, health checks and multi-project rollback | 0.2.34 |
 | P2.32.1 | Jetson Hardware Compatibility | TensorRT 11, user sessions and Orin Nano Super hardware validation | 0.2.35 |
+| P2.32 addendum | Terminal and debugger setup | Dynamic Bash prompts and optional per-user debugpy installation | 0.2.36 |
 | P2.33 | Remote Desktop & Application Access | Remote desktops and graphical application access | Paused |
 | P2.34 | Container Deployment | Docker, Compose and container isolation | Planned |
 | P2.35 | Universal AI Runtime | Model formats and inference backend adapters | Planned |

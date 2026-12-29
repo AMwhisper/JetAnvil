@@ -1,6 +1,7 @@
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { debugpyStatus } from "../src/debug.ts";
 import { prelude, profile, session, setup, stub } from "./ssh-peer.ts";
 import { ProjectTransport, SSHConnection, type RemoteProcessRequest } from "../src/index.ts";
 
@@ -219,11 +220,172 @@ it("checks the real Runner's release and cross-connection app lock before adapte
     const release = await transport.sync(target, files, plan, signal);
     const request = { ...python, releaseId: release.previous! };
     await expect(peer.startDebug(python, vi.fn())).rejects.toThrow(/release/);
+    await expect(peer.inspectDebugpy(python)).rejects.toThrow(/release/);
     const app = await connection.startProcess(request, vi.fn());
+    expect(["ready", "missing"]).toContain((await connection.inspectDebugpy(request)).status);
     await expect(peer.startDebug(request, vi.fn())).rejects.toThrow(/already running/);
     await expect(app.stop()).resolves.toEqual({ status: "stopped" });
     expect(peer.connected).toBe(true);
   } finally {
     await peer.close();
   }
+});
+
+const tools =
+  prelude +
+  String.raw`
+hello["capabilities"].extend(["debug.start","debug.poll","debug.stop","debugpy.inspect","debugpy.install",
+                              "environment.inspect","environment.install"])
+send(hello)
+request=read()
+if request["method"]=="device.inspect":
+    send(request["params"],2)
+    sys.stdin.read()
+    sys.exit()
+`;
+
+it("requires debugpy support on both channels without removing older Runner features", async () => {
+  const { connection } = setup(support);
+  await connection.connect();
+  await expect(connection.inspectDebugpy(python)).rejects.toThrow(/lacks debugpy.inspect/);
+  await expect(connection.installDebugpy(python, "pypi")).rejects.toThrow(/lacks debugpy.install/);
+  expect(stub).toHaveBeenCalledTimes(1);
+  expect(connection.connected).toBe(true);
+
+  const changed = setup(
+    tools.replace(
+      "send(hello)",
+      String.raw`
+if os.path.exists("parent"):
+    hello["capabilities"].remove("debugpy.install")
+open("parent","w").close()
+send(hello)
+`,
+    ),
+  );
+  await changed.connection.connect();
+  await expect(changed.connection.installDebugpy(python, "pypi")).rejects.toThrow(/lacks debugpy.install/);
+  await expect(changed.connection.inspect("local")).resolves.toEqual({ deviceId: "local" });
+});
+
+it("rejects invalid or canceled debugpy requests before opening any SSH child", async () => {
+  const { connection } = setup(tools);
+  await connection.connect();
+  const env = { DEBUGPY_LOG_DIR: "unexpected" };
+  for (const input of [
+    binary,
+    { ...python, mode: "debug" as const },
+    { ...python, runtime: { ...python.runtime!, env } },
+    { ...python, source: "pypi" },
+  ]) {
+    await expect(connection.inspectDebugpy(input)).rejects.toThrow();
+    await expect(connection.installDebugpy(input, "pypi")).rejects.toThrow();
+  }
+  await expect(connection.installDebugpy(python, "other" as "pypi")).rejects.toThrow(/offline wheel/);
+  await expect(connection.inspectDebugpy(python, AbortSignal.abort())).rejects.toMatchObject({
+    name: "AbortError",
+  });
+  await expect(connection.installDebugpy(python, "wheelhouse", AbortSignal.abort())).rejects.toMatchObject({
+    name: "AbortError",
+  });
+  expect(stub).toHaveBeenCalledTimes(1);
+});
+
+it("sends copied Python and ROS launch parameters, exposing a source only for installation", async () => {
+  const input: RemoteProcessRequest = {
+    ...python,
+    pythonEnvironment: { mode: "isolated", source: "wheelhouse", requirements: ["demo"] },
+    ros2: { distribution: "humble", domainId: 74 },
+  };
+  const { connection } = setup(
+    tools +
+      String.raw`
+expected=json.loads('${JSON.stringify(input)}')
+if request["method"]=="debugpy.inspect":
+    assert request["params"]==expected
+    send({"status":"missing","provider":None},2)
+else:
+    assert request["method"]=="debugpy.install"
+    source=request["params"].pop("source")
+    assert request["params"]==expected and source in ("wheelhouse","pypi")
+    send({"status":"ready","provider":"private" if source=="wheelhouse" else "interpreter"},2)
+sys.stdin.read()
+`,
+  );
+  await connection.connect();
+  await expect(connection.inspectDebugpy(input)).resolves.toEqual({ status: "missing", provider: null });
+  await expect(connection.installDebugpy(input, "pypi")).resolves.toEqual({
+    status: "ready",
+    provider: "interpreter",
+  });
+  const pending = connection.installDebugpy(input, "wheelhouse");
+  input.pythonEnvironment!.requirements.push("modified");
+  input.ros2!.domainId = 2;
+  await expect(pending).resolves.toEqual({ status: "ready", provider: "private" });
+  expect(stub).toHaveBeenCalledTimes(4);
+  for (const child of stub.mock.results.slice(1)) expect(child.value.exitCode).toBe(0);
+  await expect(connection.inspect("local")).resolves.toEqual({ deviceId: "local" });
+});
+
+it("cancels checks and installations without ending the parent connection", async () => {
+  const { connection, dir } = setup(
+    tools +
+      String.raw`
+open(request["method"],"w").close()
+sys.stdin.read()
+`,
+  );
+  await connection.connect();
+  for (const action of ["inspect", "install"]) {
+    const control = new AbortController();
+    const pending = expect(
+      action === "inspect"
+        ? connection.inspectDebugpy(python, control.signal)
+        : connection.installDebugpy(python, "wheelhouse", control.signal),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    await vi.waitFor(() => expect(existsSync(join(dir, "debugpy." + action))).toBe(true));
+    if (action === "install")
+      await expect(connection.installDebugpy(python, "pypi")).rejects.toThrow(/already/);
+    control.abort();
+    await pending;
+    expect(connection.connected).toBe(true);
+  }
+  await expect(connection.inspect("local")).resolves.toEqual({ deviceId: "local" });
+});
+
+it("keeps debugpy status and provider values consistent and rejects unexpected fields", () => {
+  for (const status of ["missing", "damaged", "environment-missing"]) {
+    expect(debugpyStatus({ status, provider: null })).toEqual({ status, provider: null });
+    expect(() => debugpyStatus({ status, provider: "private" })).toThrow();
+  }
+  for (const value of [
+    null,
+    {},
+    { status: "ready", provider: null },
+    { status: "ready", provider: "global" },
+    { status: "missing" },
+    { status: "unknown", provider: null },
+    { status: "ready", provider: "private", path: "untrusted" },
+  ])
+    expect(() => debugpyStatus(value)).toThrow(/Invalid SSH Runner debugpy status/);
+});
+
+it.each([
+  [-32062, /offline wheel/],
+  [-32063, /PyPI/],
+  [-32064, /private debugpy/],
+] as const)("maps debugpy installation failure %i without exposing remote logs", async (code, reason) => {
+  const { connection } = setup(
+    tools +
+      `
+print(json.dumps({"jsonrpc":"2.0","id":2,"error":{"code":${code},"message":"sensitive"}}))
+sys.stdin.read()
+`,
+  );
+  await connection.connect();
+  const failure = await connection.installDebugpy(python, "wheelhouse").catch((err: Error) => err);
+  expect(failure).toBeInstanceOf(Error);
+  expect(String(failure)).toMatch(reason);
+  expect(String(failure)).not.toContain("sensitive");
+  expect(connection.connected).toBe(true);
 });

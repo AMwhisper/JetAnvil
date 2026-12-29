@@ -3,7 +3,7 @@
   "license": "MIT",
   "displayName": "JetAnvil",
   "description": "Build, deploy and debug Python and C++ on Jetson over SSH. Start services together, check health and roll back workspace releases in Device Explorer.",
-  "version": "0.2.35",
+  "version": "0.2.36",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -468,6 +468,18 @@
         "command": "jetanvil.processStart",
         "title": "Start Project",
         "icon": "$(play)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.checkDebugpy",
+        "title": "Check Remote debugpy",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.installDebugpy",
+        "title": "Install Remote debugpy",
         "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
       },
       {

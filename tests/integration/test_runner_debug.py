@@ -106,12 +106,18 @@ if __name__ == "__main__":
                       os.environ["FIXTURE"], os.environ["VIRTUAL_ENV"], os.environ["ROS_DISTRO"]]))
 """)
     with session(tmp_path, bundle) as call:
+        assert call("debugpy.inspect", app) == {"status": "environment-missing", "provider": None}
         call(START, app, -32022)
         call(INSTALL, REQUEST)
+        assert call("debugpy.inspect", app) == {"status": "missing", "provider": None}
         call(START, app, -32055)  # Never fall back to a different interpreter.
         app["pythonEnvironment"] = {**SPEC, "requirements": ["debugpy==1.0"]}
         spec = {**REQUEST, **app["pythonEnvironment"]}
         root = call(INSTALL, spec)["directory"]
+        ready = {"status": "ready", "provider": "interpreter"}
+        assert call("debugpy.inspect", app) == ready
+        assert call("debugpy.install", {**app, "source": "wheelhouse"}) == ready
+        assert not (tmp_path / ".jetanvil" / "tools").exists()
         start = call(START, app)
         assert start["python"] == root + "/bin/python"
         state, output = exchange(call, start)

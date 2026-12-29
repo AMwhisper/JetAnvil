@@ -1,3 +1,4 @@
+import { DebugpyControls, needsDebugpy } from "./debugpy.tsx";
 import { useLayoutEffect, useRef } from "react";
 import type { ExplorerRow, ExplorerView, ProcessView, ViewMessage, ViewState } from "../src/protocol.ts";
 import { DiscoveryControl } from "./device.tsx";
@@ -256,21 +257,36 @@ function Deployment({
             process &&
             !active(row.app) &&
             !serviceRunning(row.service?.status) && (
-              <div className="controls">
-                <button
-                  className="secondary"
-                  disabled={disabled || row.busy || waiting || !!process.nativeBlocked}
-                  onClick={() => send({ type: "explorer", action: "native", key: row.key })}
-                >
-                  Debug in VS Code
-                </button>
-                <span className="muted">
-                  {waiting
-                    ? "Open project and preview changes before debugging."
-                    : (process.nativeBlocked ??
-                      (process.type === "python" ? "Python · debugpy" : "C++ · LLDB"))}
-                </span>
-              </div>
+              <>
+                <div className="controls">
+                  <button
+                    className="secondary"
+                    disabled={
+                      disabled ||
+                      row.busy ||
+                      waiting ||
+                      !!process.nativeBlocked ||
+                      needsDebugpy(process.debugpy)
+                    }
+                    onClick={() => send({ type: "explorer", action: "native", key: row.key })}
+                  >
+                    Debug in VS Code
+                  </button>
+                  <span className="muted">
+                    {waiting
+                      ? "Open project and preview changes before debugging."
+                      : (process.nativeBlocked ??
+                        (process.type === "python" ? "Python · debugpy" : "C++ · LLDB"))}
+                  </span>
+                </div>
+                {!waiting && (
+                  <DebugpyControls
+                    view={process.debugpy}
+                    disabled={disabled || row.busy || !!process.nativeBlocked}
+                    request={(action) => send({ type: "explorer", action, key: row.key })}
+                  />
+                )}
+              </>
             )}
           {row.error && (
             <div className="blocked" role="alert">

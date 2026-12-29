@@ -20,6 +20,7 @@ import {
   taskNames,
   type TaskName,
 } from "@jetanvil/core";
+import { DebugpySetup, debugpySources } from "./debugpy.ts";
 import { DeviceMonitoring } from "./device-monitor.ts";
 import { readManifest } from "@jetanvil/discovery/import";
 import { WorkspaceApt } from "./apt.ts";
@@ -118,6 +119,7 @@ class Workspace {
   private readonly directories = new Map<string, string>();
   private readonly builds = new WorkspaceBuilds();
   private delivery?: ProjectDelivery;
+  private readonly debugpy = new DebugpySetup();
   private confirming = false;
   private readonly wizard: ImportWizard;
   private yaml?: string;
@@ -341,6 +343,8 @@ class Workspace {
         // Native tree commands may arrive after the user has switched members.
         if (stamp === undefined || stamp === String(this.revision)) return this.projectAction(action);
       });
+    for (const action of ["checkDebugpy", "installDebugpy"] as const)
+      register(action, () => this.projectAction(action));
     register("nativeDebug", (stamp) => {
       if (stamp === undefined || stamp === String(this.revision)) return this.projectAction("native");
     });
@@ -427,6 +431,7 @@ class Workspace {
 
   async stop() {
     this.stopped = true;
+    this.debugpy.clear();
     clearInterval(this.serviceTimer);
     clearTimeout(this.timer);
     this.revision++;
@@ -573,6 +578,7 @@ class Workspace {
     this.explorer.leave();
     this.monitoring.bind(this.remote.client, false);
     this.delivery = undefined;
+    this.debugpy.clear();
     this.artifacts.clear();
     this.engines.clear();
     this.cancelProbe();
@@ -631,7 +637,7 @@ class Workspace {
       this.delivery.python = this.environments.get(this.delivery.key);
       this.delivery.ros?.observe(observed?.rows ?? []);
     }
-    const foundation =
+    const foundation: ViewState["foundation"] =
       state.foundation && this.delivery && workspace.isTrusted
         ? this.sessions.decorate(
             state.foundation,
@@ -640,6 +646,9 @@ class Workspace {
           )
         : state.foundation && { ...state.foundation, explorer: undefined };
     if (foundation && this.delivery && observed) {
+      const app = foundation.process;
+      if (app?.type === "python" && !app.nativeBlocked && this.remote.client)
+        app.debugpy = this.debugpy.view(this.remote.client, processRequest(this.delivery, "native"));
       foundation.explorer = observed;
       if (focusDiagnostics) foundation.explorer.focusDiagnostics = state.revision;
       const explorer = foundation.explorer;
@@ -846,6 +855,7 @@ class Workspace {
   }
 
   private async resetConnection() {
+    this.debugpy.clear();
     this.remoteFiles.clear();
     this.forwardingError = undefined;
     if (
@@ -1541,6 +1551,8 @@ class Workspace {
       },
       false,
     );
+    if (reply?.result?.status === "ready" && this.delivery?.key === key && this.delivery.release)
+      void this.debugpyAction(false);
     return reply?.result;
   }
 
@@ -2404,8 +2416,8 @@ class Workspace {
       return true;
     }
     if (!this.remote.connected) return;
-    if (action === "native") {
-      if (row.active && row.member && key === this.delivery.key) return this.projectAction("native");
+    if (action === "native" || action === "installDebugpy" || action === "checkDebugpy") {
+      if (row.active && row.member && key === this.delivery.key) return this.projectAction(action);
       return;
     }
     if (action === "pin") this.explorer.togglePin();
@@ -2455,6 +2467,97 @@ class Workspace {
     return true;
   }
 
+  private readonly notifyDebugpy = () => {
+    const state = this.current;
+    if (!this.stopped && state && !state.loading && state.revision === this.revision)
+      this.publish(state, false);
+  };
+
+  private async debugpyAction(install: boolean) {
+    const state = this.current;
+    const delivery = this.delivery;
+    const client = this.remote.client;
+    const host = this.remote.label;
+    if (
+      !workspace.isTrusted ||
+      this.stopped ||
+      this.confirming ||
+      this.probe ||
+      !host ||
+      !client ||
+      !state?.foundation ||
+      state.loading ||
+      state.dirty ||
+      state.revision !== this.revision ||
+      !delivery?.release ||
+      delivery.settings.runtime?.type !== "python" ||
+      state.foundation.process?.nativeBlocked
+    ) {
+      if (install && workspace.isTrusted)
+        void window.showWarningMessage(
+          "JetAnvil · Select a Python project and verify its release with Preview changes first.",
+        );
+      return;
+    }
+    const request = processRequest(delivery, "native");
+    const selection = this.selection;
+    if (!install) return this.debugpy.update(client, request, this.notifyDebugpy);
+    const before = this.debugpy.view(client, request);
+    if (before?.status === "ready") {
+      void window.showInformationMessage("JetAnvil · debugpy is already available on " + host + ".");
+      return before;
+    }
+    if (before?.status === "installing") return;
+    const current = () =>
+      !this.stopped &&
+      workspace.isTrusted &&
+      this.remote.client === client &&
+      this.delivery === delivery &&
+      delivery.release?.previous === request.releaseId;
+    let choice;
+    this.confirming = true;
+    try {
+      choice = await window.showQuickPick([...debugpySources, { label: "Cancel" }], {
+        title: ["JetAnvil", host, state.project, state.environment, "Install debugpy 1.8.20?"].join(" · "),
+        placeHolder:
+          "Select a source for this SSH account. System Python and project environments stay unchanged.",
+      });
+    } finally {
+      this.confirming = false;
+    }
+    if (!choice || !("source" in choice) || !current() || this.probe || this.revision !== state.revision)
+      return;
+    const { source } = choice;
+    const reply = await this.deviceOperation(
+      "process",
+      async (signal) => {
+        await this.checkMember(delivery, selection);
+        await delivery.recheck(client, signal);
+        signal.throwIfAborted();
+        if (!current() || JSON.stringify(request) !== JSON.stringify(processRequest(delivery, "native")))
+          throw Error("The Python environment changed. Preview changes again.");
+        const result = await this.debugpy.update(client, request, this.notifyDebugpy, { source, signal });
+        if (current() && result?.status === "ready") {
+          delivery.processError = undefined;
+          const previous = this.sessions.get(delivery.key, "app")?.view;
+          if (
+            previous?.native === "python" &&
+            previous.status === "stopped" &&
+            previous.error?.includes("debugpy")
+          )
+            delete previous.error;
+          this.output.appendLine([host, state.project, "debugpy ready", result.provider].join(" · "));
+          void window.showInformationMessage(
+            "JetAnvil · debugpy is ready on " + host + ". Select Debug in VS Code.",
+          );
+        }
+        return result;
+      },
+      false,
+    );
+    return reply?.result;
+  }
+
   private async projectAction(action: ProcessAction) {
     const state = this.current;
     const delivery = this.delivery;
@@ -2474,6 +2577,8 @@ class Workspace {
     )
       return;
     const shell = action === "shell" || action === "closeShell";
+    if (action === "checkDebugpy" || action === "installDebugpy")
+      return this.debugpyAction(action === "installDebugpy");
     const session = this.sessions.get(delivery.key, shell ? "shell" : "app");
     if (action === "stop" || action === "closeShell") {
       await session?.stop();
@@ -2501,7 +2606,11 @@ class Workspace {
           : action === "debug"
             ? "debug"
             : "run";
-    const request = processRequest(delivery, mode);
+    const request = processRequest(delivery, mode, { host, project: state.project });
+    if (native && request.runtime?.type === "python") {
+      const tool = this.debugpy.view(client, request);
+      if (tool?.status === "missing" || tool?.status === "damaged") return this.debugpyAction(true);
+    }
     const language = request.runtime?.type === "python" ? "Python" : "C++";
     const python = request.pythonEnvironment ? delivery.python : undefined;
     const install = !!python && python.view.status !== "ready";
@@ -2597,6 +2706,20 @@ class Workspace {
           sources = await delivery.recheck(client, signal);
         }
         if (native && !sources) throw Error("Verify the debug sources again.");
+        // A newly prepared venv can differ from the interpreter observed at preview.
+        // Detect missing tools before stopping a live debug session on restart.
+        if (native && request.runtime?.type === "python") {
+          const status = await this.debugpy.update(client, request, this.notifyDebugpy, { signal });
+          signal.throwIfAborted();
+          if (!status && restart)
+            throw Error("Could not verify debugpy. The original debugger is still running.");
+          if (status && status.status !== "ready") {
+            void window.showWarningMessage(
+              "JetAnvil · Select Install debugpy in Remote processes before debugging.",
+            );
+            return;
+          }
+        }
         signal.throwIfAborted();
         if (restart) {
           if (session!.view.status !== "running") throw Error("The original process is no longer running.");
@@ -2749,6 +2872,7 @@ class Workspace {
       plan !== delivery.pending
     )
       return;
+    this.debugpy.clear();
     const reply = await this.deviceOperation("project", async (signal) => {
       await this.checkMember(delivery, selection);
       if (write) await this.prepareTarget(delivery.key, "deploy", signal);
@@ -2781,7 +2905,11 @@ class Workspace {
       );
       return result;
     });
-    if (reply?.revision === this.revision) return structuredClone(reply.result);
+    if (reply?.revision === this.revision) {
+      if (reply.result.current && delivery.settings.runtime?.type === "python")
+        void this.debugpyAction(false);
+      return structuredClone(reply.result);
+    }
   }
 
   private async workspaceAction(write: boolean, focus = true) {

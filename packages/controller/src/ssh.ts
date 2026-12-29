@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import {
@@ -61,7 +61,14 @@ import {
   type RemoteProcessRequest,
   type RemoteProcess,
 } from "./process.ts";
-import { startRemoteDebug, type RemoteDebug } from "./debug.ts";
+import {
+  debugpyMethods,
+  debugpyStatus,
+  startRemoteDebug,
+  validateDebugRequest,
+  type DebugpyStatus,
+  type RemoteDebug,
+} from "./debug.ts";
 import {
   serviceMethods,
   serviceTarget,
@@ -117,6 +124,7 @@ export type RemoteWorkspace = {
 
 type WorkspaceMethod = "workspace.status" | "workspace.prepare";
 type EnvironmentMethod = "environment.inspect" | "environment.install" | "environment.resolve";
+type DebugpyMethod = (typeof debugpyMethods)[number];
 type Method =
   | WorkspaceMethod
   | RecoveryMethod
@@ -128,6 +136,7 @@ type Method =
   | ServiceMethod
   | (typeof managerMethods)[number]
   | ProcessMethod
+  | DebugpyMethod
   | "initialize"
   | "device.discover"
   | "device.inspect"
@@ -198,7 +207,7 @@ const rpcReasons: Record<number, string> = {
   [-32052]: "APT installation requires root or non-interactive sudo permission on the SSH host.",
   [-32053]: "APT installation or verification failed. Inspect the host before retrying.",
   [-32054]: "APT is busy. Wait for other package operations to finish and check again.",
-  [-32055]: "debugpy is unavailable. Install debugpy in the selected Python environment.",
+  [-32055]: "debugpy is unavailable. Check or install debugpy in Remote processes.",
   [-32056]: "LLVM debugger unavailable. Install lldb-dap or lldb-vscode on the SSH host.",
   [-32057]: "The debug adapter could not start or its channel was interrupted.",
   [-32058]:
@@ -206,6 +215,12 @@ const rpcReasons: Record<number, string> = {
   [-32059]: "Workspace rollback failed. The previous deployments and service states were restored.",
   [-32060]:
     "Workspace recovery is unconfirmed. Inspect each release and service before taking further action.",
+  [-32062]:
+    "Missing or invalid offline wheel. Check ~/.jetanvil/wheels/debugpy-1.8.20-py2.py3-none-any.whl on the SSH host.",
+  [-32063]:
+    "Could not download or verify debugpy from PyPI. Check the SSH host network or use an offline wheel.",
+  [-32064]:
+    "Could not store, verify or load private debugpy. Check the SSH home directory and Python interpreter.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
@@ -375,6 +390,7 @@ function handshake(value: unknown) {
     pythonLocks: methods.includes("environment.resolve"),
     processes: processMethods.every((method) => methods.includes(method)),
     debug: debugMethods.every((method) => methods.includes(method)),
+    debugpy: new Set(debugpyMethods.filter((method) => methods.includes(method))),
   };
 }
 
@@ -464,6 +480,8 @@ function interruptedWrite(method: Method | undefined, job: JobKind | "project" |
     return "Remote service state is unknown. Refresh the service status before retrying.";
   if (method === "environment.install")
     return "Remote Python environment state is unknown. Inspect it before retrying.";
+  if (method === "debugpy.install")
+    return "Remote debugpy installation state is unknown. Check debugpy before retrying.";
   if (method === "apt.install") return "Remote APT state is unknown. Inspect the host before retrying.";
   if (method === "workspace.rollback")
     return "Workspace rollback state is unknown. Inspect all releases and services before retrying.";
@@ -513,6 +531,7 @@ export class SSHConnection {
   #monitor?: DeviceMonitor;
   #processes = false;
   #debug = false;
+  #debugpy = new Set<DebugpyMethod>();
   #graceful = false;
   readonly #sessions = new Map<string, () => Promise<void>>();
 
@@ -558,6 +577,7 @@ export class SSHConnection {
     this.#pythonLocks = capabilities.pythonLocks;
     this.#processes = capabilities.projects && capabilities.processes;
     this.#debug = capabilities.projects && capabilities.debug;
+    this.#debugpy = capabilities.debugpy;
     if (this.#error || child.exitCode !== null)
       throw this.#error ?? new Error("SSH Runner closed during initialization.");
     this.#state = "open";
@@ -1087,6 +1107,51 @@ export class SSHConnection {
     );
   }
 
+  inspectDebugpy(input: RemoteProcessRequest, signal?: AbortSignal): Promise<DebugpyStatus> {
+    return this.#debugpyRequest(input, undefined, signal);
+  }
+
+  async installDebugpy(
+    input: RemoteProcessRequest,
+    source: "wheelhouse" | "pypi",
+    signal?: AbortSignal,
+  ): Promise<DebugpyStatus> {
+    if (source !== "wheelhouse" && source !== "pypi")
+      throw new Error("Choose the offline wheel or PyPI for debugpy.");
+    return this.#debugpyRequest(input, source, signal);
+  }
+
+  async #debugpyRequest(
+    input: RemoteProcessRequest,
+    source: "wheelhouse" | "pypi" | undefined,
+    signal?: AbortSignal,
+  ) {
+    if (signal?.aborted) throw canceled();
+    const method = source ? "debugpy.install" : "debugpy.inspect";
+    const request = validateDebugRequest(input);
+    if (request.runtime?.type !== "python") throw new Error("debugpy requires a Python entry.");
+    const requireSupport = (channel: SSHConnection) => {
+      if (!channel.connected) throw new Error("Connect to the SSH host first.");
+      if (!channel.#debug || !channel.#debugpy.has(method))
+        throw new Error("SSH Runner lacks " + method + " support.");
+      if (request.pythonEnvironment) channel.#requireEnvironments(!!request.pythonEnvironment.lock);
+    };
+    requireSupport(this);
+    // A fresh preview may replace a canceled probe before its channel has closed.
+    // Installations share one tool cache per SSH user and must not overlap.
+    const scope = source ? method : method + "/" + randomUUID();
+    const { channel, lifetime, dispose } = this.#session(scope, signal);
+    try {
+      await channel.connect(lifetime);
+      requireSupport(channel);
+      channel.#graceful = true;
+      const params = source ? { ...request, source } : request;
+      return await channel.#request(method, params, debugpyStatus, lifetime);
+    } finally {
+      await dispose();
+    }
+  }
+
   async #interactive<T>(
     input: RemoteProcessRequest,
     kind: "process" | "debug",
@@ -1106,13 +1171,7 @@ export class SSHConnection {
     if (!this.connected) throw new Error("Connect to the SSH host first.");
     requireSupport(this);
     if (signal?.aborted) throw canceled();
-    const request = validateProcessRequest(input);
-    if (kind === "debug") {
-      if (request.mode !== "run" || !request.runtime)
-        throw new Error("Native debugging requires a run configuration.");
-      if (Object.keys(request.runtime.env).some((name) => /^(DEBUGPY|PYDEVD|LLDB)/.test(name)))
-        throw new Error("Reserved debugger environment variable.");
-    }
+    const request = kind === "debug" ? validateDebugRequest(input) : validateProcessRequest(input);
     if (request.pythonEnvironment) this.#requireEnvironments(!!request.pythonEnvironment.lock);
     const scope = [request.projectId, request.environment, request.mode === "shell" ? "shell" : "app"].join(
       "/",
@@ -1285,6 +1344,7 @@ export class SSHConnection {
               "files.commit",
               "process.start",
               "debug.start",
+              ...debugpyMethods,
             ].includes(entry.method)
           ? 15 * 60_000
           : entry.method.startsWith("environment.")

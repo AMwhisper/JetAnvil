@@ -11,6 +11,7 @@ import type {
   DeploymentResult,
   CaptureSource,
   DeviceSample,
+  DebugpyStatus,
   ReleaseSummary,
   ServiceStatus,
   ManagerStatus,
@@ -220,6 +221,8 @@ export const processActions = [
   "start",
   "debug",
   "native",
+  "checkDebugpy",
+  "installDebugpy",
   "restart",
   "stop",
   "focus",
@@ -239,7 +242,12 @@ export type ProcessView = {
   exitCode?: number;
   error?: string;
 };
+export type DebugpyView =
+  | DebugpyStatus
+  | { status: "checking" | "installing" }
+  | { status: "error"; error: string; retryInstall: boolean };
 export type ProjectProcessView = {
+  debugpy?: DebugpyView;
   entry?: string;
   type?: string;
   blocked?: string;
@@ -532,6 +540,8 @@ export const explorerActions = [
   "select",
   "project",
   "native",
+  "checkDebugpy",
+  "installDebugpy",
   "focus",
   "shell",
   "stop",

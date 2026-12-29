@@ -487,6 +487,17 @@ Host ja-loopback ja-untrusted
         if args.debug:
             sys.path.insert(0, str(HERE))
             import debug_fixture
+            wheel = env.pop("JETANVIL_TEST_DEBUGPY_WHEEL", None)
+            if wheel:
+                wheel = Path(wheel)
+                if (wheel.name != "debugpy-1.8.20-py2.py3-none-any.whl"
+                        or hashlib.sha256(wheel.read_bytes()).hexdigest() !=
+                        "5be9bed9ae3be00665a06acaa48f8329d2b9632f15fd09f6a9a8c8d9907e54d7"):
+                    raise ValueError("Use the official universal debugpy 1.8.20 wheel.")
+                wheels = remote / ".jetanvil" / "wheels"
+                wheels.mkdir(parents=True, mode=0o700)
+                wheels.parent.chmod(0o700)
+                shutil.copyfile(wheel, wheels / wheel.name)
             resources = debug_fixture.debug_resources(resources, env)
             env["JETANVIL_DEBUG_TEST"] = "1"
         if args.registry:

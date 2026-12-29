@@ -57,7 +57,7 @@ export {
   type RemoteProcessRequest,
   type RosRuntime,
 } from "./process.ts";
-export type { RemoteDebug } from "./debug.ts";
+export type { DebugpyStatus, RemoteDebug } from "./debug.ts";
 export {
   validatePythonEnvironmentSpec,
   validatePythonPackageLock,

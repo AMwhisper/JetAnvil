@@ -1,3 +1,4 @@
+import { DebugpyControls, needsDebugpy } from "./debugpy.tsx";
 import { processPhases as phases } from "../src/protocol.ts";
 import type {
   ProcessAction,
@@ -191,7 +192,7 @@ export function ProjectProcesses({
                   </button>
                   <button
                     className="secondary"
-                    disabled={busy || !!waiting || !entry || !!nativeBlocked}
+                    disabled={busy || !!waiting || !entry || !!nativeBlocked || needsDebugpy(process.debugpy)}
                     onClick={() => request("native")}
                   >
                     Debug in VS Code
@@ -208,6 +209,9 @@ export function ProjectProcesses({
             </div>
           )}
         </div>
+        {connected && !waiting && !hasApp && (
+          <DebugpyControls view={process.debugpy} disabled={busy || !!nativeBlocked} request={request} />
+        )}
         <div className="row project-route">
           <div>
             <strong>Remote shell</strong>
@@ -245,6 +249,20 @@ export function ProjectProcesses({
                 {error}
               </div>
             )}
+            {connected &&
+              needsPreview &&
+              !state.dirty &&
+              !delivery?.blocked &&
+              !buildBlocker(delivery?.build) &&
+              (!delivery?.plan || delivery.plan.current) && (
+                <button
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => send({ type: "projectPreview" })}
+                >
+                  Preview changes
+                </button>
+              )}
             {[...hints].map((hint) => (
               <div key={hint} className="muted">
                 {hint}

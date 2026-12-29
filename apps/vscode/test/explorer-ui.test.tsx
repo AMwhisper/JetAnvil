@@ -1499,3 +1499,30 @@ it("compares deployed, pinned and checkpoint versions before exposing the joint 
     'disabled="">Preview rollback',
   );
 });
+
+it("offers private debugpy installation only on the verified active Python member", () => {
+  const page = (selected: string, current: boolean) =>
+    render(
+      {},
+      {
+        foundation: {
+          ...foundation,
+          process: { type: "python", debugpy: { status: "missing", provider: null } },
+          explorer: {
+            ...explorer,
+            selected,
+            rows: [
+              { ...first, app: undefined },
+              { ...second, app: undefined },
+            ],
+          },
+          delivery: { plan: { current } } as FoundationView["delivery"],
+        },
+      },
+    );
+  const ready = page(first.key, true);
+  expect(ready).toContain(">Install debugpy</button>");
+  expect(ready).toContain('disabled="">Debug in VS Code</button>');
+  expect(page(first.key, false)).not.toContain("Install debugpy");
+  expect(page(second.key, true)).not.toContain("Install debugpy");
+});

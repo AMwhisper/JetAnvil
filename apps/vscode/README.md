@@ -2,6 +2,8 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
+Version 0.2.36 adds a live Bash prompt for each remote project and automatic Python debugger checks. To enable native Python debugging, choose **Install debugpy** after verifying the release.
+
 Version 0.2.35 adds Jetson hardware diagnostics for a tested Orin Nano Super image with L4T 39.2.2 and TensorRT 11.4.1. In **Device Inspector** or **Device Explorer → JetPack compatibility**, inspect the kernel, process tracking, user runtime and detected TensorRT builder. A missing user manager affects background services. You can still run foreground inference.
 
 For Project v2, **Device Explorer → SSH user session** detects an existing user manager. On a dedicated root-only Jetson without an active login manager or lingering, **Start temporary session** requires confirmation. The manager and its services expire after 25 minutes even if you disconnect. Reconnect and refresh, stop applications, remove test services, then choose **End temporary session**. Active services or other scopes block early shutdown. Use a normal systemd login for persistent services.
@@ -20,7 +22,7 @@ Open the repository root in a trusted VS Code window and run **JetAnvil: Open Je
 
 | Goal | Workspace manifest | Environment |
 | --- | --- | --- |
-| [Debug Python and C++](#debug-python-and-c) | `examples/debug/jetanvil.workspace.yaml` | Use `development` with a Linux SSH host, debugpy and LLDB |
+| [Debug Python and C++](#debug-python-and-c) | `examples/debug/jetanvil.workspace.yaml` | Use `development` with a Linux SSH host and LLDB |
 | [Check JetPack compatibility](#check-jetpack-compatibility) | `examples/jetpack/jetanvil.workspace.yaml` | Select `development` for the Orin Nano 8GB sample or `portable` for multiple releases |
 | [Check shared APT packages](#check-shared-apt-packages) | `examples/apt/jetanvil.workspace.yaml` | Select `workstation` for Ubuntu amd64, `orin` for ARM64 or `conflict` for a version conflict. All three are read-only |
 | [Build and share ROS 2 interfaces](#build-and-share-ros-2-interfaces) | `examples/ros2/jetanvil.workspace.yaml` | Select `lab`. Use ROS 2 Humble on both hosts and colcon on the extension host |
@@ -46,10 +48,14 @@ Choose **Create File** for each file you want to save. For multiple projects, ch
 
 ## Debug Python and C++
 
-1. Open the debug workspace and connect to a trusted Linux SSH host. Install `debugpy` in the project's remote interpreter and use a system installation of `lldb-dap` or `lldb-vscode` with its matching LLDB server. The sample uses system Python and requires CMake and a C++ compiler on a matching architecture. The VSIX includes the bridge. The adapters run on the host.
+1. Open the debug workspace and connect to a trusted Linux SSH host. For C++, use a system installation of `lldb-dap` or `lldb-vscode` with its matching LLDB server. The sample uses system Python and requires CMake and a C++ compiler on a matching architecture. The VSIX includes the bridge. The adapters run on the host.
 2. Set breakpoints on line 3 in both `sensor/probe.py` and `worker/src/probe.cpp`. Select `sensor` and use **Preview changes** and **Deploy Files**. In **Device Explorer**, select the active project and click **Debug in VS Code**. Confirm the host, release and runtime. The Command Palette also offers **JetAnvil: Debug Project in VS Code**.
 3. Leave Python paused. Select `worker`, build the Debug configuration, preview and deploy. Launch the second debugger. Under **Run and Debug → Call Stack**, select a project and inspect **Variables → Locals**. Press F10 to step over the addition. Expect `value` to change from 40 to 42 in Python and from 7 to 10 in C++. F11 steps in, Shift+F11 steps out and F5 continues.
 4. Stop one session with Shift+F5 or **Stop** on its Device Explorer row. Use JetAnvil's **Restart** for a fresh verified launch. Disconnecting ends all interactive sessions on that SSH connection.
+
+After **Preview changes** verifies an active Python release, JetAnvil checks the selected interpreter and private tool cache. **Start**, **Debug with pdb** and **Open remote terminal** remain independent. If needed, select **Install debugpy** in **Remote processes** or the active **Device Explorer** row and confirm the SSH host and source. The PyPI option downloads the pinned [debugpy 1.8.20 universal wheel](https://pypi.org/project/debugpy/1.8.20/#files) on the remote host. For offline installation, place `debugpy-1.8.20-py2.py3-none-any.whl` in the remote account’s `~/.jetanvil/wheels/` first.
+
+Both paths verify SHA-256 and test the adapter before storing it under `~/.jetanvil/tools/`. The cache is shared by this account’s projects. The project interpreter, locked dependencies and system packages stay unchanged. Select **Check again** after an external change. If the project environment itself is missing, prepare it in **Python environment** first.
 
 Set `runtime.type` to `python` or `binary` and include the source files when deploying. The extension maps the verified file list, including remapped Python sources and the original CMake build directory. For an external C++ build with a different absolute source prefix in its symbols, set `debug.sourceMap.buildRoot` to that prefix. Use a binary with debug symbols for the target architecture. Launch mode starts a new process. Attaching to an existing PID or service is unavailable. A project and environment share one application slot across run, pdb and native debug modes. A separate Bash session can stay open.
 
@@ -215,7 +221,7 @@ Press Enter in `counter` to increment the count. Choose **Restart** to reset it.
 
 After **Deploy Files** succeeds, open **Remote processes**. If you switched back to a project or reconnected, select **Preview changes** first. Check for **Up to date** to confirm the files under `current` match the project. Review and publish any intended changes before launching a new session.
 
-Try **Open remote terminal** with `dashboard`, then switch to `metrics`, verify its release and open its own terminal. Each opens Bash in that release directory without an application entry. **Terminal commands and applications execute on the selected host with the SSH account’s permissions.** Check the host, directory and release ID before confirming a launch or restart. Python requirements may prompt for installation before a terminal opens. Prepare native dependencies before building the ROS 2 workspace.
+Try **Open remote terminal** with `dashboard`, then switch to `metrics`, verify its release and open its own terminal. Each opens Bash in that release directory without an application entry. The prompt shows the SSH host, project, environment, user and current path. Open a new shell after updating the extension. **Terminal commands and applications execute on the selected host with the SSH account’s permissions.** Check the host, directory and release ID before confirming a launch or restart. Python requirements may prompt for installation before a terminal opens. Prepare native dependencies before building the ROS 2 workspace.
 
 For your own project, add a relative entry path to the single-environment configuration, `defaults` or a specific environment. Include the file in the deployment and use its path in the published layout. To run a prebuilt executable, set `runtime.type` to `binary` and select a file with execute permission.
 

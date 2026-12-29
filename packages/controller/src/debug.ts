@@ -3,10 +3,40 @@ import { fields, id } from "./jobs.ts";
 import {
   maxDebugMessage,
   sessionStream,
+  validateProcessRequest,
   type ProcessRequest,
   type RemoteProcessExit,
   type RemoteProcessRequest,
 } from "./process.ts";
+
+export const debugpyMethods = ["debugpy.inspect", "debugpy.install"] as const;
+export type DebugpyStatus =
+  | { status: "ready"; provider: "interpreter" | "private" }
+  | { status: "missing" | "environment-missing" | "damaged"; provider: null };
+
+export function debugpyStatus(value: unknown): DebugpyStatus {
+  if (fields(value, ["status", "provider"])) {
+    const { status, provider } = value;
+    if (status === "ready" && (provider === "interpreter" || provider === "private"))
+      return { status, provider };
+    if (
+      (status === "missing" || status === "environment-missing" || status === "damaged") &&
+      provider === null
+    )
+      return { status, provider };
+  }
+  throw new Error("Invalid SSH Runner debugpy status.");
+}
+
+/** Use identical release, runtime and environment checks for discovery, installation and launch. */
+export function validateDebugRequest(input: RemoteProcessRequest) {
+  const request = validateProcessRequest(input);
+  if (request.mode !== "run" || !request.runtime)
+    throw new Error("Native debugging requires a run configuration.");
+  if (Object.keys(request.runtime.env).some((name) => /^(DEBUGPY|PYDEVD|LLDB)/.test(name)))
+    throw new Error("Reserved debugger environment variable.");
+  return request;
+}
 
 type Message = Record<string, unknown>;
 export type RemoteDebug = {

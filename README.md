@@ -4,7 +4,7 @@
 
 **JetAnvil 是面向 NVIDIA Jetson 的开源远程开发平台。** 在 Ubuntu 工作站上，你可以在 VS Code 中检查设备依赖、构建工程、通过 SSH 增量发布多个工程，并用编辑器断点调试 Python 和 C++，或让 systemd 在后台运行它们。普通 Python 工程和预编译程序无需 AI 模型。
 
-**当前版本 · VS Code 扩展 0.2.35 · 路线 P2.32.1 Jetson 真机兼容性**
+**当前版本 · VS Code 扩展 0.2.36 · 远程终端提示符与 Python 调试器安装**
 
 [离线安装](#在-vs-code-里离线试用) · [Orin Nano Super 真机推理](#在-orin-nano-super-上运行-yolov8n) · [工作区联合回滚](#联合回滚工作区) · [原生远程调试](#在编辑器里并行调试两个工程) · [检查 JetPack 兼容性](#检查-jetpack-兼容性) · [APT](#管理设备上的-apt-依赖) · [ROS 2](#构建并共享-ros-2-接口) · [工程构建](#构建并发布工程) · [文件与端口](#浏览远程文件与转发端口) · [故障诊断](#诊断应用故障与查看告警) · [服务编排](#编排服务与检查健康状态) · [后台服务](#后台服务与开机自启动) · [部署版本回滚](#查看和回滚部署版本) · [Python 锁](#锁定更新和回滚-python-环境) · [Python 环境](#隔离两个工程的-python-依赖) · [设备监控](#实时查看设备负载和功耗) · [多工程管理](#在-device-explorer-中管理多个工程) · [普通软件工程](#普通软件工程无需模型) · [开发路线](#开发路线) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
 
@@ -22,7 +22,7 @@
 | 检测端口正常但业务异常、进程存活但不再处理数据 | [体验 HTTP 与心跳告警](#诊断应用故障与查看告警) | 支持 systemd 用户服务的 Linux SSH 主机，设备本机端口 18766 空闲 |
 | 先等上游就绪再启动下游 | [编排 clock 和 reader](#编排服务与检查健康状态) | 支持 systemd 用户服务的 SSH 主机和一个空闲的本机 TCP 端口 |
 | 断开 SSH 后继续运行应用 | [启动心跳服务](#后台服务与开机自启动) | 支持 systemd 用户服务的 SSH 主机，最后登出后继续运行需启用 lingering |
-| 在编辑器中同时调试 Python 和 C++ | [调试示例](#在编辑器里并行调试两个工程) | Linux SSH 主机上的 debugpy、LLDB，构建端的 CMake 和 C++ 编译器 |
+| 在编辑器中同时调试 Python 和 C++ | [调试示例](#在编辑器里并行调试两个工程) | Linux SSH 主机上的 LLDB，构建端的 CMake 和 C++ 编译器 |
 | 在同一台主机上同时运行和调试两个程序 | [启动 clock 和 counter](#在-vs-code-终端运行和调试工程) | VS Code 扩展和可登录的 Linux SSH 主机，普通 Ubuntu 即可 |
 | 只读检查文件、接口和依赖冲突 | [检查 dashboard 和 metrics](#在本机检查两个工程) | 本地 Node.js 和 Python，无需 SSH |
 | 在工作站自动验收部署、重启和断点调试 | [运行回环测试](#验收安装版扩展) | Ubuntu 图形会话，测试自动创建临时 SSH 服务 |
@@ -32,7 +32,7 @@
 
 新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
-| 目标 | 0.2.35 已支持 |
+| 目标 | 0.2.36 已支持 |
 | --- | --- |
 | 导入已有工程 | 静态检查源码和清单，预览 v2 配置，确认后创建新文件。已有 v1 文件保持原样 |
 | 检查多工程工作区 | 按 Profile 选择各工程的环境，检查 UUID、接口绑定、目标约束和文件筛选结果 |
@@ -114,8 +114,8 @@ npm run demo -- --project examples/cuda-tool/jetanvil.yaml --why cuda-cudart-12-
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。已有 VSIX 时，使用 **Extensions → … → Install from VSIX…** 选择安装包，或使用下面的校验和安装命令。若从源码构建，先在仓库根目录用 Node.js 24 或 26 运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.35.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.35.vsix
+(cd dist && sha256sum -c jetanvil-0.2.36.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.36.vsix
 ```
 
 ### 在 VS Code 终端运行和调试工程
@@ -126,11 +126,15 @@ code --install-extension ./dist/jetanvil-0.2.35.vsix
 4. 在 **Remote processes** 选择 **Start** 并确认。保持连接，切换到 `counter`，分别完成预览、部署和启动。两个工程都使用 `default` 环境，无需切换 Profile。**No registry capabilities** 表示这两个标准库示例没有声明需要求解的能力。
 5. 在 `counter` 终端按 Enter 增加计数，点 **Restart** 确认计数归零。切回 `clock`，点 **Show terminal** 并按 Enter，运行时长应继续增长。两个程序均可输入 `q` 退出。
 
+核验发布后点 **Open remote terminal**。Bash 提示符显示 SSH 主机、工程、环境、账号和当前目录。输入 `cd /tmp` 可看到路径更新。已有 Shell 需关闭后重新打开。
+
 **试一次断点调试。** 切回 `counter`，先点 **Stop**，再点 **Preview changes** 核验已部署版本。选择 **Debug with pdb** 后，在 `(Pdb)` 提示符依次输入 `break 7`、`continue` 和 `p count`，应看到 `0`。再次输入 `continue`，等程序提示时按 Enter，下次断点处输入 `p count` 应看到 `1`。用 `quit` 退出调试器。详见[远程终端与进程管理](docs/vscode/processes.md)。
 
 ### 在编辑器里并行调试两个工程
 
-打开[双工程工作区](examples/debug/jetanvil.workspace.yaml)，选择 `development`，连接一台可信的 Linux SSH 主机。远端 Python 解释器需能导入 `debugpy`，远端系统需安装 `lldb-dap` 或 `lldb-vscode` 和配套的 LLDB Server。VSIX 不含这两个调试器。示例默认使用系统 Python 和本机构建工具链。为 Orin 构建时请使用 ARM64 工具链或匹配架构的构建主机。
+打开[双工程工作区](examples/debug/jetanvil.workspace.yaml)，选择 `development`，连接一台可信的 Linux SSH 主机。调试 C++ 需在远端系统安装 `lldb-dap` 或 `lldb-vscode` 和配套的 LLDB Server。VSIX 不含这两个调试器。示例默认使用系统 Python 和本机构建工具链。为 Orin 构建时请使用 ARM64 工具链或匹配架构的构建主机。
+
+核验 Python 工程发布后，JetAnvil 自动检查远端解释器和当前 SSH 账号的调试器缓存。缺少时在 **Remote processes** 或 **Device Explorer** 点击 **Install debugpy**，选择 PyPI 或设备上的离线 wheel。安装位置与系统 Python、项目虚拟环境和锁文件分开。同一 SSH 账号下的多个工程可共用。**Start**、Bash 和 **Debug with pdb** 无需安装。详见[安装和离线准备](docs/vscode/debug.md)。
 
 1. 在 [probe.py](examples/debug/sensor/probe.py) 和 [probe.cpp](examples/debug/worker/src/probe.cpp) 的第 3 行各打一个断点。
 2. 选择 `sensor`，依次执行 **Preview changes**、**Deploy Files**。在 **Device Explorer** 的当前工程中点击 **Debug in VS Code** 并确认。让 Python 暂停在断点。
@@ -400,6 +404,7 @@ runtime:
 | P2.31 | Native Remote Debugging | VS Code 原生 Python、C++ 调试 | 0.2.33 |
 | P2.32 | Workspace Orchestration | 多工程协同启动、健康检查和跨工程联合回滚 | 0.2.34 |
 | P2.32.1 | Jetson Hardware Compatibility | TensorRT 11、用户会话管理和 Orin Nano Super 真机验收 | 0.2.35 |
+| P2.32 增补 | Terminal and debugger setup | 动态 Bash 提示符与 SSH 账号级 debugpy 安装 | 0.2.36 |
 | P2.33 | Remote Desktop & Application Access | 远程桌面与图形应用访问 | 暂停 |
 | P2.34 | Container Deployment | Docker、Compose 和容器隔离 | 待开发 |
 | P2.35 | Universal AI Runtime | 通用模型与推理后端适配 | 待开发 |

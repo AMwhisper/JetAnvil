@@ -12,6 +12,7 @@ import type { ProcessView, ProjectProcessView } from "./protocol.ts";
 export function processRequest(
   delivery: ProjectDelivery,
   mode: ProcessView["mode"] | "native",
+  shellPrompt?: RemoteProcessRequest["shellPrompt"],
 ): RemoteProcessRequest {
   const { release, settings } = delivery;
   if (delivery.view.blocked) throw Error(delivery.view.blocked);
@@ -57,7 +58,7 @@ export function processRequest(
         "For C++ use debug.sourceMap.buildRoot with the absolute source prefix in the debug symbols.",
       );
   }
-  return buildRequest(delivery, release, release.previous, mode, python?.spec);
+  return buildRequest(delivery, release, release.previous, mode, python?.spec, { shellPrompt });
 }
 
 /** Use the remote release for files and pins only. Never run a command from a history record. */
@@ -79,7 +80,7 @@ export function deployedProcessRequest(delivery: ProjectDelivery, release: Verif
     throw Error("Frozen mode requires the deployed Python lock to match the local lock.");
   const python =
     settings.runtime?.type === "python" && binding.kind === "locked" ? binding.pythonEnvironment : undefined;
-  return buildRequest(delivery, release, release.releaseId, "run", python, service);
+  return buildRequest(delivery, release, release.releaseId, "run", python, { service });
 }
 
 function buildRequest(
@@ -88,7 +89,7 @@ function buildRequest(
   releaseId: string,
   mode: ProcessView["mode"] | "native",
   pythonEnvironment?: PythonEnvironmentSpec,
-  service = false,
+  { service, shellPrompt }: { service?: boolean; shellPrompt?: RemoteProcessRequest["shellPrompt"] } = {},
 ): RemoteProcessRequest {
   const { settings } = delivery;
   const ros2 = delivery.ros?.runtime();
@@ -104,7 +105,7 @@ function buildRequest(
     ...(pythonEnvironment && { pythonEnvironment }),
     ...(ros2 && { ros2 }),
   };
-  if (mode === "shell") return validateProcessRequest(base);
+  if (mode === "shell") return validateProcessRequest({ ...base, ...(shellPrompt && { shellPrompt }) });
   const { runtime, debug } = settings;
   if (!runtime?.entry || (runtime.type !== "python" && runtime.type !== "binary" && runtime.type !== "ros2"))
     throw Error("Set runtime.type to python, binary or ros2 and provide runtime.entry in jetanvil.yaml.");

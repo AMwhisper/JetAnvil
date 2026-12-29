@@ -4,7 +4,17 @@ const { existsSync } = require("node:fs");
 const { join } = require("node:path");
 const vscode = require("vscode");
 
-module.exports = async function ({ api, command, checks, waitFor, workspace, select, preview, confirm }) {
+module.exports = async function ({
+  api,
+  home,
+  command,
+  checks,
+  waitFor,
+  workspace,
+  select,
+  preview,
+  confirm,
+}) {
   const state = () => api.getState();
   const row = (alias) => state().foundation.explorer.rows.find((r) => r.alias === alias);
   const intent = (alias, action) => ({
@@ -70,8 +80,34 @@ module.exports = async function ({ api, command, checks, waitFor, workspace, sel
     const plan = await preview();
     assert(plan.current);
     assert.equal(state().foundation.process.nativeBlocked, undefined);
-    if (alias === "first") await confirm("nativeDebug");
-    else {
+    if (alias === "first") {
+      const tool = () => state().foundation.process.debugpy;
+      await waitFor(() => tool() && tool().status !== "checking", "automatic debugpy inspection");
+      const wheel = "debugpy-1.8.20-py2.py3-none-any.whl";
+      if (existsSync(join(home, ".jetanvil", "wheels", wheel))) {
+        // Only select the offline action, on the disposable loopback host.
+        assert.equal(state().ssh.host, "ja-loopback");
+        assert.equal(tool().status, "missing", JSON.stringify(tool()));
+        assert.equal(state().foundation.process.blocked, undefined);
+        const canceled = command("installDebugpy");
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        await vscode.commands.executeCommand("workbench.action.closeQuickOpen");
+        await canceled;
+        assert(!existsSync(join(home, ".jetanvil", "tools", wheel)));
+        const request = command("installDebugpy");
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        await vscode.commands.executeCommand("workbench.action.quickOpenSelectNext");
+        await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+        await request;
+        assert.equal(tool().provider, "private", JSON.stringify(tool()));
+        assert(existsSync(join(home, ".jetanvil", "tools", wheel)));
+        assert.equal((await command("checkDebugpy")).provider, "private");
+        assert.equal(state().foundation.delivery.plan.previous, plan.previous);
+        checks.push("Missing debugpy · cancel · offline install · verified private adapter without redeploy");
+      }
+      assert.equal(tool().status, "ready", JSON.stringify(tool()));
+      await confirm("nativeDebug");
+    } else {
       assert.equal(await command("deviceExplorer"), true);
       await waitFor(() => api.isPanelReady(), "Device Explorer");
       assert.equal(await command("deviceExplorer", intent(alias, "select")), true);

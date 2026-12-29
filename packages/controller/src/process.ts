@@ -25,6 +25,7 @@ export type RemoteProcessRequest = ProjectTarget &
   Dimensions & {
     releaseId: string;
     mode: "run" | "debug" | "shell";
+    shellPrompt?: { host: string; project: string };
     pythonEnvironment?: PythonEnvironmentSpec;
     ros2?: RosRuntime;
     runtime?: {
@@ -124,6 +125,7 @@ export function validateProcessRequest(input: RemoteProcessRequest): RemoteProce
       "cols",
       "rows",
       "runtime",
+      "shellPrompt",
       "pythonEnvironment",
       "ros2",
     ]) ||
@@ -144,8 +146,22 @@ export function validateProcessRequest(input: RemoteProcessRequest): RemoteProce
   };
   if (mode === "shell") {
     if ("runtime" in input) throw new Error("Shell sessions cannot supply launch options.");
+    if ("shellPrompt" in input) {
+      const prompt = input.shellPrompt;
+      if (
+        !fields(prompt, ["host", "project"]) ||
+        !text(prompt.host) ||
+        !/^[a-zA-Z0-9_.@:-]{1,518}$/.test(prompt.host) ||
+        !text(prompt.project) ||
+        !prompt.project.trim() ||
+        /[\x00-\x1f\x7f]/.test(prompt.project)
+      )
+        throw new Error("Invalid SSH host or project name for the shell prompt.");
+      return { ...request, shellPrompt: { host: prompt.host, project: prompt.project } };
+    }
     return request;
   }
+  if ("shellPrompt" in input) throw new Error("Only shell sessions can supply prompt labels.");
   if (
     !fields(runtime, ["type", "entry", "args", "env", "cwd"]) ||
     (runtime.type !== "python" && runtime.type !== "binary") ||

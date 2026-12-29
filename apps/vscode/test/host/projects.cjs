@@ -164,7 +164,17 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   if (aptTest) return aptTest.verify();
   if (registryTest) return registryTest.verify();
   if (expected.debug)
-    return require("./debug.cjs")({ api, command, checks, waitFor, workspace, select, preview, confirm });
+    return require("./debug.cjs")({
+      api,
+      home,
+      command,
+      checks,
+      waitFor,
+      workspace,
+      select,
+      preview,
+      confirm,
+    });
   if (expected.echoPort)
     return require("./remote-files.cjs")({
       api,

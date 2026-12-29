@@ -31,6 +31,29 @@ const runtime = {
 };
 const run: RemoteProcessRequest = { ...shell, mode: "run", runtime };
 
+it("copies bounded prompt labels only for interactive shell sessions", () => {
+  const shellPrompt = { host: "dev@super-test:2222", project: "Autoaim_2026" };
+  const request = validateProcessRequest({ ...shell, shellPrompt });
+  expect(request.shellPrompt).toEqual(shellPrompt);
+  expect(request.shellPrompt).not.toBe(shellPrompt);
+  expect(() => validateProcessRequest({ ...run, shellPrompt })).toThrow(/Only shell/);
+  for (const invalid of [
+    undefined,
+    null,
+    {},
+    { ...shellPrompt, PS1: "override" },
+    { ...shellPrompt, host: "$(id)" },
+    { ...shellPrompt, host: "x".repeat(519) },
+    { ...shellPrompt, project: "\x1b[31m" },
+    { ...shellPrompt, project: " " },
+    { ...shellPrompt, project: "界".repeat(1366) },
+  ]) {
+    expect(() => validateProcessRequest({ ...shell, shellPrompt: invalid } as RemoteProcessRequest)).toThrow(
+      /shell prompt/,
+    );
+  }
+});
+
 it("accepts pinned ROS 2 overlays for terminals, apps and debuggers without sharing mutable targets", () => {
   const ros2: RosRuntime = {
     distribution: "humble",

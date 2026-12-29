@@ -91,6 +91,8 @@ DEBUG_START = "debug.start"
 DEBUG_POLL = "debug.poll"
 DEBUG_STOP = "debug.stop"
 DEBUG_METHODS = (DEBUG_START, DEBUG_POLL, DEBUG_STOP)
+DEBUGPY_INSPECT = "debugpy.inspect"
+DEBUGPY_INSTALL = "debugpy.install"
 START = "engine.start"
 POLL = "engine.poll"
 CANCEL = "engine.cancel"
@@ -112,7 +114,8 @@ if BUNDLE is not None:
     METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS, *ENGINE_METHODS, *DEPLOY_METHODS, DEPLOY_FRAME,
                     *VIDEO_METHODS, *PROJECT_METHODS, *PROCESS_METHODS, *DEBUG_METHODS, PROJECT_INSPECT, DEVICE_SAMPLE,
                     ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE, *RELEASE_METHODS, *SERVICE_METHODS, *FILES_METHODS,
-                    APT_INSPECT, APT_INSTALL, *WORKSPACE_METHODS, SESSION_STATUS, SESSION_CONTROL))
+                    APT_INSPECT, APT_INSTALL, *WORKSPACE_METHODS, SESSION_STATUS, SESSION_CONTROL,
+                    DEBUGPY_INSPECT, DEBUGPY_INSTALL))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -3961,7 +3964,10 @@ def process_params(params):
     if not isinstance(params, dict) or params.get("mode") not in ("run", "debug", "shell"):
         raise ValueError
     shell = params["mode"] == "shell"
-    if (params.keys() - {"pythonEnvironment", "ros2"} != (PROCESS_KEYS if shell else PROCESS_KEYS | {"runtime"})
+    optional = {"pythonEnvironment", "ros2"}
+    if shell:
+        optional.add("shellPrompt")
+    if (params.keys() - optional != (PROCESS_KEYS if shell else PROCESS_KEYS | {"runtime"})
             or not isinstance(params["releaseId"], str) or not SHA256.fullmatch(params["releaseId"])):
         raise ValueError
     project_target(params)
@@ -3971,6 +3977,13 @@ def process_params(params):
     if "ros2" in params:
         ros_params(params)
     if shell:
+        if "shellPrompt" in params:
+            prompt = params["shellPrompt"]
+            if (not isinstance(prompt, dict) or prompt.keys() != {"host", "project"}
+                    or not isinstance(prompt["host"], str) or not re.fullmatch(r"[A-Za-z0-9_.@:-]{1,518}", prompt["host"])
+                    or not runtime_text(prompt["project"]) or not prompt["project"].strip()
+                    or re.search(r"[\x00-\x1f\x7f]", prompt["project"])):
+                raise ValueError
         return
     runtime = params["runtime"]
     if (not isinstance(runtime, dict) or runtime.keys() - {"cwd"} != {"type", "entry", "args", "env"}
@@ -4305,6 +4318,15 @@ def process_environment(params, command, ros):
     env = {"HOME": os.environ["HOME"], "LC_ALL": "C.UTF-8", "TERM": "xterm-256color",
            "PATH": "/usr/local/bin:/usr/bin:/bin", "SHELL": "/bin/bash", "HISTFILE": "/dev/null",
            **params.get("runtime", {}).get("env", {})}
+    if params["mode"] == "shell" and "shellPrompt" in params:
+        # Bash expands PS1. Allow only literal label characters, leaving the user,
+        # working directory and privilege marker to Bash on every redraw.
+        prompt = params["shellPrompt"]
+        device = prompt["host"].rsplit("@", 1)[-1]
+        name = re.sub(r"[^\w .+@-]", "_", prompt["project"].strip())
+        if len(name) > 64:
+            name = name[:63] + "…"
+        env["PS1"] = f"[{device} | {name} · {params['environment']}] " + r"\u:\w\n\$ "
     if ros:
         if "PATH" in ros:
             ros["PATH"] += os.pathsep + env["PATH"]
@@ -4400,9 +4422,12 @@ class TerminalProcess(SupervisedProcess):
 
 class DebugAdapterError(Exception):
     messages = {
-        -32055: "debugpy is unavailable. Install debugpy in the selected Python environment.",
+        -32055: "debugpy is unavailable. Check or install debugpy in Remote processes.",
         -32056: "LLVM debugger unavailable. Install lldb-dap or lldb-vscode on the SSH host.",
         -32057: "The debug adapter could not start or its channel was interrupted.",
+        -32062: "The offline debugpy wheel is missing or invalid. Check ~/.jetanvil/wheels.",
+        -32063: "Could not download and verify debugpy from PyPI. Check the SSH host network.",
+        -32064: "Could not verify or load the private debugpy installation. Check access and free space.",
     }
 
     def __init__(self, code):
@@ -4414,6 +4439,114 @@ MAX_DEBUG_CHUNK = 65536
 LLDB_ADAPTERS = tuple(f"/usr/bin/{name}{suffix}"
                       for name in ("lldb-dap", "lldb-vscode")
                       for suffix in ("", *(f"-{major}" for major in range(22, 13, -1))))
+
+# The universal wheel is a tool owned by this SSH user. Never install it into
+# a system or project interpreter. Pin the exact bytes for both source choices.
+DEBUGPY_WHEEL = "debugpy-1.8.20-py2.py3-none-any.whl"
+DEBUGPY_PATH = "/packages/e0/c3/7f67dea8ccf8fdcb9c99033bbe3e90b9e7395415843accb81428c441be2d/" + DEBUGPY_WHEEL
+DEBUGPY_BYTES = 5337658
+DEBUGPY_SHA256 = "5be9bed9ae3be00665a06acaa48f8329d2b9632f15fd09f6a9a8c8d9907e54d7"
+
+
+def debugpy_valid(data):
+    return data is not None and len(data) == DEBUGPY_BYTES and hashlib.sha256(data).hexdigest() == DEBUGPY_SHA256
+
+
+def debugpy_download():
+    from http import client
+
+    # A single pinned HTTPS request, without redirects, proxies or credentials.
+    connection = None
+    try:
+        connection = client.HTTPSConnection("files.pythonhosted.org", timeout=15)
+        connection.request("GET", DEBUGPY_PATH)
+        with connection.getresponse() as response:
+            if response.status != 200 or response.length != DEBUGPY_BYTES:
+                raise DebugAdapterError(-32063)
+            data = response.read(DEBUGPY_BYTES + 1)
+            if not debugpy_valid(data):
+                raise DebugAdapterError(-32063)
+            return data
+    except (OSError, ValueError, AttributeError, client.HTTPException) as exc:
+        raise DebugAdapterError(-32063) from exc
+    finally:
+        if connection is not None:
+            connection.close()
+
+
+def debugpy_file(folder, *, private):
+    """Return None for missing, empty bytes for damaged, or the verified wheel."""
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_NOCTTY
+    try:
+        fd = os.open(DEBUGPY_WHEEL, flags, dir_fd=folder)
+    except FileNotFoundError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
+            raise ValueError
+        if info.st_size != DEBUGPY_BYTES or (private and stat.S_IMODE(info.st_mode) != 0o600):
+            return b""
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            data = stream.read(DEBUGPY_BYTES + 1)
+        return data if debugpy_valid(data) else b""
+    finally:
+        os.close(fd)
+
+
+def debugpy_offline(base):
+    try:
+        with ExitStack() as stack:
+            folder = os.open("wheels", DIR_FLAGS, dir_fd=base)
+            stack.callback(os.close, folder)
+            if os.fstat(folder).st_uid != os.geteuid():
+                raise ValueError
+            data = debugpy_file(folder, private=False)
+            if not data:
+                raise ValueError
+            return data
+    except (OSError, ValueError) as exc:
+        raise DebugAdapterError(-32062) from exc
+
+
+def debugpy_private(stack, python, env, *, inspect=False, source=None):
+    """Inspect an immutable wheel or stage a verified copy for a single debug session."""
+    from zipfile import BadZipFile, ZipFile
+
+    try:
+        home, parent = environment_home(stack)
+        base = directory(stack, parent, ".jetanvil", source is not None)
+        tools = directory(stack, base, "tools", source is not None) if base is not None else None
+        data = debugpy_file(tools, private=True) if tools is not None else None
+        cached = bool(data)
+        if inspect:
+            return "ready" if cached else ("missing" if data is None else "damaged")
+        if not cached:
+            if source is None:
+                raise DebugAdapterError(-32055 if data is None else -32064)
+            # Let an interrupted install unwind the private extraction directory.
+            for sig in (signal.SIGHUP, signal.SIGTERM):
+                stack.callback(signal.signal, sig, signal.signal(sig, disconnect_terminal))
+            check = environment_guard(True)
+            data = debugpy_offline(base) if source == "wheelhouse" else debugpy_download()
+            check()
+
+        # The adapter needs real filesystem paths for its launcher and vendored
+        # modules. Only expand pinned bytes, never reuse an extracted directory.
+        stage = stack.enter_context(tempfile.TemporaryDirectory(prefix=".jetanvil-debugpy-", dir=home))
+        with ZipFile(io.BytesIO(data)) as archive:
+            archive.extractall(stage)
+        command = [python, "-I", "-B", "-c"]
+        prefix = "import sys; sys.path.insert(0, sys.argv.pop(1)); "
+        subprocess.run([*command, prefix + "import debugpy.adapter.__main__", stage], env=env, cwd="/",
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       check=True, timeout=5)
+        if not cached:
+            check()
+            atomic_write(tools, DEBUGPY_WHEEL, data)
+        return [*command, prefix + "import runpy; runpy.run_module('debugpy.adapter', run_name='__main__')", stage]
+    except (OSError, ValueError, BadZipFile, RuntimeError, subprocess.SubprocessError) as exc:
+        raise DebugAdapterError(-32064) from exc
 
 
 def debug_command(python, env):
@@ -4440,14 +4573,53 @@ def debug_command(python, env):
     raise DebugAdapterError(-32056)
 
 
+def debug_params(params):
+    process_params(params)
+    if params["mode"] != "run" or any(
+            key.startswith(("DEBUGPY", "PYDEVD", "LLDB")) for key in params["runtime"]["env"]):
+        raise ValueError
+
+
+def debugpy_request(method, params):
+    source = None
+    if method == DEBUGPY_INSTALL:
+        if not isinstance(params, dict) or params.get("source") not in ("wheelhouse", "pypi"):
+            raise ValueError
+        params = params.copy()
+        source = params.pop("source")
+    debug_params(params)
+    if params["runtime"]["type"] != "python":
+        raise ValueError
+
+    # Validate the same release, Python environment and ROS overlay used by
+    # DebugProcess. A check never takes the application lock or runs the entry.
+    with ExitStack() as stack:
+        command, _, _, ros = execution_files(stack, params)
+        try:
+            env = process_environment(params, command, ros)
+        except PythonEnvironmentError as exc:
+            if exc.code == -32022:
+                return {"status": "environment-missing", "provider": None}
+            raise
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        try:
+            debug_command(command[0], env)
+            return {"status": "ready", "provider": "interpreter"}
+        except DebugAdapterError as exc:
+            if exc.code != -32055:
+                raise
+        if source is None:
+            status = debugpy_private(stack, command[0], env, inspect=True)
+            return {"status": status, "provider": "private" if status == "ready" else None}
+        debugpy_private(stack, command[0], env, source=source)
+        return {"status": "ready", "provider": "private"}
+
+
 class DebugProcess(SupervisedProcess):
     """A single SSH connection owns the adapter, debuggee descendants and application lock."""
 
     def __init__(self, params):
-        process_params(params)
-        if params["mode"] != "run" or any(
-                key.startswith(("DEBUGPY", "PYDEVD", "LLDB")) for key in params["runtime"]["env"]):
-            raise ValueError
+        debug_params(params)
         self.session_id = secrets.token_hex(16)
         self.closed_at = None
         self.stack = ExitStack()
@@ -4462,7 +4634,12 @@ class DebugProcess(SupervisedProcess):
             if python:
                 self.details["python"] = python
             self.children = supervise_children()
-            adapter = debug_command(python, env)
+            try:
+                adapter = debug_command(python, env)
+            except DebugAdapterError as exc:
+                if exc.code != -32055:
+                    raise
+                adapter = debugpy_private(self.stack, python, env)
             try:
                 # Keep the adapter outside the project. The extension explicitly sets
                 # the verified program and working directory in its DAP launch request.
@@ -6297,7 +6474,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.35",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.36",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
@@ -6316,6 +6493,19 @@ class Session:
                 return packet(rid, code=-32018, message="Invalid runtime, terminal or process session.")
         if self.process_used:
             return packet(rid, code=-32017, message="This connection is dedicated to a process.")
+        if method in (DEBUGPY_INSPECT, DEBUGPY_INSTALL):
+            if self.transfer is not None or self.job is not None or self.frame is not None:
+                return packet(rid, code=-32017, message="Another operation is active.")
+            try:
+                return packet(rid, result=debugpy_request(method, params))
+            except (DebugAdapterError, PythonEnvironmentError, RosRuntimeError) as error:
+                return packet(rid, code=error.code, message=str(error))
+            except ProjectDestinationError:
+                return packet(rid, code=-32016, message="Release missing or changed. Verify the deployment.")
+            except ProjectBusy:
+                return packet(rid, code=-32017, message="Project or process session busy.")
+            except (ValueError, RecursionError):
+                return packet(rid, code=-32602, message="Invalid debugpy request.")
         if method in FILES_METHODS:
             if (self.job is not None or self.frame is not None
                     or (self.transfer is not None and not isinstance(self.transfer, RemoteFiles))):

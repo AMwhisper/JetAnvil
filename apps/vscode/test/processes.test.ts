@@ -58,6 +58,7 @@ it("ignores page-supplied PIDs, terminal data, options and stale process actions
       revision: 11,
       pid: 42,
       command: "ignored",
+      shellPrompt: { host: "spoofed", project: "spoofed" },
       input: "private",
       confirmed: true,
     };
@@ -65,6 +66,15 @@ it("ignores page-supplied PIDs, terminal data, options and stale process actions
     expect(parseMessage(raw, 12)).toBeUndefined();
   }
   expect(parseMessage({ type: "process", action: "write", revision: 11 }, 11)).toBeUndefined();
+});
+
+it("passes SSH and project labels from the host only to Bash", () => {
+  const project = delivery();
+  const labels = { host: "super-test", project: "comm-replay" };
+  expect(processRequest(project, "shell", labels).shellPrompt).toEqual(labels);
+  for (const mode of ["run", "debug", "native"] as const) {
+    expect(processRequest(project, mode, labels)).not.toHaveProperty("shellPrompt");
+  }
 });
 
 it("derives the entry, cwd, args and environment from the verified release and effective settings", () => {
