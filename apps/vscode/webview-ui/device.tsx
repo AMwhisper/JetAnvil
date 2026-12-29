@@ -21,6 +21,7 @@ const operations = {
   project: "Checking project files…",
   process: "Checking remote process…",
   environment: "Preparing Python environment",
+  apt: "Checking system packages…",
   explorer: "Checking project releases…",
   service: "Managing background service…",
   files: "Accessing remote files…",
@@ -39,9 +40,13 @@ export function DiscoveryControl({ state, send }: Props) {
         <span role="status" className="status running">
           {operations[state.discovery.busy]}
         </span>
-        <button className="stop" onClick={() => send({ type: "cancelProbe" })}>
-          Cancel
-        </button>
+        {state.foundation?.explorer?.apt?.status === "installing" ? (
+          <span>Waiting for APT to finish…</span>
+        ) : (
+          <button className="stop" onClick={() => send({ type: "cancelProbe" })}>
+            Cancel
+          </button>
+        )}
       </>
     );
   return (

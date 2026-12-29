@@ -21,6 +21,7 @@ import {
 } from "@jetanvil/core";
 import { DeviceMonitoring } from "./device-monitor.ts";
 import { readManifest } from "@jetanvil/discovery/import";
+import { WorkspaceApt } from "./apt.ts";
 import { ProjectEnvironments, type ProjectEnvironment } from "./environments.ts";
 import { allowedServiceAction, serviceInstallBlock, servicePrompt } from "./service.ts";
 import { serviceRunning } from "./protocol.ts";
@@ -67,6 +68,7 @@ import type {
   ReleaseMessage,
   ServiceMessage,
   OrchestrationMessage,
+  AptMessage,
   EnvironmentMessage,
   MonitorMessage,
   EngineOperation,
@@ -303,6 +305,7 @@ class Workspace {
       if (intent?.type === "orchestrationAction") return this.groupAction(intent);
       if (intent?.type === "serviceAction") return this.serviceAction(intent);
       if (intent?.type === "releaseAction") return this.releaseAction(intent);
+      if (intent?.type === "aptAction") return this.aptAction(intent);
       if (intent?.type === "environmentAction") return this.environmentAction(intent);
       if (intent?.type === "explorer") return this.explorerAction(intent);
     });
@@ -772,19 +775,21 @@ class Workspace {
       const issue = abort.signal.aborted
         ? kind === "build"
           ? "Project build canceled."
-          : kind === "environment"
-            ? "Python environment action canceled."
-            : kind === "process"
-              ? "Process action interrupted. Check the session status."
-              : kind === "project"
-                ? "Transfer interrupted. The active release may have changed. Reconnect if needed and preview again."
-                : kind === "artifacts"
-                  ? "Transfer canceled. Preview changes again."
-                  : kind === "video"
-                    ? "Video selection canceled."
-                    : kind === "image"
-                      ? "Image selection canceled."
-                      : "Device probe canceled."
+          : kind === "apt"
+            ? "APT operation interrupted. Recheck system packages before retrying."
+            : kind === "environment"
+              ? "Python environment action canceled."
+              : kind === "process"
+                ? "Process action interrupted. Check the session status."
+                : kind === "project"
+                  ? "Transfer interrupted. The active release may have changed. Reconnect if needed and preview again."
+                  : kind === "artifacts"
+                    ? "Transfer canceled. Preview changes again."
+                    : kind === "video"
+                      ? "Video selection canceled."
+                      : kind === "image"
+                        ? "Image selection canceled."
+                        : "Device probe canceled."
         : message(error);
       if (kind === "connect" || kind === "workspace") this.remote.error = issue;
       else if (kind === "explorer")
@@ -816,7 +821,10 @@ class Workspace {
   private async resetConnection() {
     this.remoteFiles.clear();
     this.forwardingError = undefined;
-    if (this.probe && ["environment", "process", "explorer", "service", "files"].includes(this.probe.kind))
+    if (
+      this.probe &&
+      ["environment", "apt", "process", "explorer", "service", "files"].includes(this.probe.kind)
+    )
       this.cancelProbe();
     this.monitoring.bind(undefined, false);
     this.explorer.reset();
@@ -973,6 +981,11 @@ class Workspace {
           await this.environments.loadLocks(this.context.workspaceState);
           signal.throwIfAborted();
           await this.environments.inspectAll(client, signal);
+          // Report APT errors on their own panel. Keep other device tools available.
+          if (client === this.remote.client && !signal.aborted && !this.current?.dirty)
+            await this.environments.apt
+              ?.inspect(client, signal, () => this.publish(this.current!, false))
+              .catch(() => signal.throwIfAborted());
         }
         const delivery = this.delivery;
         if (client !== this.remote.client || !delivery?.release) return;
@@ -1165,6 +1178,129 @@ class Workspace {
       false,
     );
     return reply?.result;
+  }
+
+  /** Re-read every active manifest, including members outside the editor's file watchers. */
+  private async validateApt(apt: WorkspaceApt, signal: AbortSignal) {
+    const file = this.uri?.fsPath;
+    const environment = this.current?.environment;
+    if (!file || !environment) throw Error("Refresh the project first.");
+    const selection = this.selection;
+    const catalog = selection && (await loadCatalog(selection, this.approvedRoots, true));
+    const project = parseProjectV2(await readManifest(file));
+    const paths = new Set([file, selection?.path]);
+    for (const root of catalog?.roots.values() ?? []) paths.add(join(root, "jetanvil.yaml"));
+    if (workspace.textDocuments.some((d) => d.isDirty && d.uri.scheme === "file" && paths.has(d.uri.fsPath)))
+      throw Error("Save all project and workspace manifests before managing APT packages.");
+    signal.throwIfAborted();
+    if (
+      !workspace.isTrusted ||
+      this.stopped ||
+      apt !== this.environments.apt ||
+      apt.signature !== new WorkspaceApt(project, environment, file, catalog).signature
+    )
+      throw Error("Workspace APT requirements changed. Refresh and review system packages.");
+  }
+
+  /** Always require a new, host-owned approval for the full set, including transitive packages. */
+  private async approveApt(apt: WorkspaceApt, digest: string, signal: AbortSignal) {
+    const client = this.remote.client;
+    const host = this.remote.label;
+    if (!client || !host || !client.connected) throw Error("Connect to the SSH host first.");
+    const plan = apt.review(client, digest);
+    const option = {
+      label: "Install missing packages",
+      description: host + " · " + plan.architecture,
+      detail:
+        plan.install.length + " new system packages for this workspace. Package scripts can run as root.",
+    };
+    const entries = plan.install.map((p) => ({
+      label: p.name,
+      description: p.version,
+      detail:
+        apt.declarations
+          .filter((d) => d.name === p.name && d.phase !== "build")
+          .map((d) => d.owner)
+          .join(", ") || "Dependency added by APT",
+    }));
+    this.confirming = true;
+    try {
+      const answer = await window.showQuickPick([{ label: "Cancel" }, option, ...entries], {
+        title: "JetAnvil · APT on " + host + " · " + digest.slice(0, 12),
+        placeHolder: "Review all versions below. Install on this device using its configured repositories?",
+      });
+      if (answer !== option) return;
+    } finally {
+      this.confirming = false;
+    }
+    await this.validateApt(apt, signal);
+    if (client !== this.remote.client || !client.connected) throw Error("SSH connection changed.");
+    const result = await apt.install(client, digest, signal, () => this.publish(this.current!, false));
+    if (client !== this.remote.client || apt !== this.environments.apt)
+      throw Error("Recheck APT on the selected host.");
+    const line =
+      "APT · " + host + " · Verified " + plan.install.map((p) => p.name + "=" + p.version).join(", ");
+    this.output.appendLine(line);
+    for (const key of new Set(
+      apt.definition.declarations.filter((d) => d.phase !== "build").map((d) => d.owner),
+    ))
+      this.sessions.logs.event(key, line);
+    return result;
+  }
+
+  private async aptAction(intent: AptMessage) {
+    const state = this.current;
+    const apt = this.environments.apt;
+    const client = this.remote.client;
+    if (
+      !workspace.isTrusted ||
+      !state?.foundation?.explorer ||
+      state.tab !== "device" ||
+      state.dirty ||
+      !client?.connected ||
+      !apt ||
+      this.confirming ||
+      !apt.definition.requirements.length ||
+      apt.definition.blocked
+    )
+      return;
+    const reply = await this.deviceOperation(
+      "apt",
+      async (signal) => {
+        await this.validateApt(apt, signal);
+        if (client !== this.remote.client) throw Error("SSH connection changed.");
+        if (intent.action === "install") return this.approveApt(apt, intent.digest, signal);
+        return apt.inspect(client, signal, () => this.publish(this.current!, false));
+      },
+      false,
+    );
+    return reply?.result;
+  }
+
+  /** Check declared deployment/runtime prerequisites before writes or stopping an existing process. */
+  private async prepareApt(key: string, phase: "deploy" | "run", signal: AbortSignal) {
+    const apt = this.environments.apt;
+    if (!apt?.affects(key, phase)) return;
+    const client = this.remote.client;
+    if (!client?.connected) throw Error("Connect to the SSH host first.");
+    await this.validateApt(apt, signal);
+    if (client !== this.remote.client) throw Error("SSH connection changed.");
+    const plan = await apt.inspect(client, signal, () => this.publish(this.current!, false));
+    signal.throwIfAborted();
+    if (client !== this.remote.client || apt !== this.environments.apt)
+      throw Error("Recheck system packages.");
+    this.publish(this.current!, false);
+    const { error, status } = apt.view;
+    if (!plan || status === "blocked")
+      throw Error(
+        (error ?? "Workspace APT requirements conflict.") + " Check Device Explorer → System packages.",
+      );
+    if (status === "ready") return;
+    // Do not install unrelated packages when this member's phase is already satisfied.
+    const needed = apt.definition.declarations.filter((d) => d.owner === key && d.phase === phase);
+    if (needed.every((d) => plan.packages.some((p) => p.name === d.name && p.status === "installed"))) return;
+    if (!(await this.approveApt(apt, plan.digest, signal)))
+      throw Error("System package installation canceled. Review System packages in Device Explorer.");
   }
 
   private async environmentAction(intent: EnvironmentMessage) {
@@ -1583,6 +1719,11 @@ class Workspace {
         service.view.busy = action;
         this.publish(this.current!, false);
         try {
+          if (action === "install") {
+            await validate();
+            await this.prepareApt(key, "run", signal);
+            guard();
+          }
           const reply = await service.perform(
             client,
             intent,
@@ -1736,6 +1877,7 @@ class Workspace {
           }
           const request = deployedProcessRequest(delivery, result);
           await this.checkMember(delivery, selection);
+          await this.prepareApt(key, "run", signal);
           await delivery.checkSaved();
           guard();
           if (session !== this.sessions.get(key, "app")) throw Error("The active session changed.");
@@ -2127,6 +2269,7 @@ class Workspace {
       async (signal) => {
         await this.checkMember(delivery, selection);
         if (!python || install) await delivery.recheck(client, signal);
+        if (!shell) await this.prepareApt(delivery.key, "run", signal);
         signal.throwIfAborted();
         if (python) {
           await this.validateEnvironment(python, signal);
@@ -2289,6 +2432,7 @@ class Workspace {
       return;
     const reply = await this.deviceOperation("project", async (signal) => {
       await this.checkMember(delivery, selection);
+      if (write) await this.prepareApt(delivery.key, "deploy", signal);
       signal.throwIfAborted();
       let last = 0;
       const result = await delivery.transfer(
@@ -3107,6 +3251,7 @@ class Workspace {
     if (m.type === "orchestrationAction") return this.groupAction(m);
     if (m.type === "serviceAction") return this.serviceAction(m);
     if (m.type === "releaseAction") return this.releaseAction(m);
+    if (m.type === "aptAction") return this.aptAction(m);
     if (m.type === "environmentAction") return this.environmentAction(m);
     if (m.type === "explorer") return this.explorerAction(m);
     if (m.type === "process") return this.projectAction(m.action);

@@ -72,6 +72,14 @@ import {
   type PythonEnvironmentRequest,
 } from "./python-environment.ts";
 import { deviceSample, type DeviceMonitor } from "./telemetry.ts";
+import {
+  aptRequest,
+  aptResult,
+  type AptApproval,
+  type AptMethod,
+  type AptRequest,
+  type AptInstall,
+} from "./apt.ts";
 import type { DeviceCandidate } from "./runner.ts";
 import { engineJob, type EngineRequest } from "./engine.ts";
 import { deploymentJob, type DeploymentRequest } from "./deployment.ts";
@@ -101,6 +109,7 @@ type EnvironmentMethod = "environment.inspect" | "environment.install" | "enviro
 type Method =
   | WorkspaceMethod
   | EnvironmentMethod
+  | AptMethod
   | ProjectMethod
   | RemoteFileMethod
   | ReleaseMethod
@@ -170,6 +179,11 @@ const rpcReasons: Record<number, string> = {
   [-32040]: "ROS 2 distribution unavailable. Check the device installation under /opt/ros.",
   [-32041]: "ROS 2 overlay missing or invalid. Deploy a merged install with an ament package index.",
   [-32042]: "ROS 2 provider release unavailable or changed. Verify the provider deployment.",
+  [-32050]: "APT is unavailable. Check the package tools and indexes on the SSH host.",
+  [-32051]: "APT plan changed or is blocked. Check all projects and review the plan again.",
+  [-32052]: "APT installation requires root or non-interactive sudo permission on the SSH host.",
+  [-32053]: "APT installation or verification failed. Inspect the host before retrying.",
+  [-32054]: "APT is busy. Wait for other package operations to finish and check again.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
@@ -312,6 +326,7 @@ function handshake(value: unknown) {
     inspection: methods.includes("project.inspect"),
     monitoring: methods.includes("device.sample"),
     environments: methods.includes("environment.inspect") && methods.includes("environment.install"),
+    apt: methods.includes("apt.inspect") && methods.includes("apt.install"),
     pythonLocks: methods.includes("environment.resolve"),
     processes: processMethods.every((method) => methods.includes(method)),
   };
@@ -401,6 +416,7 @@ function interruptedWrite(method: Method | undefined, job: JobKind | "project" |
     return "Remote service state is unknown. Refresh the service status before retrying.";
   if (method === "environment.install")
     return "Remote Python environment state is unknown. Inspect it before retrying.";
+  if (method === "apt.install") return "Remote APT state is unknown. Inspect the host before retrying.";
   if (method === "project.rollback")
     return "Active release is unknown. Refresh deployment history before retrying.";
   if (job && (job !== "project" || method === "project.commit"))
@@ -439,6 +455,8 @@ export class SSHConnection {
   #inspection = false;
   #monitoring = false;
   #environments = false;
+  #apt = false;
+  #aptApproval?: AptApproval;
   #pythonLocks = false;
   #monitor?: DeviceMonitor;
   #processes = false;
@@ -481,6 +499,7 @@ export class SSHConnection {
     this.#inspection = capabilities.inspection;
     this.#monitoring = capabilities.monitoring;
     this.#environments = capabilities.environments;
+    this.#apt = capabilities.apt;
     this.#pythonLocks = capabilities.pythonLocks;
     this.#processes = capabilities.projects && capabilities.processes;
     if (this.#error || child.exitCode !== null)
@@ -878,6 +897,46 @@ export class SSHConnection {
     }
   }
 
+  inspectApt(input: AptRequest, signal?: AbortSignal) {
+    return this.#packages("apt.inspect", input, signal);
+  }
+
+  installApt(input: AptInstall, signal?: AbortSignal) {
+    return this.#packages("apt.install", input, signal);
+  }
+
+  #requireApt() {
+    if (!this.connected) throw new Error("Connect to the SSH host first.");
+    if (!this.#apt) throw new Error("SSH Runner lacks APT package management support.");
+  }
+
+  /** APT is shared by the whole device. Reserve one independent channel per
+   * operation and consume the last review even on failed or canceled attempts. */
+  async #packages(method: AptMethod, input: AptRequest | AptInstall, signal?: AbortSignal) {
+    this.#requireApt();
+    if (this.#sessions.has("apt")) throw new Error("An APT operation is already in progress.");
+    const previous = this.#aptApproval;
+    this.#aptApproval = undefined;
+    if (signal?.aborted) throw canceled();
+    const request = aptRequest(method, input, previous);
+    const { channel, lifetime, dispose } = this.#session("apt", signal);
+    try {
+      await channel.connect(lifetime);
+      channel.#requireApt();
+      const plan = await channel.#request(
+        method,
+        request,
+        (value) => aptResult(request, value, method === "apt.install" ? previous : undefined),
+        lifetime,
+      );
+      if (plan.status === "missing")
+        this.#aptApproval = { requirements: request.requirements, plan: structuredClone(plan) };
+      return plan;
+    } finally {
+      await dispose();
+    }
+  }
+
   #session(scope: string, signal?: AbortSignal) {
     if (this.#sessions.has(scope))
       throw new Error("A session is already active for this project and environment.");
@@ -1014,6 +1073,8 @@ export class SSHConnection {
     return new Promise((resolve, reject) => {
       const abort = () => {
         if (this.#active === entry) {
+          // Once dispatched, draining the reply is safer than interrupting dpkg.
+          if (method === "apt.install") return;
           // Dropping the parent would stop unrelated PTYs. Drain one reply so
           // transferProject can abort staging with its token, or confirm a commit
           // that was already sent. Keep the normal timeout and response checks.
@@ -1049,6 +1110,12 @@ export class SSHConnection {
   #pump() {
     if (this.#active || this.#error || !this.#queue.length) return;
     const entry = (this.#active = this.#queue.shift()!);
+    // The Runner owns the package transaction. Do not cut its SSH channel on a
+    // client deadline while maintainer scripts or triggers may still be running.
+    if (entry.method === "apt.install") {
+      this.#child!.stdin.write(entry.line);
+      return;
+    }
     const timer = setTimeout(
       () => this.#fail(new Error("SSH Runner request timed out.")),
       entry.method === "initialize"
@@ -1056,6 +1123,7 @@ export class SSHConnection {
         : // Rehashing a deployment on a Jetson SD card may take minutes.
           [
               "artifact.status",
+              "apt.inspect",
               "artifact.begin",
               "artifact.commit",
               "project.status",

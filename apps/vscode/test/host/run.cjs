@@ -1300,9 +1300,8 @@ async function test() {
   checks.push("release source navigation to YAML line 36");
   if (!expected.restricted) {
     const root = join(dirname(__dirname), "workspace");
-    const lab = join(dirname(__dirname), "lab");
     const manifest = join(root, "jetanvil.workspace.yaml");
-    const source = join(lab, "jetanvil.workspace.yaml");
+    const source = join(dirname(__dirname), "lab.yaml");
     // Deliver the fixture's initial file events before switching profiles. Otherwise
     // a late create notification can invalidate an in-flight workspace inspection.
     const watcher = vscode.workspace.createFileSystemWatcher("**/jetanvil.workspace.yaml");
@@ -1311,7 +1310,6 @@ async function test() {
       if (uri.fsPath === manifest) created = true;
     });
     try {
-      cpSync(lab, root, { recursive: true, filter: (file) => file !== source });
       cpSync(source, manifest);
       await waitFor(() => created, "workspace manifest creation");
     } finally {
@@ -1344,8 +1342,9 @@ async function test() {
     const metrics = join(root, "metrics", "jetanvil.yaml");
     const contents = readFileSync(metrics);
     await command("switchProfile", "development");
+    await waitFor(() => api.getState()?.foundation?.profile === "development", "return to development");
     await command("selectMember", "dashboard");
-    assert.equal(api.getState()?.foundation?.alias, "dashboard");
+    await waitFor(() => api.getState()?.foundation?.alias === "dashboard", "active dashboard member");
     assert.equal(api.getState()?.foundation?.profile, "development");
     unlinkSync(metrics);
     await waitFor(() => api.getState()?.issues?.length && !api.getState().foundation, "deleted member");

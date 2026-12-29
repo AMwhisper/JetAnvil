@@ -49,16 +49,16 @@ export function planPythonEnvironment(
   const block = (blocked: string) => ({ ...plan, blocked });
   if (requirements.length > 128 || requirements.some((r) => r.length > 256))
     return block("Select up to 128 Python packages with at most 256 characters per requirement.");
-  // A conflict confined to a different isolated member must not block this one.
+  // APT and unrelated isolated environments have separate approval and conflict checks.
   const local = analyzeDependencies([request]).find(
-    (row) => row.status === "Conflict" || row.status === "Blocked",
+    (row) => row.key.startsWith("python:") && (row.status === "Conflict" || row.status === "Blocked"),
   );
   if (local) return block(local.key + " · " + local.reason);
   const shared = workspace.find(
     (row) =>
       row.status === "Blocked" &&
       (row.key.startsWith("platform:") ||
-        row.requirements.some((r) => r.owner === owner && r.scope === "device")),
+        row.requirements.some((r) => r.kind === "python" && r.owner === owner && r.scope === "device")),
   );
   if (shared) return block(shared.key + " · " + shared.reason);
   if (policy.strategy !== "native") return block("Container Python environments require a separate runtime.");

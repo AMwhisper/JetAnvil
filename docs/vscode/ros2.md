@@ -21,7 +21,7 @@ npm run --silent inspect -- --discover examples/ros2/workspace
 
 ## 构建和部署
 
-在 Linux 扩展宿主机上提前准备 ROS 2、colcon、CMake、编译器、ament、rosidl 生成器和 Python 打包工具。SSH 主机需要对应的 ROS 2 运行库、rclpy 和应用的外部依赖。示例在 Ubuntu 22.04、系统 Python 3.10 和 `/opt/ros/humble` 上验证。扩展不运行 `rosdep install`，也不自动安装 APT 包。
+在 Linux 扩展宿主机上提前准备 ROS 2、colcon、CMake、编译器、ament、rosidl 生成器和 Python 打包工具。SSH 主机需要对应的 ROS 2 运行库、rclpy 和应用的外部依赖。示例在 Ubuntu 22.04、系统 Python 3.10 和 `/opt/ros/humble` 上验证。扩展不会运行 `rosdep install`。从 0.2.31 起，可将已核实的设备包显式声明为 [APT 依赖](apt.md)，在确认后安装。
 
 1. 选择 [sensors](../../examples/ros2/workspace/jetanvil.yaml)。检查 **File preview**、**Project build** 和脚本，再点击 **Build Project**。脚本使用扩展宿主机账号的权限。构建使用选中源码的临时副本，不要求先连接 SSH。
 2. 查看 **Build log** 和 **Build artifacts**。colcon 仅选择已检查的包目录和包名，使用 `--merge-install` 和 `--executor sequential`。安装树需要包含每个包的 ament 索引和 `share/<包名>/package.xml`。扩展会排除生成的安装入口脚本和 Python 缓存，拒绝包含构建临时目录的产物。依赖自行编写的环境钩子或固定路径的包需要单独适配。

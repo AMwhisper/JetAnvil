@@ -65,3 +65,11 @@ export {
 } from "./workspace.ts";
 export { checkDeploymentDirectory } from "./deployment-path.ts";
 export { planPythonEnvironment, type PythonEnvironmentPlan } from "./python-environment.ts";
+export {
+  isAptPackageName,
+  isDebianVersion,
+  compareDebianVersions,
+  parseAptConstraints,
+  aptConstraintsCompatible,
+} from "./apt-version.ts";
+export { planAptEnvironment, type AptEnvironmentPlan } from "./apt.ts";

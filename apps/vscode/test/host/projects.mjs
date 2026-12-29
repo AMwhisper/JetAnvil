@@ -15,6 +15,7 @@ export async function prepareProjects(
   diagnostics,
   builds,
   ros2,
+  apt,
 ) {
   if (roots.length !== 2 || !/\/jetanvil-loopback-[^/]+\/remote-home$/.test(remote))
     throw Error("Use the isolated SSH test with exactly two project roots.");
@@ -104,6 +105,7 @@ export async function prepareProjects(
       };
       config.debug = { type: "pdb", mode: "launch", terminal: true };
     }
+    if (apt) config = configureApt(config, index, apt);
     writeFileSync(join(dir, "jetanvil.yaml"), JSON.stringify(config));
   }
   const checks = { intervalSeconds: 1, timeoutSeconds: 20, retries: 2 };
@@ -127,6 +129,13 @@ export async function prepareProjects(
       devices: { edge: { target: { hardware: "jetson-orin-nano-series", minMemoryMiB: 8192 } } },
       defaultProfile: "development",
       profiles: {
+        ...(apt === "private" &&
+          Object.fromEntries(
+            ["conflict", "readonly", "base"].map((name) => [
+              name,
+              { device: "edge", members: { first: name, second: name } },
+            ]),
+          )),
         ...(builds &&
           !ros2 && {
             archive: { device: "edge", members: { first: "orin-nano-dev", second: "archive" } },
@@ -183,5 +192,44 @@ function configureBuilds(config, index, selected) {
         },
       },
     },
+  };
+}
+
+// Reviewed APT requirements for disposable copies. Never map imports to system packages by guesswork.
+function configureApt(config, index, mode) {
+  const { version, project, adapters, interfaces, files, deployment, target, environment } = config;
+  target.architecture = process.arch === "arm64" ? "arm64" : "amd64";
+  const requirement = (name, version) => ({ kind: "apt", name, version });
+  const defaults = { target, files, deployment };
+  const scenario = (name) => {
+    if (mode === "host")
+      return {
+        dependencies: {
+          run: [
+            requirement("python3", ">=3.10"),
+            requirement("ros-humble-rclpy", ">=3"),
+            ...(index ? [requirement("ros-humble-geometry-msgs", ">=4")] : []),
+          ],
+        },
+      };
+    const constraint = index ? (name === "conflict" ? "<<1.0" : "<<2.0") : ">=1.0";
+    return {
+      isolation: { system: { allowChanges: !(index && name === "readonly") } },
+      dependencies: {
+        build: [requirement("test-build-only")],
+        run: [requirement("ja-shared", constraint)],
+        ...(!index && name === environment && { deploy: [requirement("ja-camera", "=1.2-1")] }),
+      },
+    };
+  };
+  const names = mode === "host" ? [environment] : [environment, "base", "readonly", "conflict"];
+  return {
+    version,
+    project,
+    adapters,
+    interfaces,
+    defaults,
+    defaultEnvironment: environment,
+    environments: Object.fromEntries(names.map((name) => [name, scenario(name)])),
   };
 }

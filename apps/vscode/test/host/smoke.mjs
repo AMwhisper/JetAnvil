@@ -65,6 +65,7 @@ async function prepareSmoke() {
   mkdirSync(dir("workspace"));
   let counts;
   const services = process.env.JETANVIL_SERVICE_TEST;
+  const apt = process.env.JETANVIL_APT_TEST;
   const ros2 = process.env.JETANVIL_BUILD_TEST === "ros2";
   const builds = ros2 || process.env.JETANVIL_BUILD_TEST === "1";
   const echoPort = Number(process.env.JETANVIL_FILE_ECHO) || undefined;
@@ -91,7 +92,9 @@ async function prepareSmoke() {
       diagnostics,
       builds,
       ros2,
+      apt,
     );
+    if (apt) copyFileSync(new URL("./apt.cjs", import.meta.url), dir("driver/apt.cjs"));
     if (ros2) copyFileSync(new URL("./ros2.cjs", import.meta.url), dir("driver/ros2.cjs"));
     if (builds) copyFileSync(new URL("./builds.cjs", import.meta.url), dir("driver/builds.cjs"));
     if (echoPort)
@@ -104,10 +107,12 @@ async function prepareSmoke() {
     if (processes) copyFileSync(new URL("./processes.cjs", import.meta.url), dir("driver/processes.cjs"));
     copyFileSync(new URL("./projects.cjs", import.meta.url), dir("driver/projects.cjs"));
   } else {
-    cpSync(join(root, "examples/workspace"), dir("lab"), {
-      recursive: true,
-      filter: (source) => !source.endsWith(".ts"),
-    });
+    // Stage the members before VS Code starts watching. Recursive directory
+    // creation can deliver member events after the workspace manifest event.
+    const lab = join(root, "examples/workspace");
+    for (const member of ["dashboard", "metrics"])
+      cpSync(join(lab, member), dir("workspace/" + member), { recursive: true });
+    copyFileSync(join(lab, "jetanvil.workspace.yaml"), dir("lab.yaml"));
     copyFileSync(join(example, "jetanvil.yaml"), dir("workspace/jetanvil.yaml"));
     if (sshConfig && !restricted) {
       // Exercise staging on a project which cannot inherit the example's
@@ -131,6 +136,7 @@ async function prepareSmoke() {
     counts,
     builds,
     ros2,
+    apt,
     services: !!services,
     echoPort,
     diagnostics,

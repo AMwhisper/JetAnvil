@@ -1,4 +1,5 @@
 import type {
+  AptPlan,
   ArtifactPlan,
   ArtifactRole,
   ArtifactSource,
@@ -120,6 +121,7 @@ export type Discovery = {
     | "service"
     | "files"
     | "environment"
+    | "apt"
     | "engine"
     | "deployment"
     | "image"
@@ -457,7 +459,18 @@ export type ForwardingView = {
 export type ForwardPortMessage =
   | { type: "forwardPort"; action: "start"; localPort: number; remotePort: number }
   | { type: "forwardPort"; action: "stop"; localPort: number };
+export type AptMessage =
+  { type: "aptAction"; action: "check" } | { type: "aptAction"; action: "install"; digest: string };
+export type AptView = {
+  declarations: { name: string; owner: string; phase: string; version?: string; allowChanges: boolean }[];
+  status: "empty" | "unchecked" | "checking" | "installing" | "error" | AptPlan["status"];
+  plan?: AptPlan;
+  error?: string;
+  installBlocked?: string;
+  installed?: { name: string; version: string }[];
+};
 export type ExplorerView = {
+  apt?: AptView;
   files?: RemoteFilesView;
   forwarding?: ForwardingView;
   focusDiagnostics?: number;
@@ -564,6 +577,7 @@ export type ViewMessage =
   | OrchestrationMessage
   | AcknowledgeAlertMessage
   | ReleaseMessage
+  | AptMessage
   | EnvironmentMessage
   | MonitorMessage
   | ExplorerMessage

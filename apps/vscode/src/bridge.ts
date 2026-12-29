@@ -118,6 +118,13 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
         return { type, action, key, releaseId };
       break;
     }
+    case "aptAction": {
+      const { action, digest } = raw as Record<string, unknown>;
+      if (action === "check") return { type, action };
+      if (action === "install" && typeof digest === "string" && /^[a-f0-9]{64}$/.test(digest))
+        return { type, action, digest };
+      break;
+    }
     case "environmentAction": {
       const { action, key, source, digest } = raw as Record<string, unknown>;
       if (!isProjectKey(key)) return;

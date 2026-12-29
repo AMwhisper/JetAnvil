@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=../../../contracts/project/v2.schema.json
+version: 2
+project: {id: "3ffa2cb7-3956-4bf3-b02f-b213de986478", name: reporter}
+defaultEnvironment: desktop
+defaults:
+  isolation: {system: {allowChanges: false}}
+  dependencies:
+    run:
+      - {kind: apt, name: python3, version: ">=3.8,<<4"}
+    deploy:
+      - {kind: apt, name: coreutils}
+  runtime: {type: python, entry: report.py}
+environments:
+  desktop: {target: {architecture: amd64}}
+  orin: {target: {architecture: arm64}}
+  legacy:
+    target: {architecture: amd64}
+    dependencies:
+      run:
+        - {kind: apt, name: python3, version: "<<3.10"}

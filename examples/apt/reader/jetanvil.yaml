@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=../../../contracts/project/v2.schema.json
+version: 2
+project: {id: "8429697a-f83f-4e03-aba3-85796dd6cfff", name: reader}
+defaultEnvironment: desktop
+defaults:
+  isolation: {system: {allowChanges: false}}
+  dependencies:
+    run:
+      - {kind: apt, name: python3, version: ">=3.10"}
+  runtime: {type: python, entry: read.py}
+environments:
+  desktop: {target: {architecture: amd64}}
+  orin: {target: {architecture: arm64}}

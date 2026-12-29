@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=../../contracts/workspace/v1.schema.json
+version: 1
+workspace: {id: "dff2d05f-b960-46c7-a6ab-61d62154b981", name: native-lab}
+projects:
+  reader: {projectId: "8429697a-f83f-4e03-aba3-85796dd6cfff", path: reader}
+  reporter: {projectId: "3ffa2cb7-3956-4bf3-b02f-b213de986478", path: reporter}
+devices:
+  desktop: {displayName: Ubuntu workstation, target: {architecture: amd64}}
+  edge: {displayName: Orin Nano 8GB, target: {hardware: jetson-orin-nano-series, architecture: arm64}}
+defaultProfile: workstation
+profiles:
+  workstation: {device: desktop, members: {reader: desktop, reporter: desktop}}
+  conflict: {device: desktop, members: {reader: desktop, reporter: legacy}}
+  orin: {device: edge, members: {reader: orin, reporter: orin}}

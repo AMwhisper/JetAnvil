@@ -107,7 +107,7 @@ class RestrictedServer(paramiko.ServerInterface):
 
 
 def serve(connection, host_key, client_key, remote, resources, trace, services, echo):
-    bootstrap, command, expected = resources
+    bootstrap, command, expected, *isolated = resources
     def video_event(*fields):
         # The driver checks independent byte counts and hashes. Keep RGB data,
         # file paths, inference coordinates and SSH session tokens out of this log.
@@ -157,7 +157,7 @@ def serve(connection, host_key, client_key, remote, resources, trace, services, 
                 env=child_env,
             ) as process:
                 try:
-                    process.stdin.write(data)
+                    process.stdin.write(isolated[0] if isolated else data)
                     frame = hashlib.sha256()
                     transcript = hashlib.sha256()
                     while raw := stream.readline(512 * 1024 + 1):
@@ -205,6 +205,8 @@ def serve(connection, host_key, client_key, remote, resources, trace, services, 
                             size = len(base64.b64decode(params["data"], validate=True))
                             with (remote.parent / "chunks").open("a") as record:
                                 record.write(f"{params['role']} {params['offset']} {size}\n")
+                        if not isolated and method == "apt.install":
+                            raise AssertionError("Loopback installations require a private APT root.")
                         process.stdin.write(raw)
                         process.stdin.flush()
                         result = process.stdout.readline(8 * 1024 * 1024 + 1)
@@ -355,6 +357,8 @@ def main():
     parser.add_argument("--projects", nargs="*", metavar="ROOT",
                         help="test two project copies from the VSIX on the loopback host")
     parser.add_argument("--processes", action="store_true", help="exercise interactive PTYs with --projects")
+    parser.add_argument("--apt", action="store_true", help="exercise an offline, unprivileged APT database")
+    parser.add_argument("--apt-check", action="store_true", help="check installed Ubuntu ROS packages read-only")
     parser.add_argument("--ros2", action="store_true", help="build a trusted Python client and ROS 2 workspace")
     parser.add_argument("--builds", action="store_true", help="run trusted Python and CMake builds in project copies")
     parser.add_argument("--remote-files", action="store_true", help="test file transfers and loopback forwarding")
@@ -362,6 +366,9 @@ def main():
     parser.add_argument("--orchestration", action="store_true", help="exercise service health and dependency recovery")
     parser.add_argument("--services", action="store_true", help="test two temporary systemd user units with --projects")
     args = parser.parse_args()
+    if (args.apt or args.apt_check) and (args.projects is None or (args.apt and args.apt_check) or
+                                       args.ros2 or args.builds or args.processes or args.services or args.remote_files):
+        parser.error("Use one APT mode with --projects and no other project tests")
     if args.ros2 and (args.projects is None or args.builds or args.processes or args.services or args.remote_files):
         parser.error("--ros2 requires --projects and cannot use other project tests")
     if args.builds and (args.projects is None or args.processes or args.services or args.remote_files):
@@ -425,6 +432,14 @@ Host ja-loopback ja-untrusted
         env.pop("JETANVIL_DIAGNOSTIC_TEST", None)
         env.pop("JETANVIL_FILE_ECHO", None)
         env.pop("JETANVIL_BUILD_TEST", None)
+        env.pop("JETANVIL_APT_TEST", None)
+        if args.apt:
+            sys.path.insert(0, str(HERE))
+            import apt_fixture
+            resources = (*resources, apt_fixture.isolated_bundle(resources[2], apt_fixture.create(root)))
+            env["JETANVIL_APT_TEST"] = "private"
+        elif args.apt_check:
+            env["JETANVIL_APT_TEST"] = "host"
         if args.builds or args.ros2:
             env["JETANVIL_BUILD_TEST"] = "ros2" if args.ros2 else "1"
         if args.diagnostics:

@@ -17,6 +17,8 @@
     "vscode:video": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --video",
     "vsix": "npm run vsix -w ./apps/vscode",
     "vscode:smoke": "node apps/vscode/test/host/smoke.mjs",
+    "vscode:apt": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --apt --projects",
+    "vscode:apt-check": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --apt-check --projects",
     "vscode:ros2": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --ros2 --projects",
     "vscode:builds": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --builds --projects",
     "vscode:remote-files": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --remote-files --projects",

@@ -1378,3 +1378,63 @@ it("does not expose file or port snapshots in untrusted or disconnected views", 
   }
   expect(render()).not.toContain("Port forwarding");
 });
+
+const aptPreview: NonNullable<ExplorerView["apt"]> = {
+  status: "missing",
+  declarations: [
+    { name: "libdemo", owner: "clock · dev", phase: "run", version: ">=1", allowChanges: true },
+    { name: "libdemo", owner: "counter · dev", phase: "deploy", version: "<<2", allowChanges: true },
+    { name: "cmake", owner: "counter · dev", phase: "build", allowChanges: false },
+  ],
+  plan: {
+    status: "missing",
+    architecture: "amd64",
+    digest: "d".repeat(64),
+    packages: [{ name: "libdemo", candidate: "1.2-1", status: "missing" }],
+    install: [
+      { name: "libdemo", version: "1.2-1" },
+      { name: "libbase", version: "2:3.0~rc1" },
+    ],
+  },
+};
+
+it("shows a single device APT plan with both owners, indirect pins and build host scope", () => {
+  const html = render({ apt: aptPreview });
+  for (const label of [
+    "System packages",
+    "Shared across active projects",
+    "counter · dev · deploy",
+    "clock · dev · run",
+    "Build host only",
+    "cmake",
+    "libbase=2:3.0~rc1",
+    "Indirect dependency",
+    "Install missing (2)",
+    "Package scripts can run as root",
+  ])
+    expect(html).toContain(label);
+  expect(html.match(/>System packages</g)).toHaveLength(1);
+  expect(html).not.toContain(aptPreview.plan!.digest);
+  expect(render({ apt: aptPreview }, { discovery: { allowed: false, devices: [] } })).not.toContain(
+    "System packages",
+  );
+});
+
+it("keeps device-wide APT installs out of unavailable, busy and read-only states", () => {
+  const policy = render({ apt: { ...aptPreview, installBlocked: "Require both projects to opt in." } });
+  expect(policy).toContain("Require both projects to opt in.");
+  expect(policy).not.toContain("Install missing");
+  const blocked = render({
+    apt: { ...aptPreview, status: "blocked", plan: undefined, error: "Conflicting <versions>" },
+  });
+  expect(blocked).toContain("Conflicting &lt;versions&gt;");
+  expect(blocked).not.toContain("Install missing");
+  expect(render({ apt: aptPreview }, { dirty: true })).toContain('disabled="">Install missing');
+  expect(render({ apt: aptPreview }, { ssh: { connected: false } })).toContain('disabled="">Install missing');
+  const busy = render(
+    { apt: { ...aptPreview, status: "installing" } },
+    { discovery: { busy: "apt", allowed: true, devices: [] } },
+  );
+  expect(busy).toContain("Waiting for APT to finish");
+  expect(busy).not.toMatch(/>Cancel<|Install missing/);
+});

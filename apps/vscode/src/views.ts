@@ -294,6 +294,19 @@ function targetRows(state: ViewState) {
               f.explorer.rows.length + (f.explorer.rows.length === 1 ? " environment" : " environments"),
               "deviceExplorer",
             ),
+            ...(f.explorer.apt?.declarations.length
+              ? [
+                  item(
+                    "apt",
+                    "System Packages",
+                    "package",
+                    "APT · " + (f.explorer.apt.installBlocked ? "read-only" : f.explorer.apt.status),
+                    "deviceExplorer",
+                    [],
+                    f.explorer.apt.error ?? f.explorer.apt.installBlocked,
+                  ),
+                ]
+              : []),
             ...f.explorer.rows.map((row) => {
               const release = row.error
                 ? "Check failed"
@@ -657,6 +670,7 @@ export class NativeViews {
         {
           inspect: "Inspecting device",
           environment: "Preparing Python environment",
+          apt: "Managing system packages",
           explorer: "Checking project releases",
           service: "Managing background service",
           files: "Accessing remote files",

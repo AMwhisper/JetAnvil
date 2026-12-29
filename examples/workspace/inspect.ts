@@ -9,6 +9,7 @@ import { inspectRosWorkspace, previewFiles } from "@jetanvil/discovery";
 import { projectInputs } from "@jetanvil/discovery/deployment";
 import {
   analyzeDependencies,
+  planAptEnvironment,
   checkLock,
   generateLock,
   isolationPlan,
@@ -127,12 +128,16 @@ async function inspect() {
     const environments = [];
     for (const [i, entry] of entries.entries()) {
       const plan = plans[i];
-      const assessment = analyzeDependencies([
+      const requests = [
         { projectId: project.id ?? project.name, environment: entry.name, settings: entry.settings },
-      ]);
+      ];
+      const assessment = analyzeDependencies(requests);
+      const apt = planAptEnvironment(requests);
+      if (apt.blocked) process.exitCode = 1;
       environments.push({
         ...summary(project, entry),
         dependencies: assessment,
+        ...(apt.declarations.length && { apt }),
         origins: entry.origins,
         registry: plan?.ok
           ? { install: plan.install.length, reuse: plan.reuse.length, warnings: plan.warnings }
@@ -155,6 +160,17 @@ async function inspect() {
     process.exitCode = 1;
   const members = [];
   const issues = [...plan.issues];
+  const apt = planAptEnvironment(
+    plan.members.map(({ project, environment }) => ({
+      projectId: project.id!,
+      environment: environment.name,
+      settings: environment.settings,
+    })),
+  );
+  if (apt.blocked) {
+    process.exitCode = 1;
+    issues.push({ path: "/projects", code: "apt", message: apt.blocked });
+  }
   for (const { alias, project, environment } of plan.members) {
     const inspection = await inspectFiles(roots.get(alias)!, environment);
     if ("rosIssue" in inspection)
@@ -172,6 +188,7 @@ async function inspect() {
     issues,
     members,
     dependencies,
+    ...(apt.declarations.length && { apt }),
   };
 }
 

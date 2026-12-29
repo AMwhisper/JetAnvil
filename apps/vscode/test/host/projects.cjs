@@ -60,6 +60,8 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
       true,
     );
   }
+  const aptTest = expected.apt && require("./apt.cjs")({ state, command, expected, checks, home, waitFor });
+  if (aptTest) await aptTest.check();
   const preview = async () => {
     const before = wire();
     const plan = await command("projectPreview", { directory: "/ignored" });
@@ -91,7 +93,7 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   const deploy = async (key, plan) => {
     const bytes = plan.needed.reduce((n, i) => n + plan.files[i].size, 0);
     const before = wire();
-    const result = await confirm();
+    const result = await (aptTest && key === "first" ? aptTest.deploy(confirm) : confirm());
     assert(result?.current, JSON.stringify(view()));
     assert.equal(wire() - before, bytes);
     assert.deepEqual(result.uploaded, plan.needed);
@@ -146,6 +148,7 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
     assert.equal((await preview()).current, true);
     assert.equal(await command("projectDeploy"), undefined);
   }
+  if (aptTest) return aptTest.verify();
   if (expected.echoPort)
     return require("./remote-files.cjs")({
       api,

@@ -2,6 +2,7 @@
 import type { EnvironmentPatchV2, PackageRequirement, Dependencies } from "@jetanvil/contracts";
 import { createHash } from "node:crypto";
 import { canonical } from "./registry.ts";
+import { aptConstraintsCompatible, isAptPackageName, parseAptConstraints } from "./apt-version.ts";
 
 export type EnvironmentRequest = {
   projectId: string;
@@ -14,13 +15,15 @@ type Requirement = PackageRequirement & {
   phase: keyof Dependencies;
   owner: string;
   protected: boolean;
-  scope: "environment" | "device" | "overlay" | "container" | "private" | "system-site";
+  scope: "environment" | "device" | "build-host" | "overlay" | "container" | "private" | "system-site";
 };
 export type DependencyAssessment = {
   key: string;
   requirements: Requirement[];
   status: "Unresolved" | "Isolated" | "Needs review" | "Conflict" | "Blocked";
   reason: string;
+  /** Only present on a well-formed APT group with compatible bounds. */
+  aptConstraints?: string[];
 };
 
 export function isolationPlan(settings: EnvironmentPatchV2) {
@@ -103,10 +106,49 @@ function overlap(requirements: Pick<Requirement, "kind" | "version">[]): "unknow
 
 /** Reuse the declaration comparator for numeric releases. pip checks other PEP 440 forms. */
 export function conflictsWithPythonVersion(bounds: string, version: string) {
-  return overlap([
-    { kind: "python", version: bounds },
-    { kind: "python", version: "==" + version.split("+", 1)[0] },
-  ]) === "empty";
+  return (
+    overlap([
+      { kind: "python", version: bounds },
+      { kind: "python", version: "==" + version.split("+", 1)[0] },
+    ]) === "empty"
+  );
+}
+
+function assessApt(key: string, requirements: Requirement[]): DependencyAssessment {
+  const row = { key, requirements };
+  const review = (reason: string): DependencyAssessment => ({ ...row, status: "Needs review", reason });
+  const constraints = new Set<string>();
+  for (const item of requirements) {
+    if (!isAptPackageName(item.name))
+      return review("Invalid APT package name. Use a native package name without flags or suffixes.");
+    if (item.scope === "container")
+      return review("Container APT dependencies require a separate image. Host changes are unavailable.");
+    const terms = parseAptConstraints(item.version);
+    if (!terms)
+      return review(
+        "Unsupported Debian version. Use a version or comma-separated =, >=, <=, >> or << bounds.",
+      );
+    for (const term of terms) constraints.add(term);
+    if (constraints.size > 32) return review("Select at most 32 distinct bounds per APT package.");
+  }
+  const aptConstraints = [...constraints].sort();
+  const host = requirements[0]!.scope === "build-host";
+  return aptConstraintsCompatible(aptConstraints)
+    ? {
+        ...row,
+        status: "Unresolved",
+        aptConstraints,
+        reason: host
+          ? "Check this build dependency on the extension host."
+          : "Check installed versions and candidates on the SSH host.",
+      }
+    : {
+        ...row,
+        status: "Blocked",
+        reason: host
+          ? "Conflicting APT versions on the build host."
+          : "Conflicting APT versions on the shared device. Review the listed projects.",
+      };
 }
 
 /** Evaluate all selected and protected environments together. Do not upgrade a shared package to repair one request. */
@@ -128,9 +170,17 @@ export function analyzeDependencies(requests: readonly EnvironmentRequest[]): De
       for (const item of request.settings.dependencies?.[phase] ?? []) {
         const normalized =
           item.kind === "python" ? item.name.toLowerCase().replace(/[-_.]+/g, "-") : item.name;
-        const key = item.kind + ":" + normalized;
+        // A local build and the SSH deployment can have different package universes.
+        const buildHost = item.kind === "apt" && phase === "build";
+        const key = (buildHost ? "build:" : "") + item.kind + ":" + normalized;
         const group = rows.get(key) ?? [];
-        group.push({ ...item, phase, owner, scope: scope(plan, item.kind), protected: !!request.protected });
+        group.push({
+          ...item,
+          phase,
+          owner,
+          scope: buildHost ? "build-host" : scope(plan, item.kind),
+          protected: !!request.protected,
+        });
         rows.set(key, group);
       }
     }
@@ -147,6 +197,10 @@ export function analyzeDependencies(requests: readonly EnvironmentRequest[]): De
       });
   }
   for (const [key, requirements] of [...rows].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (requirements[0]!.kind === "apt") {
+      result.push(assessApt(key, requirements));
+      continue;
+    }
     const overall = overlap(requirements);
     const scopes = Map.groupBy(requirements, (r) => (r.scope === "device" ? "device" : r.owner));
     const collisions = [...scopes.values()].filter((items) => overlap(items) === "empty");

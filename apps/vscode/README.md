@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-Version 0.2.30 adds ROS 2 workspace discovery, package ordering, colcon builds and per-release runtime environments for Project v2. Python wheel, CMake and custom builds remain available. Build on the Linux extension host, then preview and publish sources and artifacts together over SSH. Device Explorer provides file browsing, verified uploads and downloads, and TCP port forwarding. Check host load, clocks, temperature and power without running inference. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
+Version 0.2.31 adds shared APT package checks, conflict protection and approved automatic installation for Project v2. Use Device Explorer to compare the packages required by your active projects. ROS 2 workspaces support package ordering, colcon builds and per-release runtime environments. Python wheel, CMake and custom builds remain available. Build on the Linux extension host, then preview and publish sources and artifacts together over SSH. Device Explorer provides file browsing, verified uploads and downloads, and TCP port forwarding. Check host load, clocks, temperature and power without running inference. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
 
 ## Choose a workspace
 
@@ -10,6 +10,7 @@ Open the repository root in a trusted VS Code window and run **JetAnvil: Open Je
 
 | Goal | Workspace manifest | Environment |
 | --- | --- | --- |
+| [Check shared APT packages](#check-shared-apt-packages) | `examples/apt/jetanvil.workspace.yaml` | Select `workstation` for Ubuntu amd64, `orin` for ARM64 or `conflict` for a version conflict. All three are read-only |
 | [Build and share ROS 2 interfaces](#build-and-share-ros-2-interfaces) | `examples/ros2/jetanvil.workspace.yaml` | Select `lab`. Use ROS 2 Humble on both hosts and colcon on the extension host |
 | [Build Python, CMake and custom projects](#build-a-project) | `examples/builds/jetanvil.workspace.yaml` | Use `development` for a wheel and an executable, then `archive` for a ZIP file |
 | [Diagnose service faults](#diagnose-application-health) | `examples/diagnostics/jetanvil.workspace.yaml` | The `development` profile uses a local HTTP server and a heartbeat from its consumer |
@@ -30,6 +31,15 @@ If a workspace root or the folder containing the VS Code workspace file already 
 Run **JetAnvil: Import Existing Projects** and select one or more project roots. The extension inspects source files and manifests without running project scripts. Python and ROS 2 metadata inspection uses the host's `/usr/bin/python3` 3.10 or later. Review warnings and dependency evidence in **Output → JetAnvil** and inspect the proposed YAML in a read-only editor.
 
 Choose **Create File** for each file you want to save. For multiple projects, choose a directory for the workspace manifest and review it separately. Canceling a later prompt keeps any files you have already approved. Existing v2 files are reused. Existing v1 files get an upgrade preview only. Preserve the original v1 file to keep using its inference workflow.
+
+## Check shared APT packages
+
+1. Open `examples/apt/jetanvil.workspace.yaml` and select **Target → Device Explorer → System packages**. Both members declare `python3`. Switch to the `conflict` profile to see which constraints disagree. No SSH connection is needed for this check.
+2. Return to the profile matching your target and connect over SSH. **Check packages** uses the device's installed packages and current APT indexes. Review the installed and candidate versions, project names, dependency phases and every proposed package, including indirect dependencies.
+3. To enable changes in your own projects, set `isolation.system.allowChanges: true` for every member requesting a missing package. Frozen environments stay read-only. Choose **Install missing** and review the SSH host and versions. **Cancel** is the default. New packages may run privileged scripts. Only use trusted projects, devices and sources.
+4. JetAnvil can also offer to prepare missing packages when deploying files with `deploy` dependencies or launching applications with `run` dependencies. Installation needs separate approval and a root SSH account or non-interactive sudo that permits the APT command with `DEBIAN_FRONTEND` preserved. JetAnvil requests no password.
+
+Only explicit `kind: apt` entries in `deploy`, `run` and `verify` enter the shared device plan. Build requirements stay on the extension host. The proposed transaction must add packages without replacing, upgrading, downgrading or removing installed versions. System packages persist across release rollbacks. See the [APT guide](https://github.com/AMwhisper/JetAnvil/blob/main/docs/vscode/apt.md) for supported versions, troubleshooting and the rootless `npm run vscode:apt` test.
 
 ## Build and share ROS 2 interfaces
 

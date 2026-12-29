@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import type { ExplorerRow, ExplorerView, ProcessView, ViewMessage, ViewState } from "../src/protocol.ts";
 import { DiscoveryControl } from "./device.tsx";
 import { ServiceAlerts } from "./diagnostics.tsx";
+import { SystemPackages } from "./apt.tsx";
 import { PythonEnvironment } from "./environment.tsx";
 import { PortForwarding } from "./forwarding.tsx";
 import { DeviceMonitor } from "./monitor.tsx";
@@ -555,6 +556,14 @@ export function DeviceExplorer({
         {connected && <ServiceAlerts explorer={explorer} disabled={disabled} send={send} />}
         {connected && explorer.monitor && (
           <DeviceMonitor key={ssh.host} monitor={explorer.monitor} send={send} />
+        )}
+        {explorer.apt && (
+          <SystemPackages
+            apt={explorer.apt}
+            connected={connected}
+            disabled={disabled || state.dirty}
+            send={send}
+          />
         )}
         {connected && explorer.forwarding && (
           <PortForwarding

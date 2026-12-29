@@ -42,6 +42,8 @@ FORMAT = (r"${Package}\t${Version}\t${Architecture}\t${db:Status-Status}\t"
 DISCOVER = "device.discover"
 INSPECT = "device.inspect"
 DEVICE_SAMPLE = "device.sample"
+APT_INSPECT = "apt.inspect"
+APT_INSTALL = "apt.install"
 ENV_INSPECT = "environment.inspect"
 ENV_INSTALL = "environment.install"
 ENV_RESOLVE = "environment.resolve"
@@ -99,7 +101,8 @@ METHODS = [DISCOVER, INSPECT]
 if BUNDLE is not None:
     METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS, *ENGINE_METHODS, *DEPLOY_METHODS, DEPLOY_FRAME,
                     *VIDEO_METHODS, *PROJECT_METHODS, *PROCESS_METHODS, PROJECT_INSPECT, DEVICE_SAMPLE,
-                    ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE, *RELEASE_METHODS, *SERVICE_METHODS, *FILES_METHODS))
+                    ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE, *RELEASE_METHODS, *SERVICE_METHODS, *FILES_METHODS,
+                    APT_INSPECT, APT_INSTALL))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -3061,6 +3064,271 @@ class VideoJob(DeploymentJob):
                 "resultSha256": hashlib.sha256(canonical(record)).hexdigest(), **record["summary"]}
 
 
+# APT operates on the SSH device as a whole. Neither project files nor the RPC
+# can supply a repository, path, package file, command line or privilege adapter.
+APT_GET = ("/usr/bin/apt-get",)
+APT_CACHE = ("/usr/bin/apt-cache",)
+APT_DPKG_QUERY = ("/usr/bin/dpkg-query",)
+# With sudo's default env_reset, a plain environment assignment can disappear.
+APT_PRIVILEGE = () if os.geteuid() == 0 else ("/usr/bin/sudo", "-n", "--preserve-env=DEBIAN_FRONTEND", "--")
+APT_NAME = re.compile(r"[a-z0-9][a-z0-9+.-]{0,126}[a-z0-9.]")
+APT_CONSTRAINT = re.compile(r"(>=|<=|<<|>>|=)(.+)")
+APT_OPERATOR = {">=": "ge", "<=": "le", "<<": "lt", ">>": "gt", "=": "eq"}
+APT_FORMAT = r"${db:Status-Abbrev}\t${Package}\t${Architecture}\t${Version}\n"
+APT_READ = ("-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache=")
+
+
+class AptError(Exception):
+    messages = {
+        -32050: "APT or dpkg information unavailable. Check the package database on the device.",
+        -32051: "The APT plan changed or is blocked. Review the current plan before installing.",
+        -32052: "Installing APT packages requires root or non-interactive sudo on the device.",
+        -32053: "APT installation or verification failed. Check the device before retrying.",
+        -32054: "The package manager is busy. Wait for it to finish and review the plan again.",
+    }
+
+    def __init__(self, code):
+        super().__init__(self.messages[code])
+        self.code = code
+
+
+def apt_version(value):
+    if not isinstance(value, str) or not 1 <= len(value) <= 128:
+        return False
+    epoch, colon, rest = value.partition(":")
+    if colon:
+        if not re.fullmatch(r"[0-9]+", epoch) or int(epoch) > 2147483647:
+            return False
+    else:
+        rest = value
+    upstream, dash, revision = rest.rpartition("-")
+    if dash and not re.fullmatch(r"[A-Za-z0-9.+~]+", revision):
+        return False
+    return bool(re.fullmatch(r"[0-9][A-Za-z0-9.+:~-]*", upstream if dash else rest))
+
+
+def apt_params(method, params):
+    keys = {"requirements", "digest"} if method == APT_INSTALL else {"requirements"}
+    if (not isinstance(params, dict) or params.keys() != keys
+            or not isinstance(params["requirements"], list) or not 1 <= len(params["requirements"]) <= 128
+            or ("digest" in params and (not isinstance(params["digest"], str)
+                                        or not SHA256.fullmatch(params["digest"])))):
+        raise ValueError
+    seen = set()
+    for item in params["requirements"]:
+        if (not isinstance(item, dict) or item.keys() != {"name", "constraints", "allowChanges"}
+                or not isinstance(item["name"], str) or not APT_NAME.fullmatch(item["name"])
+                or item["name"] in seen or type(item["allowChanges"]) is not bool
+                or not isinstance(item["constraints"], list) or len(item["constraints"]) > 32):
+            raise ValueError
+        seen.add(item["name"])
+        terms = set()
+        for term in item["constraints"]:
+            match = isinstance(term, str) and APT_CONSTRAINT.fullmatch(term)
+            if not match or not apt_version(match[2]) or term in terms:
+                raise ValueError
+            terms.add(term)
+
+
+def apt_run(argv, *, install=False):
+    # Never echo repository URLs, package-manager logs, passwords or maintainer
+    # script output over RPC. Keep the SSH process environment out of APT.
+    if not install and argv[:2] != ["/usr/bin/dpkg", "--compare-versions"]:
+        return query(argv, timeout=30)
+    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "DEBIAN_FRONTEND": "noninteractive"}
+    args = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, cwd="/", env=env)
+    if not install:
+        result = subprocess.run(argv, stderr=subprocess.DEVNULL, timeout=3, **args)
+        if result.returncode not in (0, 1):
+            raise AptError(-32050)
+        return result.returncode == 0
+    # Do not kill dpkg halfway through a transaction on an SSH disconnect.
+    # APT takes its own system lock. Never retry a failed or interrupted write.
+    with tempfile.TemporaryFile() as log:
+        try:
+            result = subprocess.run([*APT_PRIVILEGE, *argv], stderr=log, start_new_session=True, **args)
+        except (FileNotFoundError, PermissionError) as error:
+            raise AptError(-32052 if APT_PRIVILEGE else -32053) from error
+        if result.returncode:
+            log.seek(0)
+            text = log.read(8192).lower()
+            if any(msg in text for msg in (b"could not get lock", b"unable to acquire the dpkg frontend lock",
+                                           b"unable to lock directory", b"is another process using it")):
+                raise AptError(-32054)
+            if (APT_PRIVILEGE and result.returncode == 1) or b"permission denied" in text:
+                raise AptError(-32052)
+            raise AptError(-32053)
+
+
+def apt_inventory(architecture):
+    raw = apt_run([*APT_DPKG_QUERY, "-W", "-f", APT_FORMAT])
+    installed, held = {}, set()
+    for line in raw.splitlines():
+        state, name, arch, version = line.split("\t")
+        # Ignore removed packages, but never configure pending packages as a
+        # side effect. A hold can exist even when a package is not installed.
+        if state not in ("ii ", "hi ", "rc ", "un ", "pn ", "hn ", "hc ") or not NAME.fullmatch(name):
+            raise AptError(-32050)
+        if state.startswith("h"):
+            held.add(name)
+        if state[1] == "i":
+            if not ARCH.fullmatch(arch) or not version or (name, arch) in installed:
+                raise AptError(-32050)
+            installed[name, arch] = version
+    native = {name: v for (name, arch), v in installed.items() if arch in (architecture, "all")}
+    if len(native) != sum(arch in (architecture, "all") for name, arch in installed):
+        raise AptError(-32050)
+    return installed, native, held, hashlib.sha256(raw.encode()).hexdigest()
+
+
+def apt_candidates(requirements, architecture):
+    names = {req["name"] for req in requirements}
+    raw = apt_run([*APT_CACHE, *APT_READ, "policy", *(name + ":" + architecture for name in sorted(names))])
+    candidates = {}
+    name = None
+    for line in raw.splitlines():
+        if line and not line.startswith(" "):
+            if name:
+                raise AptError(-32050)
+            name = line.removesuffix(":").removesuffix(":" + architecture)
+            if name not in names or not line.endswith(":") or name in candidates:
+                raise AptError(-32050)
+        elif line.startswith("  Candidate: "):
+            value = line.split(": ", 1)[1]
+            if not name or (value != "(none)" and not apt_version(value)):
+                raise AptError(-32050)
+            candidates[name] = None if value == "(none)" else value
+            name = None
+    if name:
+        raise AptError(-32050)
+    return candidates
+
+
+def apt_command(pins, *, simulate):
+    # Pin every new package, including transitive dependencies. Trivial-only
+    # refuses additional operations that would require an interactive prompt.
+    return [*APT_GET, *(["--simulate", *APT_READ] if simulate else []),
+            "--trivial-only", "--no-upgrade", "--no-remove", "--no-install-recommends",
+            "-o", "APT::Get::Assume-Yes=false", "-o", "APT::Get::AllowUnauthenticated=false",
+            "-o", "APT::Get::Allow-Downgrades=false", "-o", "APT::Get::Allow-Change-Held-Packages=false",
+            "-o", "APT::Get::AutomaticRemove=false",
+            "-o", "DPkg::Lock::Timeout=0", "-o", "Dpkg::Use-Pty=0",
+            "install", *(name + "=" + pins[name] for name in sorted(pins))]
+
+
+def apt_simulate(pins, architecture, installed, held):
+    # --no-upgrade protects named packages only. Reject implicit upgrades,
+    # removals, held or foreign packages, pending configuration and partial output.
+    summary = None
+    changes, configured = {}, {}
+    raw = apt_run(apt_command(pins, simulate=True))
+    for line in raw.splitlines():
+        if summary is None:
+            found = re.fullmatch(r"0 upgraded, ([0-9]{1,3}) newly installed, 0 to remove and [0-9]+ not upgraded\.", line)
+            if found:
+                summary = int(found[1])
+            elif (line.startswith(("Inst ", "Conf ", "Remv ", "Purg ", "E:", "The following held packages",
+                                   "The following packages will be REMOVED", "The following packages will be DOWNGRADED"))
+                  or re.match(r"^[0-9]+ upgraded,", line)):
+                raise ValueError
+            continue
+        match = re.fullmatch(r"(Inst|Conf) (\S+) \((\S+) (.*?)\[([a-z0-9-]+)\]\)(?: \[[^\]]*\])*", line)
+        if not match:
+            raise ValueError
+        action, name, version, origin, arch = match.groups()
+        collection = changes if action == "Inst" else configured
+        if (arch not in (architecture, "all") or not APT_NAME.fullmatch(name) or not apt_version(version)
+                or name in installed or name in held or name in collection or len(collection) >= 512
+                or (action == "Conf" and name not in changes)):
+            raise ValueError
+        collection[name] = (version, arch, origin)
+    if (summary != len(changes) or changes != configured
+            or any(name not in changes or changes[name][0] != version for name, version in pins.items())):
+        raise ValueError
+    return changes
+
+
+def apt_plan(requirements):
+    architecture = apt_run(["/usr/bin/dpkg", "--print-architecture"]).strip()
+    if not ARCH.fullmatch(architecture) or len(architecture) > 32:
+        raise AptError(-32050)
+    installed, native, held, state = apt_inventory(architecture)
+    candidates = apt_candidates(requirements, architecture)
+    result = dict(architecture=architecture, packages=[], install=[], status="ready")
+    missing = {}
+    for req in requirements:
+        name = req["name"]
+        row = {"name": name}
+        current, candidate = native.get(name), candidates.get(name)
+        if current:
+            if not apt_version(current):
+                raise AptError(-32050)
+            row["installed"] = current
+        if candidate:
+            row["candidate"] = candidate
+        version = current or candidate
+        valid = bool(version)
+        for term in req["constraints"]:
+            op, bound = APT_CONSTRAINT.fullmatch(term).groups()
+            if valid and not apt_run(["/usr/bin/dpkg", "--compare-versions", version, APT_OPERATOR[op], bound]):
+                valid = False
+        if current and valid:
+            row["status"] = "installed"
+        elif name in held or not valid:
+            row["status"] = "held" if name in held else "conflict" if version else "unavailable"
+            result.update(status="blocked", reason="Review unavailable, held or incompatible APT packages. "
+                          "Existing packages will not be changed.")
+        else:
+            row["status"] = "missing"
+            missing[name] = candidate
+        result["packages"].append(row)
+    additions = {}
+    if missing and result["status"] != "blocked":
+        try:
+            additions = apt_simulate(missing, architecture, native, held)
+            selected = {name: info[0] for name, info in additions.items()}
+            if selected != missing and apt_simulate(selected, architecture, native, held) != additions:
+                raise ValueError
+        except (OSError, ValueError, subprocess.SubprocessError):
+            result.update(status="blocked", reason="APT could not verify a complete install of new native packages "
+                          "without removals, version changes or changes to held packages.")
+        else:
+            result.update(status="missing", install=[dict(name=k, version=selected[k]) for k in sorted(selected)])
+    # Bind the simulation's architecture and origin too, without exposing
+    # repository labels or URLs on the wire.
+    result["digest"] = hashlib.sha256(canonical([requirements, state, additions, result])).hexdigest()
+    expected = installed | {(name, arch): version for name, (version, arch, _) in additions.items()}
+    return result, expected, held, state
+
+
+def apt_request(params):
+    requirements = params["requirements"]
+    plan, expected, held, inventory = apt_plan(requirements)
+    if "digest" not in params:
+        return plan
+    pins = {item["name"]: item["version"] for item in plan["install"]}
+    if (plan["status"] != "missing" or params["digest"] != plan["digest"]
+            or any(not req["allowChanges"] and req["name"] in pins for req in requirements)):
+        raise AptError(-32051)
+    # Simulation does not hold the dpkg lock. Catch concurrent transactions
+    # during resolution before crossing the privilege boundary.
+    if apt_inventory(plan["architecture"])[3] != inventory:
+        raise AptError(-32051)
+    try:
+        apt_run(apt_command(pins, simulate=False), install=True)
+        result, after, holds, _ = apt_plan(requirements)
+        if (result["status"] != "ready" or result["architecture"] != plan["architecture"]
+                or held != holds or after != expected):
+            raise AptError(-32053)
+        return result
+    except AptError as error:
+        if error.code in (-32052, -32054):
+            raise
+        raise AptError(-32053) from error
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise AptError(-32053) from error
+
+
 ENV_RECEIPT = ".jetanvil-environment.json"
 PY_NAME = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 PY_CONSTRAINT = r"(?:==|<=|>=|<|>)[0-9]+(?:\.[0-9]+)*"
@@ -5279,7 +5547,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.30",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.31",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
@@ -5331,6 +5599,19 @@ class Session:
                 return packet(rid, code=-32028, message="The project or service is busy.")
             except (ReleaseUnavailable, ProjectDestinationError):
                 return packet(rid, code=-32025, message="The service requires a verified deployment.")
+        if method in (APT_INSPECT, APT_INSTALL):
+            if self.transfer is not None or self.job is not None or self.frame is not None:
+                return packet(rid, code=-32054, message=AptError.messages[-32054])
+            try:
+                apt_params(method, params)
+            except (ValueError, RecursionError):
+                return packet(rid, code=-32602, message="Invalid APT request.")
+            try:
+                return packet(rid, result=apt_request(params))
+            except AptError as error:
+                return packet(rid, code=error.code, message=str(error))
+            except (OSError, ValueError, subprocess.SubprocessError):
+                return packet(rid, code=-32050, message=AptError.messages[-32050])
         if method in (ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE):
             if self.transfer is not None or self.job is not None or self.frame is not None:
                 return packet(rid, code=-32023, message="Another operation is active.")
