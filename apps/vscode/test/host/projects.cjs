@@ -1,6 +1,15 @@
 // This driver runs only in a disposable Code profile connected to the fixed loopback server.
 const assert = require("node:assert/strict");
-const { readFileSync, existsSync, statSync, writeFileSync, unlinkSync, readlinkSync } = require("node:fs");
+const { execFileSync } = require("node:child_process");
+const {
+  mkdirSync,
+  readFileSync,
+  existsSync,
+  statSync,
+  writeFileSync,
+  unlinkSync,
+  readlinkSync,
+} = require("node:fs");
 const { createHash } = require("node:crypto");
 const { dirname, join } = require("node:path");
 const vscode = require("vscode");
@@ -308,6 +317,15 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   checks.push("Missing project link restored without creating a release or uploading files");
   const sample = published.first.files.toSorted((a, b) => a.size - b.size)[0].path;
   const local = join(workspace, "first", sample);
+  // Exercise git init and a first commit in the disposable copy, never in either source repository.
+  assert.equal(repair.metadata.git, "not-tracked");
+  const git = (...args) =>
+    execFileSync("/usr/bin/git", args, {
+      cwd: join(workspace, "first"),
+      encoding: "utf8",
+      env: { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+    }).trim();
+  git("init", "-q", "--template=");
   writeFileSync(local, "one");
   assert.equal((await preview()).needed.length, 1);
   writeFileSync(local, "two");
@@ -318,6 +336,7 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   assert.equal(readlinkSync(upstream.first), previous);
   const changed = await preview();
   assert.equal(changed.needed.length, 1);
+  assert.equal(changed.metadata.git, "no-commits");
   const editDetails = command("projectDeploy");
   for (let step = 0; step < 3; step++) {
     await new Promise((resolve) => setTimeout(resolve, 400));
@@ -331,9 +350,20 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   checks.push("Release name and notes prompts returned to preview without publishing");
   await deploy("first", changed);
   assert.notEqual(readlinkSync(upstream.first), previous);
+  git("add", "-f", "--", "jetanvil.yaml", sample);
+  git("-c", "user.name=JetAnvil Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Snapshot");
+  const commit = git("rev-parse", "HEAD");
+  mkdirSync(join(workspace, "first", ".git/info"), { recursive: true });
+  writeFileSync(join(workspace, "first", ".git/info/exclude"), "*\n");
+  const same = await preview();
+  assert.equal(same.current, true);
+  assert.equal(same.metadata.commit, commit);
+  assert.equal(same.metadata.dirty, false);
   if (changed.files.length > 1) {
     unlinkSync(local);
     const omitted = await preview();
+    assert.equal(omitted.metadata.commit, commit);
+    assert.equal(omitted.metadata.dirty, true);
     assert.deepEqual(omitted.removed, [sample]);
     assert.deepEqual(omitted.needed, []);
     await deploy("first", omitted);
@@ -361,6 +391,13 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
     member("second").history.releases.map((r) => r.number),
     [1],
   );
+  assert.equal(history().releases.find((r) => r.number === 1).metadata.git, "not-tracked");
+  assert.equal(history().releases.find((r) => r.number === 2).metadata.git, "no-commits");
+  if (changed.files.length > 1) {
+    assert.equal(history().releases[0].metadata.commit, commit);
+    assert.equal(history().releases[0].metadata.dirty, true);
+  }
+  checks.push("Local Git observations and unchanged history after git init and first commit");
   const id = published.first.previous;
   const intent = (action) => ({
     type: "releaseAction",
@@ -390,6 +427,60 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   assert.equal((await preview()).current, true);
   checks.push(
     "SSH · independent managed and custom roots, zero repeat bytes, stale approval refused, isolated updates and reconnect",
+  );
+  assert.equal(await command("deviceExplorer"), true);
+  const key = member("second").key;
+  if (explorer().selected !== key)
+    await command("deviceExplorer", { type: "explorer", action: "select", key, revision: state().revision });
+  const request = () =>
+    command("deviceExplorer", {
+      type: "projectUninstall",
+      key,
+      revision: state().revision,
+      confirmed: true,
+      directory: "/",
+    });
+  const action = (name) => vscode.commands.executeCommand("workbench.action." + name);
+  const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  // Direct deployment + verified shortcut. A webview cannot authorize even one item.
+  const review = async (approve) => {
+    const before = state().revision;
+    const pending = request();
+    await delay(750);
+    assert(!explorer().error, explorer().error);
+    assert(state().revision > before, "uninstall preview must run");
+    await action("quickOpenSelectNext");
+    await action("quickPickManyToggle");
+    if (approve) {
+      await action("quickOpenSelectNext");
+      await action("quickPickManyToggle");
+    }
+    await action("acceptSelectedQuickOpenItem");
+    if (approve) {
+      await delay(450);
+      await action("quickOpenSelectNext");
+      await action("acceptSelectedQuickOpenItem");
+    }
+    return pending;
+  };
+  assert.equal(await review(false), undefined);
+  verify("second", published.second);
+  const other = readlinkSync(upstream.first);
+  assert.equal(await review(true), true, explorer().error);
+  assert(!existsSync(dirname(upstream.second)));
+  assert(!existsSync(join(home, "JetAnvil/second")));
+  assert.equal(member("second").integrity, "missing");
+  assert.equal(readlinkSync(upstream.first), other);
+  assert.equal(readlinkSync(link), upstream.first);
+  for (const { path, sha256 } of published.second.files)
+    assert.equal(
+      createHash("sha256")
+        .update(readFileSync(join(workspace, "second", path)))
+        .digest("hex"),
+      sha256,
+    );
+  checks.push(
+    "Uninstall remote project · partial approval canceled, direct root and shortcut removed, local files and sibling deployment retained",
   );
   await command("sshDisconnect");
 };

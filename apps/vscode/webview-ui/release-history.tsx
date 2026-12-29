@@ -1,4 +1,5 @@
 import {
+  gitStatusLabel,
   releaseDeleteProtection,
   releaseLabel as label,
   manageableRelease,
@@ -7,6 +8,7 @@ import {
   type ReleaseMessage,
   type ReleaseSummary,
 } from "../src/protocol.ts";
+import { LocalTime } from "./local-time.tsx";
 import { active } from "./project-process.tsx";
 import { Chevron, fileSize } from "./ui.tsx";
 
@@ -25,10 +27,25 @@ function restorable(release: ReleaseSummary) {
   return release.kind === "locked" || release.kind === "source";
 }
 
+export function GitStatus({
+  metadata,
+  context,
+}: {
+  metadata: ReleaseSummary["metadata"];
+  context: "history" | "preview";
+}) {
+  const warning = metadata?.dirty || metadata?.git === "unavailable";
+  return (
+    <span className={warning ? "warning" : undefined} title={metadata?.commit}>
+      {context === "preview" && "Local "}
+      {gitStatusLabel(metadata, context)}
+    </span>
+  );
+}
+
 function Summary({ release }: { release: ReleaseSummary }) {
   const { releaseId, kind, files, bytes, createdAt, lockDigest, pythonVersion, packageCount, metadata } =
     release;
-  const date = createdAt ? new Date(createdAt).toISOString() : undefined;
   return (
     <div className="release-info">
       <details>
@@ -41,13 +58,7 @@ function Summary({ release }: { release: ReleaseSummary }) {
             </strong>
           )}
           {" · "}
-          {date ? (
-            <time dateTime={date}>
-              {date.slice(0, 10)} {date.slice(11, 19)} UTC
-            </time>
-          ) : (
-            "Date unknown"
-          )}
+          {createdAt ? <LocalTime value={createdAt} /> : "Date unknown"}
           {metadata?.notes && " · Notes"}
         </summary>
         {metadata?.notes && (
@@ -69,17 +80,9 @@ function Summary({ release }: { release: ReleaseSummary }) {
           </div>
         )}
       </details>
-      {(metadata?.commit || metadata?.dirty) && (
-        <div className="muted">
-          {metadata.commit && (
-            <>
-              Git <code title={metadata.commit}>{metadata.commit.slice(0, 12)}</code>
-            </>
-          )}
-          {metadata.commit && metadata.dirty && " · "}
-          {metadata.dirty && <span className="warning">Uncommitted changes</span>}
-        </div>
-      )}
+      <div className="muted">
+        <GitStatus metadata={metadata} context="history" />
+      </div>
       <div className="muted">
         {files} {files === 1 ? "file" : "files"} · {fileSize(bytes)} ·{" "}
         {kind === "locked" && (

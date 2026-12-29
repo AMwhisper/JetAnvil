@@ -28,6 +28,15 @@ import type { Explanation, LifecyclePlan, TaskName, ProjectIssue, Device } from 
 import type { DeviceReport, JetPackRelease, JetPackReport, Plan } from "@jetanvil/core";
 export type { DeviceReport, ReleaseSummary, ServiceStatus };
 
+/** A local preview cannot supply missing provenance for an older release. */
+export function gitStatusLabel(metadata: ReleaseMetadata | undefined, context: "history" | "preview") {
+  if (metadata?.commit)
+    return "Git · " + metadata.commit.slice(0, 12) + (metadata.dirty ? " · Uncommitted changes" : "");
+  if (metadata?.git === "no-commits") return "Git · No commits yet";
+  if (metadata?.git === "unavailable") return "Git · Status unavailable";
+  return context === "history" ? "Git · Not tracked at deployment" : "Git · Not tracked";
+}
+
 export type DeviceId = "local" | "orin-sample";
 export type EngineOperation = EngineRequest["operation"];
 export type EngineView = {
@@ -671,6 +680,7 @@ export type HostMessage =
       state: Pick<ViewState, "revision" | "execution" | "canExecute" | "executionHint" | "ssh">;
     };
 export type ViewMessage =
+  | { type: "projectUninstall"; key: string }
   | RemoteFilesMessage
   | ForwardPortMessage
   | ServiceMessage

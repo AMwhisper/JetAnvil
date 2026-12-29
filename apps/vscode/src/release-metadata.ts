@@ -47,13 +47,17 @@ export async function gitProvenance(root: string, signal: AbortSignal): Promise<
     );
     signal.throwIfAborted();
     const records = stdout.split("\0");
+    if (records[0] === "# branch.oid (initial)") return { git: "no-commits" };
     const commit = records[0]?.match(/^# branch\.oid ([a-f0-9]{40}|[a-f0-9]{64})$/)?.[1];
     if (commit) return { commit, dirty: records.some((record) => record && !record.startsWith("# ")) };
-  } catch {
-    // Git is optional. Never put a local path or a guessed revision in the manifest.
+  } catch (error) {
+    // Keep permissions, missing Git and timeouts distinct from a successful no-repository check.
     signal.throwIfAborted();
+    const { code, stderr } = error as { code?: number; stderr?: string };
+    if (code === 128 && stderr?.startsWith("fatal: not a git repository (or any "))
+      return { git: "not-tracked" };
   }
-  return {};
+  return { git: "unavailable" };
 }
 
 type Draft = Pick<ReleaseMetadata, "name" | "notes">;

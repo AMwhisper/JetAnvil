@@ -3,6 +3,7 @@ import type { Execution, ExecutionStatus, TaskStatus } from "@jetanvil/controlle
 import type { TaskName } from "@jetanvil/core";
 import {
   deployedLabel,
+  gitStatusLabel,
   processPhases,
   scenarioLabels,
   serviceBadge,
@@ -220,10 +221,13 @@ function projectActions(state: ViewState, f: FoundationView) {
           "projectPreview",
           "Preview Changes",
           "diff",
-          ready ? "Up to date" : plan ? "" : "Required",
+          plan ? (ready ? "Up to date · " : "") + gitStatusLabel(plan.metadata, "preview") : "Required",
           "projectPreview",
           stamp,
-          delivery.error ?? "Compare the files before deploying or starting a session.",
+          delivery.error ??
+            (plan
+              ? "Local " + gitStatusLabel(plan.metadata, "preview") + " at last preview"
+              : "Compare the files before deploying or starting a session."),
         ),
       );
       if (plan?.current && plan.linkPending && !delivery.error) {

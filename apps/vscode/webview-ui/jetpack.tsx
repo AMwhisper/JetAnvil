@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { JetPackView, RegistryMessage } from "../src/protocol.ts";
 import { JetsonDiagnostics } from "./hardware.tsx";
+import { LocalTime } from "./local-time.tsx";
 import { Chevron } from "./ui.tsx";
 
 const labels = {
@@ -130,7 +131,7 @@ export function JetPackCompatibility({
         <div className="row">
           <div>
             <strong>{label}</strong>
-            {device && <span className="muted"> · {device.capturedAt}</span>}
+            {device && <LocalTime className="muted" prefix=" · " value={device.capturedAt} />}
           </div>
           <div className="controls">
             {connected ? (

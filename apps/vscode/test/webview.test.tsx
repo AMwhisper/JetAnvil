@@ -141,7 +141,8 @@ it("streams timestamped, escaped output, separates task outcomes and locks input
   expect(running).toMatch(/<button disabled="" aria-label="Refresh preview"/);
   expect(running).toMatch(/<button class="link" disabled="" title="Switch environment"/);
   expect(running).toContain('role="log"');
-  expect(running).toContain("00:00:10.114");
+  expect(running).toContain("Local time");
+  expect(running).toContain(new Date(10114).toTimeString().slice(0, 8) + ".114</time>");
   expect(running).toContain("2 earlier lines omitted");
   expect(running).toContain("Open Output");
   expect(running).toContain("&lt;script&gt;Test&lt;/script&gt;");
@@ -258,7 +259,7 @@ it("compares both environments, differentiates usable from nominal memory and la
   for (const text of [
     "Simulated",
     "Project target",
-    "2025-07-01 00:00:00 UTC",
+    new Date("2025-07-01T00:00:00Z").toLocaleString("sv-SE") + "</time>",
     "36.4.4",
     "7620 MiB",
     "8192 MiB",

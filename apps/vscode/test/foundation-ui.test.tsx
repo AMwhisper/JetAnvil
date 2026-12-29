@@ -252,6 +252,44 @@ it("distinguishes an unchanged target from a completed upload", () => {
   expect(done).not.toContain("Deploy Files");
 });
 
+it("shows local Git in the preview even when a new commit alone would not create a release", () => {
+  const commit = "a1b2".repeat(10);
+  for (const [metadata, text] of [
+    [{ commit, dirty: false }, "Git · a1b2a1b2a1b2"],
+    [{ commit, dirty: true }, "Git · a1b2a1b2a1b2 · Uncommitted changes"],
+    [{ git: "no-commits" }, "Git · No commits yet"],
+    [{ git: "not-tracked" }, "Git · Not tracked"],
+    [{ git: "unavailable" }, "Git · Status unavailable"],
+  ] as const) {
+    const preview = { ...plan, metadata };
+    expect(deployPage({ plan: preview })).toContain(">Local " + text + "<");
+    const current = { ...preview, current: true, needed: [], removed: [] };
+    for (const result of [
+      current,
+      { ...current, linkPending: true as const },
+      { ...current, linkUpdated: true as const, uploaded: [] },
+    ]) {
+      const html = deployPage({ plan: result });
+      expect(html).toContain(">Local " + text + "<");
+      expect(html).toContain("Release history unchanged");
+      expect(html).not.toContain("Not tracked at deployment");
+    }
+    expect(deployPage({ plan: { ...current, uploaded: [0] } })).not.toContain("Release history unchanged");
+  }
+});
+
+it("hides stale local Git information as soon as a deployment preview becomes unavailable", () => {
+  const patch = { plan: { ...plan, metadata: { commit: "a".repeat(40) } } };
+  for (const html of [
+    deployPage(),
+    deployPage(patch, { ssh: { ...ssh, connected: false } }),
+    deployPage(patch, { dirty: true }),
+    deployPage(patch, { discovery: { ...discovery, allowed: false } }),
+    deployPage({ ...patch, error: "SSH session changed" }),
+  ])
+    expect(html).not.toContain("Local Git");
+});
+
 it("locks project and destination controls during transfers and offers cancellation", () => {
   const html = deployPage(
     { plan, progress: { phase: "upload", path: "src/<script>.py", bytes: 1, total: 40 } },

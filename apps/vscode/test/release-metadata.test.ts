@@ -6,7 +6,8 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import type { SSHConnection } from "@jetanvil/controller";
 import { parseProjectV2 } from "@jetanvil/core";
 import { gitProvenance, promptReleaseDetails } from "../src/release-metadata.ts";
-import { ProjectDelivery, deliveryReview } from "../src/project-delivery.ts";
+import { ProjectDelivery, deliveryReview, deliverySummary } from "../src/project-delivery.ts";
+import { gitStatusLabel } from "../src/protocol.ts";
 import { checkpointProtections } from "../src/workspace-checkpoint.ts";
 
 async function temp() {
@@ -30,9 +31,10 @@ it("reads a project-scoped Git snapshot even in detached HEAD, with no fallback 
         GIT_CONFIG_GLOBAL: "/dev/null",
       },
     }).trim();
-  expect(await gitProvenance(dir, signal)).toEqual({});
+  expect(await gitProvenance(dir, signal)).toEqual({ git: "not-tracked" });
+  expect(await gitProvenance(join(dir, "missing"), signal)).toEqual({ git: "unavailable" });
   git("init", "-q", "--template=");
-  expect(await gitProvenance(dir, signal)).toEqual({});
+  expect(await gitProvenance(dir, signal)).toEqual({ git: "no-commits" });
   await writeFile(join(dir, "file"), "one");
   git("add", "project/file");
   git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "init");
@@ -80,13 +82,17 @@ it("edits a transient draft atomically, invalidates prior approval and consumes 
   expect(await fill("x".repeat(81))).toBe(false);
   expect(await fill("new", "a\nb")).toBe(false);
   const plan = await transfer(false);
-  expect(plan.metadata).toEqual({ name: "Replay", notes: "test A" });
+  expect(plan.metadata).toEqual({ name: "Replay", notes: "test A", git: "not-tracked" });
   expect(deliveryReview(plan)).toEqual([
     { label: "Release name", description: "Replay" },
     { label: "Deployment notes", description: "test A" },
+    { label: "Git status", description: "Git · Not tracked" },
   ]);
+  const current = { ...plan, current: true, directory: "apps/replay" };
+  expect(deliverySummary(current, "host").detail).toContain("Git · Not tracked");
+  expect(deliveryReview(current)[0]?.detail).toMatch(/published release keeps/);
   expect((await transfer(true)).metadata).toEqual(plan.metadata);
-  expect((await transfer(false)).metadata).toEqual({});
+  expect((await transfer(false)).metadata).toEqual({ git: "not-tracked" });
   const prompt = vi.fn(async () => "discarded");
   expect(await promptReleaseDetails("project", {}, prompt, () => false)).toBeUndefined();
   expect(prompt).toHaveBeenCalledOnce();
@@ -111,4 +117,13 @@ it("protects checkpoints from other profiles in this workspace without trusting 
     [first]: "Saved workspace checkpoint",
     [second]: "Saved workspace checkpoint",
   });
+});
+
+it("distinguishes local Git observations from release snapshots without guessing old commits", () => {
+  const commit = "a".repeat(40);
+  expect(gitStatusLabel({ commit, dirty: false }, "preview")).toBe("Git · aaaaaaaaaaaa");
+  expect(gitStatusLabel({ commit, dirty: true }, "history")).toBe("Git · aaaaaaaaaaaa · Uncommitted changes");
+  expect(gitStatusLabel({ git: "no-commits" }, "history")).toBe("Git · No commits yet");
+  expect(gitStatusLabel(undefined, "history")).toBe("Git · Not tracked at deployment");
+  expect(gitStatusLabel({ git: "unavailable" }, "preview")).toBe("Git · Status unavailable");
 });

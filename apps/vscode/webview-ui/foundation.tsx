@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { DeviceExplorer } from "./explorer.tsx";
 import { DependencyList, DependencyStatus } from "./environment.tsx";
 import type { FoundationView, ProjectDeliveryView, ViewMessage, ViewState } from "../src/protocol.ts";
+import { GitStatus } from "./release-history.tsx";
 import { ProjectProcesses } from "./project-process.tsx";
 import { RosWorkspace } from "./ros-workspace.tsx";
 import { buildBlocker, ProjectBuild } from "./project-build.tsx";
@@ -338,6 +339,14 @@ function ProjectDelivery({
                       <span className="muted">
                         Preview compares paths and SHA-256 hashes without uploading files.
                       </span>
+                    )}
+                    {plan && (
+                      <div className="muted">
+                        <GitStatus metadata={plan.metadata} context="preview" />
+                        {plan.current &&
+                          (!plan.uploaded || plan.linkUpdated) &&
+                          " · Release history unchanged"}
+                      </div>
                     )}
                     {plan?.version && (
                       <div className="muted">

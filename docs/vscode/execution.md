@@ -43,7 +43,7 @@ code --install-extension ./dist/jetanvil-0.2.8.vsix
 
 每次执行有独立 ID。任务按 **Pending → Running → Succeeded** 显示。无需启动的任务显示 **Skipped** 并说明理由。错误会标记 **Failed**，剩余未调度的任务显示 **Blocked**。取消时显示 **Canceling**，清理后显示 **Canceled**。
 
-- **Log** 显示 UTC 时间、流、任务及正文。可以按 **stdout**、**stderr**、**System** 过滤。向上滚动暂停自动跟随，点 **Follow** 恢复。
+- **Log** 显示本机时间、流、任务及正文。悬停时间可核对 UTC 偏移和原始时间。可以按 **stdout**、**stderr**、**System** 过滤。向上滚动暂停自动跟随，点 **Follow** 恢复。
 - **Open Output** 或 **JetAnvil: Show Execution Log** 打开 VS Code 的 **JetAnvil** 输出通道。每行带运行 ID 前缀和序号。这里可以跨预览查看本次宿主会话的输出。
 - Webview 保留最近 300 行，超出后显示省略行数。切换到新计划时执行视图重置。扩展不持久保存运行记录。
 

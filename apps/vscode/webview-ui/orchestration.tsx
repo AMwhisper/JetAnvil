@@ -1,5 +1,6 @@
 import type { ExplorerRow, ExplorerView, ServiceStatus, ServiceView, ViewMessage } from "../src/protocol.ts";
 import { serviceStates } from "../src/protocol.ts";
+import { LocalTime } from "./local-time.tsx";
 
 type Plan = NonNullable<ServiceView["plan"]>;
 type Health = NonNullable<ServiceStatus["health"]>;
@@ -48,7 +49,6 @@ export function CheckPlan({
 }) {
   const { health } = plan;
   const required = aliases ?? dependencies(plan, rows);
-  const checked = reading?.checkedAt == null ? undefined : new Date(reading.checkedAt).toISOString();
   return (
     <div className="service-check">
       <div className="controls">
@@ -79,10 +79,8 @@ export function CheckPlan({
       </div>
       {reading && (
         <div className="muted">
-          {checked ? (
-            <time dateTime={checked} title={checked}>
-              Checked {checked.slice(11, 19)} UTC
-            </time>
+          {reading.checkedAt != null ? (
+            <LocalTime value={reading.checkedAt} format="clock" prefix="Checked " />
           ) : (
             "No check recorded"
           )}
@@ -113,17 +111,12 @@ function WorkspaceReleases({
   send: (message: ViewMessage) => void;
 }) {
   const { checkpoint, checkpointBlocked, rollbackBlocked, preview } = explorer.orchestration!;
-  const saved = checkpoint && new Date(checkpoint.createdAt).toISOString();
   return (
     <div className="workspace-releases">
       <div className="row">
         <div className="controls">
           <strong>Workspace checkpoint</strong>
-          {saved && (
-            <time className="muted" dateTime={saved}>
-              {saved.slice(0, 10)} · {saved.slice(11, 19)} UTC
-            </time>
-          )}
+          {checkpoint && <LocalTime className="muted" value={checkpoint.createdAt} />}
         </div>
         <div className="controls">
           <button
@@ -131,7 +124,7 @@ function WorkspaceReleases({
             disabled={blocked || !!checkpointBlocked || preview}
             onClick={() => send({ type: "orchestrationAction", action: "checkpoint" })}
           >
-            {saved ? "Replace checkpoint" : "Save checkpoint"}
+            {checkpoint ? "Replace checkpoint" : "Save checkpoint"}
           </button>
           {checkpoint && (
             <button

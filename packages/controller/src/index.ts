@@ -55,6 +55,12 @@ export type {
   ReleaseSummary,
   VerifiedRelease,
 } from "./releases.ts";
+export type {
+  ProjectUninstallRequest,
+  ProjectUninstallPlan,
+  ProjectUninstallItem,
+  ProjectUninstallResult,
+} from "./project-uninstall.ts";
 export {
   validateProcessRequest,
   type RemoteProcess,

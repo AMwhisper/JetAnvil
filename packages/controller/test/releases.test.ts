@@ -81,6 +81,9 @@ it("counts Unicode code points, accepts both Git object formats and rejects ambi
   for (const valid of [
     {},
     metadata,
+    { git: "no-commits" },
+    { git: "not-tracked" },
+    { git: "unavailable" },
     { name: "🚀".repeat(80), notes: "文".repeat(500), commit: current, dirty: true },
   ])
     expect(validateReleaseMetadata(valid)).toEqual(valid);
@@ -101,6 +104,12 @@ it("counts Unicode code points, accepts both Git object formats and rejects ambi
     { notes: "n".repeat(501) },
     { notes: 1 },
     { dirty: false },
+    { git: "unknown" },
+    { git: null },
+    { git: ["unavailable"] },
+    { git: "no-commits", dirty: false },
+    { git: "not-tracked", commit: current },
+    { git: "unavailable", ...metadata },
     { ...metadata, dirty: 1 },
     { commit: "A".repeat(40) },
     { commit: "1".repeat(41) },
@@ -475,6 +484,36 @@ while line := sys.stdin.buffer.readline():
     await pending;
   }
   await expect(terminal.stop()).resolves.toEqual({ status: "stopped" });
+});
+
+it("binds missing Git provenance to the preview and keeps it when HEAD first appears", async () => {
+  const { connection, dir } = setup();
+  await connection.connect();
+  const root = join(dir, "local");
+  mkdirSync(root);
+  writeFileSync(join(root, file.path), "first");
+  const transport = new ProjectTransport(connection, root);
+  const unborn = { git: "no-commits", name: "Before initial commit" } as const;
+  const plan = await transport.preview(target, sources, signal, undefined, source, undefined, unborn);
+  await expect(
+    transport.sync(target, sources, plan, signal, undefined, source, undefined, {
+      name: unborn.name,
+      git: "not-tracked",
+    }),
+  ).rejects.toThrow(/Preview/);
+  await expect(
+    transport.sync(target, sources, plan, signal, undefined, source, undefined, {
+      name: unborn.name,
+      commit: metadata.commit,
+      dirty: false,
+    }),
+  ).rejects.toThrow(/Preview/);
+  const first = await transport.sync(target, sources, plan, signal, undefined, source, undefined, unborn);
+  const fresh = await transport.preview(target, sources, signal, undefined, source, undefined, metadata);
+  expect(fresh).toMatchObject({ current: true, previous: first.previous, metadata });
+  expect((await connection.projectHistory(target)).releases).toMatchObject([
+    { releaseId: first.previous, metadata: unborn },
+  ]);
 });
 
 it("manages numbered releases and opens verified text diffs with the bundled Runner", async () => {

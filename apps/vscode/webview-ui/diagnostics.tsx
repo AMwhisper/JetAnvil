@@ -1,18 +1,10 @@
 import { useLayoutEffect, useRef } from "react";
 import type { ExplorerRow, ExplorerView, ViewMessage } from "../src/protocol.ts";
+import { LocalTime } from "./local-time.tsx";
 import { Chevron } from "./ui.tsx";
 
 type Controls = { disabled: boolean; send: (message: ViewMessage) => void };
 const severity = { error: "failed", warning: "warning", info: "muted" };
-
-function EventTime({ at }: { at: number }) {
-  const iso = new Date(at).toISOString();
-  return (
-    <time className="muted" dateTime={iso} title={iso}>
-      {iso.slice(0, 10)} {iso.slice(11, 19)} UTC
-    </time>
-  );
-}
 
 function focusDiagnostics() {
   const panel = document.getElementById("service-diagnostics");
@@ -100,7 +92,7 @@ export function ServiceDiagnostics({ row, disabled, send }: Controls & { row: Ex
           </div>
           <div className="alert-detail">{alert.detail}</div>
           {alert.hint && <div className="muted">{alert.hint}</div>}
-          <EventTime at={alert.at} />
+          <LocalTime className="muted" value={alert.at} />
         </div>
       )}
       {latest && (
@@ -113,7 +105,7 @@ export function ServiceDiagnostics({ row, disabled, send }: Controls & { row: Ex
             {events.map((event) => (
               <li key={event.id}>
                 <div className="controls">
-                  <EventTime at={event.at} />
+                  <LocalTime className="muted" value={event.at} />
                   <span className={"status " + severity[event.severity]}>{event.state}</span>
                   <strong>{event.title}</strong>
                   {event.failures > 0 && <span className="muted">Consecutive failures {event.failures}</span>}

@@ -29,9 +29,10 @@ import { WorkspaceApt } from "./apt.ts";
 import { WorkspaceJetPack } from "./jetpack.ts";
 import { ProjectEnvironments, type ProjectEnvironment } from "./environments.ts";
 import { allowedServiceAction, serviceInstallBlock, servicePrompt } from "./service.ts";
-import { manageableRelease, releaseDeleteProtection, serviceRunning } from "./protocol.ts";
+import { gitStatusLabel, manageableRelease, releaseDeleteProtection, serviceRunning } from "./protocol.ts";
 import { ReleaseDiffDocuments } from "./release-diff.ts";
 import { plainLabel } from "./release-metadata.ts";
+import { DirectRoots, uninstallReview, confirmUninstall } from "./project-uninstall.ts";
 import { checkpointProtections } from "./workspace-checkpoint.ts";
 import { serviceGroup, type ServiceGroup } from "./orchestration.ts";
 import { HealthAlerts } from "./health.ts";
@@ -94,6 +95,17 @@ import type {
 import { NativeViews, pickEnvironment } from "./views.ts";
 
 const { workspace, window, commands } = vscode;
+const logClock = new Intl.DateTimeFormat("en-GB", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  fractionalSecondDigits: 3,
+  timeZoneName: "shortOffset",
+  hourCycle: "h23",
+});
 const configLimit = 256 * 1024;
 const envKey = (file: vscode.Uri) => "environment:" + file.toString();
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -354,6 +366,7 @@ class Workspace {
       if (intent?.type === "orchestrationAction") return this.groupAction(intent);
       if (intent?.type === "serviceAction") return this.serviceAction(intent);
       if (intent?.type === "releaseAction") return this.releaseAction(intent);
+      if (intent?.type === "projectUninstall") return this.uninstallProject(intent.key);
       if (intent?.type === "aptAction") return this.aptAction(intent);
       if (intent?.type === "registryAction") return this.registryAction(intent);
       if (intent?.type === "environmentAction") return this.environmentAction(intent);
@@ -2147,6 +2160,152 @@ class Workspace {
     return structuredClone(result?.result);
   }
 
+  private async uninstallProject(key: string) {
+    const state = this.current;
+    const delivery = this.delivery;
+    const client = this.remote.client;
+    const scope = this.remote.checkpointScope;
+    const host = this.remote.label;
+    const selection = this.selection;
+    const row = state?.foundation?.explorer?.rows.find((r) => r.key === key);
+    if (
+      !state ||
+      !this.accessAvailable(state.revision) ||
+      !delivery ||
+      !client ||
+      !host ||
+      !scope ||
+      !row?.active ||
+      !row.member ||
+      !row.directory ||
+      delivery.key !== key
+    )
+      return;
+    const { projectId } = row;
+    const project = row.alias ?? row.name;
+    const store = this.context.workspaceState;
+    const roots = new DirectRoots(store, scope, projectId);
+    const valid = () => {
+      const explorer = this.current?.foundation?.explorer;
+      return (
+        !this.stopped &&
+        workspace.isTrusted &&
+        !this.current?.dirty &&
+        this.current?.tab === "device" &&
+        this.remote.client === client &&
+        this.remote.checkpointScope === scope &&
+        this.delivery === delivery &&
+        this.selection === selection &&
+        explorer?.selected === key &&
+        explorer.rows.some((r) => r.key === key && r.member && r.active && r.directory === row.directory)
+      );
+    };
+    const request = async (signal: AbortSignal) => {
+      await this.checkMember(delivery, selection);
+      const config = await delivery.savedProject();
+      signal.throwIfAborted();
+      if (!valid()) throw Error("The selected project or device changed. Review the uninstall again.");
+      for (const id of this.sessions.keys()) {
+        if (!id.startsWith(projectId + "/")) continue;
+        for (const lane of ["app", "shell"] as const) {
+          const session = this.sessions.get(id, lane);
+          if (session && ["starting", "running", "stopping"].includes(session.view.status))
+            throw Error(
+              "Stop running applications, debuggers and project shells in every environment first.",
+            );
+        }
+      }
+      return roots.request(config, this.directories);
+    };
+    if (!valid()) return;
+    const preview = await this.deviceOperation(
+      "explorer",
+      async (signal) => {
+        this.explorer.error = undefined;
+        const input = await request(signal);
+        const plan = await client.previewProjectUninstall(input, signal);
+        return { input, plan };
+      },
+      false,
+    );
+    if (!preview || !this.accessAvailable(preview.revision) || !valid()) return;
+    const { input, plan } = preview.result;
+    const review = () => uninstallReview(plan, checkpointProtections(store));
+    const reviewed = review();
+    const tag = [host, project, projectId].join(" · ");
+    this.output.appendLine("Remote uninstall preview · " + tag + " · " + reviewed.summary);
+    for (const item of reviewed.rows)
+      this.output.appendLine("  " + [item.label, item.description, item.detail].filter(Boolean).join(" · "));
+    for (const item of plan.items) {
+      if (item.kind !== "deployment") continue;
+      for (const id of item.releaseIds)
+        this.output.appendLine("  " + item.environment + " · " + item.path + " · Release " + id);
+    }
+    if (plan.blockers.length) {
+      this.explorer.error = "Uninstall blocked. " + plan.blockers.join(" ");
+      this.output.appendLine(this.explorer.error);
+      this.publish(this.current!);
+      void window.showWarningMessage("JetAnvil · " + this.explorer.error);
+      return;
+    }
+    if (!plan.items.length) {
+      void window.showInformationMessage("JetAnvil · No remote project data found for " + tag);
+      return;
+    }
+    this.confirming = true;
+    try {
+      const approved = await confirmUninstall(
+        plan,
+        reviewed,
+        host,
+        project,
+        (items, options) => window.showQuickPick(items, options),
+        (items, options) => window.showQuickPick(items, options),
+        () => valid() && this.revision === preview.revision,
+      );
+      if (!approved) return;
+    } finally {
+      this.confirming = false;
+    }
+    if (!valid() || !this.accessAvailable(preview.revision)) return;
+    const reply = await this.deviceOperation(
+      "explorer",
+      async (signal) => {
+        const next = await request(signal);
+        if (!isDeepStrictEqual(input, next) || !isDeepStrictEqual(reviewed, review()))
+          throw Error("Project destinations or workspace checkpoints changed. Review the uninstall again.");
+        // A lost reply can mean the remote filesystem already changed. Never reuse an earlier approval.
+        delivery.clear();
+        delivery.clearDetails();
+        this.explorer.group?.checkpoint.discard();
+        this.remoteFiles.clear();
+        this.debugpy.clear();
+        for (const member of this.current?.foundation?.explorer?.rows ?? []) {
+          if (member.projectId !== projectId) continue;
+          const entry = this.environments.get(member.key);
+          entry?.versions?.discard();
+          if (entry?.spec) entry.clearObservation();
+          this.explorer.invalidate(member.key, "Remote uninstall requested · Refresh to verify");
+        }
+        await client.uninstallProject(plan, signal);
+        try {
+          await roots.clear();
+        } catch {
+          this.output.appendLine("Could not clear local directory hints.");
+        }
+        return true;
+      },
+      false,
+    );
+    if (!reply?.result) return;
+    this.output.appendLine("Uninstalled · " + tag + " · " + reviewed.summary);
+    void window.showInformationMessage(
+      "JetAnvil · Uninstalled " + project + " from " + host + ". Local files were preserved.",
+    );
+    if (valid()) await this.refreshExplorer();
+    return true;
+  }
+
   private async releaseAction(intent: ReleaseMessage) {
     const { action, key } = intent;
     const state = this.current;
@@ -3227,6 +3386,18 @@ class Workspace {
       );
       if (client !== this.remote.client || delivery !== this.delivery)
         throw Error("SSH session changed. Preview changes again.");
+      const scope = this.remote.checkpointScope;
+      if (scope && result.current && delivery.view.mode === "direct") {
+        const roots = new DirectRoots(this.context.workspaceState, scope, result.projectId);
+        try {
+          await roots.remember(result.environment, result.directory);
+        } catch {
+          this.output.appendLine("Could not remember the direct deployment directory in workspace settings.");
+        }
+        signal.throwIfAborted();
+        if (client !== this.remote.client || delivery !== this.delivery)
+          throw Error("SSH session changed. Preview changes again.");
+      }
       this.explorer.record(result, write && linkOnly ? "link" : write);
       if (!write && (!result.current || result.linkPending)) {
         for (const row of deliveryReview(result))
@@ -3245,6 +3416,9 @@ class Workspace {
           ...(result.current && !result.linkPending ? ["~/JetAnvil/" + result.linkName] : []),
           result.directory + "/current",
           result.files.length + " files",
+          ...(!write && result.current && !result.linkPending
+            ? ["Local " + gitStatusLabel(result.metadata, "preview"), "Release history unchanged"]
+            : []),
           ...(!write && (!result.current || result.linkPending)
             ? [
                 deliverySummary(result, host).detail,
@@ -3731,7 +3905,7 @@ class Workspace {
         const tag = [execution.id.slice(0, 8), line.sequence, line.task ?? "controller", line.stream].join(
           " ",
         );
-        this.output.appendLine(new Date(line.timestamp).toISOString() + " [" + tag + "] " + line.text);
+        this.output.appendLine(logClock.format(new Date(line.timestamp)) + " [" + tag + "] " + line.text);
         const current =
           line.sequence === 1 ? { ...state, revision, tab: "execution" as const } : this.current!;
         this.publish({ ...current, execution }, line.stream === "system");
@@ -4104,6 +4278,7 @@ class Workspace {
     if (m.type === "orchestrationAction") return this.groupAction(m);
     if (m.type === "serviceAction") return this.serviceAction(m);
     if (m.type === "releaseAction") return this.releaseAction(m);
+    if (m.type === "projectUninstall") return this.uninstallProject(m.key);
     if (m.type === "aptAction") return this.aptAction(m);
     if (m.type === "registryAction") return this.registryAction(m);
     if (m.type === "environmentAction") return this.environmentAction(m);

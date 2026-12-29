@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-**0.2.39 · Numbered deployments, rollback comparisons and protected deletion**
+**0.2.40 · Git status, local timestamps and remote project uninstall**
 
 Open a Project v2 folder or workspace in VS Code and select the JetAnvil icon. Choose the project to operate on under **Projects**. Changing the member, environment or profile keeps your editor tab, cursor and selection in place. Opening another source file also leaves the deployment target unchanged. For a Python entry, **Open Local Entry** maps the published path back to the selected source on the workspace host.
 
@@ -18,7 +18,17 @@ In **Device Explorer → Deployment history**, choose **Set release details…**
 
 Each project, environment and deployment directory has its own sequence starting at `#001`. Older records keep their IDs. A rollback, a link update or a change to the description alone creates no release. When available, Git records the local HEAD and flags uncommitted changes under the project. Expand the row for the note, commit and full release ID.
 
+**Preview Changes** shows the latest local Git status in the sidebar, project overview and Output. **Deployment history** preserves the status at publication. Look for a short commit, a commit with **Uncommitted changes**, **No commits yet** or **Not tracked at deployment**. Older deployments may have no Git record. Preview uses **Not tracked** outside a repository. A failed Git check shows **Status unavailable**. Committing without a deployment change leaves the existing release unchanged. Times in Device Explorer use the VS Code client's local zone. Hover to see the UTC offset and original timestamp.
+
 Choose **Mark stable** to protect a known good release. **Delete release…** permanently removes one eligible historical deployment after explicit confirmation. The default is **Cancel**. Current, stable, in-use, service-pinned and locally checkpointed releases are protected. Check other workspaces and processes started in a full SSH terminal yourself. Shared files, virtual environments and local files are retained.
+
+### Uninstall a remote project
+
+Back up shared data and logs. Stop applications, project shells and debuggers. Disable and remove the project's services and dependent services first. Check external SSH jobs and other workspaces separately.
+
+Activate the project under **Projects** and select it in **Device Explorer**. Choose **Uninstall remote project…** and review every environment for this project UUID on the connected SSH account. Check each deployment, shortcut, shared folder, Python environment and log entry. Stable releases and affected workspace rollback references need separate acknowledgment. Review the host, project and UUID, then choose **Permanently uninstall**. The default is **Cancel**. Removal is irreversible and includes the current deployment. Local files and locks, other projects, system packages and shared caches are preserved.
+
+A custom deployment needs a configured path, a directory remembered for this workspace and SSH target, or a verified project link. If an old custom path has none of these, restore its setting before previewing. Changes since review, active use or unknown ownership block removal.
 
 ### Device login and project paths
 

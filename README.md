@@ -4,7 +4,7 @@
 
 **JetAnvil 是面向 NVIDIA Jetson 的开源远程开发平台。** 在 Ubuntu 工作站上，你可以在 VS Code 中检查设备依赖、构建工程、通过 SSH 增量发布多个工程，并用编辑器断点调试 Python 和 C++，或让 systemd 在后台运行它们。普通 Python 工程和预编译程序无需 AI 模型。
 
-**当前版本 · VS Code 扩展 0.2.39 · [部署编号、回滚差异与旧版本清理](#查看和回滚部署版本)**
+**当前版本 · VS Code 扩展 0.2.40 · [Git 状态、本机时间与远端工程卸载](#查看和回滚部署版本)**
 
 [离线安装](#在-vs-code-里离线试用) · [从侧栏操作工程](#从侧栏操作工程) · [SSH 登录与工程短路径](#ssh-登录与工程短路径) · [Orin Nano Super 真机推理](#在-orin-nano-super-上运行-yolov8n) · [工作区联合回滚](#联合回滚工作区) · [原生远程调试](#在编辑器里并行调试两个工程) · [检查 JetPack 兼容性](#检查-jetpack-兼容性) · [APT](#管理设备上的-apt-依赖) · [ROS 2](#构建并共享-ros-2-接口) · [工程构建](#构建并发布工程) · [文件与端口](#浏览远程文件与转发端口) · [故障诊断](#诊断应用故障与查看告警) · [服务编排](#编排服务与检查健康状态) · [后台服务](#后台服务与开机自启动) · [部署版本回滚](#查看和回滚部署版本) · [Python 锁](#锁定更新和回滚-python-环境) · [Python 环境](#隔离两个工程的-python-依赖) · [设备监控](#实时查看设备负载和功耗) · [多工程管理](#在-device-explorer-中管理多个工程) · [普通软件工程](#普通软件工程无需模型) · [开发路线](#开发路线) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
 
@@ -33,7 +33,7 @@
 
 新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
-| 目标 | 0.2.39 已支持 |
+| 目标 | 0.2.40 已支持 |
 | --- | --- |
 | 导入已有工程 | 静态检查源码和清单，预览 v2 配置，确认后创建新文件。已有 v1 文件保持原样 |
 | 检查多工程工作区 | 按 Profile 选择各工程的环境，检查 UUID、接口绑定、目标约束和文件筛选结果 |
@@ -51,7 +51,7 @@
 | 管理后台服务 | 按工程和环境固定发布版本和 Python 锁，设置自启动、崩溃重启，重连后查看状态、读取持久日志或独立启停 |
 | 原生远程调试 | 在本地源码打断点，用 VS Code 查看变量、调用栈和单步执行，在 **Device Explorer** 查看各工程暂停状态和调试版本 |
 | 管理远程进程 | 按工程和环境打开 Bash、运行 Python 脚本或可执行文件、用 `pdb` 调试 Python，查看 PID 和发布版本，独立停止或重启 |
-| 管理部署版本 | 在 **Deployment history** 按编号、名称和 Git 提交识别版本，标记稳定版，逐文件对比后回滚，按需清理旧版本 |
+| 管理部署版本 | 在 **Deployment history** 按本机时间和 Git 状态识别版本，标记稳定版，对比后回滚，删除旧版本或逐项确认卸载远端工程 |
 | 锁定与回滚 | 在 `jetanvil.lock` 中记录直接和传递依赖的版本及 wheel SHA-256，预览差异，校验新环境后切换，按工程恢复旧环境 |
 | 安装 Python 依赖 | 在 **Device Explorer** 检查冲突，确认后从离线 wheel 或 PyPI 创建独立虚拟环境，供运行、调试和 Bash 复用 |
 | 分析依赖冲突 | 比较选中工程的 Python 数值版本约束，查看隔离建议。CLI 可对 Registry 能完整求解的原生 ARM64 Debian 依赖生成和校验锁文件 |
@@ -115,8 +115,8 @@ npm run demo -- --project examples/cuda-tool/jetanvil.yaml --why cuda-cudart-12-
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。已有 VSIX 时，使用 **Extensions → … → Install from VSIX…** 选择安装包，或使用下面的校验和安装命令。若从源码构建，先在仓库根目录用 Node.js 24 或 26 运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.39.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.39.vsix
+(cd dist && sha256sum -c jetanvil-0.2.40.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.40.vsix
 ```
 
 ### 从侧栏操作工程
@@ -291,7 +291,18 @@ Project v2 的日常操作会保留 VS Code 的源码编辑器。工程概览和
 
 在 **Projects** 选中要发布的工程，打开 **Device Explorer → Deployment history → Set release details…**。例如，给 Autoaim_2026 填写名称 `video-replay`，备注“已用同一段视频验证两个节点”。也可从命令面板执行 **JetAnvil: Set Release Details**，或在 **Deploy Files** 确认列表中补填。名称和备注均可留空，随下一次新部署写入设备。修改待发布信息后需重新核对预览。
 
-每个设备上的工程、环境和部署目录单独计数。Autoaim_2026 和 comm_node 都可以从 `#001` 开始。回滚、只更新链接或只改备注都不生成新版本，已删除的编号不会复用。旧记录沿用原 ID。能读取 Git 时，扩展自动记录本地 HEAD，并在工程目录内有未提交改动时显示 **Uncommitted changes**。展开版本可查看备注、完整提交号和 Release ID。
+每个设备上的工程、环境和部署目录单独计数。Autoaim_2026 和 comm_node 都可以从 `#001` 开始。回滚、只更新链接或只改备注都不生成新版本，单独删除的版本编号不会复用。旧记录沿用原 ID。能读取 Git 时，扩展自动记录本地 HEAD，并在工程目录内有未提交改动时显示 **Uncommitted changes**。展开版本可查看备注、完整提交号和 Release ID。
+
+**预览看本机，历史看发布时。** 执行 **Preview Changes** 后，侧边栏和 **Output → JetAnvil** 显示本次读取的 Git 状态。部署历史按 VS Code 界面所在电脑的本地时间显示，悬停可查看当时的 UTC 偏移和原始时间。
+
+| 预览或历史中的 Git 信息 | 含义 |
+| --- | --- |
+| `Git · a1b2c3d4e5f6` | 已有提交，工程目录内无待提交改动。短哈希为示例 |
+| `Git · a1b2c3d4e5f6 · Uncommitted changes` | 工程目录有已暂存、未暂存或未跟踪的改动 |
+| `Git · No commits yet` | 已初始化仓库，尚无首次提交 |
+| `Git · Not tracked` / `Git · Not tracked at deployment` | 预览时未发现仓库，或该部署没有记录 Git 关联。旧记录也可能缺少这项信息 |
+
+读取失败时显示 **Status unavailable**。单独执行 Git 提交不会改写已发布的版本。若文件和环境没变，预览可以显示新提交，设备上的 `#001` 仍保留原记录。
 
 1. 如果 Project v2 工程声明了 Python 依赖，先应用锁并确认目标机环境就绪。通过 **Project Actions → Preview Changes → Deploy Files** 发布。修改源码或锁后再发布一次。只改锁时会复用全部文件，上传量为零。
 2. 在 **Device Explorer** 选中工程和环境，进入 **Deployment history**。对照 **Current**（当前部署）和 **Running**（正在运行），展开版本查看完整 ID 和锁摘要。列表最多显示这个部署目录的 50 个版本。
@@ -301,6 +312,14 @@ Project v2 的日常操作会保留 VS Code 的源码编辑器。工程概览和
 **清理旧版本。** 用 **Mark stable** 保护验收过的版本。**Delete release…** 每次只删除一个旧部署，默认选中 **Cancel**。确认后无法撤销。当前版本、稳定版、JetAnvil 会话或服务占用的版本，以及当前 VS Code 工作区检查点引用的版本均受保护。请自行确认其他工作区和完整 SSH 终端里手动启动的程序已不再使用它。删除会保留本地文件、共享目录和 Python 环境。
 
 未声明 Python 依赖的工程可单独恢复源码。未锁定 Python 依赖的新版部署也能标记和清理，但不能回滚。缺少环境绑定的旧记录仅供查看。回滚不改动本地源码、`jetanvil.lock`、其他工程、数据库或系统包。冻结模式要求匹配本地锁。详见[部署历史与联合回滚指南](docs/vscode/releases.md)。
+
+### 卸载远端工程
+
+1. 备份要保留的共享数据和日志。停止所有环境的应用、调试和工程 Shell，停用并移除相关后台服务。另行检查完整 SSH 终端和其他工作站启动的程序。
+2. 在 **Projects** 激活工程，连接目标 SSH 账号，在 **Device Explorer** 选中同一工程，点击 **Uninstall remote project…**。检查主机、工程 UUID、各环境的部署目录、全部版本、工程软链接、共享数据、专属 Python 环境和服务日志。设备会核验归属。仍在使用或归属不明时会阻止操作。
+3. 逐项勾选，单独确认稳定版本和将失效的本工作区回滚引用，再选择 **Permanently uninstall**。默认选中 **Cancel**。取消或漏选不会删除任何内容。**确认后无法撤销**，包括当前版本及部署计数器。本机源码、配置和锁文件、其他工程、系统包及共用缓存均保留。
+
+JetAnvil 按工程 UUID 扫描所有托管环境。自定义目录依靠当前配置、该工作区对同一 SSH 目标的记录或可验证的工程软链接定位。若旧路径已失去这些线索，请先恢复原目录配置并重新预览。详见[卸载范围与故障处理](docs/vscode/releases.md#卸载远端工程)。
 
 ### 实时查看设备负载和功耗
 
@@ -435,6 +454,7 @@ runtime:
 | P2.32.2 | Code-First Workspace & UI Refactoring | 保留源码编辑位置，精简工程侧栏，用状态栏操作和 Quick Pick 确认部署 | 0.2.37 |
 | P2.32.2 增补 | SSH Login & Project Links | 设备登录终端、工程相对路径提示符与随版本切换的自定义软链接 | 0.2.38 |
 | P2.32.2 增补 | Deployment History | 独立部署编号、版本名称和备注、Git 关联、稳定标记、回滚差异与受保护删除 | 0.2.39 |
+| P2.32.2 增补 | Remote Project Uninstall | Git 状态预览与历史、本机时间、跨环境卸载预览与逐项确认 | 0.2.40 |
 | P2.33 | Remote Desktop & Application Access | 远程桌面与图形应用访问 | 暂停 |
 | P2.34 | Container Deployment | Docker、Compose 和容器隔离 | 待开发 |
 | P2.35 | Universal AI Runtime | 通用模型与推理后端适配 | 待开发 |
@@ -550,6 +570,8 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 ### 验收安装版扩展
 
 在 Ubuntu 图形会话中准备桌面版 VS Code、OpenSSH 客户端和系统 Python 的 `python3-paramiko`。从仓库根目录执行 `npm run vsix`，再按需要选一项测试。进程和服务验收还需系统 Python 的 `venv` 模块和 `python3-pip`。每项测试都会在独立的临时 VS Code 配置中安装 VSIX，无需开启系统 sshd 或连接 Jetson。
+
+0.2.40 在 Ubuntu 临时 VS Code 配置中安装 VSIX，通过回环 SSH 部署 Autoaim_2026 和 comm_node 的副本。测试覆盖四种 Git 状态、仅提交时保留原记录、部分勾选取消卸载、确认后移除 comm_node 的远端自定义目录与软链接，并校验其本机文件和 Autoaim_2026 部署仍在。诊断程序还验证了双进程、断点、稳定标记和回滚。另用临时 Runner 目录验证跨环境清理、共享数据变化、服务占用和异常中断。未运行原工程业务入口，也未连接租赁设备。
 
 0.2.39 在 Ubuntu 的临时 VS Code 配置中通过回环 SSH 测试。Autoaim_2026 和 comm_node 的副本分别保留了三个和一个编号版本。通过诊断程序验证了 Git 关联、只读差异编辑器、稳定标记跨重连保留、锁定环境与源码联合回滚，以及取消和确认删除。未运行原工程的业务入口，也未连接 Jetson。
 

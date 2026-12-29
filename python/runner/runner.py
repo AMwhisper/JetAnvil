@@ -69,6 +69,8 @@ PROJECT_ROLLBACK = "project.rollback"
 PROJECT_STABLE = "project.stable"
 PROJECT_DELETE = "project.delete"
 PROJECT_COMPARE = "project.compare"
+UNINSTALL_PREVIEW = "project.uninstallPreview"
+PROJECT_UNINSTALL = "project.uninstall"
 RELEASE_METHODS = (PROJECT_HISTORY, PROJECT_VERIFY, PROJECT_ROLLBACK, PROJECT_STABLE, PROJECT_DELETE, PROJECT_COMPARE)
 SERVICE_STATUS = "service.status"
 SERVICE_INSTALL = "service.install"
@@ -118,7 +120,7 @@ if BUNDLE is not None:
                     *VIDEO_METHODS, *PROJECT_METHODS, *PROCESS_METHODS, *DEBUG_METHODS, PROJECT_INSPECT, DEVICE_SAMPLE,
                     ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE, *RELEASE_METHODS, *SERVICE_METHODS, *FILES_METHODS,
                     APT_INSPECT, APT_INSTALL, *WORKSPACE_METHODS, SESSION_STATUS, SESSION_CONTROL,
-                    DEBUGPY_INSPECT, DEBUGPY_INSTALL))
+                    DEBUGPY_INSPECT, DEBUGPY_INSTALL, UNINSTALL_PREVIEW, PROJECT_UNINSTALL))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -872,7 +874,7 @@ class ComparisonUnavailable(Exception):
 
 
 def project_metadata(metadata):
-    if not isinstance(metadata, dict) or metadata.keys() - {"name", "notes", "commit", "dirty"}:
+    if not isinstance(metadata, dict) or metadata.keys() - {"name", "notes", "commit", "dirty", "git"}:
         raise ValueError
     for key, limit in (("name", 80), ("notes", 500)):
         if key in metadata:
@@ -884,6 +886,9 @@ def project_metadata(metadata):
                                  or not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", metadata["commit"])):
         raise ValueError
     if "dirty" in metadata and ("commit" not in metadata or type(metadata["dirty"]) is not bool):
+        raise ValueError
+    if "git" in metadata and ("commit" in metadata
+                              or metadata["git"] not in ("no-commits", "not-tracked", "unavailable")):
         raise ValueError
 
 
@@ -4266,10 +4271,16 @@ def python_environment(project, spec, install=False):
             result = {"projectId": project["projectId"], "environment": project["environment"], "reused": False,
                       "pythonVersion": PY_VERSION, "directory": str(root), "fingerprint": fingerprint,
                       "status": "missing", "packages": []}
-            for part in parts:
+            for index, part in enumerate(parts):
                 parent = directory(stack, parent, part, install)
                 if parent is None:
                     return result
+                if index == 2:
+                    # Prevent a new sibling environment while uninstall owns the UUID directory.
+                    try:
+                        fcntl.flock(parent, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    except BlockingIOError as exc:
+                        raise PythonEnvironmentError(-32023) from exc
             lock = fcntl.LOCK_EX if install else fcntl.LOCK_SH
             try:
                 fcntl.flock(parent, lock | fcntl.LOCK_NB)
@@ -4426,10 +4437,15 @@ def process_directory(stack, params, create):
     home = os.open(os.environ["HOME"], DIR_FLAGS)
     stack.callback(os.close, home)
     parent = home
-    for part in (".jetanvil", "processes", params["projectId"], params["environment"]):
+    for index, part in enumerate((".jetanvil", "processes", params["projectId"], params["environment"])):
         parent = directory(stack, parent, part, create)
         if parent is None:
             return None
+        if index == 2:
+            try:
+                fcntl.flock(parent, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ProjectBusy from exc
     return parent
 
 
@@ -6711,6 +6727,562 @@ def workspace_request(method, params):
         return {"members": [s.checkpoint for s in group]}
 
 
+UNINSTALL_ERRORS = (OSError, ValueError, KeyError, TypeError, RuntimeError, ProjectDestinationError,
+                    ProjectLinkError, ProjectBusy, ReleaseProtected, ReleaseUnavailable, ServiceError,
+                    PythonEnvironmentError, RosRuntimeError)
+
+
+class UninstallBlocked(Exception):
+    pass
+
+
+class UninstallPartial(Exception):
+    pass
+
+
+def uninstall_params(method, params):
+    keys = {"projectId", "targets"}
+    if method == PROJECT_UNINSTALL:
+        keys.add("digest")
+    if (not isinstance(params, dict) or params.keys() != keys
+            or not isinstance(params["projectId"], str) or not PROJECT_ID.fullmatch(params["projectId"])
+            or not isinstance(params["targets"], list) or len(params["targets"]) > 256
+            or ("digest" in params and (not isinstance(params["digest"], str)
+                                         or not SHA256.fullmatch(params["digest"])))):
+        raise ValueError
+    seen = set()
+    for target in params["targets"]:
+        if not isinstance(target, dict) or target.keys() != {"environment", "directory"}:
+            raise ValueError
+        selection = {**target, "projectId": params["projectId"]}
+        project_target(selection)
+        project_destination(selection)
+        key = (target["environment"], target["directory"])
+        if key in seen:
+            raise ValueError
+        seen.add(key)
+
+
+def mount_id(folder):
+    # st_dev alone does not distinguish a bind mount of another project's files.
+    with open(f"/proc/self/fdinfo/{folder}", "rb") as info:
+        for line in info:
+            if line.startswith(b"mnt_id:"):
+                return int(line.split()[1])
+    raise ValueError
+
+
+def uninstall_stamp(info):
+    return (*project_identity(info), info.st_mode, info.st_size, info.st_nlink, info.st_uid)
+
+
+def uninstall_tree(parent, name, budget, mount=None, depth=0):
+    """Snapshot metadata without following links. Kind-specific validators must authorize every entry."""
+    budget[0] -= 1
+    if budget[0] < 0 or depth > 128:
+        raise ValueError
+    info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    mode = info.st_mode
+    if info.st_uid != os.geteuid() or (not stat.S_ISLNK(mode) and mode & 0o7022):
+        raise ValueError
+    children = None
+    stamp = uninstall_stamp(info)
+    if stat.S_ISDIR(mode):
+        if mount is None:
+            mount = mount_id(parent)
+        folder = os.open(name, DIR_FLAGS, dir_fd=parent)
+        try:
+            if not os.path.samestat(info, os.fstat(folder)) or mount_id(folder) != mount:
+                raise ValueError
+            children = {}
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    children[entry.name] = uninstall_tree(folder, entry.name, budget, mount, depth + 1)
+            if uninstall_stamp(info) != uninstall_stamp(os.fstat(folder)):
+                raise ProjectBusy
+        finally:
+            os.close(folder)
+    elif not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)) or info.st_nlink != 1:
+        raise ValueError
+    elif stat.S_ISLNK(mode):
+        stamp += (os.readlink(name, dir_fd=parent),)
+    else:
+        # Same-size edits to mutable logs or shared files can fall within one filesystem timestamp tick.
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY, dir_fd=parent)
+        with os.fdopen(fd, "rb") as stream:
+            if uninstall_stamp(os.fstat(fd)) != stamp or mount_id(fd) != mount:
+                raise ProjectBusy
+            content = stream_digest(stream, info.st_size)
+            if uninstall_stamp(os.fstat(fd)) != stamp:
+                raise ProjectBusy
+            stamp += (content,)
+    return stamp, children
+
+
+def uninstall_counts(tree, *, shared=False):
+    stamp, children = tree
+    if children is None:
+        if shared and not stat.S_ISREG(stamp[3]):
+            raise ValueError
+        return 1, stamp[4]
+    count = size = 0
+    for name, child in children.items():
+        if shared and name in (PROJECT_OWNER, ".jetanvil", ".git", ".ssh"):
+            raise ValueError
+        files, length = uninstall_counts(child, shared=shared)
+        count += files
+        size += length
+    return count, size
+
+
+def remove_uninstall_tree(parent, name, tree, mount):
+    """Only unlink entries that matched the reviewed inventory, even in private staging."""
+    stamp, children = tree
+    if uninstall_stamp(os.stat(name, dir_fd=parent, follow_symlinks=False)) != stamp[:7]:
+        raise ProjectBusy
+    if children is None:
+        os.unlink(name, dir_fd=parent)
+        return
+    folder = os.open(name, DIR_FLAGS, dir_fd=parent)
+    try:
+        if uninstall_stamp(os.fstat(folder)) != stamp or mount_id(folder) != mount:
+            raise ProjectBusy
+        for child, subtree in children.items():
+            remove_uninstall_tree(folder, child, subtree, mount)
+        if not os.path.samestat(os.fstat(folder), os.stat(name, dir_fd=parent, follow_symlinks=False)):
+            raise ProjectBusy
+        os.rmdir(name, dir_fd=parent)
+    finally:
+        os.close(folder)
+
+
+def uninstall_venvs(parent, project, environment):
+    for fingerprint in os.listdir(parent):
+        if not SHA256.fullmatch(fingerprint):
+            raise ValueError
+        with ExitStack() as stack:
+            folder = directory(stack, parent, fingerprint, False)
+            if folder is None:
+                raise ProjectBusy
+            raw = workspace_file(folder, ENV_RECEIPT, 1024 * 1024)
+            if not raw:
+                raise ValueError
+            identity = decode(raw.decode())["identity"]
+            if (not isinstance(identity, dict) or type(identity.get("version")) is not int
+                    or identity["version"] != 1 or identity["projectId"] != project
+                    or identity["environment"] != environment or not isinstance(identity["pythonVersion"], str)
+                    or not re.fullmatch(r"3\.[0-9]{1,3}\.[0-9]{1,3}", identity["pythonVersion"])
+                    or hashlib.sha256(canonical(identity)).hexdigest() != fingerprint):
+                raise ValueError
+            # Keep the original identity for its fingerprint and receipt. Patch changes do not
+            # change the venv's site-packages path or its versioned interpreter symlink.
+            version = identity["pythonVersion"].rsplit(".", 1)[0]
+            if version != PY_VERSION.rsplit(".", 1)[0]:
+                raise UninstallBlocked(
+                    f"Verify the {environment} environment with Python {version} before uninstalling.")
+            environment_spec({key: value for key, value in identity.items()
+                              if key not in ("version", "projectId", "environment", "pythonVersion")},
+                             check_platform=False)
+            if raw != canonical(environment_receipt(folder, identity, lambda: None)):
+                raise ValueError
+
+
+class UninstallPlan:
+    """Discover project-owned roots, pin launch and publication locks, then retire an exact preview."""
+
+    def __init__(self, stack, request):
+        self.stack = stack
+        self.project = request["projectId"]
+        self.targets = request["targets"]
+        self.items = []
+        self.roots = []
+        self.absent = []
+        self.empty = []
+        self.budget = [500_000]
+        self.releases = set()
+        self.paths = set()
+        self.blockers = []
+        try:
+            self.home, parent = environment_home(stack)
+            base = directory(stack, parent, ".jetanvil", False)
+            graph = directory(stack, base, "services", False) if base is not None else None
+            if base is None:
+                self.absent.append((parent, ".jetanvil"))
+            elif graph is None:
+                self.absent.append((base, "services"))
+            self.check_services(graph)
+            if base is not None:
+                for category in ("processes", "services", "environments", "projects"):
+                    self.inventory(base, category)
+            direct = {}
+            for target in self.targets:
+                if not target["directory"].startswith(".jetanvil/"):
+                    if target["directory"] in direct:
+                        raise UninstallBlocked("The same custom directory is configured for multiple environments.")
+                    direct[target["directory"]] = target["environment"]
+            configured = set(direct)
+            self.link_targets(direct)
+            for path, environment in sorted(direct.items()):
+                self.direct_staging(path)
+                self.deployment({"projectId": self.project, "environment": environment, "directory": path},
+                                require_link=path not in configured)
+            if sum(item["bytes"] for item in self.items) > 2**53 - 1:
+                raise ValueError
+        except UninstallBlocked as exc:
+            self.blockers.append(str(exc))
+        except (BlockingIOError, ProjectBusy):
+            self.blockers.append("Project in use. Stop processes, debug sessions, project shells and transfers first.")
+        except ProjectLinkError:
+            self.blockers.append("A project link changed or cannot be verified. Check ~/JetAnvil before uninstalling.")
+        except UNINSTALL_ERRORS:
+            self.blockers.append("Unsafe or unrecognized project data. Verify ownership, receipts and file integrity.")
+        if self.blockers:
+            # Never describe a partial inventory as the set of items that will be removed.
+            self.items.clear()
+        self.digest = hashlib.sha256(canonical({
+            "projectId": self.project, "targets": self.targets, "items": self.items, "blockers": self.blockers,
+            "evidence": [(name, tree) for _, name, tree in self.roots],
+        })).hexdigest()
+
+    def add(self, environment, kind, path, counts, **details):
+        if path in self.paths or len(self.items) >= 2048:
+            raise ValueError
+        self.paths.add(path)
+        self.items.append({"environment": environment, "kind": kind, "path": path,
+                           "files": counts[0], "bytes": counts[1], **details})
+
+    def include(self, parent, name, folder=None):
+        tree = uninstall_tree(parent, name, self.budget)
+        if folder is not None and tree[0] != uninstall_stamp(os.fstat(folder)):
+            raise ProjectBusy
+        self.roots.append((parent, name, tree))
+        return tree
+
+    def check_services(self, graph):
+        reason = "Stop, disable and remove installed project services before uninstalling."
+        if graph is not None:
+            fcntl.flock(graph, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # A stopped service may still hold a ROS provider or depend on the project at boot.
+            for project in os.listdir(graph):
+                if not PROJECT_ID.fullmatch(project):
+                    continue
+                with ExitStack() as group:
+                    parent = directory(group, graph, project, False)
+                    if parent is None:
+                        raise ProjectBusy
+                    for environment in os.listdir(parent):
+                        if not PROJECT_ENV.fullmatch(environment):
+                            continue
+                        with ExitStack() as env:
+                            folder = directory(env, parent, environment, False)
+                            if folder is None:
+                                raise ProjectBusy
+                            revisions = {name.split(".")[0] for name in os.listdir(folder)
+                                         if re.fullmatch(r"[a-f0-9]{64}\.(?:py|json)", name)}
+                            for revision in revisions:
+                                if project == self.project:
+                                    raise UninstallBlocked(reason)
+                                request = service_receipt(folder, revision)["request"]
+                                provider = request.get("ros2", {}).get("provider", {})
+                                upstream = request.get("orchestration", {}).get("dependsOn", ())
+                                if any(ref.get("projectId") == self.project for ref in (request, provider, *upstream)):
+                                    raise UninstallBlocked(
+                                        f"Remove the dependent service for {project} / {environment} first.")
+        for wants in (False, True):
+            _, folder = unit_directory(self.stack, self.home, False, wants)
+            if folder is not None:
+                for name in os.listdir(folder):
+                    match = SERVICE_NAME.fullmatch(name)
+                    if match and match[1] == self.project:
+                        raise UninstallBlocked(reason)
+
+    def check_staging(self, parent):
+        prefix = ".uninstall-" + self.project + "-"
+        with os.scandir(parent) as entries:
+            if any(entry.name.startswith(prefix) for entry in entries):
+                raise UninstallBlocked(
+                    f"An earlier uninstall was incomplete. Inspect {prefix}* in the remote parent directories.")
+
+    def direct_staging(self, path):
+        # A partial retirement may have moved the entire configured directory, leaving only its parent.
+        with ExitStack() as stack:
+            parent = os.open("/" if path.startswith("/") else self.home, DIR_FLAGS)
+            stack.callback(os.close, parent)
+            for part in project_parts(path.removeprefix("/"))[:-1]:
+                try:
+                    parent = os.open(part, DIR_FLAGS, dir_fd=parent)
+                except FileNotFoundError:
+                    return
+                stack.callback(os.close, parent)
+            self.check_staging(parent)
+
+    def recheck_missing(self):
+        # Missing graph and UUID directories had no descriptors to lock during discovery.
+        # Reject a newly installed first service or environment, including in another session.
+        for parent, name in self.absent:
+            try:
+                os.stat(name, dir_fd=parent, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            raise ProjectBusy
+        if any(os.listdir(root) for root in self.empty):
+            raise ProjectBusy
+
+    def inventory(self, base, category):
+        parent = directory(self.stack, base, category, False)
+        if parent is None:
+            self.absent.append((base, category))
+            return
+        self.check_staging(parent)
+        root = directory(self.stack, parent, self.project, False)
+        if root is None:
+            self.absent.append((parent, self.project))
+            return
+        fcntl.flock(root, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if not os.listdir(root):
+            self.empty.append(root)
+            return
+        _, children = self.include(parent, self.project, root)
+        for environment, tree in sorted(children.items()):
+            target = {"projectId": self.project, "environment": environment}
+            project_identity_params(target)
+            path = f".jetanvil/{category}/{self.project}/{environment}"
+            if category == "projects":
+                self.managed(target, path, tree)
+                continue
+            folder = directory(self.stack, root, environment, False)
+            if folder is None:
+                raise ProjectBusy
+            fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if category == "environments":
+                try:
+                    uninstall_venvs(folder, self.project, environment)
+                except UNINSTALL_ERRORS as exc:
+                    raise UninstallBlocked(f"Python environment changed or cannot be verified for {environment}.") from exc
+                kind = "python"
+            elif category == "processes":
+                if tree[1]:
+                    raise ValueError
+                kind = "process"
+            else:
+                for name, (stamp, _) in tree[1].items():
+                    if (name not in (SERVICE_LOG, SERVICE_LOG + ".1")
+                            or not stat.S_ISREG(stamp[3]) or stat.S_IMODE(stamp[3]) != 0o600):
+                        raise ValueError
+                kind = "logs"
+            self.add(environment, kind, path, uninstall_counts(tree))
+
+    def managed(self, target, path, tree):
+        selection = {**target, "directory": path}
+        project_target(selection)
+        project_destination(selection)
+        children = tree[1]
+        if not children:
+            raise ValueError
+        if PROJECT_OWNER in children:
+            self.deployment(selection, tree)
+        else:
+            for name, child in sorted(children.items()):
+                self.managed(target, path + "/" + name, child)
+
+    def link_targets(self, direct):
+        # A verified alias can recover a custom directory that disappeared from local settings.
+        # Never traverse arbitrary link targets. Open safe path components and require both receipts.
+        folder = project_folder(self.stack, ["JetAnvil"], False, False, recheck=True)
+        if folder is None:
+            return
+        self.check_staging(folder)
+        for name in sorted(os.listdir(folder)):
+            if not PROJECT_LINK_NAME.fullmatch(name):
+                continue
+            try:
+                target = Path(os.readlink(name, dir_fd=folder))
+            except OSError:
+                continue
+            if not target.is_absolute() or target.name != "current":
+                continue
+            root = target.parent
+            if root.is_relative_to(self.home / ".jetanvil"):
+                continue
+            path = str(root)
+            if root.is_relative_to(self.home):
+                path = str(root.relative_to(self.home))
+            if path in direct or str(root) in direct:
+                continue
+            try:
+                with ExitStack() as stack:
+                    parts = project_destination({"directory": path, "projectId": self.project, "environment": "dev"})
+                    owner = project_folder(stack, *parts, False, recheck=True)
+                    if owner is None:
+                        continue
+                    raw = workspace_file(owner, PROJECT_OWNER, 512)
+                    if not raw:
+                        continue
+                    record = decode(raw.decode())
+                    if not isinstance(record, dict) or record.get("projectId") != self.project:
+                        continue
+            except UNINSTALL_ERRORS:
+                continue
+            environment = record["environment"]
+            params = {"projectId": self.project, "environment": environment, "directory": path}
+            project_identity_params(params)
+            with ExitStack() as stack:
+                owner, releases = project_root(stack, params, False, recheck=True)
+                if releases is None:
+                    raise ProjectBusy
+                alias = ProjectLink(params, name)
+                alias.inspect(stack, owner)
+                if alias.pending:
+                    raise ProjectBusy
+                current = current_project(owner)
+                if current:
+                    version = directory(stack, releases, current, False)
+                    if version is None:
+                        raise ProjectBusy
+                    manifest = workspace_file(version, MANIFEST, MAX_RESPONSE)
+                    if not manifest:
+                        raise ValueError
+                    path = decode(manifest.decode())["directory"]
+                    if self.home / path != root:
+                        raise ValueError
+            direct[path] = environment
+
+    def deployment(self, params, tree=None, *, require_link=False):
+        # Managed UUID ancestors are already exclusively locked by inventory().
+        root, releases = project_root(self.stack, params, False, recheck=tree is not None, exclusive=True)
+        if root is None and tree is None and not require_link:
+            return
+        if releases is None:
+            raise ProjectDestinationError
+        path = params["directory"]
+        environment = params["environment"]
+        if tree is None:
+            parent = os.open("..", DIR_FLAGS, dir_fd=root)
+            self.stack.callback(os.close, parent)
+            tree = self.include(parent, Path(path).name, root)
+        elif uninstall_stamp(os.fstat(root)) != tree[0]:
+            raise ProjectBusy
+        children = tree[1]
+        if set(children) - {PROJECT_OWNER, PROJECT_COUNTER, PROJECT_LINK, "current", "shared", "releases"}:
+            raise ValueError
+        current = current_project(root)
+        counter = project_counter(root, releases, params)
+        ids = sorted(os.listdir(releases))
+        if current is not None and current not in ids:
+            raise ValueError
+        stable, numbers = [], set()
+        count = size = 0
+        for revision in ids:
+            if not SHA256.fullmatch(revision) or revision in self.releases or len(self.releases) >= 8192:
+                raise ValueError
+            self.releases.add(revision)
+            with ExitStack() as stack:
+                folder = directory(stack, releases, revision, False)
+                if folder is None or set(os.listdir(folder)) - {MANIFEST, RELEASE_STABLE, "files"}:
+                    raise ValueError
+                saved, source = project_release(stack, releases, revision, params, folder=folder)
+                pin = os.dup(source)
+                self.stack.callback(os.close, pin)
+                fcntl.flock(pin, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if not project_tree(source, saved["files"], launch_identities(source, saved["files"])):
+                    raise ValueError
+                if release_stable(folder, revision, saved):
+                    stable.append(revision)
+                if "number" in saved:
+                    if saved["number"] > counter or saved["number"] in numbers:
+                        raise ValueError
+                    numbers.add(saved["number"])
+                count += len(saved["files"])
+                size += sum(item["size"] for item in saved["files"])
+        self.add(environment, "deployment", path, (count, size), releaseIds=ids, stableIds=stable, current=current)
+        if "shared" in children:
+            if children["shared"][1] is None:
+                raise ValueError
+            self.add(environment, "shared", path + "/shared", uninstall_counts(children["shared"], shared=True))
+        if PROJECT_LINK in children:
+            data = workspace_file(root, PROJECT_LINK, 512)
+            if not data:
+                raise ProjectLinkError
+            name = decode(data.decode())["name"]
+            if not isinstance(name, str) or not PROJECT_LINK_NAME.fullmatch(name):
+                raise ProjectLinkError
+            alias = ProjectLink(params, name)
+            folder = alias.inspect(self.stack, root)
+            if not alias.pending:
+                link = self.include(folder, name)
+                if alias.receipt(folder, name) != alias.saved:
+                    raise ProjectLinkError
+                self.add(environment, "link", "JetAnvil/" + name, uninstall_counts(link))
+                return
+        if require_link:
+            raise ProjectLinkError
+
+    def remove(self):
+        # No mutation before *all* receipts, locks, digests and snapshots have matched.
+        staged = []
+        try:
+            for parent, name, tree in self.roots:
+                if uninstall_stamp(os.stat(name, dir_fd=parent, follow_symlinks=False)) != tree[0][:7]:
+                    raise ProjectBusy
+            self.recheck_missing()
+            for parent, name, tree in sorted(self.roots, key=lambda row: row[2][1] is None):
+                private = ".uninstall-" + self.project + "-" + secrets.token_hex(16)
+                move_private(parent, name, private)
+                staged.append((parent, name, private, tree))
+            verified = []
+            budget = [500_000]
+            for parent, _, private, (stamp, children) in staged:
+                tree = uninstall_tree(parent, private, budget)
+                # renameat2 changes only the root ctime.
+                if tree[0][:2] != stamp[:2] or tree[0][3:] != stamp[3:] or tree[1] != children:
+                    raise ProjectBusy
+                verified.append((parent, private, tree))
+            self.recheck_missing()
+        except BaseException:
+            failed = False
+            for parent, name, private, tree in reversed(staged):
+                try:
+                    move_private(parent, private, name)
+                    # Symlink ctime changed. Its public name is restored, but the receipt is stale.
+                    failed |= tree[1] is None
+                except OSError:
+                    failed = True
+            if failed:
+                raise UninstallPartial
+            raise
+        try:
+            for parent, private, tree in verified:
+                remove_uninstall_tree(parent, private, tree, mount_id(parent))
+                os.fsync(parent)
+        except BaseException as exc:
+            raise UninstallPartial from exc
+
+
+def uninstall_request(rid, method, params):
+    try:
+        uninstall_params(method, params)
+    except (ValueError, ProjectDestinationError):
+        return packet(rid, code=-32602, message="Invalid project uninstall parameters.")
+    with ExitStack() as stack:
+        plan = UninstallPlan(stack, params)
+        result = {"projectId": plan.project, "digest": plan.digest}
+        if method == UNINSTALL_PREVIEW:
+            return packet(rid, result={**result, "items": plan.items, "blockers": plan.blockers})
+        if plan.blockers:
+            return packet(rid, code=-32068, message="No safe project uninstall is available. Check the preview.")
+        if plan.digest != params["digest"]:
+            return packet(rid, code=-32069, message="The uninstall preview changed. Review it again.")
+        if not plan.items:
+            return packet(rid, code=-32068, message="No remote project data to uninstall.")
+        try:
+            plan.remove()
+        except UninstallPartial:
+            return packet(rid, code=-32070, message="Uninstall incomplete. Inspect the remote staging directories.")
+        except UNINSTALL_ERRORS:
+            return packet(rid, code=-32068, message="Could not safely stage this project for uninstall.")
+        return packet(rid, result={**result, "removed": True})
+
+
 class Session:
     initialized = False
     previous_ticks = None
@@ -6908,7 +7480,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.39",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.40",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
@@ -7016,6 +7588,10 @@ class Session:
                 return packet(rid, code=-32015, message="Another operation is active.")
             result, self.previous_ticks = device_sample(self.previous_ticks)
             return packet(rid, result=result)
+        if method in (UNINSTALL_PREVIEW, PROJECT_UNINSTALL):
+            if self.transfer is not None or self.job is not None or self.frame is not None:
+                return packet(rid, code=-32015, message="Another operation is active.")
+            return uninstall_request(rid, method, params)
         if method == PROJECT_INSPECT or method in RELEASE_METHODS:
             if self.transfer is not None or self.job is not None or self.frame is not None:
                 return packet(rid, code=-32015, message="Another operation is active.")

@@ -15,7 +15,7 @@ import type { ProjectRos } from "./ros-workspace.ts";
 import { WorkspaceBuilds, type ProjectBuild } from "./project-build.ts";
 import type { ProjectEnvironment } from "./environments.ts";
 import { gitProvenance, plainLabel, promptReleaseDetails } from "./release-metadata.ts";
-import type { ProjectDeliveryView } from "./protocol.ts";
+import { gitStatusLabel, type ProjectDeliveryView } from "./protocol.ts";
 
 export function directoryError(value: string) {
   if (!value) return;
@@ -48,9 +48,7 @@ export function deliverySummary(plan: ProjectPlan, host: string) {
     description: host + " · " + root + "/current",
     detail: [
       ...(!plan.current && plan.metadata?.name ? [plainLabel(plan.metadata.name)] : []),
-      ...(!plan.current && plan.metadata?.commit
-        ? ["Git " + plan.metadata.commit.slice(0, 12) + (plan.metadata.dirty ? " · Uncommitted changes" : "")]
-        : []),
+      gitStatusLabel(plan.metadata, "preview"),
       ...(plan.linkName ? ["~/JetAnvil/" + plan.linkName] : []),
       plan.needed.length + " uploads (" + bytes + " bytes)",
       plan.files.length - plan.needed.length + " reused",
@@ -78,11 +76,16 @@ export function deliveryReview(plan: ProjectPlan) {
   return [
     ...(metadata?.name ? [{ label: "Release name", description: plainLabel(metadata.name) }] : []),
     ...(metadata?.notes ? [{ label: "Deployment notes", description: plainLabel(metadata.notes) }] : []),
-    ...(metadata?.commit
+    ...(plan.metadata
       ? [
           {
-            label: "Git commit",
-            description: metadata.commit + (metadata.dirty ? " · Uncommitted changes" : ""),
+            label: plan.metadata.commit ? "Git commit" : "Git status",
+            description: plan.metadata.commit
+              ? plan.metadata.commit + (plan.metadata.dirty ? " · Uncommitted changes" : "")
+              : gitStatusLabel(plan.metadata, "preview"),
+            detail: plan.current
+              ? "Local preview only. The published release keeps its original Git status."
+              : undefined,
           },
         ]
       : []),
@@ -304,6 +307,11 @@ export class ProjectDelivery {
   private async checkConfig() {
     if ((await readManifest(this.file)) !== this.yaml)
       throw Error("Project configuration changed. Save it and refresh the project.");
+  }
+
+  async savedProject() {
+    await this.checkConfig();
+    return this.project;
   }
 
   async runBuild(signal: AbortSignal, onLog: (line: string) => void) {

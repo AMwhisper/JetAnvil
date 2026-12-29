@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   artifactMethods,
   artifactResult,
@@ -49,6 +50,16 @@ import {
   type ReleaseMethod,
   type ReleaseSelection,
 } from "./releases.ts";
+import {
+  uninstallMethods,
+  uninstallPreview,
+  uninstallRequest,
+  uninstallResult,
+  type ProjectUninstallMethod,
+  type ProjectUninstallPlan,
+  type ProjectUninstallRequest,
+  type ProjectUninstallResult,
+} from "./project-uninstall.ts";
 import {
   recoveryMethods,
   recoveryRequest,
@@ -139,6 +150,7 @@ type Method =
   | RemoteFileMethod
   | ReleaseMethod
   | ReleaseAction
+  | ProjectUninstallMethod
   | ServiceMethod
   | (typeof managerMethods)[number]
   | ProcessMethod
@@ -232,6 +244,10 @@ const rpcReasons: Record<number, string> = {
   [-32066]:
     "Release protected or deployment metadata conflict. Refresh deployment history and check the current release, stable markers and installed services.",
   [-32067]: "Text comparison unavailable. Choose a changed UTF-8 text file up to 256 KiB per version.",
+  [-32068]: "Project uninstall blocked. Check active sessions, installed services and directory ownership.",
+  [-32069]: "The remote project changed. Preview the uninstall again.",
+  [-32070]:
+    "Project uninstall was incomplete. Check the device for .uninstall- staging directories before retrying.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
@@ -393,6 +409,7 @@ function handshake(value: unknown) {
     manager: managerMethods.every((method) => methods.includes(method)),
     services: serviceMethods.every((method) => methods.includes(method)),
     recovery: recoveryMethods.every((method) => methods.includes(method)),
+    uninstall: uninstallMethods.every((method) => methods.includes(method)),
     releases: new Set([...releaseMethods, ...releaseActions].filter((method) => methods.includes(method))),
     inspection: methods.includes("project.inspect"),
     monitoring: methods.includes("device.sample"),
@@ -496,6 +513,8 @@ function interruptedWrite(method: Method | undefined, job: JobKind | "project" |
   if (method === "apt.install") return "Remote APT state is unknown. Inspect the host before retrying.";
   if (method === "workspace.rollback")
     return "Workspace rollback state is unknown. Inspect all releases and services before retrying.";
+  if (method === "project.uninstall")
+    return "Project uninstall state is unknown. Inspect the device and preview again before retrying.";
   if (method === "project.rollback")
     return "Active release is unknown. Refresh deployment history before retrying.";
   if (method === "project.stable" || method === "project.delete")
@@ -535,6 +554,11 @@ export class SSHConnection {
   #manager = false;
   #services = false;
   #recovery = false;
+  #uninstall = false;
+  #uninstallPlans = new WeakMap<
+    ProjectUninstallPlan,
+    { request: ProjectUninstallRequest; snapshot: ProjectUninstallPlan }
+  >();
   #inspection = false;
   #monitoring = false;
   #environments = false;
@@ -582,6 +606,7 @@ export class SSHConnection {
     this.#manager = capabilities.manager;
     this.#services = capabilities.services;
     this.#recovery = capabilities.recovery;
+    this.#uninstall = capabilities.uninstall;
     this.#releases = capabilities.releases;
     this.#inspection = capabilities.inspection;
     this.#monitoring = capabilities.monitoring;
@@ -905,6 +930,64 @@ export class SSHConnection {
       await channel.connect(lifetime);
       channel.#requireRecovery();
       return await channel.#request(method, request, (value) => recoveryResult(request, value), lifetime);
+    } finally {
+      await dispose();
+    }
+  }
+
+  async previewProjectUninstall(
+    input: ProjectUninstallRequest,
+    signal?: AbortSignal,
+  ): Promise<ProjectUninstallPlan> {
+    // Only the latest review on this connection may authorize removal.
+    this.#uninstallPlans = new WeakMap();
+    const plans = this.#uninstallPlans;
+    const request = uninstallRequest(input);
+    const plan = await this.#projectUninstall(
+      "project.uninstallPreview",
+      request,
+      (value) => uninstallPreview(request, value),
+      signal,
+    );
+    if (plan.items.length && !plan.blockers.length)
+      plans.set(plan, { request, snapshot: structuredClone(plan) });
+    return plan;
+  }
+
+  async uninstallProject(plan: ProjectUninstallPlan, signal?: AbortSignal): Promise<ProjectUninstallResult> {
+    const approval = this.#uninstallPlans.get(plan);
+    this.#uninstallPlans.delete(plan);
+    if (!approval || !isDeepStrictEqual(approval.snapshot, plan))
+      throw Error("Preview this project uninstall again before removing files.");
+    // A Webview never supplies paths for deletion. Send only the original discovery
+    // request and the digest the Runner will revalidate under its project locks.
+    const request = { ...approval.request, digest: approval.snapshot.digest };
+    return this.#projectUninstall(
+      "project.uninstall",
+      request,
+      (value) => uninstallResult(request.projectId, request.digest, value),
+      signal,
+    );
+  }
+
+  #requireUninstall() {
+    if (!this.connected) throw Error("Connect to the SSH host first.");
+    if (!this.#uninstall) throw Error("SSH Runner lacks project uninstall support.");
+  }
+
+  async #projectUninstall<T>(
+    method: ProjectUninstallMethod,
+    request: ProjectUninstallRequest & { digest?: string },
+    decode: (value: unknown) => T,
+    signal?: AbortSignal,
+  ) {
+    if (signal?.aborted) throw canceled();
+    this.#requireUninstall();
+    const { channel, lifetime, dispose } = this.#session("project-uninstall", signal);
+    try {
+      await channel.connect(lifetime);
+      channel.#requireUninstall();
+      return await channel.#request(method, request, decode, lifetime);
     } finally {
       await dispose();
     }
@@ -1319,7 +1402,8 @@ export class SSHConnection {
         if (this.#active === entry) {
           // The Runner owns these transactions, including recovery after a failed start.
           // Once dispatched, drain the reply even when the caller cancels.
-          if (method === "apt.install" || method === "workspace.rollback") return;
+          if (method === "apt.install" || method === "workspace.rollback" || method === "project.uninstall")
+            return;
           // Dropping the parent would stop unrelated PTYs. Drain one reply so
           // transferProject can abort staging with its token, or confirm a commit
           // that was already sent. Keep the normal timeout and response checks.
@@ -1356,9 +1440,12 @@ export class SSHConnection {
   #pump() {
     if (this.#active || this.#error || !this.#queue.length) return;
     const entry = (this.#active = this.#queue.shift()!);
-    // Cutting the channel during dpkg or a multi-service rollback could interrupt
-    // package triggers or recovery of the previous service revisions.
-    if (entry.method === "apt.install" || entry.method === "workspace.rollback") {
+    // Let the Runner finish package triggers, service recovery or project removal.
+    if (
+      entry.method === "apt.install" ||
+      entry.method === "workspace.rollback" ||
+      entry.method === "project.uninstall"
+    ) {
       this.#child!.stdin.write(entry.line);
       return;
     }
@@ -1376,6 +1463,7 @@ export class SSHConnection {
               "project.inspect",
               ...releaseMethods,
               ...releaseActions,
+              "project.uninstallPreview",
               "workspace.verify",
               "session.control",
               "service.install",

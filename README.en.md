@@ -4,7 +4,7 @@
 
 **JetAnvil is an open-source remote development platform for NVIDIA Jetson.** From VS Code on an Ubuntu workstation, inspect device dependencies, build projects, deploy changed files over SSH and debug Python and C++ side by side. Run projects in separate terminals or as systemd user services. Python scripts and prebuilt programs can run without an AI model.
 
-**Current release · VS Code extension 0.2.39 · [Numbered releases, rollback diffs and protected deletion](#restore-a-deployment)**
+**Current release · VS Code extension 0.2.40 · [Git status, local timestamps and remote project uninstall](#restore-a-deployment)**
 
 [Offline installation](#try-the-vs-code-extension-offline) · [Work from the sidebar](#work-from-the-sidebar) · [SSH login and project paths](#ssh-login-and-project-paths) · [Orin Nano Super inference](#run-yolov8n-on-orin-nano-super) · [Workspace rollback](#roll-back-a-workspace) · [Native debugging](#debug-two-projects-in-the-editor) · [Check JetPack compatibility](#check-jetpack-compatibility) · [APT](#manage-shared-apt-packages) · [ROS 2](#build-and-share-ros-2-interfaces) · [Builds](#build-and-deploy-projects) · [Files and ports](#browse-remote-files-and-forward-ports) · [Application diagnostics](#diagnose-application-faults) · [Service orchestration](#orchestrate-services-and-check-health) · [Background services](#run-a-background-service) · [Deployment history](#restore-a-deployment) · [Python locks](#lock-update-and-roll-back-python-environments) · [Python environments](#isolate-python-dependencies) · [Device monitoring](#monitor-device-load-and-power) · [Device Explorer](#manage-projects-in-device-explorer) · [General software projects](#plan-a-project-without-an-ai-model) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
 
@@ -33,7 +33,7 @@
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in 0.2.39 |
+| Goal | Available in 0.2.40 |
 | --- | --- |
 | Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
 | Check a workspace | Select project environments by profile and verify UUIDs, interface bindings, target constraints and file selections |
@@ -51,7 +51,7 @@ For a new project, define the files, destination and entry point in `jetanvil.ya
 | Manage background services | Pin a deployment and Python lock per project and environment, configure autostart and crash recovery, reconnect to inspect persistent logs or control individual services |
 | Debug remote applications | Set breakpoints in local Python and C++ sources, step through each session and inspect variables and call stacks. Track paused projects and release IDs in **Device Explorer** |
 | Manage remote processes | Open Bash, run Python scripts or executables, debug Python with `pdb`, check PIDs and release IDs, and stop or restart each project and environment separately |
-| Manage deployments | Identify releases by number, name and Git commit in **Deployment history**. Mark stable versions, compare changes before rollback and remove old deployments |
+| Manage deployments | Check local time and Git status in **Deployment history**. Mark stable releases, compare changes, roll back or review a full remote uninstall |
 | Lock and roll back | Pin direct and transitive versions and wheel SHA-256 hashes in `jetanvil.lock`, review changes and restore a verified environment per project |
 | Install Python dependencies | In **Device Explorer**, review conflicts and approve offline wheels or PyPI. Run, debug and open Bash in a separate virtual environment for each project and environment |
 | Assess dependency conflicts | Compare numeric Python version constraints and review isolation suggestions. The CLI can create and verify locks for native ARM64 Debian dependencies that the Registry resolver can fully resolve |
@@ -115,8 +115,8 @@ Projects that declare only capabilities support configuration checks and depende
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. To build from source, use Node.js 24 or 26 and run `npm ci` and `npm run vsix` from the repository root. Git does not include the generated `dist/` directory. If you already have the VSIX, use **Extensions → … → Install from VSIX…** or verify and install it from the command line.
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.39.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.39.vsix
+(cd dist && sha256sum -c jetanvil-0.2.40.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.40.vsix
 ```
 
 ### Work from the sidebar
@@ -291,7 +291,18 @@ After changing a lock, select that member under **Projects**. Choose **Project A
 
 Select the active project in **Projects**, then choose **Device Explorer → Deployment history → Set release details…**. For example, name an Autoaim_2026 deployment `video-replay` and note which video both nodes processed. You can also use **JetAnvil: Set Release Details** or edit the details in the **Deploy Files** review. Both fields are optional. The device stores them with the next new deployment. Review the updated preview before confirming.
 
-Each project, environment and deployment directory on a device has its own sequence. Autoaim_2026 and comm_node can both start at `#001`. Rolling back, updating a link or changing notes alone creates no release. Deleted numbers are never reused. Older records retain their IDs. When Git is available, the extension records local HEAD and flags **Uncommitted changes** under the project. Expand a row to see the notes, full commit and release ID.
+Each project, environment and deployment directory on a device has its own sequence. Autoaim_2026 and comm_node can both start at `#001`. Rolling back, updating a link or changing notes alone creates no release. Deleting a single release leaves its number reserved. Older records retain their IDs. When Git is available, the extension records local HEAD and flags **Uncommitted changes** under the project. Expand a row to see the notes, full commit and release ID.
+
+**Preview shows local state. History shows the deployment snapshot.** After **Preview Changes**, check the sidebar or **Output → JetAnvil** for the latest Git observation. History uses the local time zone of the computer displaying VS Code. Hover over a time to see its UTC offset and original timestamp.
+
+| Git label | Meaning |
+| --- | --- |
+| `Git · a1b2c3d4e5f6` | A commit with no pending changes under this project. The short hash is an example |
+| `Git · a1b2c3d4e5f6 · Uncommitted changes` | The project has staged, unstaged or untracked changes |
+| `Git · No commits yet` | The repository has no commits yet |
+| `Git · Not tracked` / `Git · Not tracked at deployment` | Preview found no repository, or this release has no Git association. Older records can lack that information |
+
+A failed Git check displays **Status unavailable**. A Git commit alone never rewrites a published release. If the files and environment match, preview may show your new commit while `#001` keeps its original record.
 
 1. For a Project v2 application with Python dependencies, apply a lock and verify the environment on the SSH host. Publish with **Project Actions → Preview Changes → Deploy Files**. Publish again after changing a file or the lock. A lock-only update reuses every file with zero uploads.
 2. In **Device Explorer**, select the project and environment. Under **Deployment history**, compare **Current** with **Running**. Expand a version to see its full ID and lock digest. The list shows up to 50 retained releases for that destination.
@@ -301,6 +312,14 @@ Each project, environment and deployment directory on a device has its own seque
 **Cleaning up old releases.** Choose **Mark stable** to protect a known good release. **Delete release…** permanently removes one old deployment after explicit confirmation. The default is **Cancel**. Current, stable, in-use, service-pinned and locally checkpointed releases are protected. Check other workspaces and processes you launched in a full SSH terminal yourself. Deletion preserves local files, shared data and Python environments.
 
 Projects without declared Python packages can restore source alone. Numbered releases with unlocked Python dependencies support stable marks and deletion. Rollback is unavailable for them. Legacy records without an environment binding remain view-only. Restoring a deployment leaves local source, `jetanvil.lock`, other projects, databases and system packages untouched. A frozen project requires a matching lock. See the [deployment history guide](docs/vscode/releases.md).
+
+### Uninstall a remote project
+
+1. Back up shared files and logs. Stop applications, debuggers and project shells in all environments. Disable and remove associated background services. Check for jobs started from a full SSH login or another workstation.
+2. Activate the project under **Projects**, connect to the intended SSH account and select the same project in **Device Explorer**. Choose **Uninstall remote project…**. Review the host, project UUID, deployment directories, all releases, shortcuts, shared files, project Python environments and service logs. The device blocks removal when it detects active use or cannot verify ownership.
+3. Check every item, including separate warnings for stable releases and affected workspace rollback references. Choose **Permanently uninstall** to proceed. **Cancel** is the default. An incomplete selection changes nothing. **Removal is irreversible** and includes the current release and deployment counters. Local sources, settings and locks, other projects, system packages and shared caches stay in place.
+
+JetAnvil scans managed environments by project UUID. It locates custom paths using current settings, paths remembered for this workspace and SSH target, or verified project shortcuts. Restore the original directory setting before previewing if an old custom path has lost all three references.
 
 ### Monitor device load and power
 
@@ -435,6 +454,7 @@ The table uses roadmap IDs. Install by extension version. Earlier milestones [0.
 | P2.32.2 | Code-First Workspace & UI Refactoring | Keep the source editor in place, run sidebar and status bar actions, review deployments in the Quick Pick | 0.2.37 |
 | P2.32.2 follow-up | SSH Login & Project Links | Full device login, release-relative prompts and named links that follow rollbacks | 0.2.38 |
 | P2.32.2 follow-up | Deployment History | Numbered releases, names and notes, Git provenance, stable marks, rollback diffs and protected deletion | 0.2.39 |
+| P2.32.2 follow-up | Remote Project Uninstall | Git status in preview and history, local time and itemized cross-environment removal | 0.2.40 |
 | P2.33 | Remote Desktop & Application Access | Remote desktops and graphical application access | Paused |
 | P2.34 | Container Deployment | Docker, Compose and container isolation | Planned |
 | P2.35 | Universal AI Runtime | Model formats and inference backend adapters | Planned |
@@ -558,6 +578,8 @@ Without `python3-apt`, run `.venv/bin/python -m pytest -q python/registry/tests 
 ### Test the packaged extension
 
 Use an Ubuntu graphical session with desktop VS Code, the OpenSSH client and `python3-paramiko` for the system Python. Run `npm run vsix` from the repository root, then choose a test below. The process and service tests also need the system Python `venv` module and `python3-pip`. Each test installs the VSIX in a temporary VS Code profile. No system sshd or Jetson is required.
+
+The 0.2.40 Ubuntu tests installed the VSIX in a disposable VS Code profile and deployed copies of Autoaim_2026 and comm_node over loopback SSH. They exercised four Git states and checked that a commit alone left earlier releases unchanged. Partial selection canceled the uninstall. Full confirmation removed the remote comm_node directory and shortcut while preserving its local files and the Autoaim_2026 deployment. Diagnostic applications also exercised concurrent sessions, breakpoints, stable marks and rollback. Separate Runner tests covered multiple environments, changed shared data, service references and interrupted removal. These tests used neither the original application entry points nor a rented device.
 
 The 0.2.39 Ubuntu loopback tests installed the VSIX in a temporary VS Code profile. Copies of Autoaim_2026 and comm_node retained three and one numbered deployments respectively. Diagnostic applications exercised Git provenance, the read-only diff editor, stable marks across reconnects, rollback of source and its locked environment, and both canceling and confirming deletion. These tests used no Jetson hardware or original application entry points.
 

@@ -1,6 +1,7 @@
 import type { Execution, ExecutionStatus, LogLine, TaskExecution, TaskStatus } from "@jetanvil/controller";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { EngineView, ViewMessage, ViewState } from "../src/protocol.ts";
+import { LocalTime } from "./local-time.tsx";
 import { taskName } from "./ui.tsx";
 
 type Send = (message: ViewMessage) => void;
@@ -120,7 +121,7 @@ export function Console(props: ConsoleProps) {
             logLabel
           ) : (
             <>
-              Log <span className="muted">· UTC</span>
+              Log <span className="muted">· Local time</span>
             </>
           )}
         </strong>
@@ -176,23 +177,16 @@ export function Console(props: ConsoleProps) {
                 : "No output recorded."}
           </span>
         )}
-        {rows.map((line) => {
-          const timestamp = "timestamp" in line ? new Date(line.timestamp).toISOString() : undefined;
-          return (
-            <div key={line.sequence} className={"log-row " + line.stream}>
-              {timestamp && (
-                <time dateTime={timestamp} title={timestamp}>
-                  {timestamp.slice(11, 23)}
-                </time>
-              )}
-              <span className="stream">{line.stream}</span>
-              {"timestamp" in line && (
-                <span className="origin">{line.task ? taskName(line.task) : "Controller"}</span>
-              )}
-              <span className="output">{line.text}</span>
-            </div>
-          );
-        })}
+        {rows.map((line) => (
+          <div key={line.sequence} className={"log-row " + line.stream}>
+            {"timestamp" in line && <LocalTime value={line.timestamp} format="milliseconds" />}
+            <span className="stream">{line.stream}</span>
+            {"timestamp" in line && (
+              <span className="origin">{line.task ? taskName(line.task) : "Controller"}</span>
+            )}
+            <span className="output">{line.text}</span>
+          </div>
+        ))}
       </div>
     </section>
   );

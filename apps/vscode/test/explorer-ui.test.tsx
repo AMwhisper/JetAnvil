@@ -18,6 +18,9 @@ import type {
 } from "../src/protocol.ts";
 import { Workspace } from "../webview-ui/workspace.tsx";
 
+const clock = (at: number | string) => new Date(at).toTimeString().slice(0, 8);
+const local = (at: number | string) => new Date(at).toLocaleDateString("sv-SE") + " " + clock(at);
+
 const first: ExplorerRow = {
   projectId: "f448823b-3136-43d9-aeaa-c7460e23dd5d",
   key: "f448823b-3136-43d9-aeaa-c7460e23dd5d/dev",
@@ -124,7 +127,7 @@ it("separates the observed host, configured target and deployed release for each
     first.app!.sessionId!,
     "~/apps/clock/current",
     "3 files · 1.4 KiB",
-    "12:05:32 UTC",
+    clock(first.checkedAt!) + "</time>",
     "2 running applications",
     "1 open shell",
     "Debugging",
@@ -139,6 +142,17 @@ it("separates the observed host, configured target and deployed release for each
     expect(html).toContain(label);
   expect(html).not.toContain(second.app!.sessionId);
   expect(html).not.toContain("different release");
+});
+
+it("displays project events in local time without interpreting timestamps in application output", () => {
+  const raw = explorer.events[0]!;
+  const page = render({ output: [raw] });
+  const events = page.split('aria-label="Project events"')[1]!.split("<h4>")[0]!;
+  expect(page).toContain("Local time");
+  expect(events).toContain('dateTime="2026-04-16T12:05:32.123Z"');
+  expect(events).toContain(clock(first.checkedAt!) + "</time>");
+  expect(events).not.toContain(raw);
+  expect(page.split('aria-label="Application output"')[1]).toContain(raw);
 });
 
 it("manages the inspected project while preserving the pinned source and its output", () => {
@@ -409,7 +423,7 @@ it("shows one device monitor for all projects, distinct from the pinned source, 
   for (const text of [
     "Device monitoring",
     "Live",
-    "12:07:04 UTC",
+    clock(sample(4).at) + "</time>",
     "CPU usage",
     "13.2%",
     "GPU usage",
@@ -506,12 +520,12 @@ it("keeps monitor lifecycle controls independent of release actions and marks st
   expect(connecting).not.toContain("Unavailable");
   const paused = render({ monitor: { ...monitor, status: "paused" } });
   expect(paused).toContain("Paused");
-  expect(paused).toContain("Last sample · 12:07:04 UTC");
+  expect(paused).toContain("Last sample · " + clock(sample(4).at));
   expect(paused).toContain("Resume");
   const error = render({ monitor: { ...monitor, status: "error", error: "Failed <bad host>" } });
   expect(error).toContain("Failed &lt;bad host&gt;");
   expect(error).toContain("Retry");
-  expect(error).toContain("Last sample · 12:07:04 UTC");
+  expect(error).toContain("Last sample · " + clock(sample(4).at));
   expect(error).toContain("Show terminal");
 });
 
@@ -715,6 +729,31 @@ it("shows deployment history only for a connected workspace member with a releas
     expect(html).not.toMatch(/Refresh history|Preview rollback|Restart deployed|eeeeeeeeeeee/);
 });
 
+it("separates uninstall review from release actions and limits it to the active project's device", () => {
+  const action = "Uninstall remote project…";
+  const html = historyView();
+  expect(html.indexOf(action)).toBeGreaterThan(html.lastIndexOf("Delete release…"));
+  expect(html).toContain(
+    "Review all environments and project data on this device. Local files stay in place.",
+  );
+  const absent = { ...first, app: undefined, releaseId: undefined, integrity: "missing" as const };
+  expect(render({ rows: [absent] })).toContain('aria-describedby="project-uninstall-scope">' + action);
+  for (const unavailable of [
+    render({ selected: second.key }),
+    historyView({}, { member: false }),
+    historyView({}, { directory: undefined }),
+    render({}, { discovery: { allowed: false, devices: [] } }),
+    render({}, { ssh: { connected: false } }),
+  ])
+    expect(unavailable).not.toContain(action);
+  for (const blocked of [
+    render({}, { dirty: true }),
+    render({}, { loading: true }),
+    render({}, { discovery: { allowed: true, devices: [], busy: "explorer" } }),
+  ])
+    expect(blocked).toContain('disabled="">' + action);
+});
+
 it("distinguishes current, running and local versions and leaves legacy and unnumbered unlocked records read-only", () => {
   const html = historyView(
     {},
@@ -726,7 +765,7 @@ it("distinguishes current, running and local versions and leaves legacy and unnu
   for (const label of [
     "Deployment history",
     "Refresh history",
-    "2026-04-15 11:27:31 UTC",
+    local(stored.createdAt) + "</time>",
     "Date unknown",
     "2 files · 1.0 KiB",
     "Python 3.10.12 · 1 package",
@@ -803,6 +842,31 @@ it("shows numbered releases, saved notes and Git state without interpreting user
   ])
     expect(html).toContain(value);
   expect(html).not.toContain("<img src=x>");
+});
+
+it("shows each deployment's Git snapshot on its collapsed row, including older releases", () => {
+  const commit = "abc123".repeat(6) + "abcd";
+  const rows = [
+    [{ commit, dirty: false }, "Git · abc123abc123"],
+    [{ commit, dirty: true }, "Git · abc123abc123 · Uncommitted changes"],
+    [{ git: "no-commits" }, "Git · No commits yet"],
+    [{ git: "not-tracked" }, "Git · Not tracked at deployment"],
+    [{ git: "unavailable" }, "Git · Status unavailable"],
+    [{ name: "Existing release" }, "Git · Not tracked at deployment"],
+    [undefined, "Git · Not tracked at deployment"],
+  ] as const;
+  for (const [metadata, text] of rows) {
+    const target = { ...stored, metadata };
+    const html = historyView({ releases: [releases.releases[0]!, target] });
+    const collapsed = html
+      .split('aria-label="Remote releases"')[1]!
+      .split("</li>")[1]!
+      .split("</details>")[1]!;
+    expect(collapsed).toContain(">" + text + "<");
+    expect(historyView({ releases: [releases.releases[0]!, target], preview: review })).toContain(
+      ">" + text + "<",
+    );
+  }
 });
 
 it("protects current, stable, in-use and checkpoint releases and disables mutations while pending", () => {
@@ -986,7 +1050,7 @@ it("distinguishes the running service from another connection and the current de
     "Background service",
     "8500",
     "Restarts</dt><dd>2",
-    "2026-04-16 12:05:32 UTC",
+    local(installed.startedAt!) + "</time>",
     "On failure",
     installed.unit,
     "Pinned release",
@@ -1222,7 +1286,7 @@ it("separates a live supervisor from application health, even outside a group pr
       "Service " + state,
       "Supervisor PID",
       "8500",
-      "Checked 12:05:32 UTC",
+      "Checked " + clock(first.checkedAt!),
       "Consecutive failures 1",
       "systemd retries",
     ])
@@ -1246,7 +1310,7 @@ it("previews planned checks before installation and distinguishes them from the 
     "Install service",
   ])
     expect(page).toContain(label);
-  expect(page).not.toMatch(/Supervisor PID|Checked .* UTC|Consecutive failures/);
+  expect(page).not.toMatch(/Supervisor PID|Checked \d{2}:\d{2}:\d{2}|Consecutive failures/);
   const changed = groupView({ startBlocked: "Update Counter." }, { status: runningClock, mismatch: true });
   expect(changed).toContain("1 of 2 ready");
   expect(changed).toContain("Update required");
@@ -1368,8 +1432,8 @@ it("retains an acknowledged warning and presents recovery first in the device ti
   expect(page).toContain("Health timeline · 2 events");
   expect(page).toContain(recovered.title);
   const timeline = page.split('<ol aria-label="Health events, newest first">')[1]!;
-  expect(timeline).toContain("2026-04-16 12:05:34 UTC");
-  expect(timeline).toContain("2026-04-16 12:05:32 UTC");
+  expect(timeline).toContain(local(recovered.at) + "</time>");
+  expect(timeline).toContain(local(incident.at) + "</time>");
   expect(timeline.indexOf(recovered.title)).toBeLessThan(timeline.indexOf(incident.title));
   expect(timeline).toContain("Consecutive failures 3");
 });
@@ -1646,7 +1710,7 @@ it("compares deployed, pinned and checkpoint versions before exposing the joint 
     "Replace checkpoint",
     "Preview rollback",
     "Workspace release comparison",
-    "2026-05-03",
+    local(checkpoint.createdAt) + "</time>",
     "eeeeeeeeee",
     "ffffffffff",
     "99999999",

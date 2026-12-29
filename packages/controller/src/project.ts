@@ -17,14 +17,21 @@ export const maxProjectFiles = 2000;
 export const maxManifestBytes = 480 * 1024;
 
 export type ProjectTarget = { projectId: string; environment: string; directory: string };
-export type ReleaseMetadata = { name?: string; notes?: string; commit?: string; dirty?: boolean };
+export type ReleaseMetadata = {
+  name?: string;
+  notes?: string;
+  commit?: string;
+  dirty?: boolean;
+  /** Reason no HEAD was captured. Omitted by clients predating Git status reporting. */
+  git?: "no-commits" | "not-tracked" | "unavailable";
+};
 
 /** Snapshot the user-visible details and Git provenance before asynchronous hashing. */
 export function validateReleaseMetadata(value: unknown): ReleaseMetadata {
   const invalid = () =>
-    new Error("Invalid deployment metadata. Check the version name, notes and Git commit.");
+    new Error("Invalid deployment metadata. Check the version name, notes and Git status.");
   if (
-    !fields(value, ["name", "notes", "commit", "dirty"]) ||
+    !fields(value, ["name", "notes", "commit", "dirty", "git"]) ||
     Object.prototype.toString.call(value) !== "[object Object]"
   )
     throw invalid();
@@ -41,7 +48,10 @@ export function validateReleaseMetadata(value: unknown): ReleaseMetadata {
     ("notes" in metadata && !text(metadata.notes, 500)) ||
     ("commit" in metadata &&
       (typeof metadata.commit !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(metadata.commit))) ||
-    ("dirty" in metadata && (typeof metadata.dirty !== "boolean" || !("commit" in metadata)))
+    ("dirty" in metadata && (typeof metadata.dirty !== "boolean" || !("commit" in metadata))) ||
+    ("git" in metadata &&
+      ("commit" in metadata ||
+        (metadata.git !== "no-commits" && metadata.git !== "not-tracked" && metadata.git !== "unavailable")))
   )
     throw invalid();
   return metadata;
@@ -145,13 +155,16 @@ export function filePath(path: string) {
   return path;
 }
 
+export const validProjectId = (value: unknown): value is string =>
+  typeof value === "string" &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+
 export function projectIdentity({
   projectId,
   environment,
 }: Pick<ProjectTarget, "projectId" | "environment">) {
   if (
-    typeof projectId !== "string" ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(projectId) ||
+    !validProjectId(projectId) ||
     typeof environment !== "string" ||
     !/^[a-z][a-z0-9_-]{0,63}$/.test(environment) ||
     ["constructor", "prototype"].includes(environment)

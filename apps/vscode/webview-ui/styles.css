@@ -754,7 +754,10 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 .remote-entries li:has(button.link) { padding: 0; }
 .remote-entries button.link { grid-column: 1 / -1; grid-template-columns: 16px minmax(0, 1fr) 16px; width: 100%; }
 .remote-entries .secondary { font-size: .94em; padding-block: 2px; }
-.explorer-session, .explorer-service, .release-history, .explorer-environment { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
+.explorer-session, .explorer-service, .release-history, .explorer-environment, .project-uninstall {
+  border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px;
+}
+.project-uninstall .muted { flex: 1 1 20em; font-size: .94em; }
 .explorer-service, .release-history, .explorer-environment { display: grid; gap: 5px; grid-template-columns: minmax(0, 1fr); }
 .explorer-service { gap: 7px; }
 .explorer-service > .row > .controls { font-size: 1em; }

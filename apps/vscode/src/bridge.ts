@@ -113,6 +113,11 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
         return { type, key, action };
       break;
     }
+    case "projectUninstall": {
+      const { key } = raw as Record<string, unknown>;
+      if (isProjectKey(key)) return { type, key };
+      break;
+    }
     case "releaseAction": {
       const { action, key, releaseId, index } = raw as Record<string, unknown>;
       if (!isProjectKey(key)) return;

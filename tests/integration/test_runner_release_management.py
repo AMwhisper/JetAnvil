@@ -31,10 +31,27 @@ def test_release_metadata_validation_before_any_files_are_created(tmp_path):
         for invalid in (None, 42, [], {"unknown": ""}, {"name": ""}, {"name": "a" * 81}, {"name": " hi"},
                         {"name": "hi\ufeff"}, {"notes": "bad\x80log"}, {"notes": "line\nfeed"},
                         {"notes": "a\u2028b"}, {"notes": "a" * 501}, {"notes": True}, {"commit": "A" * 40},
-                        {"commit": "f" * 41}, {"dirty": False}, {"commit": "a" * 64, "dirty": 0}):
+                        {"commit": "f" * 41}, {"dirty": False}, {"commit": "a" * 64, "dirty": 0},
+                        {"git": None}, {"git": "unknown"}, {"git": ["unavailable"]},
+                        {"git": "no-commits", "dirty": False}, {"git": "not-tracked", "commit": "a" * 40},
+                        {"git": "unavailable", "commit": "b" * 64, "dirty": True}):
             for method in (BEGIN, STATUS):
                 call(method, {**plan(DATA), "metadata": invalid}, -32602)
         assert not list(tmp_path.iterdir())
+
+
+def test_history_retains_each_git_observation_across_reconnect_and_rollback(tmp_path):
+    with session(tmp_path) as call:
+        releases = {deploy(call, {"v": state.encode()}, metadata={"git": state}): {"git": state}
+                    for state in ("not-tracked", "no-commits", "unavailable")}
+        previous = next(iter(releases))
+        current = deploy(call, {"v": b"committed"}, metadata={"commit": "a" * 40, "dirty": False})
+        call(ROLLBACK, selection(current, previous))
+    with session(tmp_path) as call:
+        history = records(call)
+        for release_id, metadata in releases.items():
+            assert history[release_id]["metadata"] == metadata
+        assert history[current]["metadata"] == {"commit": "a" * 40, "dirty": False}
 
 
 def test_numbers_survive_deletion_rollback_and_restart_without_renaming_older_releases(tmp_path):

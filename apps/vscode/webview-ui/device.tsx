@@ -4,6 +4,7 @@ import { RemoteDeployment } from "./deployment.tsx";
 import { RemoteEngine } from "./engine.tsx";
 import { isActive } from "./execution.tsx";
 import { JetsonDiagnostics } from "./hardware.tsx";
+import { LocalTime } from "./local-time.tsx";
 import { bytes, Chevron, Field } from "./ui.tsx";
 
 type Props = { state: ViewState; send: (message: ViewMessage) => void };
@@ -80,11 +81,6 @@ function DeviceIcon({ id }: { id: DeviceId }) {
   );
 }
 
-function capturedAt(value: string) {
-  const time = new Date(value);
-  return Number.isFinite(time.getTime()) ? time.toISOString().slice(0, 19).replace("T", " ") + " UTC" : value;
-}
-
 function space(value?: number) {
   return value === undefined
     ? "Unknown"
@@ -118,9 +114,7 @@ function Snapshot({ report, host }: { report: DeviceReport; host?: string }) {
               ? "SSH observation"
               : "Local observation"}
         </span>
-        <time className="muted" dateTime={report.capturedAt}>
-          {capturedAt(report.capturedAt)}
-        </time>
+        <LocalTime className="muted" value={report.capturedAt} />
       </div>
       <dl className="box device-facts">
         {facts.map(([label, value]) => (

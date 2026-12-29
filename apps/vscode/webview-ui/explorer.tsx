@@ -7,6 +7,7 @@ import { SystemPackages } from "./apt.tsx";
 import { JetPackCompatibility } from "./jetpack.tsx";
 import { PythonEnvironment } from "./environment.tsx";
 import { PortForwarding } from "./forwarding.tsx";
+import { LocalTime } from "./local-time.tsx";
 import { DeviceMonitor } from "./monitor.tsx";
 import { UserManager } from "./user-manager.tsx";
 import { ServiceGroup } from "./orchestration.tsx";
@@ -241,15 +242,7 @@ function Deployment({
             </div>
             <div>
               <dt>Last checked</dt>
-              <dd>
-                {row.checkedAt ? (
-                  <time dateTime={row.checkedAt} title={row.checkedAt}>
-                    {row.checkedAt.slice(11, 19)} UTC
-                  </time>
-                ) : (
-                  "—"
-                )}
-              </dd>
+              <dd>{row.checkedAt ? <LocalTime value={row.checkedAt} format="clock" /> : "—"}</dd>
             </div>
           </dl>
           {row.active &&
@@ -351,6 +344,21 @@ function Deployment({
       <PythonEnvironment row={row} state={state} connected={connected} send={send} />
       {connected && row.app && <Session row={row} session={row.app} disabled={disabled} send={send} />}
       {connected && row.shell && <Session row={row} session={row.shell} disabled={disabled} send={send} />}
+      {connected && row.active && row.member && directory && (
+        <div className="row project-uninstall">
+          <span id="project-uninstall-scope" className="muted">
+            Review all environments and project data on this device. Local files stay in place.
+          </span>
+          <button
+            className="stop"
+            aria-describedby="project-uninstall-scope"
+            disabled={disabled || state.dirty}
+            onClick={() => send({ type: "projectUninstall", key: row.key })}
+          >
+            Uninstall remote project…
+          </button>
+        </div>
+      )}
     </section>
   );
 }
@@ -380,9 +388,9 @@ function LogTail({ lines, label }: { lines: string[]; label: string }) {
         return (
           <div key={i}>
             {dated && (
-              <time dateTime={text.slice(0, 24)} title={text.slice(0, 24)}>
-                {text.slice(11, 19)}{" "}
-              </time>
+              <>
+                <LocalTime value={text.slice(0, 24)} format="clock" />{" "}
+              </>
             )}
             <span>{dated ? text.slice(27) : text}</span>
           </div>
@@ -409,7 +417,7 @@ function Logs({
             <path d="M2 3.5h12m-12 4h12M2 11.5h6m3 2 3-2-3-2" />
           </svg>
           Project logs
-          <span className="muted">UTC</span>
+          <span className="muted">Local time</span>
         </h3>
         <div className="controls">
           <button

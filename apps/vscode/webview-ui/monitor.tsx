@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { MonitorSample, MonitorView, ViewMessage } from "../src/protocol.ts";
+import { LocalTime } from "./local-time.tsx";
 import { Chevron } from "./ui.tsx";
 
 const metrics = {
@@ -136,7 +137,7 @@ export function DeviceMonitor({
   const { status, samples, interval } = monitor;
   const [label, tone] = states[status];
   const active = status === "connecting" || status === "live";
-  const timestamp = samples.length ? new Date(samples.at(-1)!.at).toISOString() : undefined;
+  const timestamp = samples.at(-1)?.at;
   return (
     <section className="device-monitor" aria-label="Device monitoring">
       <div className="row">
@@ -157,11 +158,13 @@ export function DeviceMonitor({
           <span role="status" className={"status " + tone}>
             {label}
           </span>
-          {timestamp && (
-            <time className="muted" dateTime={timestamp} title={"Last sample received · " + timestamp}>
-              {status !== "live" && "Last sample · "}
-              {timestamp.slice(11, 19)} UTC
-            </time>
+          {timestamp !== undefined && (
+            <LocalTime
+              className="muted"
+              value={timestamp}
+              format="clock"
+              prefix={status === "live" ? undefined : "Last sample · "}
+            />
           )}
         </div>
         <div className="controls">

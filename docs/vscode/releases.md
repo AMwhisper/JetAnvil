@@ -18,7 +18,9 @@
 
 每个部署目录分别计数。回滚、更新工程链接、重复发布一致的文件和环境，或只修改名称和备注都不会新增版本。删除后不复用编号，中断可能造成跳号。已经存在的旧版本无需迁移，仍显示短 ID。展开条目可以查看完整 Release ID。编号与名称方便人识别，Runner 始终用完整 ID 检查归属和内容。
 
-扩展在工程配置所在目录读取本机 Git HEAD。**Uncommitted changes** 表示该目录下有已暂存、未暂存或 Git 报告的未跟踪改动，范围可能超出部署文件集。预览后 HEAD 或该标志发生变化时，重新预览再确认。若项目没有提交或无法读取 Git，发布仍可继续，不填提交号。扩展不会上传仓库地址或 Git 状态中的文件列表。提交信息只能辅助追溯，设备校验的是实际发布文件的摘要。
+扩展在工程配置所在目录读取本机 Git HEAD。**Uncommitted changes** 表示该目录下有已暂存、未暂存或 Git 报告的未跟踪改动，范围可能超出部署文件集。预览后 HEAD 或该标志发生变化时，重新预览再确认。若项目没有提交或无法读取 Git，发布仍可继续。扩展不会上传仓库地址或 Git 状态中的文件列表。提交信息只能辅助追溯，设备校验的是实际发布文件的摘要。
+
+从 0.2.40 起，**Preview Changes** 后可在侧边栏、工程概览和 **Output → JetAnvil** 查看本次 Git 检查结果。已有提交时显示 12 位短哈希，可能附带 **Uncommitted changes**。初始仓库显示 **No commits yet**，仓库外显示 **Not tracked**。未关联 Git 的历史版本显示 **Not tracked at deployment**，包括无法追溯的旧记录。读取失败显示 **Status unavailable**。只执行 Git 提交或更新软链接不会回填旧记录。时间按显示 VS Code 界面的电脑所在时区换算，悬停可查看当地 UTC 偏移和 ISO 时间，记录和排序保持不变。
 
 ## 比较和清理历史版本
 
@@ -29,6 +31,16 @@
 5. **Delete release…** 默认选中 **Cancel**。核对主机、工程、目录、编号、文件数量和完整 ID，选择 **Permanently delete** 才会永久删除指定版本。保留共享数据、其他版本、虚拟环境、本地文件及依赖锁。字节数是清单中文件的总大小，实际释放空间取决于文件系统。
 
 当前部署、稳定版、JetAnvil 进程和工程 Shell 引用的版本、已安装服务固定的版本及其 ROS 2 Provider 受保护。扩展还会检查本 VS Code 工作区各 Profile 保存的检查点。Runner 在设备端加锁，再次检查版本、文件和引用。检测到未登记文件、内容变化或异常链接时拒绝删除。连接中断后请先 **Refresh history** 核实结果。
+
+## 卸载远端工程
+
+**Uninstall remote project…** 适用于整个工程退出当前 SSH 账号的场景。只清理一个旧版本时仍用 **Delete release…**。
+
+1. 备份需要的文件，特别是每个部署目录下的 `shared/` 和专属服务日志。停止所有环境的 JetAnvil 进程、调试会话和工程 Shell。先停用、移除依赖它的后台服务，再处理工程自身的服务。请另行核对手动启动的任务和其他工作区的引用。
+2. 在 **Projects** 激活工程，SSH 连接后在 **Device Explorer** 选中该工程，点 **Uninstall remote project…**。预览按 UUID 覆盖所有托管环境，包括当前 Profile 之外的环境。自定义目录来自工程配置、当前覆盖路径、本工作区在同一 SSH 目标核验过的部署路径或有效的 `~/JetAnvil/` 链接。无法从上述线索找到的旧目录不会出现在清单里，需先恢复原目录配置。扩展不会搜索整块磁盘。
+3. 核对各环境的目录、当前版本、版本数、文件数、字节数以及单列的共享数据、快捷链接、专属 Python 环境、服务日志和进程目录。部署大小按各版本登记文件合计。可在 **Output → JetAnvil** 查看完整清单。遇到归属不明、文件校验失败、活动会话或服务引用时，解决阻塞后重新预览。
+4. 逐项勾选，包括每个稳定版及当前工作区已知的检查点引用。删除后旧检查点无法恢复该工程。漏选、退出或选择默认的 **Cancel** 均不删除。最后核对主机、工程和 UUID，选择 **Permanently uninstall**。设备将重新加锁并验证清单，数据变化时需要重新预览。
+5. 成功后刷新设备状态。卸载包含当前版本和计数器，再次发布会从 `#001` 开始。保留本机源码、配置和依赖锁、其他工程、系统包和共用工具缓存。断线或提示卸载未完成时，先核对设备上的目录及同级 `.uninstall-<工程 UUID>-<随机值>` 暂存目录。多目录清理可能部分完成，勿盲目重试或手动批量删除。
 
 ## 选择要恢复的内容
 
@@ -46,7 +58,7 @@
 1. 在可写副本中打开 [dashboard 和 metrics 工作区](../../examples/workspace/jetanvil.workspace.yaml)，选择 `development`。按[离线环境指南](environments.md)准备两个工程的 wheel。为 `dashboard` 先准备 `packaging` 23.1，稍后再加入 23.2。为 `metrics` 使用符合其要求的 24.x。
 2. 分别执行 **Preview lock → Apply lock**，确认目标机环境 **Ready**，通过 [Preview changes → Deploy Files](projects.md) 发布两个工程。记下两个工程各自的版本 ID。
 3. 仅修改 `dashboard` 副本中一个已选中的文件，加入 23.2 的 wheel，执行 **Check for updates → Apply update**。预览并发布。只更换锁时也会出现新的发布计划，上传量为零。设备仍需容纳完整的新文件副本。
-4. 在 `dashboard` 的历史中展开旧版本，核对 UTC 时间、文件数量、总字节数、发布 ID、Python 版本和锁摘要。选择 **Preview rollback** 查看已验证文件和精确包版本。要放弃本次操作可选 **Discard preview**。
+4. 在 `dashboard` 的历史中展开旧版本，核对本机时间、文件数量、总字节数、发布 ID、Python 版本和锁摘要。选择 **Preview rollback** 查看已验证文件和精确包版本。要放弃本次操作可选 **Discard preview**。
 5. 选择 **Roll back deployment**，核对 SSH 主机、目录、当前和目标版本，再在 VS Code 原生确认框中确认。旧版应显示 **Current**，新版仍在历史中。刷新或断开后重连，确认 `metrics` 的版本没变。此时 `dashboard` 的本地锁仍为 23.2，部署绑定为 23.1。
 6. 示例工作区没有应用入口。对于有入口的工程，先用 **Open project** 选为当前编辑工程，按需使用 **Restart deployed** 或 **Start deployed**。也可在 [clock 与 counter 示例](../../examples/processes/jetanvil.workspace.yaml)中修改一个应用的输出后再次发布，体验源码回滚和独立重启。
 

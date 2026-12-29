@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { ExplorerRow, ServiceMessage, ServiceView, ViewMessage } from "../src/protocol.ts";
 import { serviceStates as states } from "../src/protocol.ts";
 import { ServiceDiagnostics } from "./diagnostics.tsx";
+import { LocalTime } from "./local-time.tsx";
 import { CheckPlan } from "./orchestration.tsx";
 import { active } from "./project-process.tsx";
 import { Chevron } from "./ui.tsx";
@@ -106,7 +107,6 @@ function Install({ row, status, dirty, disabled, send }: InstallProps) {
 }
 
 function ServiceDetails({ status, deployed }: { status: Status; deployed?: string }) {
-  const started = status.startedAt === null ? undefined : new Date(status.startedAt).toISOString();
   return (
     <>
       <dl className="service-fields">
@@ -124,15 +124,7 @@ function ServiceDetails({ status, deployed }: { status: Status; deployed?: strin
         </div>
         <div>
           <dt>Started</dt>
-          <dd>
-            {started ? (
-              <time dateTime={started} title={started}>
-                {started.slice(0, 10)} {started.slice(11, 19)} UTC
-              </time>
-            ) : (
-              "—"
-            )}
-          </dd>
+          <dd>{status.startedAt !== null ? <LocalTime value={status.startedAt} /> : "—"}</dd>
         </div>
       </dl>
       <details>
