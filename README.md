@@ -4,9 +4,18 @@
 
 **JetAnvil 是面向 NVIDIA Jetson 的开源远程开发平台。** 在 Ubuntu 工作站上，你可以在 VS Code 中检查设备依赖、构建工程、通过 SSH 增量发布多个工程，并用编辑器断点调试 Python 和 C++，或让 systemd 在后台运行它们。普通 Python 工程和预编译程序无需 AI 模型。
 
-**当前版本 · VS Code 扩展 0.2.40 · [Git 状态、本机时间与远端工程卸载](#查看和回滚部署版本)**
+**VS Code 扩展 0.2.40** · [Git 状态与本机时间](#查看和回滚部署版本) · [卸载远端工程](#卸载远端工程)
 
-[离线安装](#在-vs-code-里离线试用) · [从侧栏操作工程](#从侧栏操作工程) · [SSH 登录与工程短路径](#ssh-登录与工程短路径) · [Orin Nano Super 真机推理](#在-orin-nano-super-上运行-yolov8n) · [工作区联合回滚](#联合回滚工作区) · [原生远程调试](#在编辑器里并行调试两个工程) · [检查 JetPack 兼容性](#检查-jetpack-兼容性) · [APT](#管理设备上的-apt-依赖) · [ROS 2](#构建并共享-ros-2-接口) · [工程构建](#构建并发布工程) · [文件与端口](#浏览远程文件与转发端口) · [故障诊断](#诊断应用故障与查看告警) · [服务编排](#编排服务与检查健康状态) · [后台服务](#后台服务与开机自启动) · [部署版本回滚](#查看和回滚部署版本) · [Python 锁](#锁定更新和回滚-python-环境) · [Python 环境](#隔离两个工程的-python-依赖) · [设备监控](#实时查看设备负载和功耗) · [多工程管理](#在-device-explorer-中管理多个工程) · [普通软件工程](#普通软件工程无需模型) · [开发路线](#开发路线) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
+**[开发路线](#开发路线)中的 12 个主里程碑已交付 8 个**，从 P2.25 后台服务推进到 P2.32 多工程编排。近期版本改进了 Jetson 真机兼容性、本机代码编辑和部署管理。P2.33 远程桌面仍暂停。
+
+[离线安装](#在-vs-code-里离线试用) · [从侧栏操作工程](#从侧栏操作工程) · [SSH 登录与工程短路径](#ssh-登录与工程短路径) · [Orin Nano Super 真机推理](#在-orin-nano-super-上运行-yolov8n) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
+
+<details>
+<summary>按功能查找操作指南</summary>
+
+[工作区联合回滚](#联合回滚工作区) · [原生远程调试](#在编辑器里并行调试两个工程) · [检查 JetPack 兼容性](#检查-jetpack-兼容性) · [APT](#管理设备上的-apt-依赖) · [ROS 2](#构建并共享-ros-2-接口) · [工程构建](#构建并发布工程) · [文件与端口](#浏览远程文件与转发端口) · [故障诊断](#诊断应用故障与查看告警) · [服务编排](#编排服务与检查健康状态) · [后台服务](#后台服务与开机自启动) · [部署版本回滚](#查看和回滚部署版本) · [Python 锁](#锁定更新和回滚-python-环境) · [Python 环境](#隔离两个工程的-python-依赖) · [设备监控](#实时查看设备负载和功耗) · [多工程管理](#在-device-explorer-中管理多个工程) · [普通软件工程](#普通软件工程无需模型)
+
+</details>
 
 ## 选择一个示例
 
@@ -437,7 +446,26 @@ runtime:
 
 ## 开发路线
 
-下表使用路线编号，安装时请以扩展版本号为准。此前的 [0.2.26](docs/vscode/orchestration.md) 和 [0.2.27](docs/vscode/diagnostics.md) 已交付服务编排和应用健康检查。P2.32 在此基础上增加整组健康检查、检查点和联合回滚。
+P2.25–P2.32 已交付，P2.33 暂停，P2.34–P2.36 待开发。统计范围为 P2.25–P2.36，增补版本不重复计数。各阶段工作量不同，8/12 只表示已交付的里程碑数。
+
+**为什么扩展已到 0.2.40，路线仍在 P2.32？** 版本号按交付顺序递增。[0.2.26](docs/vscode/orchestration.md) 和 [0.2.27](docs/vscode/diagnostics.md) 先交付了服务编排和应用健康检查。0.2.34 完成工作区编排，0.2.35–0.2.40 是在此基础上的增补。
+
+### 已验证的范围
+
+| 环境与版本 | 已验证 | 仍需验证 |
+| --- | --- | --- |
+| [Ubuntu 工作站，0.2.40](#验收安装版扩展) | 安装 VSIX，通过回环 SSH 部署 Autoaim_2026 和 comm_node 的副本，核对 Git 状态与卸载范围。诊断程序验证了双进程、断点与回滚 | 两个原工程的业务入口在同一台 Jetson 上联合运行和调试，相机与串口联调 |
+| [Orin Nano Super，0.2.34 基线与兼容性测试包](docs/vscode/orin-super-acceptance.md#0234-基线验收范围) | 增量部署、监控、SSH 终端、`clock` 与 `reader` 两个服务的健康检查和源码联合回滚 | 真机上的 Python 虚拟环境联合换版、开机自启和断电恢复 |
+| [Orin Nano Super，0.2.35](#在-orin-nano-super-上运行-yolov8n) | 在 TensorRT 11 上构建和复用 YOLOv8n Engine，两个环境均通过单图推理。另验证了临时 systemd 用户会话 | 持续视频负载、相机输入和其他推理后端 |
+
+### 部署前需要确认
+
+- Project v2 的**构建位置**取决于扩展宿主机。[Python、CMake、自定义构建](docs/vscode/builds.md)和 [colcon](docs/vscode/ros2.md) 都在这里执行。从 x86 工作站发布原生程序到 Jetson 时，需准备 ARM64 构建机或合适的交叉工具链。TensorRT 示例在设备上构建 Engine。
+- **[兼容性目录](docs/registry/compatibility.md)** 提供 19 组平台匹配信息。安装前仍需检查设备上的软件源、候选包及版本冲突。[APT 安装](docs/vscode/apt.md)仅在确认后补齐缺包。
+- **[原生调试](docs/vscode/debug.md)** 支持通过 `launch` 启动 Python 和 C++ 程序，暂不支持按 PID 附加。
+- **[工作区回滚](docs/vscode/workspace-rollback.md)** 需要保留对应的发布和依赖环境，不恢复系统包、共享文件或数据库。
+
+### 里程碑与扩展版本
 
 | 路线编号 | 阶段 | 内容 | 进度 |
 | --- | --- | --- | --- |
@@ -455,9 +483,9 @@ runtime:
 | P2.32.2 增补 | SSH Login & Project Links | 设备登录终端、工程相对路径提示符与随版本切换的自定义软链接 | 0.2.38 |
 | P2.32.2 增补 | Deployment History | 独立部署编号、版本名称和备注、Git 关联、稳定标记、回滚差异与受保护删除 | 0.2.39 |
 | P2.32.2 增补 | Remote Project Uninstall | Git 状态预览与历史、本机时间、跨环境卸载预览与逐项确认 | 0.2.40 |
-| P2.33 | Remote Desktop & Application Access | 远程桌面与图形应用访问 | 暂停 |
-| P2.34 | Container Deployment | Docker、Compose 和容器隔离 | 待开发 |
-| P2.35 | Universal AI Runtime | 通用模型与推理后端适配 | 待开发 |
+| P2.33 | Remote Desktop & Application Access | 远程桌面与图形应用访问。已有 TCP 端口转发可访问设备上的 Web 应用 | 暂停 |
+| P2.34 | Container Deployment | Docker、Compose 和容器隔离。当前支持原生部署与 Python 虚拟环境 | 待开发 |
+| P2.35 | Universal AI Runtime | 将现有 YOLOv8 ONNX 与 TensorRT 流程扩展到更多模型类型及推理后端 | 待开发 |
 | P2.36 | Stability & Release Preparation | 稳定性、资源清理、安装向导与发布准备 | 待开发 |
 
 ## 架构

@@ -4,9 +4,18 @@
 
 **JetAnvil is an open-source remote development platform for NVIDIA Jetson.** From VS Code on an Ubuntu workstation, inspect device dependencies, build projects, deploy changed files over SSH and debug Python and C++ side by side. Run projects in separate terminals or as systemd user services. Python scripts and prebuilt programs can run without an AI model.
 
-**Current release · VS Code extension 0.2.40 · [Git status, local timestamps and remote project uninstall](#restore-a-deployment)**
+**VS Code extension 0.2.40** · [Git status and local time](#restore-a-deployment) · [Uninstall a remote project](#uninstall-a-remote-project)
 
-[Offline installation](#try-the-vs-code-extension-offline) · [Work from the sidebar](#work-from-the-sidebar) · [SSH login and project paths](#ssh-login-and-project-paths) · [Orin Nano Super inference](#run-yolov8n-on-orin-nano-super) · [Workspace rollback](#roll-back-a-workspace) · [Native debugging](#debug-two-projects-in-the-editor) · [Check JetPack compatibility](#check-jetpack-compatibility) · [APT](#manage-shared-apt-packages) · [ROS 2](#build-and-share-ros-2-interfaces) · [Builds](#build-and-deploy-projects) · [Files and ports](#browse-remote-files-and-forward-ports) · [Application diagnostics](#diagnose-application-faults) · [Service orchestration](#orchestrate-services-and-check-health) · [Background services](#run-a-background-service) · [Deployment history](#restore-a-deployment) · [Python locks](#lock-update-and-roll-back-python-environments) · [Python environments](#isolate-python-dependencies) · [Device monitoring](#monitor-device-load-and-power) · [Device Explorer](#manage-projects-in-device-explorer) · [General software projects](#plan-a-project-without-an-ai-model) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
+**8 of 12 [roadmap milestones](#roadmap) have shipped**, from background services in P2.25 through workspace orchestration in P2.32. Recent releases improved Jetson compatibility, local editing and deployment management. Remote desktop access (P2.33) remains paused.
+
+[Offline installation](#try-the-vs-code-extension-offline) · [Work from the sidebar](#work-from-the-sidebar) · [SSH login and project paths](#ssh-login-and-project-paths) · [Orin Nano Super inference](#run-yolov8n-on-orin-nano-super) · [Tests](#run-the-tests) · [Documentation](#documentation)
+
+<details>
+<summary>Browse guides by feature</summary>
+
+[Workspace rollback](#roll-back-a-workspace) · [Native debugging](#debug-two-projects-in-the-editor) · [Check JetPack compatibility](#check-jetpack-compatibility) · [APT](#manage-shared-apt-packages) · [ROS 2](#build-and-share-ros-2-interfaces) · [Builds](#build-and-deploy-projects) · [Files and ports](#browse-remote-files-and-forward-ports) · [Application diagnostics](#diagnose-application-faults) · [Service orchestration](#orchestrate-services-and-check-health) · [Background services](#run-a-background-service) · [Deployment history](#restore-a-deployment) · [Python locks](#lock-update-and-roll-back-python-environments) · [Python environments](#isolate-python-dependencies) · [Device monitoring](#monitor-device-load-and-power) · [Device Explorer](#manage-projects-in-device-explorer) · [General software projects](#plan-a-project-without-an-ai-model)
+
+</details>
 
 ## Choose an example
 
@@ -437,7 +446,26 @@ Select **Change input → Release packages installed** and choose **Run + Verify
 
 ## Roadmap
 
-The table uses roadmap IDs. Install by extension version. Earlier milestones [0.2.26](docs/vscode/orchestration.md) and [0.2.27](docs/vscode/diagnostics.md) delivered service ordering and application health checks. P2.32 adds group health checks, checkpoints and coordinated rollback.
+P2.25–P2.32 have shipped, P2.33 is paused and P2.34–P2.36 are planned. The 8/12 count excludes follow-up releases and gives each milestone equal weight, regardless of effort.
+
+**Why is the extension at 0.2.40 while the roadmap is at P2.32?** Extension versions follow release order. Versions [0.2.26](docs/vscode/orchestration.md) and [0.2.27](docs/vscode/diagnostics.md) introduced service ordering and application health checks. Version 0.2.34 delivered workspace orchestration. Versions 0.2.35–0.2.40 built on that milestone.
+
+### Validation coverage
+
+| Platform and version | Verified | Still to verify |
+| --- | --- | --- |
+| [Ubuntu workstation, 0.2.40](#test-the-packaged-extension) | Installed the VSIX and deployed copies of Autoaim_2026 and comm_node over loopback SSH. Checked Git status and uninstall scope. Diagnostic programs exercised concurrent processes, breakpoints and rollback | Running and debugging both original applications together on one Jetson with camera and serial hardware |
+| [Orin Nano Super, 0.2.34 baseline and compatibility build](docs/vscode/orin-super-acceptance.md#0234-基线验收范围) | Incremental deployment, monitoring, SSH terminal, health checks and coordinated source rollback for the `clock` and `reader` services | Coordinated Python environment changes on hardware, startup at boot and recovery after power loss |
+| [Orin Nano Super, 0.2.35](#run-yolov8n-on-orin-nano-super) | Built and reused a YOLOv8n engine with TensorRT 11. Both environments passed single-image inference. A separate test exercised a temporary systemd user session | Sustained video workloads, camera input and other inference backends |
+
+### Before you deploy
+
+- Project v2 runs [Python, CMake and custom builds](docs/vscode/builds.md) and [colcon](docs/vscode/ros2.md) on the **VS Code extension host**. To deploy native programs from x86 to Jetson, use an ARM64 build host or a suitable cross-toolchain. The TensorRT example builds its engine on the device.
+- The **[compatibility catalog](docs/registry/compatibility.md)** lists 19 platform combinations. Check the device repositories, package candidates and version conflicts before installation. [APT](docs/vscode/apt.md) adds missing packages only after confirmation.
+- **[Native debugging](docs/vscode/debug.md)** supports launching Python and C++ programs. Attaching by PID is unavailable.
+- **[Workspace rollback](docs/vscode/workspace-rollback.md)** requires retained releases and environments. It leaves system packages, shared files and databases unchanged.
+
+### Milestones and extension versions
 
 | ID | Milestone | Scope | Status |
 | --- | --- | --- | --- |
@@ -455,9 +483,9 @@ The table uses roadmap IDs. Install by extension version. Earlier milestones [0.
 | P2.32.2 follow-up | SSH Login & Project Links | Full device login, release-relative prompts and named links that follow rollbacks | 0.2.38 |
 | P2.32.2 follow-up | Deployment History | Numbered releases, names and notes, Git provenance, stable marks, rollback diffs and protected deletion | 0.2.39 |
 | P2.32.2 follow-up | Remote Project Uninstall | Git status in preview and history, local time and itemized cross-environment removal | 0.2.40 |
-| P2.33 | Remote Desktop & Application Access | Remote desktops and graphical application access | Paused |
-| P2.34 | Container Deployment | Docker, Compose and container isolation | Planned |
-| P2.35 | Universal AI Runtime | Model formats and inference backend adapters | Planned |
+| P2.33 | Remote Desktop & Application Access | Remote desktops and graphical applications. TCP forwarding already provides access to web apps | Paused |
+| P2.34 | Container Deployment | Docker, Compose and container isolation. Current deployments run natively and support Python virtual environments | Planned |
+| P2.35 | Universal AI Runtime | Extend the YOLOv8 ONNX and TensorRT workflow to other model types and inference backends | Planned |
 | P2.36 | Stability & Release Preparation | Reliability, resource cleanup, setup wizard and release preparation | Planned |
 
 ## Architecture
