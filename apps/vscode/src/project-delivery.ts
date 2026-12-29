@@ -9,6 +9,7 @@ import {
 import { checkDeploymentDirectory, parseLock, checkLock, type ProjectDocument } from "@jetanvil/core";
 import { destination, projectInputs } from "@jetanvil/discovery/deployment";
 import { readManifest } from "@jetanvil/discovery/import";
+import type { ProjectRos } from "./ros-workspace.ts";
 import { WorkspaceBuilds, type ProjectBuild } from "./project-build.ts";
 import type { ProjectEnvironment } from "./environments.ts";
 import type { ProjectDeliveryView } from "./protocol.ts";
@@ -67,12 +68,19 @@ export class ProjectDelivery {
     override: string | undefined,
     lock: string,
     builds = new WorkspaceBuilds(),
+    readonly ros?: ProjectRos,
   ) {
     this.key = project.id + "/" + environment;
     this.root = dirname(file);
     this.settings = project.environments.get(environment)!.settings;
-    this.build = builds.select(this.root, this.key, yaml, this.settings);
-    this.view = { directory: "", mode: "direct", override: !!override, build: this.build?.view };
+    this.build = builds.select(this.root, this.key, yaml, this.settings, ros?.view);
+    this.view = {
+      directory: "",
+      mode: "direct",
+      override: !!override,
+      build: this.build?.view,
+      ros: ros?.view,
+    };
     try {
       const { mode, directory } = destination(project, environment, override);
       this.view.mode = mode;

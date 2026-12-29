@@ -56,6 +56,7 @@ export {
   parseWorkspace,
   parseLocalSettings,
   selectWorkspaceProfile,
+  resolveRosProvider,
   resolveWorkspace,
   type ServiceHealthCheck,
   type WorkspaceServicePlan,

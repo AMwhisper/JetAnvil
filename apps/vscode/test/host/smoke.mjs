@@ -65,7 +65,8 @@ async function prepareSmoke() {
   mkdirSync(dir("workspace"));
   let counts;
   const services = process.env.JETANVIL_SERVICE_TEST;
-  const builds = process.env.JETANVIL_BUILD_TEST === "1";
+  const ros2 = process.env.JETANVIL_BUILD_TEST === "ros2";
+  const builds = ros2 || process.env.JETANVIL_BUILD_TEST === "1";
   const echoPort = Number(process.env.JETANVIL_FILE_ECHO) || undefined;
   const diagnostics = process.env.JETANVIL_DIAGNOSTIC_TEST === "1";
   const groupPort = services && Number(process.env.JETANVIL_GROUP_PORT);
@@ -79,15 +80,19 @@ async function prepareSmoke() {
       process.env.JETANVIL_LOOPBACK_HOME,
       roots.length
         ? roots
-        : builds
-          ? ["reporter", "native"].map((name) => join(root, "examples/builds", name))
-          : ["dashboard", "metrics"].map((name) => join(root, "examples/workspace", name)),
+        : ros2
+          ? ["client", "workspace"].map((name) => join(root, "examples/ros2", name))
+          : builds
+            ? ["reporter", "native"].map((name) => join(root, "examples/builds", name))
+            : ["dashboard", "metrics"].map((name) => join(root, "examples/workspace", name)),
       processes,
       services && JSON.parse(services),
       groupPort,
       diagnostics,
       builds,
+      ros2,
     );
+    if (ros2) copyFileSync(new URL("./ros2.cjs", import.meta.url), dir("driver/ros2.cjs"));
     if (builds) copyFileSync(new URL("./builds.cjs", import.meta.url), dir("driver/builds.cjs"));
     if (echoPort)
       copyFileSync(new URL("./remote-files.cjs", import.meta.url), dir("driver/remote-files.cjs"));
@@ -125,6 +130,7 @@ async function prepareSmoke() {
     restricted,
     counts,
     builds,
+    ros2,
     services: !!services,
     echoPort,
     diagnostics,
@@ -186,7 +192,7 @@ try {
     ...process.env,
     HOME: dir("home"),
     // A failed or forcibly terminated driver may skip extension deactivation.
-    ...(process.env.JETANVIL_BUILD_TEST === "1" && { TMPDIR: dir("home") }),
+    ...(process.env.JETANVIL_BUILD_TEST && { TMPDIR: dir("home") }),
     XDG_CACHE_HOME: dir("home/.cache"),
     XDG_CONFIG_HOME: dir("home/.config"),
     XDG_DATA_HOME: dir("home/.local/share"),

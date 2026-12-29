@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=../../../contracts/project/v2.schema.json
+version: 2
+project: { id: "2787ab67-4ee0-464e-b16a-a3dab44b734d", name: reading-client }
+environment: dev
+adapters:
+  python: { packaging: setuptools }
+  ros2: { mode: client }
+interfaces:
+  requires:
+    reading: { kind: ros2, name: telemetry_interfaces.msg.Reading, version: "1.0.0" }
+target:
+  hardware: jetson-orin-nano-series
+  jetpack: "6.2.1"
+  l4t: "36.4.4"
+  rosDistribution: humble
+build: { system: python, directory: wheels }
+runtime:
+  type: python
+  entry: reading_client.py
+  ros2: { domainId: 42, provider: sensors }

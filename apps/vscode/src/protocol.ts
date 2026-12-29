@@ -18,6 +18,7 @@ import type {
   VideoResult,
   TransferProgress,
 } from "@jetanvil/controller";
+import type { RosWorkspace } from "@jetanvil/discovery";
 import type { Explanation, LifecyclePlan, TaskName, ProjectIssue, Device } from "@jetanvil/core";
 import type { DeviceReport, Plan } from "@jetanvil/core";
 export type { DeviceReport, ReleaseSummary, ServiceStatus };
@@ -180,7 +181,20 @@ export type ProjectBuildView = {
   log: string[];
 };
 
+export type RosView = {
+  enabled: boolean;
+  distribution: string;
+  domainId: number;
+  workspace?: RosWorkspace;
+  issue?: string;
+  overlay?: string;
+  provider?: string;
+  releaseId?: string;
+  blocked?: string;
+};
+
 export type ProjectDeliveryView = {
+  ros?: RosView;
   build?: ProjectBuildView;
   directory: string;
   mode: "managed" | "direct";

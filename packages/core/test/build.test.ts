@@ -16,17 +16,132 @@ it("leaves source-only projects unchanged and defers unsupported backends until 
     defaults: { build: { command: ["mytool"], outputs: ["bin/tool"] } },
     environments: {
       regular: { build: { system: "none" } },
-      ros: { build: { system: "colcon" } },
       remote: { build: { system: "custom", location: "target" } },
     },
   });
   expect(projectBuildPlan(environments.get("regular")!.settings)).toBeUndefined();
-  expect(() => projectBuildPlan(environments.get("ros")!.settings)).toThrow(
-    /Colcon builds are not supported/,
-  );
   expect(() => projectBuildPlan(environments.get("remote")!.settings)).toThrow(
     /Target builds are not supported/,
   );
+});
+
+it("defers colcon commands until discovery and keeps the inherited workspace source in expanded settings", () => {
+  const build = { system: "colcon" } as const;
+  expect(projectBuildPlan({ build })).toMatchObject({
+    source: "src",
+    directory: "artifacts",
+    location: "local",
+    rosDistribution: "humble",
+    commands: [],
+  });
+  const environments = parse({
+    adapters: { ros2: { sourceDirectory: "sensor packages" } },
+    defaults: { build, target: { rosDistribution: "jazzy" } },
+    environments: {
+      dev: { build: { options: { BUILD_TESTING: false } } },
+      release: { build: { source: "." } },
+    },
+    defaultEnvironment: "dev",
+  });
+  const dev = environments.get("dev")!;
+  expect(dev.settings.build?.source).toBe("sensor packages");
+  expect(dev.origins["/build/source"]).toBe("/adapters/ros2/sourceDirectory");
+  const workspace = {
+    source: "sensor packages",
+    packages: [
+      { name: "interfaces", path: "sensor packages/msg" },
+      { name: "client", path: "sensor packages/client" },
+    ],
+  };
+  const plan = projectBuildPlan(dev.settings, workspace)!;
+  expect(plan.rosDistribution).toBe("jazzy");
+  expect(plan.commands).toEqual([
+    {
+      argv: [
+        "colcon",
+        "--log-base",
+        "@LOG@",
+        "build",
+        "--merge-install",
+        "--executor",
+        "sequential",
+        "--build-base",
+        "@BUILD@",
+        "--install-base",
+        "@OUTPUT@",
+        "--paths",
+        "./sensor packages/msg",
+        "./sensor packages/client",
+        "--packages-select",
+        "interfaces",
+        "client",
+        "--cmake-args",
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DCMAKE_SKIP_RPATH=ON",
+        "-DBUILD_TESTING=OFF",
+      ],
+    },
+  ]);
+  workspace.packages[0]!.path = "changed";
+  expect(plan.workspace!.packages[0]!.path).toBe("sensor packages/msg");
+  const release = projectBuildPlan(environments.get("release")!.settings, {
+    source: ".",
+    packages: [{ name: "root_pkg", path: "." }],
+  });
+  expect(release?.commands[0]?.argv).toContain(".");
+  expect(() => projectBuildPlan({ build: { ...build, location: "target" } })).toThrow(/Target builds/);
+});
+
+it("checks the discovered package list again before generating colcon arguments", () => {
+  const build = { system: "colcon" } as const;
+  const pkg = { name: "messages", path: "src/msg" };
+  for (const packages of [
+    [],
+    [pkg, pkg],
+    [pkg, { ...pkg, name: "other" }],
+    [pkg, { ...pkg, path: "src/other" }],
+    [pkg, { name: "inner", path: "src/msg/inner" }],
+    [{ ...pkg, name: "--help" }],
+    [{ ...pkg, path: "elsewhere" }],
+    [{ ...pkg, path: "src/*" }],
+    [{ ...pkg, path: "src/../other" }],
+  ]) {
+    expect(() => projectBuildPlan({ build }, { source: "src", packages })).toThrow(ProjectConfigError);
+  }
+  expect(() => projectBuildPlan({ build }, { source: ".", packages: [pkg] })).toThrow(ProjectConfigError);
+  expect(() => projectBuildPlan({ build, target: { rosDistribution: "../other" } })).toThrow(
+    ProjectConfigError,
+  );
+});
+
+it("reserves overlay variables for the ROS 2 runtime, including inherited settings", () => {
+  for (const key of [
+    "ROS_DOMAIN_ID",
+    "ROS_DISTRO",
+    "AMENT_PREFIX_PATH",
+    "COLCON_HOME",
+    "CMAKE_PREFIX_PATH",
+    "LD_LIBRARY_PATH",
+    "PYTHONPATH",
+    "PATH",
+  ]) {
+    const env = { [key]: "custom" };
+    expect(() => parse({ runtime: { type: "ros2", env } })).toThrow(/ROS 2 runtime/);
+    expect(() => parse({ runtime: { ros2: { domainId: 42 }, env } })).toThrow(/ROS 2 runtime/);
+    expect(() => parse({ build: { system: "colcon" }, runtime: { env } })).toThrow(/ROS 2 runtime/);
+  }
+  expect(() =>
+    parse({ runtime: { type: "ros2", env: { RMW_IMPLEMENTATION: "rmw_fastrtps_cpp" } } }),
+  ).not.toThrow();
+  expect(() => parse({ runtime: { type: "ros2" }, target: { rosDistribution: "not-valid" } })).toThrow(
+    /distribution/,
+  );
+  expect(() =>
+    parse({
+      defaults: { isolation: { ros2: { mode: "system" } } },
+      environments: { dev: { runtime: { ros2: { provider: "workspace" } } } },
+    }),
+  ).toThrow(/requires an overlay/);
 });
 
 it("plans a local offline wheel without installing build dependencies", () => {
@@ -172,6 +287,11 @@ it.each([
   { system: "cmake", options: { CMAKE_BUILD_TYPE: "Debug" } },
   { system: "cmake", options: { CMAKE_INSTALL_PREFIX: "/tmp" } },
   { system: "cmake", profile: "Release;Debug" },
+  { system: "colcon", command: ["colcon"] },
+  { system: "colcon", env: { ROS_DISTRO: "other" } },
+  { system: "colcon", env: { PATH: "/tmp" } },
+  { system: "colcon", outputs: ["bin/tool"] },
+  { system: "colcon", options: { CMAKE_SKIP_RPATH: false } },
   { system: "python", options: { SOME_FLAG: false } },
   { system: "python", command: ["script"] },
   { system: "python", unknown: true },

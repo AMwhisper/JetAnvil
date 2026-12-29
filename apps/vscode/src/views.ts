@@ -160,6 +160,21 @@ function taskRows({
               [],
               foundation.delivery.directory,
             ),
+            ...(foundation.delivery.ros
+              ? [
+                  item(
+                    "rosWorkspace",
+                    "ROS 2 environment",
+                    "symbol-namespace",
+                    foundation.delivery.ros.enabled
+                      ? foundation.delivery.ros.distribution + " · Domain " + foundation.delivery.ros.domainId
+                      : "Inactive",
+                    "plan",
+                    [],
+                    foundation.delivery.ros.issue ?? foundation.delivery.ros.blocked,
+                  ),
+                ]
+              : []),
             ...(foundation.delivery.build
               ? [
                   item(
@@ -167,7 +182,7 @@ function taskRows({
                     "Build Project",
                     "tools",
                     foundation.delivery.build.system + " · " + foundation.delivery.build.status,
-                    foundation.delivery.build.status === "unsupported" ? "plan" : "projectBuild",
+                    foundation.delivery.build.commands.length ? "projectBuild" : "plan",
                     [],
                     foundation.delivery.build.error,
                   ),

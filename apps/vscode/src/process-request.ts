@@ -28,7 +28,7 @@ export function processRequest(delivery: ProjectDelivery, mode: ProcessView["mod
     throw Error("Package source changed. Preview changes to verify the selected environment.");
   if (python?.view.status === "changed")
     throw Error("Review the changed Python environment in Device Explorer.");
-  return buildRequest(settings, release, release.previous, mode, python?.spec);
+  return buildRequest(delivery, release, release.previous, mode, python?.spec);
 }
 
 /** Use the remote release for files and pins only. Never run a command from a history record. */
@@ -50,17 +50,19 @@ export function deployedProcessRequest(delivery: ProjectDelivery, release: Verif
     throw Error("Frozen mode requires the deployed Python lock to match the local lock.");
   const python =
     settings.runtime?.type === "python" && binding.kind === "locked" ? binding.pythonEnvironment : undefined;
-  return buildRequest(settings, release, release.releaseId, "run", python, service);
+  return buildRequest(delivery, release, release.releaseId, "run", python, service);
 }
 
 function buildRequest(
-  settings: ProjectDelivery["settings"],
+  delivery: ProjectDelivery,
   release: Pick<ProjectPlan, "projectId" | "environment" | "directory" | "files">,
   releaseId: string,
   mode: ProcessView["mode"],
   pythonEnvironment?: PythonEnvironmentSpec,
   service = false,
 ): RemoteProcessRequest {
+  const { settings } = delivery;
+  const ros2 = delivery.ros?.runtime();
   const { projectId, environment, directory } = release;
   const base = {
     projectId,
@@ -71,13 +73,12 @@ function buildRequest(
     cols: 100,
     rows: 30,
     ...(pythonEnvironment && { pythonEnvironment }),
+    ...(ros2 && { ros2 }),
   };
   if (mode === "shell") return validateProcessRequest(base);
   const { runtime, debug } = settings;
-  if (!runtime?.entry || (runtime.type !== "python" && runtime.type !== "binary"))
-    throw Error(
-      "Set runtime.type to python or binary and runtime.entry to a deployed file in jetanvil.yaml.",
-    );
+  if (!runtime?.entry || (runtime.type !== "python" && runtime.type !== "binary" && runtime.type !== "ros2"))
+    throw Error("Set runtime.type to python, binary or ros2 and provide runtime.entry in jetanvil.yaml.");
   if (!service && runtime.restart && runtime.restart !== "never")
     throw Error(
       "Use Device Explorer → Background service for automatic restarts. For a terminal, set runtime.restart to never.",
@@ -94,16 +95,30 @@ function buildRequest(
       (debug?.type && !["python", "pdb"].includes(debug.type)))
   )
     throw Error("Debug requires a Python entry with interactive pdb launch enabled.");
-  const file = release.files.find((f) => f.path === runtime.entry);
-  if (!file || (runtime.type === "binary" && !file.executable))
+  // Resolve ROS nodes inside this verified release, without querying the device shell or PATH.
+  let entry = runtime.entry;
+  if (runtime.type === "ros2") {
+    if (!ros2?.overlay || !/^[a-zA-Z][a-zA-Z0-9_-]*\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(entry))
+      throw Error("Use a local colcon overlay and set runtime.entry to package/executable.");
+    const pkg = entry.split("/")[0]!;
+    if (
+      !release.files.some(
+        (f) => f.path === ros2.overlay + "/share/ament_index/resource_index/packages/" + pkg,
+      )
+    )
+      throw Error("The ROS 2 package is missing from the deployed ament index: " + pkg);
+    entry = ros2.overlay + "/lib/" + entry;
+  }
+  const file = release.files.find((f) => f.path === entry);
+  if (!file || (runtime.type !== "python" && !file.executable))
     throw Error("Check runtime.entry against the deployed file list and executable permissions.");
   if (runtime.cwd && !release.files.some((f) => f.path.startsWith(runtime.cwd + "/")))
     throw Error("runtime.cwd must be a deployed directory.");
   return validateProcessRequest({
     ...base,
     runtime: {
-      type: runtime.type,
-      entry: runtime.entry,
+      type: runtime.type === "ros2" ? "binary" : runtime.type,
+      entry,
       args: runtime.args ?? [],
       env: runtime.env ?? {},
       ...(runtime.cwd && { cwd: runtime.cwd }),

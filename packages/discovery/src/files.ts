@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { open, readdir, lstat, realpath } from "node:fs/promises";
-import { basename, join, posix, relative } from "node:path";
+import { basename, dirname, join, posix, relative } from "node:path";
 import ignore from "ignore";
 import type { FileSelection } from "@jetanvil/contracts";
 
@@ -39,26 +39,53 @@ const portable = (path: string) =>
 const compare = (a: { path: string }, b: { path: string }) =>
   a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 
+export const rosIgnoreMarkers = ["COLCON_IGNORE", "AMENT_IGNORE", "CATKIN_IGNORE"];
+
+/** Exclude generated subtrees and ignored packages before reading any selected XML. */
+export function rosManifests(paths: readonly string[], source: string, skipped?: Set<string>) {
+  const ignored = new Set(skipped);
+  for (const path of paths) if (rosIgnoreMarkers.includes(basename(path))) ignored.add(dirname(path));
+  return paths
+    .filter((path) => {
+      if (basename(path) !== "package.xml" || (source !== "." && !path.startsWith(source + "/")))
+        return false;
+      if (ignored.has(".")) return false;
+      let prefix = "";
+      for (const part of path.split("/").slice(0, -1)) {
+        if (generated.has(part)) return false;
+        prefix = prefix ? prefix + "/" + part : part;
+        if (ignored.has(prefix)) return false;
+      }
+      return true;
+    })
+    .sort();
+}
+
 // Check the opened descriptor as well as the directory entry. Never parse an
 // arbitrary file via a link, FIFO, glob expansion or project interpreter.
-async function readDocument(root: string, path: string, limit: number) {
-  const file = await open(join(root, path), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+export async function readDocument(root: string, path: string, limit: number) {
+  const file = await open(
+    join(root, path),
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK | constants.O_NOCTTY,
+  );
   try {
-    const info = await file.stat();
+    const info = await file.stat({ bigint: true });
     if (
       !info.isFile() ||
+      (basename(path) === "package.xml" && info.nlink !== 1n) ||
       info.size > limit ||
       (await realpath("/proc/self/fd/" + file.fd)) !== join(root, path)
     )
       throw new Error("Unsupported file");
-    const content = Buffer.alloc(info.size + 1);
+    const content = Buffer.alloc(Number(info.size) + 1);
     let read = 0;
     while (read < content.length) {
       const { bytesRead } = await file.read(content, read, content.length - read);
       if (!bytesRead) break;
       read += bytesRead;
     }
-    if (read !== info.size) throw new Error("File changed");
+    if (read !== Number(info.size) || info.ctimeNs !== (await file.stat({ bigint: true })).ctimeNs)
+      throw new Error("File changed");
     return new TextDecoder("utf8", { fatal: true }).decode(content.subarray(0, read));
   } finally {
     await file.close();
@@ -97,6 +124,7 @@ export async function scan(input: string, options: FileSelection, inspect: boole
   let visited = 0,
     remaining = 4 * 1024 * 1024;
   const targets = new Map<string, number>();
+  const ignoredRos = new Set<string>();
   const links: { path: string; target: string }[] = [];
   const exclude = (path: string, reason: string) => {
     files.excluded.push({ path, reason });
@@ -125,6 +153,8 @@ export async function scan(input: string, options: FileSelection, inspect: boole
     if (visited > 50000) throw new Error("Project exceeds the 50,000 entry scan limit.");
     if (prefix && !blocked && entries.some((e) => e.name === "jetanvil.yaml" || e.name === ".git"))
       return exclude(prefix, "Nested project");
+    if (inspect && !blocked && entries.some((e) => rosIgnoreMarkers.includes(e.name)))
+      ignoredRos.add(prefix.slice(0, -1) || ".");
     const ignoreFile = entries.find((e) => e.name === ".gitignore");
     if (ignoreFile && !blocked && options.useGitIgnore !== false) {
       if (!ignoreFile.isFile()) throw new Error("Expected a regular .gitignore file.");
@@ -157,7 +187,11 @@ export async function scan(input: string, options: FileSelection, inspect: boole
         exclude(path, "Generated");
         continue;
       }
-      if (/^jetanvil(?:\.workspace)?\.(?:yaml|lock)$/.test(name) || name === "jetanvil.lock.writing" || name === ".gitignore") {
+      if (
+        /^jetanvil(?:\.workspace)?\.(?:yaml|lock)$/.test(name) ||
+        name === "jetanvil.lock.writing" ||
+        name === ".gitignore"
+      ) {
         exclude(path, "Metadata");
         continue;
       }
@@ -179,15 +213,6 @@ export async function scan(input: string, options: FileSelection, inspect: boole
       const info = await lstat(join(root, path));
       if (!info.isFile()) throw new Error("Project changed during discovery.");
       select(path, info.size);
-      if (inspect && targets.has(path) && metadata.test(name)) {
-        try {
-          const text = await readDocument(root, path, Math.min(remaining, 256 * 1024));
-          remaining -= Buffer.byteLength(text);
-          documents.set(path, text);
-        } catch {
-          files.issues.push({ path, message: "Cannot inspect this source within UTF-8 and size limits." });
-        }
-      }
     }
   }
   await walk("", [], 0);
@@ -202,5 +227,28 @@ export async function scan(input: string, options: FileSelection, inspect: boole
   }
   files.selected.sort(compare);
   files.excluded.sort(compare);
-  return { files, documents, name: basename(root) };
+  // Read only after selection. A marker can prune a whole ROS subtree even when
+  // it sorts after another file, and an ignored package must not consume the budget.
+  const manifests = inspect
+    ? rosManifests(
+        files.selected.map((file) => file.path),
+        ".",
+        ignoredRos,
+      )
+    : [];
+  if (inspect) {
+    const selected = new Set(manifests);
+    for (const { path } of files.selected) {
+      const name = basename(path);
+      if (!metadata.test(name) || (name === "package.xml" && !selected.has(path))) continue;
+      try {
+        const text = await readDocument(root, path, Math.min(remaining, 256 * 1024));
+        remaining -= Buffer.byteLength(text);
+        documents.set(path, text);
+      } catch {
+        files.issues.push({ path, message: "Cannot inspect this source within UTF-8 and size limits." });
+      }
+    }
+  }
+  return { files, documents, manifests, name: basename(root) };
 }

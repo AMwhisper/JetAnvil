@@ -3484,17 +3484,63 @@ def runtime_text(value):
     return isinstance(value, str) and "\0" not in value and len(value.encode()) <= 4096
 
 
+ROS_ROOT = Path("/opt/ros")
+# The root filesystem owner may be unmapped in a user namespace.
+ROS_SYSTEM_UIDS = {0, os.stat("/").st_uid}
+ROS_MARKERS = "share/ament_index/resource_index/packages"
+ROS_PACKAGE = re.compile("[A-Za-z][A-Za-z0-9_-]{0,127}")
+
+
+class RosRuntimeError(Exception):
+    messages = {
+        -32040: "ROS 2 distribution unavailable. Check the device installation under /opt/ros.",
+        -32041: "ROS 2 overlay missing or invalid. Deploy a merged install with an ament package index.",
+        -32042: "ROS 2 provider release unavailable or changed. Verify the provider deployment.",
+    }
+
+    def __init__(self, code):
+        super().__init__(self.messages[code])
+        self.code = code
+
+
+def ros_overlay_path(path):
+    remote_parts(path)
+    if path.startswith("~") or any(c in "*?[]{}" for c in path):
+        raise ValueError
+
+
+def ros_params(params):
+    ros = params["ros2"]
+    if (not isinstance(ros, dict) or ros.keys() - {"domainId", "overlay", "provider"} != {"distribution"}
+            or not isinstance(ros["distribution"], str) or not re.fullmatch("[a-z][a-z0-9_]{0,31}", ros["distribution"])
+            or type(ros.get("domainId", 0)) is not int or not 0 <= ros.get("domainId", 0) <= 232):
+        raise ValueError
+    if "overlay" in ros:
+        ros_overlay_path(ros["overlay"])
+    if "provider" in ros:
+        provider = ros["provider"]
+        if (not isinstance(provider, dict) or provider.keys() != PROJECT_TARGET | {"releaseId", "overlay"}
+                or provider["projectId"] == params["projectId"]
+                or not isinstance(provider["releaseId"], str) or not SHA256.fullmatch(provider["releaseId"])):
+            raise ValueError
+        project_target(provider)
+        project_destination(provider)
+        ros_overlay_path(provider["overlay"])
+
+
 def process_params(params):
     if not isinstance(params, dict) or params.get("mode") not in ("run", "debug", "shell"):
         raise ValueError
     shell = params["mode"] == "shell"
-    if (params.keys() - {"pythonEnvironment"} != (PROCESS_KEYS if shell else PROCESS_KEYS | {"runtime"})
+    if (params.keys() - {"pythonEnvironment", "ros2"} != (PROCESS_KEYS if shell else PROCESS_KEYS | {"runtime"})
             or not isinstance(params["releaseId"], str) or not SHA256.fullmatch(params["releaseId"])):
         raise ValueError
     project_target(params)
     terminal_size(params)
     if "pythonEnvironment" in params:
         environment_spec(params["pythonEnvironment"])
+    if "ros2" in params:
+        ros_params(params)
     if shell:
         return
     runtime = params["runtime"]
@@ -3510,6 +3556,7 @@ def process_params(params):
         project_parts(runtime["cwd"])
     for name, value in runtime["env"].items():
         if (not re.fullmatch("[A-Z_][A-Z0-9_]{0,63}", name)
+                or ("ros2" in params and (name.startswith(("ROS_", "AMENT_", "COLCON_")) or name == "CMAKE_PREFIX_PATH"))
                 or name in RESERVED_ENV or name.startswith(("PYTHON", "LD_")) or not runtime_text(value)):
             raise ValueError
 
@@ -3577,7 +3624,103 @@ def inspect_project(params):
                 "bytes": sum(item["size"] for item in files), "busy": process_busy(stack, params)}
 
 
-def execution_files(stack, params, *, pinned=False):
+def ros_distribution(name):
+    """Only the fixed system underlay is trusted. Never source a setup script or user profile."""
+    prefix = ROS_ROOT / name
+    packages = prefix / ROS_MARKERS
+    try:
+        if packages.resolve(strict=True) != packages:
+            raise ValueError
+        path = packages
+        while True:
+            info = path.stat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid not in ROS_SYSTEM_UIDS or info.st_mode & 0o022:
+                raise ValueError
+            if path == ROS_ROOT:
+                break
+            path = path.parent
+        with os.scandir(packages) as entries:
+            if not any(ROS_PACKAGE.fullmatch(item.name) and item.is_file(follow_symlinks=False) for item in entries):
+                raise ValueError
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise RosRuntimeError(-32040) from exc
+    return prefix
+
+
+def ros_overlay(source, target, paths, overlay):
+    # Bind paths to the retained release, never its mutable "current" symlink.
+    marker = f"{overlay}/{ROS_MARKERS}/"
+    if not any(path.startswith(marker) and ROS_PACKAGE.fullmatch(path[len(marker):]) for path in paths):
+        raise RosRuntimeError(-32041)
+    root = Path(os.environ["HOME"]) / target["directory"] / "releases" / target["releaseId"] / "files"
+    if (os.readlink(f"/proc/self/fd/{source}") != str(root) or ":" in str(root)
+            or not str(root).isprintable() or not os.path.samestat(root.lstat(), os.fstat(source))):
+        raise RosRuntimeError(-32041)
+    return root / overlay
+
+
+def launch_identities(source, items):
+    identities = {}
+    for item in items:
+        identity = project_content(source, item)
+        if identity is None:
+            raise ProjectDestinationError
+        identities[item["path"]] = identity
+    return identities
+
+
+def ros_provider(stack, target, *, pinned, service):
+    """Pin just the provider's verified release. Never acquire its process mutex or import its venv."""
+    try:
+        root, releases = project_root(stack, target, False)
+        release = target["releaseId"]
+        if not pinned and current_project(root) != release:
+            raise ProjectDestinationError
+        saved, source = project_release(stack, releases, release, target)
+        if service and saved.get("binding", {}).get("kind") not in ("source", "locked"):
+            raise ProjectDestinationError
+        paths = launch_identities(source, saved["files"])
+        if not project_tree(source, saved["files"], paths) or (not pinned and current_project(root) != release):
+            raise ProjectDestinationError
+        return ros_overlay(source, target, paths, target["overlay"])
+    except (ProjectDestinationError, OSError, ValueError, RecursionError) as exc:
+        raise RosRuntimeError(-32042) from exc
+
+
+def ros_environment(stack, params, source, files, *, pinned, service):
+    ros = params["ros2"]
+    prefixes = [ros_distribution(ros["distribution"])]
+    if "provider" in ros:
+        prefixes.insert(0, ros_provider(stack, ros["provider"], pinned=pinned, service=service))
+    if "overlay" in ros:
+        prefixes.insert(0, ros_overlay(source, params, files, ros["overlay"]))
+    # Follow merged-install precedence without evaluating generated environment hooks.
+    # Include only existing, real directories. Empty path entries would also import the cwd.
+    py = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    multiarch = sysconfig.get_config_var("MULTIARCH")
+    libs = ["lib", "opt/rviz_ogre_vendor/lib"]
+    if multiarch:
+        libs.append("lib/" + multiarch)
+    groups = {"PATH": ["bin"], "LD_LIBRARY_PATH": libs,
+              "PYTHONPATH": [f"lib/{py}/site-packages", f"local/lib/{py}/dist-packages",
+                             f"lib/{py}/dist-packages", f"local/lib/{py}/site-packages"]}
+    paths = os.pathsep.join(map(str, prefixes))
+    env = dict(ROS_VERSION="2", ROS_PYTHON_VERSION="3", ROS_DISTRO=ros["distribution"],
+               ROS_DOMAIN_ID=str(ros.get("domainId", 0)), AMENT_PREFIX_PATH=paths, COLCON_PREFIX_PATH=paths,
+               CMAKE_PREFIX_PATH=paths, PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1")
+    for name, folders in groups.items():
+        values = []
+        for prefix in prefixes:
+            for relative in folders:
+                path = prefix / relative
+                if path.is_dir() and path.resolve(strict=True) == path:
+                    values.append(str(path))
+        if values:
+            env[name] = os.pathsep.join(values)
+    return env
+
+
+def execution_files(stack, params, *, pinned=False, service=False):
     """Only a previously approved service may keep using a non-current, immutable release."""
     try:
         root, releases = project_root(stack, params, False)
@@ -3595,12 +3738,7 @@ def execution_files(stack, params, *, pinned=False):
                 and params.get("pythonEnvironment") != binding["pythonEnvironment"]):
             raise ProjectDestinationError
         files = {item["path"]: item for item in saved["files"]}
-        identities = {}
-        for name, item in files.items():
-            identity = project_content(source, item)
-            if identity is None:
-                raise ProjectDestinationError
-            identities[name] = identity
+        identities = launch_identities(source, saved["files"])
         cwd = source
         if "cwd" in runtime:
             cwd, _ = project_parent(stack, source, runtime["cwd"] + "/_")
@@ -3624,9 +3762,11 @@ def execution_files(stack, params, *, pinned=False):
             else:
                 raise ProjectDestinationError
             command.extend([filename, *runtime["args"]])
+        ros = (ros_environment(stack, params, source, files, pinned=pinned, service=service)
+               if "ros2" in params else {})
         if not project_tree(source, files.values(), identities) or (not pinned and current_project(root) != release_id):
             raise ProjectDestinationError
-        return command, cwd, inherit
+        return command, cwd, inherit, ros
     except (ValueError, OSError, RecursionError) as exc:
         raise ProjectDestinationError from exc
 
@@ -3683,10 +3823,14 @@ def disconnect_terminal(signum, frame):
     raise SystemExit(0)
 
 
-def process_environment(params, command):
+def process_environment(params, command, ros):
     env = {"HOME": os.environ["HOME"], "LC_ALL": "C.UTF-8", "TERM": "xterm-256color",
            "PATH": "/usr/local/bin:/usr/bin:/bin", "SHELL": "/bin/bash", "HISTFILE": "/dev/null",
            **params.get("runtime", {}).get("env", {})}
+    if ros:
+        if "PATH" in ros:
+            ros["PATH"] += os.pathsep + env["PATH"]
+        env.update(ros)
     if "pythonEnvironment" in params:
         state = python_environment(params, params["pythonEnvironment"])
         if state["status"] != "ready":
@@ -3707,7 +3851,7 @@ class TerminalProcess:
         self.session_id = secrets.token_hex(16)
         self.stack = ExitStack()
         with self.stack, ExitStack() as pins:
-            command, cwd, inherit = execution_files(pins, params)
+            command, cwd, inherit, ros = execution_files(pins, params)
             if params["mode"] != "shell":
                 lock_process(self.stack, params)
             self.children = supervise_children()
@@ -3717,7 +3861,7 @@ class TerminalProcess:
             pins.callback(os.close, slave)
             fcntl.ioctl(slave, termios.TIOCSWINSZ, terminal_size(params))
             os.set_blocking(master, False)
-            env = process_environment(params, command)
+            env = process_environment(params, command, ros)
             self.child = subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave,
                                           cwd=f"/proc/self/fd/{cwd}", env=env, pass_fds=inherit,
                                           start_new_session=True, preexec_fn=controlling_terminal)
@@ -3840,8 +3984,8 @@ def orchestration_params(params):
 def service_params(method, params):
     keys = {SERVICE_STATUS: set(), SERVICE_INSTALL: {"expected", "releaseId", "runtime", "restart"},
             SERVICE_CONTROL: {"expected", "action"}, SERVICE_LOGS: {"expected"}}
-    if method == SERVICE_INSTALL and isinstance(params, dict) and "orchestration" in params:
-        keys[method].add("orchestration")
+    if method == SERVICE_INSTALL and isinstance(params, dict):
+        keys[method].update(params.keys() & {"orchestration", "ros2"})
     if not isinstance(params, dict) or params.keys() != PROJECT_TARGET | keys[method]:
         raise ValueError
     project_target(params)
@@ -3849,8 +3993,7 @@ def service_params(method, params):
     if method == SERVICE_INSTALL:
         if params["restart"] not in ("no", "on-failure"):
             raise ValueError
-        process_params({**{k: params[k] for k in PROJECT_TARGET | {"releaseId", "runtime"}},
-                        "mode": "run", "cols": 80, "rows": 24})
+        process_params(service_process(params))
         if "orchestration" in params:
             orchestration_params(params)
     if method == SERVICE_CONTROL and params["action"] not in (
@@ -4034,10 +4177,17 @@ def verified_service_unit(root, path, folder, raw):
     return revision, data
 
 
+def service_process(request):
+    params = {k: request[k] for k in PROJECT_TARGET | {"releaseId", "runtime"}}
+    if "ros2" in request:
+        params["ros2"] = request["ros2"]
+    params.update(mode="run", cols=80, rows=24)
+    return params
+
+
 def service_plan(stack, request, *, install=False):
     """Bind only a verified current release at install. Restart uses exactly those retained files."""
-    params = {k: request[k] for k in PROJECT_TARGET | {"releaseId", "runtime"}}
-    params.update(mode="run", cols=80, rows=24)
+    params = service_process(request)
     try:
         _, releases = project_root(stack, params, False)
         saved, _ = project_release(stack, releases, params["releaseId"], params)
@@ -4051,8 +4201,8 @@ def service_plan(stack, request, *, install=False):
             params["pythonEnvironment"] = binding["pythonEnvironment"]
         else:
             require_release_environment(saved)
-    command, cwd, inherit = execution_files(stack, params, pinned=not install)
-    env = process_environment(params, command)
+    command, cwd, inherit, ros = execution_files(stack, params, pinned=not install, service=True)
+    env = process_environment(params, command, ros)
     return command, cwd, inherit, env, binding.get("lockDigest")
 
 
@@ -4707,6 +4857,8 @@ class UserService:
         state = props.get("ActiveState")
         if state not in ("inactive", "active", "activating", "deactivating", "failed"):
             raise ServiceError(-32029)
+        if "ros2" in request:
+            defaults["ros2"] = request["ros2"]
         if policy:
             defaults.update(orchestration=policy,
                             health=service_health(props, revision, policy["health"]["intervalSeconds"]))
@@ -5127,14 +5279,14 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.29",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.30",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
         if method in PROCESS_METHODS:
             try:
                 return packet(rid, result=self.process_request(method, params))
-            except PythonEnvironmentError as error:
+            except (PythonEnvironmentError, RosRuntimeError) as error:
                 return packet(rid, code=error.code, message=str(error))
             except ProjectDestinationError:
                 return packet(rid, code=-32016, message="Release missing or changed. Verify the deployment.")
@@ -5171,7 +5323,7 @@ class Session:
                 return packet(rid, code=-32028, message="Another operation is active.")
             try:
                 return packet(rid, result=service_request(method, params))
-            except (ServiceError, PythonEnvironmentError) as error:
+            except (ServiceError, PythonEnvironmentError, RosRuntimeError) as error:
                 return packet(rid, code=error.code, message=str(error))
             except (ValueError, RecursionError):
                 return packet(rid, code=-32602, message="Invalid service request.")
@@ -5361,6 +5513,8 @@ if __name__ == "__main__":
     if BUNDLE is None and len(sys.argv) == 3 and sys.argv[1] == "--jetanvil-service":
         try:
             service_boot(sys.argv[2])
+        except RosRuntimeError as error:
+            sys.exit(str(error))
         except Exception:
             sys.exit("JetAnvil service could not verify or launch this deployment.")
     try:

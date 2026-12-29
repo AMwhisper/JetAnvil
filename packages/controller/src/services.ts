@@ -2,7 +2,12 @@ import { isDeepStrictEqual } from "node:util";
 import type { ServiceHealthCheck } from "@jetanvil/core";
 import { digest, fields } from "./jobs.ts";
 import { destination, type ProjectTarget } from "./project.ts";
-import { validateProcessRequest, type RemoteProcessRequest } from "./process.ts";
+import {
+  validateProcessRequest,
+  validateRosRuntime,
+  type RemoteProcessRequest,
+  type RosRuntime,
+} from "./process.ts";
 
 export const serviceMethods = [
   "service.status",
@@ -79,6 +84,7 @@ export type ServiceStatus = ProjectTarget & {
   orchestration?: ServiceOrchestration;
   health?: ServiceHealth;
   diagnostics?: ServiceDiagnostic[];
+  ros2?: RosRuntime;
 };
 
 /** A null expected revision means create only. The Runner resolves the Python
@@ -87,6 +93,7 @@ export type ServiceInstall = ProjectTarget & {
   expected: string | null;
   releaseId: string;
   runtime: NonNullable<RemoteProcessRequest["runtime"]>;
+  ros2?: RosRuntime;
   restart: RestartPolicy;
   orchestration?: ServiceOrchestration;
 };
@@ -246,17 +253,18 @@ function readDiagnostics(policy: ServiceOrchestration, value: unknown): ServiceD
 
 export function serviceInstall(input: ServiceInstall): ServiceInstall {
   if (
-    !fields(input, [...targetKeys, "expected", "releaseId", "runtime", "restart", "orchestration"]) ||
+    !fields(input, [...targetKeys, "expected", "releaseId", "runtime", "restart", "orchestration", "ros2"]) ||
     (input.expected !== null && !digest(input.expected)) ||
     !policy(input.restart)
   )
     throw Error("Invalid service installation request.");
   const target = destination(input);
   // Apply exactly the same entry, argv, environment and byte limits as a normal launch.
-  const { runtime, releaseId } = validateProcessRequest({
+  const { runtime, releaseId, ros2 } = validateProcessRequest({
     ...target,
     releaseId: input.releaseId,
     runtime: input.runtime,
+    ...("ros2" in input && { ros2: input.ros2 }),
     mode: "run",
     cols: 80,
     rows: 24,
@@ -266,6 +274,7 @@ export function serviceInstall(input: ServiceInstall): ServiceInstall {
     expected: input.expected,
     releaseId,
     runtime: runtime!,
+    ...(ros2 && { ros2 }),
     restart: input.restart,
   };
   if (Object.hasOwn(input, "orchestration")) {
@@ -325,6 +334,7 @@ export function serviceStatusResult(
       "orchestration",
       "health",
       "diagnostics",
+      "ros2",
     ]) ||
     !sameTarget(request, value)
   )
@@ -365,6 +375,15 @@ export function serviceStatusResult(
     if (revision || releaseId || lockDigest || enabled || pid || restarts || startedAt) throw invalid();
   } else if (!revision || !releaseId) throw invalid();
 
+  let ros2: RosRuntime | undefined;
+  if (Object.hasOwn(value, "ros2")) {
+    if (!revision) throw invalid();
+    try {
+      ros2 = validateRosRuntime(value.ros2, request);
+    } catch {
+      throw invalid();
+    }
+  }
   let managed: { orchestration: ServiceOrchestration; health: ServiceHealth } | undefined;
   if (Object.hasOwn(value, "orchestration") || Object.hasOwn(value, "health")) {
     const orchestration = readOrchestration(request, value.orchestration);
@@ -385,6 +404,7 @@ export function serviceStatusResult(
       revision === request.expected ||
       (request.expected === null && enabled) ||
       request.releaseId !== releaseId ||
+      !isDeepStrictEqual(request.ros2, ros2) ||
       !isDeepStrictEqual(request.orchestration, managed?.orchestration) ||
       restart !== request.restart)
   )
@@ -412,6 +432,7 @@ export function serviceStatusResult(
     restarts,
     startedAt,
     ...managed,
+    ...(ros2 && { ros2 }),
     ...(diagnostics && { diagnostics }),
   };
 }

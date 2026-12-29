@@ -657,6 +657,20 @@
             "type": "string"
           }
         },
+        "ros2": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "domainId": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 232
+            },
+            "provider": {
+              "$ref": "#/$defs/EnvironmentName"
+            }
+          }
+        },
         "terminal": {
           "type": "boolean"
         },

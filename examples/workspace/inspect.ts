@@ -5,7 +5,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inspectFolder, readManifest } from "@jetanvil/discovery/import";
 import { inspectWorkspace } from "@jetanvil/discovery/workspace";
-import { previewFiles } from "@jetanvil/discovery";
+import { inspectRosWorkspace, previewFiles } from "@jetanvil/discovery";
+import { projectInputs } from "@jetanvil/discovery/deployment";
 import {
   analyzeDependencies,
   checkLock,
@@ -33,6 +34,21 @@ function summary(project: ProjectDocument, entry: ExpandedEnvironment) {
     pending: entry.pending,
     isolation: isolationPlan(entry.settings),
   };
+}
+
+async function inspectFiles(root: string, { settings }: ExpandedEnvironment) {
+  const files = await previewFiles(root, settings.files);
+  const provider = settings.runtime?.ros2?.provider;
+  const result = { files, ...(provider && { rosProvider: provider }) };
+  if (settings.build?.system !== "colcon") return result;
+  try {
+    const inputs = await projectInputs(root, settings);
+    const rosWorkspace = await inspectRosWorkspace(root, inputs, settings.build.source ?? "src");
+    return { ...result, rosWorkspace };
+  } catch (error) {
+    process.exitCode = 1;
+    return { ...result, rosIssue: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 async function inspect() {
@@ -121,7 +137,7 @@ async function inspect() {
         registry: plan?.ok
           ? { install: plan.install.length, reuse: plan.reuse.length, warnings: plan.warnings }
           : plan?.diagnostics,
-        files: await previewFiles(dirname(path), entry.settings.files),
+        ...(await inspectFiles(dirname(path), entry)),
       });
     }
     return { source: device.source, defaultEnvironment: project.defaultEnvironment, environments };
@@ -138,14 +154,25 @@ async function inspect() {
   if (!plan.ok || dependencies.some((d) => d.status === "Blocked" || d.status === "Conflict"))
     process.exitCode = 1;
   const members = [];
+  const issues = [...plan.issues];
   for (const { alias, project, environment } of plan.members) {
+    const inspection = await inspectFiles(roots.get(alias)!, environment);
+    if ("rosIssue" in inspection)
+      issues.push({ path: "/projects/" + alias, code: "ros-workspace", message: inspection.rosIssue });
     members.push({
       alias,
       ...summary(project, environment),
-      files: await previewFiles(roots.get(alias)!, environment.settings.files),
+      ...inspection,
     });
   }
-  return { workspace: config.workspace.name, ...plan, members, dependencies };
+  return {
+    workspace: config.workspace.name,
+    ...plan,
+    ok: issues.length === 0,
+    issues,
+    members,
+    dependencies,
+  };
 }
 
 try {

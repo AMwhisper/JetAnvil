@@ -148,8 +148,8 @@ it("blocks an amd64 ELF for a detected arm64 SSH host, independent of the select
   expect(call).toHaveBeenCalledOnce();
 });
 
-it("keeps declarative colcon workspaces readable and explicitly previews sources only", async () => {
-  const { open, call, client, signal, root } = await buildFixture({ system: "colcon" });
+it("keeps target builds readable and explicitly previews sources only", async () => {
+  const { open, call, client, signal, root } = await buildFixture({ system: "colcon", location: "target" });
   const delivery = open();
   expect(delivery.view.build?.status).toBe("unsupported");
   await expect(delivery.runBuild(signal, vi.fn())).rejects.toThrow(/supported build system/);

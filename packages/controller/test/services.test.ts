@@ -83,6 +83,31 @@ const diagnostic: ServiceDiagnostic = {
   failures: 1,
 };
 
+it("keeps a ROS 2 provider bound to the exact installed service revision", () => {
+  const provider = { ...dependency, releaseId: "d".repeat(64), overlay: "install" };
+  const ros2 = { distribution: "humble", provider, domainId: 31 };
+  const approved = serviceInstall({ ...request, ros2 });
+  expect(approved.ros2).toEqual(ros2);
+  expect(approved.ros2?.provider).not.toBe(provider);
+  const response = { ...supervised, ros2 };
+  expect(serviceStatusResult(approved, response)).toEqual(response);
+  expect(serviceStatusResult(target, response).ros2?.provider).not.toBe(provider);
+  expect(() => serviceStatusResult(approved, supervised)).toThrow();
+  expect(() => serviceStatusResult(request, response)).toThrow();
+  expect(() => serviceStatusResult(target, { ...absent, ros2 })).toThrow();
+  expect(() => serviceStatusResult(target, { ...installed, ros2: null })).toThrow();
+  for (const changed of [
+    { ...provider, releaseId },
+    { ...provider, extra: true },
+    { ...provider, overlay: ".." },
+  ])
+    expect(() =>
+      serviceStatusResult(approved, { ...response, ros2: { ...ros2, provider: changed } }),
+    ).toThrow();
+  const runtime = { ...install.runtime, env: { ROS_DOMAIN_ID: "3" } };
+  expect(() => serviceInstall({ ...install, ros2, runtime })).toThrow(/reserved/);
+});
+
 it("negotiates service support without breaking old SSH peers", async () => {
   const { connection } = setup(session + 'send(request["params"],2)\nsys.stdin.read()');
   await expect(connection.serviceStatus(target)).rejects.toThrow(/Connect/);

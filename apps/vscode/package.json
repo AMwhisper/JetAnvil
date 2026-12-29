@@ -2,8 +2,8 @@
   "name": "jetanvil",
   "license": "MIT",
   "displayName": "JetAnvil",
-  "description": "Build Python, CMake and custom projects, deploy to Jetson over SSH and manage services, files and ports in Device Explorer.",
-  "version": "0.2.29",
+  "description": "Build ROS 2 workspaces, Python and CMake projects. Deploy to Jetson over SSH and manage services, files and ports in Device Explorer.",
+  "version": "0.2.30",
   "private": true,
   "publisher": "jetanvil",
   "engines": {

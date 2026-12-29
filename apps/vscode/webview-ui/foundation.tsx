@@ -3,6 +3,7 @@ import { DeviceExplorer } from "./explorer.tsx";
 import { DependencyList, DependencyStatus } from "./environment.tsx";
 import type { FoundationView, ProjectDeliveryView, ViewMessage, ViewState } from "../src/protocol.ts";
 import { ProjectProcesses } from "./project-process.tsx";
+import { RosWorkspace } from "./ros-workspace.tsx";
 import { buildBlocker, ProjectBuild } from "./project-build.tsx";
 import { Chevron, fileSize } from "./ui.tsx";
 
@@ -560,6 +561,7 @@ export function Foundation({ state, view, send }: { state: ViewState; view: Foun
           )}
           {!error && (
             <>
+              {view.delivery?.ros && state.discovery?.allowed && <RosWorkspace ros={view.delivery.ros} />}
               {view.delivery?.build && (
                 <ProjectBuild
                   key={[view.projectId, environment, view.profile].join("/")}

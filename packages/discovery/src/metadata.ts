@@ -13,7 +13,7 @@ except ImportError:
     tomllib = None
 
 data = json.load(sys.stdin)
-out = dict(dependencies=[], packages=[], interfaces=[], issues=[])
+out = dict(dependencies=[], packages=[], interfaces=[], issues=[], rosIssues=[])
 def issue(message):
     out["issues"].append(dict(path=path, message=message))
 
@@ -69,22 +69,43 @@ def python_file(text):
             dependency(kind, name, "run", node.lineno, "detected")
 
 def manifest(text):
-    if re.search(r"<!DOCTYPE|<!ENTITY",text,re.I):
+    # Only UTF-8 text reaches this helper. Never expand DTDs, include files or load remote schemas.
+    if "\x00" in text or re.search(r"<!DOCTYPE|<!ENTITY",text,re.I):
         raise ValueError()
     root = ET.fromstring(text)
     name = root.findtext("name","").strip()
-    if root.tag != "package" or not re.fullmatch("[a-zA-Z][a-zA-Z0-9_-]*",name):
+    if (root.tag != "package" or len(root.findall("name")) != 1 or len(root.find("name"))
+            or not re.fullmatch("[a-zA-Z][a-zA-Z0-9_-]{0,127}",name)):
         raise ValueError()
-    out["packages"].append(dict(name=name,path=path,buildType=root.findtext("export/build_type","unknown").strip()))
-    phases = {"exec_depend":["run"], "depend":["build","run"], "build_depend":["build"], "build_export_depend":["build"], "buildtool_depend":["build"], "test_depend":["verify"]}
+    def unsupported(message):
+        out["rosIssues"].append(dict(path=path,message=message))
+    if any("condition" in node.attrib for node in root.iter()):
+        unsupported("Conditional ROS dependencies or exports cannot be resolved statically.")
+    if root.get("format") not in (None,"2","3"):
+        unsupported("Unsupported ROS package format. Use package format 2 or 3.")
+    types = root.findall("export/build_type")
+    build = root.findtext("export/build_type","unknown").strip()
+    if len(types)!=1 or len(types[0]) or build not in ("ament_cmake","ament_python"):
+        unsupported("Declare exactly one supported ROS 2 build type (ament_cmake or ament_python).")
+    out["packages"].append(dict(name=name,path=path,buildType=build))
+    phases = {"exec_depend":["run"], "run_depend":["run"], "depend":["build","run"],
+              "build_depend":["build"], "build_export_depend":["build"], "buildtool_depend":["build"],
+              "buildtool_export_depend":["build"], "test_depend":["verify"], "doc_depend":["verify"]}
     for child in root:
-        if child.tag not in phases or not child.text:
+        if child.tag not in phases:
+            if child.tag.endswith("_depend") or "}" in child.tag:
+                unsupported("Unsupported group or namespaced ROS dependency. Declare direct dependencies.")
+            continue
+        dep = (child.text or "").strip()
+        if len(child) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._+-]{0,255}",dep):
+            unsupported("Invalid ROS package dependency.")
             continue
         conditional = bool(child.attrib)
         if conditional:
             issue("Review versioned or conditional ROS dependency.")
+            unsupported("Versioned or conditional ROS dependencies require manual review.")
         for phase in phases[child.tag]:
-            dependency("ros2",child.text.strip(),phase,line_of("<"+child.tag), "detected" if conditional else "declared")
+            dependency("ros2",dep,phase,line_of("<"+child.tag), "detected" if conditional else "declared")
 
 def line_of(value):
     return text.count("\n",0,max(0,text.find(value))) + 1
@@ -116,7 +137,7 @@ for path,text in data["files"].items():
     try:
         if path.endswith(".py"):
             python_file(text)
-        elif path.endswith("package.xml"):
+        elif path.rsplit("/",1)[-1]=="package.xml":
             manifest(text)
         elif path.endswith("pyproject.toml"):
             pyproject(text)
@@ -131,7 +152,9 @@ print(json.dumps(out))
 `;
 
 export function inspectMetadata(files: Record<string, string>, local: string[]) {
-  type Evidence = Pick<DiscoveryReport, "dependencies" | "packages" | "interfaces" | "issues">;
+  type Evidence = Pick<DiscoveryReport, "dependencies" | "packages" | "interfaces" | "issues"> & {
+    rosIssues: DiscoveryReport["issues"];
+  };
   return new Promise<Evidence>((resolve, reject) => {
     const child = spawn("/usr/bin/python3", ["-I", "-B", "-S", "-c", parser], {
       cwd: "/",

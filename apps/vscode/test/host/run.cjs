@@ -1299,7 +1299,24 @@ async function test() {
   assert.equal(yamlEditor.document.isDirty, false);
   checks.push("release source navigation to YAML line 36");
   if (!expected.restricted) {
-    cpSync(join(dirname(__dirname), "lab"), join(dirname(__dirname), "workspace"), { recursive: true });
+    const root = join(dirname(__dirname), "workspace");
+    const lab = join(dirname(__dirname), "lab");
+    const manifest = join(root, "jetanvil.workspace.yaml");
+    const source = join(lab, "jetanvil.workspace.yaml");
+    // Deliver the fixture's initial file events before switching profiles. Otherwise
+    // a late create notification can invalidate an in-flight workspace inspection.
+    const watcher = vscode.workspace.createFileSystemWatcher("**/jetanvil.workspace.yaml");
+    let created = false;
+    watcher.onDidCreate((uri) => {
+      if (uri.fsPath === manifest) created = true;
+    });
+    try {
+      cpSync(lab, root, { recursive: true, filter: (file) => file !== source });
+      cpSync(source, manifest);
+      await waitFor(() => created, "workspace manifest creation");
+    } finally {
+      watcher.dispose();
+    }
     await command("openWorkspace");
     await waitFor(() => api.getState()?.foundation, "Project v2 workspace");
     let view = api.getState();
@@ -1324,16 +1341,24 @@ async function test() {
     await command("selectMember", "dashboard");
     assert.equal(api.getState().foundation.alias, "metrics");
     checks.push("Project v2, interface review, isolated requirements and all three workspace profiles");
-    const root = join(dirname(__dirname), "workspace");
-    const manifest = join(root, "jetanvil.workspace.yaml");
     const metrics = join(root, "metrics", "jetanvil.yaml");
     const contents = readFileSync(metrics);
     await command("switchProfile", "development");
     await command("selectMember", "dashboard");
+    assert.equal(api.getState()?.foundation?.alias, "dashboard");
+    assert.equal(api.getState()?.foundation?.profile, "development");
     unlinkSync(metrics);
     await waitFor(() => api.getState()?.issues?.length && !api.getState().foundation, "deleted member");
     writeFileSync(metrics, contents);
-    await waitFor(() => api.getState()?.foundation?.bindings[0]?.status === "resolved", "restored member");
+    await waitFor(
+      () => api.getState()?.foundation?.bindings[0]?.status === "resolved",
+      "restored member",
+    ).catch((error) => {
+      const { revision, loading, issues, foundation } = api.getState() ?? {};
+      throw Error(
+        error.message + " " + JSON.stringify({ revision, loading, issues, member: foundation?.alias }),
+      );
+    });
     writeFileSync(
       manifest,
       readFileSync(manifest, "utf8").replace(/defaultProfile:[\s\S]*?bindings:/, "bindings:"),

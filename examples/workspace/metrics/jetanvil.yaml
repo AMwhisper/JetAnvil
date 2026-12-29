@@ -18,7 +18,8 @@ files:
     source:
       include: ["src/**"]
       required: true
-build: { system: colcon }
+# Keep this offline file-transfer example independent of ROS 2. See examples/ros2 for a colcon build.
+build: { system: none }
 isolation:
   python: { mode: isolated }
   ros2: { mode: overlay }

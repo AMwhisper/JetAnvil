@@ -139,8 +139,12 @@ def serve(connection, host_key, client_key, remote, resources, trace, services, 
         if not chan or not server.started.wait(5):
             return
         with chan, chan.makefile("rb") as stream:
+            # Canceling a background status probe can close SSH mid-handshake.
+            # Only complete frames are eligible for the exact bundle comparison.
             data = stream.readline(512 * 1024 + 1)
-            if not data or json.loads(data) != expected:
+            if not data.endswith(b"\n"):
+                return
+            if len(data) > 512 * 1024 or json.loads(data) != expected:
                 chan.send_exit_status(1)
                 return
             child_env = {"HOME": str(remote), "LC_ALL": "C.UTF-8"}
@@ -351,12 +355,15 @@ def main():
     parser.add_argument("--projects", nargs="*", metavar="ROOT",
                         help="test two project copies from the VSIX on the loopback host")
     parser.add_argument("--processes", action="store_true", help="exercise interactive PTYs with --projects")
+    parser.add_argument("--ros2", action="store_true", help="build a trusted Python client and ROS 2 workspace")
     parser.add_argument("--builds", action="store_true", help="run trusted Python and CMake builds in project copies")
     parser.add_argument("--remote-files", action="store_true", help="test file transfers and loopback forwarding")
     parser.add_argument("--diagnostics", action="store_true", help="exercise application health and alerts")
     parser.add_argument("--orchestration", action="store_true", help="exercise service health and dependency recovery")
     parser.add_argument("--services", action="store_true", help="test two temporary systemd user units with --projects")
     args = parser.parse_args()
+    if args.ros2 and (args.projects is None or args.builds or args.processes or args.services or args.remote_files):
+        parser.error("--ros2 requires --projects and cannot use other project tests")
     if args.builds and (args.projects is None or args.processes or args.services or args.remote_files):
         parser.error("--builds requires --projects and cannot use other project tests")
     if args.remote_files and (args.projects is None or args.processes or args.services):
@@ -418,8 +425,8 @@ Host ja-loopback ja-untrusted
         env.pop("JETANVIL_DIAGNOSTIC_TEST", None)
         env.pop("JETANVIL_FILE_ECHO", None)
         env.pop("JETANVIL_BUILD_TEST", None)
-        if args.builds:
-            env["JETANVIL_BUILD_TEST"] = "1"
+        if args.builds or args.ros2:
+            env["JETANVIL_BUILD_TEST"] = "ros2" if args.ros2 else "1"
         if args.diagnostics:
             env["JETANVIL_DIAGNOSTIC_TEST"] = "1"
         if args.processes or args.services:

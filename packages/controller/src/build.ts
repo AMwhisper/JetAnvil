@@ -1,7 +1,7 @@
 import { projectBuildPlan, type ProjectBuildPlan } from "@jetanvil/core";
 import { createHash } from "node:crypto";
 import { constants as fs } from "node:fs";
-import { access, mkdir, mkdtemp, open, opendir, rm, stat } from "node:fs/promises";
+import { access, mkdir, mkdtemp, open, opendir, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isDeepStrictEqual, stripVTControlCharacters } from "node:util";
@@ -33,7 +33,11 @@ const byPath = (a: ProjectFile, b: ProjectFile) => (a.path < b.path ? -1 : a.pat
 
 function validatePlan(input: ProjectBuildPlan) {
   const plan = structuredClone(input);
-  const { commands, ...build } = plan;
+  const { commands, workspace, rosDistribution, ...build } = plan;
+  if (build.system === "colcon" && (!workspace || !rosDistribution))
+    throw Error("Inspect the ROS 2 workspace before building.");
+  if (build.system !== "colcon" && (workspace !== undefined || rosDistribution !== undefined))
+    throw Error("Only colcon builds accept a ROS 2 workspace.");
   if (
     !Array.isArray(commands) ||
     !commands.length ||
@@ -45,7 +49,10 @@ function validatePlan(input: ProjectBuildPlan) {
     throw Error("Expected a build command and its arguments.");
   // Apply the same path and environment rules at the public execution boundary.
   const command = build.system === "custom" ? (commands[0]!.argv as [string, ...string[]]) : undefined;
-  const validated = projectBuildPlan({ build: { ...build, command } });
+  const validated = projectBuildPlan(
+    { build: { ...build, command }, target: { rosDistribution } },
+    workspace,
+  );
   if (!validated || !isDeepStrictEqual(validated.commands, commands))
     throw Error("Build commands do not match the selected adapter.");
   return validated;
@@ -70,6 +77,7 @@ async function copy(
   target: string,
   signal: AbortSignal,
   architectures?: Set<string>,
+  privatePath?: Buffer,
 ) {
   signal.throwIfAborted();
   await mkdir(dirname(target), { recursive: true, mode: 0o700 });
@@ -77,6 +85,7 @@ async function copy(
   try {
     const header = Buffer.alloc(20);
     let offset = 0;
+    let tail = Buffer.alloc(0);
     const input = await stream(
       root,
       { path, role: path },
@@ -86,6 +95,13 @@ async function copy(
       true,
       async (chunk) => {
         if (architectures && offset < header.length) chunk.copy(header, offset);
+        // Detect stale absolute paths, including a RUNPATH in a generated native module.
+        if (privatePath) {
+          const bytes = Buffer.concat([tail, chunk]);
+          if (bytes.includes(privatePath))
+            throw Error("ROS 2 output refers to a temporary build path: " + path);
+          tail = bytes.subarray(1 - privatePath.length);
+        }
         await destination.writeFile(chunk);
         offset += chunk.length;
       },
@@ -99,6 +115,29 @@ async function copy(
     return input;
   } finally {
     await destination.close();
+  }
+}
+
+// The Runner sets the merged prefix explicitly. Generated setup entry points contain
+// paths into a deleted workspace, and Python caches also record the build directory.
+function rosPayload(path: string) {
+  return (
+    !/^(?:COLCON_IGNORE|\.colcon_install_layout|_local_setup_util_\w+\.py)$/.test(path) &&
+    !/^(?:setup|local_setup|share\/[^/]+\/(?:package|local_setup))\.(?:dsv|sh|bash|zsh|ps1)$/.test(path) &&
+    !/(?:^|\/)__pycache__\/|\.py[co]$/.test(path)
+  );
+}
+
+function verifyOverlay(workspace: NonNullable<ProjectBuildPlan["workspace"]>, available: Set<string>) {
+  const prefix = "share/ament_index/resource_index/packages/";
+  const expected = new Set(workspace.packages.map(({ name }) => name));
+  for (const name of expected) {
+    if (!available.has(prefix + name) || !available.has("share/" + name + "/package.xml"))
+      throw Error("Incomplete ROS 2 install. Missing ament marker or package.xml for " + name + ".");
+  }
+  for (const path of available) {
+    if (path.startsWith(prefix) && !expected.has(path.slice(prefix.length)))
+      throw Error("Unexpected ROS 2 package in the merged install: " + path);
   }
 }
 
@@ -144,6 +183,47 @@ async function executable(name: string, cwd: string, search: string) {
   throw Error("Cannot find build executable " + name + " on PATH.");
 }
 
+/** Use only the selected system underlay. Never source shell hooks from the checkout or host profile. */
+async function rosEnvironment(distribution: string, work: string, custom: Record<string, string>) {
+  const prefix = "/opt/ros/" + distribution;
+  const python = [];
+  for (const base of ["lib", "local/lib"]) {
+    const names = await readdir(join(prefix, base)).catch(() => []);
+    for (const name of names.sort()) {
+      if (!/^python3\.\d+$/.test(name)) continue;
+      for (const type of ["site-packages", "dist-packages"]) {
+        const dir = join(prefix, base, name, type);
+        if ((await stat(dir).catch(() => undefined))?.isDirectory()) python.push(dir);
+      }
+    }
+  }
+  if (!python.length) throw Error("Cannot find the ROS 2 Python environment under " + prefix + ".");
+  const multiarch = process.arch === "arm64" ? "aarch64-linux-gnu" : "x86_64-linux-gnu";
+  const map = "-ffile-prefix-map=" + work + "=.";
+  return {
+    PATH: prefix + "/bin:/usr/bin:/bin",
+    ROS_DISTRO: distribution,
+    ROS_VERSION: "2",
+    ROS_PYTHON_VERSION: "3",
+    AMENT_PREFIX_PATH: prefix,
+    CMAKE_PREFIX_PATH: prefix,
+    COLCON_PREFIX_PATH: prefix,
+    LD_LIBRARY_PATH: [
+      prefix + "/lib",
+      prefix + "/lib/" + multiarch,
+      prefix + "/opt/rviz_ogre_vendor/lib",
+    ].join(":"),
+    PYTHONPATH: python.join(":"),
+    PYTHONNOUSERSITE: "1",
+    CFLAGS: [custom.CFLAGS, map].filter(Boolean).join(" "),
+    CXXFLAGS: [custom.CXXFLAGS, map].filter(Boolean).join(" "),
+    MAKEFLAGS: custom.MAKEFLAGS ?? "-j2",
+    CMAKE_BUILD_PARALLEL_LEVEL: custom.CMAKE_BUILD_PARALLEL_LEVEL ?? "2",
+    HOME: join(work, "home"),
+    TMPDIR: join(work, "tmp"),
+  };
+}
+
 function buildLog(onLog: (line: string) => void) {
   let lines = 0;
   let bytes = 0;
@@ -165,7 +245,7 @@ async function execute(
   signal: AbortSignal,
   onLog: (line: string) => void,
 ) {
-  const cwd = join(work, "source", plan.source);
+  const cwd = join(work, "source", plan.workspace ? "." : plan.source);
   const output = join(work, "output");
   const build = join(work, "build");
   if (!(await stat(cwd).catch(() => undefined))?.isDirectory())
@@ -184,17 +264,20 @@ async function execute(
       .join(":"),
     JETANVIL_BUILD_DIR: build,
     JETANVIL_OUTPUT_DIR: output,
+    ...(plan.rosDistribution && (await rosEnvironment(plan.rosDistribution, work, plan.env))),
   };
   const log = buildLog(onLog);
   const executor = new LocalExecutor();
+  const directories = new Map([
+    ["@BUILD@", build],
+    ["@OUTPUT@", output],
+    ["@LOG@", join(work, "log")],
+  ]);
   for (const [index, { argv }] of plan.commands.entries()) {
     signal.throwIfAborted();
     const [name, ...args] = argv;
     const command = await executable(name!, cwd, env.PATH);
-    const expanded =
-      plan.system === "custom"
-        ? args
-        : args.map((arg) => (arg === "@BUILD@" ? build : arg === "@OUTPUT@" ? output : arg));
+    const expanded = plan.system === "custom" ? args : args.map((arg) => directories.get(arg) ?? arg);
     log("Running build command " + (index + 1) + " of " + plan.commands.length + ".");
     const result = await executor.run(
       { executable: command, args: expanded, env, cwd },
@@ -239,6 +322,13 @@ export async function buildProject(
   signal.throwIfAborted();
   const plan = validatePlan(input);
   const selected = selectProjectSources(sources);
+  if (plan.workspace) {
+    const inputs = new Set(selected.map(({ path }) => path));
+    for (const pkg of plan.workspace.packages) {
+      if (!inputs.has(join(pkg.path, "package.xml")))
+        throw Error("Missing selected package.xml for " + pkg.name + ". Refresh the ROS 2 workspace.");
+    }
+  }
   const paths = selected.map(({ role }) => role);
   // Catch known source/output conflicts before executing a command.
   const declared = plan.outputs.length ? publicationPaths(paths, plan.directory, plan.outputs) : undefined;
@@ -260,12 +350,18 @@ export async function buildProject(
 
       const output = join(work, "output");
       const available = new Set(await tree(output, active));
+      if (plan.workspace) {
+        verifyOverlay(plan.workspace, available);
+        for (const path of available) if (!rosPayload(path)) available.delete(path);
+      }
       const outputs = plan.outputs.length ? [...plan.outputs].sort() : [...available];
       if (!outputs.length) throw Error("The build produced no files in JETANVIL_OUTPUT_DIR.");
       for (const path of outputs) {
         if (!available.has(path)) throw Error("Missing declared build output: " + path);
-        if (path.split("/").some((part) => part.startsWith(".")))
+        if (path.split("/").some((part) => part.startsWith("."))) {
+          if (plan.workspace) throw Error("Remove the hidden file from the ROS 2 install: " + path);
           throw Error("Hidden build output. List the files to publish in build.outputs.");
+        }
       }
       const destinations = declared ?? publicationPaths(paths, plan.directory, outputs);
 
@@ -281,9 +377,10 @@ export async function buildProject(
       const generated = [];
       const artifacts: ProjectFile[] = [];
       const architectures = new Set<string>();
+      const privatePath = plan.workspace ? Buffer.from(work) : undefined;
       for (const path of outputs) {
         const target = plan.directory + "/" + path;
-        const input = await copy(output, path, join(release, target), active, architectures);
+        const input = await copy(output, path, join(release, target), active, architectures, privatePath);
         generated.push(input);
         artifacts.push(manifest(input, target));
       }
@@ -300,6 +397,8 @@ export async function buildProject(
             source: plan.source,
             directory: plan.directory,
             profile: plan.profile,
+            rosDistribution: plan.rosDistribution,
+            workspace: plan.workspace,
             commands: plan.commands.map(({ argv }) => argv),
             timeoutSeconds: plan.timeoutSeconds,
             env: Object.entries(plan.env).sort(),

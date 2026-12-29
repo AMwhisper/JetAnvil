@@ -14,6 +14,7 @@ export async function prepareProjects(
   groupPort,
   diagnostics,
   builds,
+  ros2,
 ) {
   if (roots.length !== 2 || !/\/jetanvil-loopback-[^/]+\/remote-home$/.test(remote))
     throw Error("Use the isolated SSH test with exactly two project roots.");
@@ -45,7 +46,32 @@ export async function prepareProjects(
       mkdirSync(dirname(file), { recursive: true });
       copyFileSync(from, file);
     }
-    if (builds) config = configureBuilds(config, index, selected);
+    // Discovery can now recommend colcon. Only the explicit ROS test may execute it.
+    if (!ros2) delete config.build;
+    if (ros2) {
+      config.target.rosDistribution = "humble";
+      if (index) {
+        if (config.build?.system !== "colcon" || !report.rosWorkspace)
+          throw Error("Choose a ROS 2 workspace with at least two dependent packages.");
+        config.build = { ...config.build, directory: "ros", options: { BUILD_TESTING: false } };
+        const message = report.interfaces.find((i) => i.role === "provides" && i.name.includes(".msg."));
+        if (!message) throw Error("The second project must provide a message.");
+        counts.message = message.name.replaceAll(".", "/");
+      } else config.build = { system: "python", directory: "wheels", env: { PATH: "/usr/bin:/bin" } };
+      // The probe imports only the generated message and the installed ROS libraries.
+      // Do not resolve business dependencies, run nodes or access hardware.
+      delete config.dependencies;
+      mkdirSync(join(dir, "ja-ros-probe"));
+      copyFileSync(new URL("./ros-probe.py", import.meta.url), join(dir, "ja-ros-probe/check.py"));
+      counts[key]++;
+      config.runtime = {
+        type: "python",
+        entry: "ja-ros-probe/check.py",
+        cwd: "ja-ros-probe",
+        args: [key],
+        ros2: { domainId: 42, ...(!index && { provider: "second" }) },
+      };
+    } else if (builds) config = configureBuilds(config, index, selected);
     if (processes) {
       // Never install the user's packages. Preserve non-Python evidence and force
       // a real conflict across two private prefixes using only the local test wheels.
@@ -101,9 +127,10 @@ export async function prepareProjects(
       devices: { edge: { target: { hardware: "jetson-orin-nano-series", minMemoryMiB: 8192 } } },
       defaultProfile: "development",
       profiles: {
-        ...(builds && {
-          archive: { device: "edge", members: { first: "orin-nano-dev", second: "archive" } },
-        }),
+        ...(builds &&
+          !ros2 && {
+            archive: { device: "edge", members: { first: "orin-nano-dev", second: "archive" } },
+          }),
         development: {
           device: "edge",
           services,

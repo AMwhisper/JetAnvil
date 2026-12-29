@@ -44,6 +44,7 @@ import {
   type Selection,
 } from "./foundation.ts";
 import { PreviewClient } from "./client.ts";
+import { inspectProjectRos } from "./ros-workspace.ts";
 import { WorkspaceBuilds } from "./project-build.ts";
 import { ProjectDelivery, directoryError, deliverySummary } from "./project-delivery.ts";
 import { example, findProjects, markIssue, pickProject, pickSource, same, textFile } from "./files.ts";
@@ -593,7 +594,14 @@ class Workspace {
       ssh.engine = this.engines.view(state, ssh);
       ssh.deployment = this.engines.deployment.view(state, ssh);
     }
-    if (this.delivery) this.delivery.python = this.environments.get(this.delivery.key);
+    const observed =
+      state.foundation && this.delivery && workspace.isTrusted
+        ? this.explorer.view(ssh.connected, this.candidates.find((d) => d.id === "local")?.architecture)
+        : undefined;
+    if (this.delivery) {
+      this.delivery.python = this.environments.get(this.delivery.key);
+      this.delivery.ros?.observe(observed?.rows ?? []);
+    }
     const foundation =
       state.foundation && this.delivery && workspace.isTrusted
         ? this.sessions.decorate(
@@ -602,11 +610,8 @@ class Workspace {
             state.dirty ? "Save jetanvil.yaml first." : undefined,
           )
         : state.foundation && { ...state.foundation, explorer: undefined };
-    if (foundation && this.delivery && workspace.isTrusted) {
-      foundation.explorer = this.explorer.view(
-        ssh.connected,
-        this.candidates.find((d) => d.id === "local")?.architecture,
-      );
+    if (foundation && this.delivery && observed) {
+      foundation.explorer = observed;
       if (focusDiagnostics) foundation.explorer.focusDiagnostics = state.revision;
       const explorer = foundation.explorer;
       explorer.files = this.remoteFiles.view(
@@ -642,12 +647,13 @@ class Workspace {
         const runtime = this.delivery.settings.runtime;
         row.history.launchBlocked =
           this.delivery.view.blocked ??
+          this.delivery.ros?.view.blocked ??
           (serviceBusy
             ? conflict
             : row.busy
               ? "This project is running in another session."
-              : !runtime?.entry || !["python", "binary"].includes(runtime.type ?? "")
-                ? "Set a Python or binary runtime in jetanvil.yaml."
+              : !runtime?.entry || !["python", "binary", "ros2"].includes(runtime.type ?? "")
+                ? "Set a Python, binary or ROS 2 runtime in jetanvil.yaml."
                 : row.app &&
                     (["starting", "stopping"].includes(row.app.status) ||
                       (row.app.status === "running" && row.app.mode !== "run"))
@@ -933,6 +939,10 @@ class Workspace {
         catalog.roots.get(member.alias) !== delivery.root
       )
         throw Error("Workspace membership changed. Reopen the workspace before continuing.");
+      if (delivery.ros?.view.provider) {
+        const saved = await loadCatalog(selection, this.approvedRoots, true);
+        delivery.ros.recheck(saved, this.directories);
+      }
     }
   }
 
@@ -1504,7 +1514,9 @@ class Workspace {
     }
     if (action === "logs" && !this.panel.visible) return;
     const observed = row.service?.status;
+    const providerRelease = delivery.ros?.view.releaseId;
     const live = () =>
+      (action !== "install" || delivery.ros?.view.releaseId === providerRelease) &&
       workspace.isTrusted &&
       !this.stopped &&
       client === this.remote.client &&
@@ -1649,7 +1661,9 @@ class Workspace {
     const launch = action === "launch";
     if (launch && (!row.active || key !== delivery.key || row.history?.launchBlocked)) return;
     const selection = this.selection;
+    const providerRelease = delivery.ros?.view.releaseId;
     const live = () =>
+      (!launch || delivery.ros?.view.releaseId === providerRelease) &&
       workspace.isTrusted &&
       !this.stopped &&
       this.remote.client === client &&
@@ -1663,7 +1677,9 @@ class Workspace {
         description: host + " · " + (row.directory.startsWith("/") ? "" : "~/") + row.directory,
         detail: [
           launch
-            ? "Saved runtime · " + delivery.settings.runtime!.entry
+            ? "Saved runtime · " +
+              delivery.settings.runtime!.entry +
+              (delivery.ros?.summary ? " · " + delivery.ros.summary : "")
             : history.view.current!.slice(0, 12) + " →",
           releaseId.slice(0, 12),
           release.lockDigest ? "Python lock " + release.lockDigest.slice(0, 12) : "Source only",
@@ -2075,7 +2091,11 @@ class Workspace {
       label: install ? "Install dependencies & " + title : title,
       description: host + " · " + description,
       detail:
-        (python ? python.summary + " · " : "") + detail + " · Release " + request.releaseId.slice(0, 12),
+        (delivery.ros?.summary ? delivery.ros.summary + " · " : "") +
+        (python ? python.summary + " · " : "") +
+        detail +
+        " · Release " +
+        request.releaseId.slice(0, 12),
     };
     this.confirming = true;
     try {
@@ -2870,6 +2890,8 @@ class Workspace {
         const foundation = await foundationView(file, project, env, catalog);
         if (revision !== this.revision) return;
         if (workspace.isTrusted && file.scheme === "file") {
+          const ros = await inspectProjectRos(dirname(file.fsPath), project, env, catalog, this.directories);
+          if (revision !== this.revision) return;
           this.delivery = new ProjectDelivery(
             file.fsPath,
             yaml,
@@ -2878,6 +2900,7 @@ class Workspace {
             this.directories.get(project.id + "/" + env),
             foundation.lock,
             this.builds,
+            ros,
           );
           foundation.delivery = this.delivery.view;
           this.explorer.configure(project, env, catalog, this.directories);

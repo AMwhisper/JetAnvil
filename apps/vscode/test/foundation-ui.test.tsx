@@ -406,7 +406,7 @@ it("publishes build results with file digests only after success and offers a se
 });
 
 it("permits source-only deployment when a configured backend or build location is unsupported", () => {
-  for (const patch of [{ system: "colcon" }, { location: "target" }]) {
+  for (const patch of [{ system: "colcon", location: "target" }, { location: "target" }]) {
     const page = deployPage({
       plan,
       build: { ...build, ...patch, status: "unsupported", error: "Not supported." },
@@ -544,4 +544,55 @@ it("provides progress and cancellation while rechecking a process request", () =
   const html = processPage({}, { discovery: { ...discovery, busy: "process" } });
   expect(html).toContain("Checking release and process…");
   expect(html).toContain(">Cancel</button>");
+});
+
+it("shows the reviewed ROS package order offline and the verified provider release only in a trusted workspace", () => {
+  const ros = { enabled: true, distribution: "humble", domainId: 42 };
+  const html = deployPage(
+    {
+      ros: {
+        ...ros,
+        overlay: "ros",
+        workspace: {
+          source: "src",
+          packages: [
+            {
+              name: "types",
+              path: "src/types",
+              buildType: "ament_cmake",
+              dependencies: [],
+              external: ["rosidl_default_generators"],
+            },
+            {
+              name: "reader",
+              path: "src/reader",
+              buildType: "ament_python",
+              dependencies: ["types"],
+              external: ["rclpy"],
+            },
+          ],
+        },
+      },
+    },
+    { ssh: undefined },
+  );
+  for (const label of [
+    "Package build order",
+    "src/types",
+    "src/reader",
+    "rosidl_default_generators",
+    "After types",
+    "Domain ID",
+    "/opt/ros/humble",
+    "Release overlay",
+  ])
+    expect(html).toContain(label);
+  const client = { ...ros, provider: "sensors", releaseId: "c".repeat(64) };
+  const dashboard = deployPage({ ros: client });
+  expect(dashboard).toContain("ROS 2 client");
+  expect(dashboard).toContain("sensors");
+  expect(dashboard).toContain(client.releaseId);
+  expect(deployPage({ ros: client }, { discovery: { ...discovery, allowed: false } })).not.toMatch(
+    /ROS 2 client|sensors/,
+  );
 });

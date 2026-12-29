@@ -54,6 +54,7 @@ export {
   type RemoteProcess,
   type RemoteProcessExit,
   type RemoteProcessRequest,
+  type RosRuntime,
 } from "./process.ts";
 export {
   validatePythonEnvironmentSpec,

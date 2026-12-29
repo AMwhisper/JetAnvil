@@ -2,6 +2,7 @@
 import { validatePythonEnvironmentSpec, type PythonEnvironmentSpec } from "./python-environment.ts";
 import { fields, id, digest } from "./jobs.ts";
 import { destination, filePath, type ProjectTarget } from "./project.ts";
+import { validateRemotePath } from "./remote-files.ts";
 
 export const processMethods = ["process.start", "process.poll", "process.stop"] as const;
 export type ProcessMethod = (typeof processMethods)[number];
@@ -13,11 +14,18 @@ export type ProcessRequest = <T>(
 ) => Promise<T>;
 
 type Dimensions = { cols: number; rows: number };
+export type RosRuntime = {
+  distribution: string;
+  overlay?: string;
+  domainId?: number;
+  provider?: ProjectTarget & { releaseId: string; overlay: string };
+};
 export type RemoteProcessRequest = ProjectTarget &
   Dimensions & {
     releaseId: string;
     mode: "run" | "debug" | "shell";
     pythonEnvironment?: PythonEnvironmentSpec;
+    ros2?: RosRuntime;
     runtime?: {
       type: "python" | "binary";
       entry: string;
@@ -64,6 +72,45 @@ const text = (value: unknown): value is string =>
   !value.includes("\0") &&
   Buffer.byteLength(value) <= 4096;
 
+function overlayPath(path: unknown) {
+  if (typeof path !== "string" || path.startsWith("~") || /[*?[\]{}]/.test(path))
+    throw new Error("Expected a relative ROS 2 install directory.");
+  return validateRemotePath(path);
+}
+
+/** A provider is a separate pinned release, never a path on the SSH host. */
+export function validateRosRuntime(value: unknown, target: ProjectTarget): RosRuntime {
+  if (
+    !fields(value, ["distribution", "domainId", "overlay", "provider"]) ||
+    typeof value.distribution !== "string" ||
+    !/^[a-z][a-z0-9_]{0,31}$/.test(value.distribution)
+  )
+    throw new Error("Invalid ROS 2 runtime or distribution.");
+  const result: RosRuntime = { distribution: value.distribution };
+  if ("domainId" in value) {
+    const id = value.domainId;
+    if (typeof id !== "number" || !Number.isInteger(id) || id < 0 || id > 232)
+      throw new Error("Expected a ROS 2 domain ID from 0 to 232.");
+    result.domainId = id;
+  }
+  if ("overlay" in value) result.overlay = overlayPath(value.overlay);
+  if ("provider" in value) {
+    const item = value.provider;
+    if (
+      !fields(item, ["projectId", "environment", "directory", "releaseId", "overlay"]) ||
+      !digest(item.releaseId) ||
+      item.projectId === target.projectId
+    )
+      throw new Error("Choose a deployed ROS 2 overlay from another project.");
+    result.provider = {
+      ...destination(item as ProjectTarget),
+      releaseId: item.releaseId,
+      overlay: overlayPath(item.overlay),
+    };
+  }
+  return result;
+}
+
 /** Normalize and copy before confirmation and again before opening a child connection. */
 export function validateProcessRequest(input: RemoteProcessRequest): RemoteProcessRequest {
   if (
@@ -77,6 +124,7 @@ export function validateProcessRequest(input: RemoteProcessRequest): RemoteProce
       "rows",
       "runtime",
       "pythonEnvironment",
+      "ros2",
     ]) ||
     !digest(input.releaseId) ||
     !["run", "debug", "shell"].includes(input.mode)
@@ -88,6 +136,7 @@ export function validateProcessRequest(input: RemoteProcessRequest): RemoteProce
     releaseId,
     mode,
     ...dimensions(input.cols, input.rows),
+    ...("ros2" in input && { ros2: validateRosRuntime(input.ros2, input) }),
     ...("pythonEnvironment" in input && {
       pythonEnvironment: validatePythonEnvironmentSpec(input.pythonEnvironment),
     }),
@@ -117,6 +166,7 @@ export function validateProcessRequest(input: RemoteProcessRequest): RemoteProce
         !/^[A-Z_][A-Z0-9_]{0,63}$/.test(name) ||
         reserved.has(name) ||
         /^(LD_|PYTHON)/.test(name) ||
+        (request.ros2 && /^(ROS_|AMENT_|COLCON_|CMAKE_PREFIX_PATH$)/.test(name)) ||
         !text(value),
     )
   )

@@ -1,6 +1,8 @@
 import { buildProject, type BuiltProject, type ProjectSource } from "@jetanvil/controller";
 import { projectBuildPlan, type ProjectBuildPlan, type ExpandedEnvironment } from "@jetanvil/core";
-import type { ProjectBuildView } from "./protocol.ts";
+import { isDeepStrictEqual } from "node:util";
+import { inspectRosWorkspace } from "@jetanvil/discovery";
+import type { ProjectBuildView, RosView } from "./protocol.ts";
 
 type Settings = ExpandedEnvironment["settings"];
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -10,16 +12,21 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 export class WorkspaceBuilds {
   private readonly members = new Map<string, ProjectBuild>();
 
-  select(root: string, key: string, yaml: string, settings: Settings) {
+  select(root: string, key: string, yaml: string, settings: Settings, ros?: RosView) {
     const id = JSON.stringify([root, key]);
     const current = this.members.get(id);
-    if (current?.yaml === yaml) return current;
+    if (
+      current?.yaml === yaml &&
+      (settings.build?.system !== "colcon" ||
+        (current.plan && !ros?.issue && isDeepStrictEqual(current.workspace, ros?.workspace)))
+    )
+      return current;
     if (current) {
       this.members.delete(id);
       void current.dispose();
     }
     if (!settings.build?.system || settings.build.system === "none") return;
-    const build = new ProjectBuild(root, yaml, settings);
+    const build = new ProjectBuild(root, yaml, settings, ros);
     this.members.set(id, build);
     return build;
   }
@@ -35,11 +42,13 @@ export class ProjectBuild {
   readonly view: ProjectBuildView;
   readonly plan?: ProjectBuildPlan;
   private result?: BuiltProject;
+  readonly workspace?: RosView["workspace"];
 
   constructor(
     private readonly root: string,
     readonly yaml: string,
     settings: Settings,
+    ros?: RosView,
   ) {
     const build = settings.build!;
     this.view = {
@@ -53,12 +62,17 @@ export class ProjectBuild {
       status: "ready",
     };
     try {
-      this.plan = projectBuildPlan(settings);
+      if (build.system === "colcon" && build.location !== "target") {
+        if (!ros?.workspace) throw Error(ros?.issue ?? "Inspect the ROS 2 workspace before building.");
+        this.workspace = ros.workspace;
+        this.view.source = this.workspace.source;
+      }
+      this.plan = projectBuildPlan(settings, this.workspace);
       this.view.commands = this.plan!.commands.map(({ argv }) => [...argv]);
       this.view.outputs = [...this.plan!.outputs];
     } catch (error) {
       // Preserve source-only deployment for pre-existing, declarative build systems.
-      this.view.status = build.system === "colcon" || build.location === "target" ? "unsupported" : "failed";
+      this.view.status = build.location === "target" ? "unsupported" : "failed";
       this.view.error = message(error);
     }
   }
@@ -84,6 +98,11 @@ export class ProjectBuild {
     delete this.view.error;
     await this.dispose();
     try {
+      if (this.workspace) {
+        const latest = await inspectRosWorkspace(this.root, sources, this.workspace.source);
+        if (!isDeepStrictEqual(latest, this.workspace))
+          throw Error("The ROS 2 package graph changed. Refresh the project and review the build order.");
+      }
       const result = await buildProject(this.root, sources, this.plan, signal, (line) => {
         this.view.log.push(line.slice(0, 2048));
         if (this.view.log.length > 100) this.view.log.shift();

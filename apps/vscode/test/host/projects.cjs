@@ -117,6 +117,7 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   }
   if (expected.builds)
     return require("./builds.cjs")({
+      waitFor,
       command,
       checks,
       expected,

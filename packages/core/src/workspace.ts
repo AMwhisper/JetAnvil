@@ -274,6 +274,26 @@ function matchInterfaces(
   }
 }
 
+/** Resolve only the explicitly selected overlay. Interface bindings and service edges
+ * neither select a provider nor forward a provider's own ROS dependencies. */
+export function resolveRosProvider(
+  settings: ExpandedEnvironment["settings"],
+  projectId: string,
+  members: WorkspaceResolution["members"],
+): WorkspaceResolution["members"][number] | undefined {
+  const alias = settings.runtime?.ros2?.provider;
+  if (!alias) return;
+  const member = members.find((item) => item.alias === alias);
+  if (!member || member.project.id === projectId)
+    throw Error("Choose a different active workspace member as the ROS 2 provider: " + alias + ".");
+  const config = member.environment.settings;
+  if (config.build?.system !== "colcon" || config.build.location === "target")
+    throw Error("The ROS 2 provider must publish a local colcon build: " + alias + ".");
+  if ((config.target?.rosDistribution ?? "humble") !== (settings.target?.rosDistribution ?? "humble"))
+    throw Error("The ROS 2 distribution must match the provider " + alias + ".");
+  return member;
+}
+
 /** Analyze just the selected members. Lookup by alias, authorize by UUID. */
 export function resolveWorkspace(
   workspace: WorkspaceV1,
@@ -359,6 +379,17 @@ export function resolveWorkspace(
       message: "Enable at least one project",
     });
   if (target) result.target = target;
+  for (const { alias, project, environment } of result.members) {
+    try {
+      resolveRosProvider(environment.settings, project.id!, result.members);
+    } catch (error) {
+      result.issues.push({
+        path: name ? "/profiles/" + name + "/members/" + alias : "/projects/" + alias,
+        code: "invalid-ros-provider",
+        message: alias + " · " + (error instanceof Error ? error.message : String(error)),
+      });
+    }
+  }
   matchInterfaces(workspace, profile, result);
   result.ok = result.issues.length === 0;
   return result;

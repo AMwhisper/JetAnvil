@@ -527,6 +527,15 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 .foundation-files li span:last-child { text-align: end; font-variant-numeric: tabular-nums; }
 .foundation-files li:hover { background: var(--hover); }
 .foundation-excluded li { grid-template-columns: minmax(0, 1fr) 32%; }
+.ros-workspace { overflow-wrap: anywhere; }
+.ros-workspace > * { padding: 8px 12px; }
+.ros-workspace > * + * { border-top: 1px solid var(--line); }
+.ros-packages ol { margin: 4px 0 0; padding-left: 2em; max-height: 18em; overflow: auto; }
+.ros-packages li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
+.ros-packages summary { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 12px; padding: 5px 0; }
+.ros-packages summary code { color: var(--link); }
+.ros-packages details > div { padding: 1px 0 3px 22px; }
+.ros-workspace .build-settings { margin: 0; }
 .project-build { overflow: hidden; }
 .project-build > * + * { border-top: 1px solid var(--line); }
 .project-build code { white-space: pre-wrap; unicode-bidi: isolate; }

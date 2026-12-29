@@ -118,3 +118,25 @@ it("allows partial build settings in environment patches before inheritance", ()
   expect(full(input)).toBe(true);
   expect(validate(input)).toEqual({ ok: true, value: input });
 });
+
+it("limits ROS runtime overrides to a workspace alias and an integer domain ID", () => {
+  for (const ros2 of [{}, { domainId: 0 }, { provider: "robot-node", domainId: 232 }]) {
+    const input = { ...base, runtime: { type: "python", ros2 } };
+    expect(full(input)).toBe(true);
+    expect(validate(input).ok).toBe(true);
+  }
+  for (const ros2 of [
+    { provider: "../current" },
+    { provider: "constructor" },
+    { domainId: -1 },
+    { domainId: "42" },
+    { domainId: 1.2 },
+    { domainId: 233 },
+    { setup: "/tmp/setup.bash" },
+    { releaseId: "forged" },
+  ]) {
+    const input = { ...base, runtime: { ros2 } };
+    expect(full(input)).toBe(false);
+    expect(validate(input).ok).toBe(false);
+  }
+});

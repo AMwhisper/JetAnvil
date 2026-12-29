@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=../../../contracts/project/v2.schema.json
+version: 2
+project: { id: "7383090e-f2e0-43c4-9a22-11f664885b1e", name: sensor-workspace }
+environment: dev
+adapters:
+  ros2: { mode: workspace, sourceDirectory: src }
+interfaces:
+  provides:
+    reading: { kind: ros2, name: telemetry_interfaces.msg.Reading, version: "1.0.0" }
+target:
+  hardware: jetson-orin-nano-series
+  jetpack: "6.2.1"
+  l4t: "36.4.4"
+  rosDistribution: humble
+build:
+  system: colcon
+  directory: ros
+  options: { BUILD_TESTING: false }
+runtime:
+  type: ros2
+  entry: telemetry_reader/check_reading
+  ros2: { domainId: 42 }

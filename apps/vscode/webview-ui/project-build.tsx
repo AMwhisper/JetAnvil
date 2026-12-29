@@ -181,7 +181,7 @@ export function ProjectBuild({
             {outputs?.length ? (
               outputs.map((path) => <code key={path}>{path}</code>)
             ) : (
-              <span>All generated files</span>
+              <span>{system === "colcon" ? "Merged ROS 2 install" : "All generated files"}</span>
             )}
           </div>
         )}

@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>telemetry_reader</name>
+  <version>1.0.0</version>
+  <description>ROS 2 message serialization check</description>
+  <maintainer email="example@example.org">JetAnvil contributors</maintainer>
+  <license>MIT</license>
+  <depend>telemetry_interfaces</depend>
+  <exec_depend>rclpy</exec_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>

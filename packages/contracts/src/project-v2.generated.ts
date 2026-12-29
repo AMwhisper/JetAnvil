@@ -177,6 +177,10 @@ export interface RuntimeOptions {
   env?: {
     [k: string]: string;
   };
+  ros2?: {
+    domainId?: number;
+    provider?: EnvironmentName;
+  };
   terminal?: boolean;
   restart?: "never" | "on-failure" | "always";
 }

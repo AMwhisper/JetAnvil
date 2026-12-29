@@ -167,6 +167,9 @@ const rpcReasons: Record<number, string> = {
   [-32035]: "This file already exists. Choose a different name.",
   [-32036]: "Invalid or incomplete transfer, or digest mismatch.",
   [-32037]: "Directory exceeds 2000 entries.",
+  [-32040]: "ROS 2 distribution unavailable. Check the device installation under /opt/ros.",
+  [-32041]: "ROS 2 overlay missing or invalid. Deploy a merged install with an ament package index.",
+  [-32042]: "ROS 2 provider release unavailable or changed. Verify the provider deployment.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);

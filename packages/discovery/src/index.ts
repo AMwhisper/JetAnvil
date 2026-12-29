@@ -9,8 +9,10 @@ import type {
 } from "@jetanvil/contracts";
 import { inspectMetadata } from "./metadata.ts";
 import { scan, type FilePreview } from "./files.ts";
+import { resolveRosWorkspace, RosWorkspaceError, type RosWorkspace } from "./ros.ts";
 
 export { previewFiles, type FilePreview, type DiscoveryIssue } from "./files.ts";
+export { inspectRosWorkspace, type RosWorkspace } from "./ros.ts";
 
 export interface DependencyEvidence extends PackageRequirement {
   source: string;
@@ -23,6 +25,7 @@ export interface DiscoveryReport {
   name: string;
   adapters: (keyof Adapters)[];
   packages: { name: string; path: string; buildType: string }[];
+  rosWorkspace?: RosWorkspace;
   models: { path: string; format: NonNullable<ModelResource["format"]> }[];
   dependencies: DependencyEvidence[];
   interfaces: (InterfaceSpec & { role: "requires" | "provides"; source: string })[];
@@ -42,7 +45,8 @@ const formats = new Map<string, NonNullable<ModelResource["format"]>>([
 ]);
 
 export async function discoverProject(root: string): Promise<DiscoveryReport> {
-  const { files, documents, name } = await scan(root, {}, true);
+  const { files, documents, name, manifests } = await scan(root, {}, true);
+  const selectedManifests = new Set(manifests);
   const report: DiscoveryReport = {
     name,
     files,
@@ -64,7 +68,7 @@ export async function discoverProject(root: string): Promise<DiscoveryReport> {
       report.models.push({ path, format });
     }
     if (/\.(cu|cuh)$/i.test(path)) adapters.add("cuda");
-    if (basename(path) === "package.xml") adapters.add("ros2");
+    if (selectedManifests.has(path)) adapters.add("ros2");
     if (basename(path) === "CMakeLists.txt") adapters.add("cmake");
     if (path.endsWith(".py"))
       local.add(basename(path) === "__init__.py" ? basename(dirname(path)) : basename(path, ".py"));
@@ -101,6 +105,16 @@ export async function discoverProject(root: string): Promise<DiscoveryReport> {
       report.packages = parsed.packages;
       report.interfaces = parsed.interfaces;
       report.issues.push(...parsed.issues);
+      // Keep partial package hints, but never suggest a build from an incomplete graph.
+      if (manifests.length && parsed.packages.length === manifests.length) {
+        const source = manifests.every((path) => path.startsWith("src/")) ? "src" : ".";
+        try {
+          report.rosWorkspace = resolveRosWorkspace(source, manifests, parsed);
+        } catch (error) {
+          if (!(error instanceof RosWorkspaceError)) throw error;
+          report.issues.push(error.issue);
+        }
+      }
     } catch {
       report.issues.push({
         path: ".",
@@ -110,11 +124,7 @@ export async function discoverProject(root: string): Promise<DiscoveryReport> {
   }
   if (report.dependencies.some((d) => d.kind === "ros2")) adapters.add("ros2");
   const packages = new Map<string, string>();
-  const seen = new Set<string>();
   for (const pkg of report.packages) {
-    if (seen.has(pkg.name))
-      report.issues.push({ path: pkg.path, message: "Duplicate ROS package " + pkg.name });
-    seen.add(pkg.name);
     packages.set(dirname(pkg.path), pkg.name);
   }
   for (const { path } of files.selected) {
@@ -158,7 +168,9 @@ export function draftProject(report: DiscoveryReport, id: string): SingleProject
           : undefined;
     if (packaging) adapters.python.packaging = packaging;
   }
-  const workspace = report.packages.some((p) => p.path.startsWith("src/"));
+  const workspace = report.rosWorkspace
+    ? report.rosWorkspace.source === "src"
+    : report.packages.some((p) => p.path.startsWith("src/"));
   if (adapters.ros2)
     adapters.ros2 = workspace
       ? { mode: "workspace", sourceDirectory: "src" }
@@ -170,6 +182,7 @@ export function draftProject(report: DiscoveryReport, id: string): SingleProject
     // Colcon builds src/, but projects can also ship scripts and configuration at the root.
     files: { groups: { source: { include: ["**/*"] } } },
   };
+  if (report.rosWorkspace) project.build = { system: "colcon", source: report.rosWorkspace.source };
   const dependencies: Dependencies = {};
   const localPackages = new Set(report.packages.map((p) => p.name));
   const seen = new Set<string>();

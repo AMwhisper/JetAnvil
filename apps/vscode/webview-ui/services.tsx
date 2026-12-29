@@ -151,6 +151,23 @@ function ServiceDetails({ status, deployed }: { status: Status; deployed?: strin
         <div>
           Service release ID <code>{status.releaseId}</code>
         </div>
+        {status.ros2 && (
+          <div>
+            ROS 2 {status.ros2.distribution} · Domain {status.ros2.domainId ?? 0}
+            {status.ros2.overlay && (
+              <>
+                {" "}
+                · <code>{status.ros2.overlay}/</code>
+              </>
+            )}
+            {status.ros2.provider && (
+              <>
+                {" "}
+                · Provider release <code>{status.ros2.provider.releaseId}</code>
+              </>
+            )}
+          </div>
+        )}
         {status.lockDigest && (
           <div>
             Service Python lock <code>{status.lockDigest}</code>

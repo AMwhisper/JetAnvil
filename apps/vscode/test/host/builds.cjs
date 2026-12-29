@@ -7,6 +7,7 @@ const { join } = require("node:path");
 const { execFileSync } = require("node:child_process");
 
 module.exports = async function testBuilds({
+  waitFor,
   command,
   checks,
   expected,
@@ -66,7 +67,7 @@ module.exports = async function testBuilds({
       assert.equal(artifacts.get(file.path), file.sha256);
       assert(!existsSync(join(workspace, member, file.path)));
       artifacts.delete(file.path);
-      if (system === "cmake") {
+      if (system === "cmake" || system === "colcon") {
         if (bytes.subarray(0, 4).equals(Buffer.from("\x7fELF"))) native++;
       } else {
         assert.match(file.path, system === "python" ? /^wheels\/.+\.whl$/ : /^artifacts\/sources\.zip$/);
@@ -79,7 +80,7 @@ module.exports = async function testBuilds({
       }
     }
     assert(!artifacts.size);
-    if (system === "cmake") assert(native > 0);
+    if (system === "cmake" || system === "colcon") assert(native > 0);
     assert.equal((await preview()).current, true);
     assert.equal(await command("projectDeploy"), undefined);
     published.push({ current, link: readlinkSync(current), fingerprint: build.fingerprint });
@@ -95,7 +96,27 @@ module.exports = async function testBuilds({
     );
   }
   await publish("first", "python");
+  if (expected.ros2) {
+    assert.match(view().ros.blocked, /Deploy second/);
+    assert.match(state().foundation.process.blocked, /Deploy second/);
+  }
   await select("second");
+  if (expected.ros2) {
+    return require("./ros2.cjs")({
+      command,
+      checks,
+      expected,
+      select,
+      state,
+      view,
+      preview,
+      confirm,
+      published,
+      publish,
+      waitFor,
+      home,
+    });
+  }
   await publish("second", "cmake");
   await command("switchProfile", "archive");
   await select("second");

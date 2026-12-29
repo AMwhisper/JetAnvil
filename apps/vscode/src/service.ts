@@ -22,11 +22,12 @@ export function serviceInstallBlock(row: ExplorerRow, delivery: ProjectDelivery)
   if (delivery.view.override)
     return "Save the deployment directory in jetanvil.yaml and clear the temporary override first.";
   if (delivery.view.blocked) return delivery.view.blocked;
+  if (delivery.ros?.view.blocked) return delivery.ros.view.blocked;
   if (row.busy || (row.app && ["starting", "running", "stopping"].includes(row.app.status)))
     return "Stop the running application before installing a service.";
   const { runtime } = delivery.settings;
-  if (!runtime?.entry || !["python", "binary"].includes(runtime.type ?? ""))
-    return "Set a Python or binary runtime in jetanvil.yaml.";
+  if (!runtime?.entry || !["python", "binary", "ros2"].includes(runtime.type ?? ""))
+    return "Set a Python, binary or ROS 2 runtime in jetanvil.yaml.";
   if (
     row.service?.plan?.health.type === "heartbeat" &&
     Object.hasOwn(runtime.env ?? {}, "JETANVIL_HEARTBEAT_FD")
@@ -114,6 +115,7 @@ export function servicePrompt(
         label: status.revision ? "Update service" : "Install service",
         detail: [
           runtime.type + " · " + runtime.entry,
+          ...(delivery.ros?.summary ? [delivery.ros.summary] : []),
           intent.releaseId.slice(0, 12),
           (runtime.args?.length ?? 0) + " arguments",
           Object.keys(runtime.env ?? {}).length + " variables",
@@ -263,13 +265,14 @@ export class BackgroundService {
       await validate();
       guard();
       const verified = await history.verify(client, "launch", intent.releaseId, signal);
-      const { runtime } = deployedProcessRequest(delivery, verified, true);
+      const { runtime, ros2 } = deployedProcessRequest(delivery, verified, true);
       await validate();
       guard();
       this.view.status = await client.installService(
         {
           ...this.target,
           runtime: runtime!,
+          ...(ros2 && { ros2 }),
           ...(installation.plan && { orchestration: installation.plan }),
           releaseId: verified.releaseId,
           expected: status.revision,

@@ -8,6 +8,7 @@ import {
   validateProcessRequest,
   type ProjectTarget,
   type RemoteProcessRequest,
+  type RosRuntime,
 } from "../src/index.ts";
 
 const first: ProjectTarget = {
@@ -29,6 +30,65 @@ const runtime = {
   env: { EXAMPLE: "hello" },
 };
 const run: RemoteProcessRequest = { ...shell, mode: "run", runtime };
+
+it("accepts pinned ROS 2 overlays for terminals, apps and debuggers without sharing mutable targets", () => {
+  const ros2: RosRuntime = {
+    distribution: "humble",
+    domainId: 232,
+    overlay: "out/install",
+    provider: { ...second, releaseId: "b".repeat(64), overlay: "install" },
+  };
+  for (const base of [shell, run, { ...run, mode: "debug" as const }]) {
+    const clean = validateProcessRequest({ ...base, ros2 });
+    expect(clean.ros2).toEqual(ros2);
+    expect(clean.ros2?.provider).not.toBe(ros2.provider);
+  }
+  const binary = { ...runtime, type: "binary" as const, env: { RMW_IMPLEMENTATION: "rmw_example" } };
+  expect(validateProcessRequest({ ...run, runtime: binary, ros2 }).runtime).toEqual(binary);
+  expect(validateProcessRequest({ ...shell, ros2: { distribution: "jazzy", domainId: 0 } }).ros2).toEqual({
+    distribution: "jazzy",
+    domainId: 0,
+  });
+});
+
+it("rejects unpinned ROS 2 providers, unsafe overlays and runtime overrides only in managed sessions", () => {
+  const provider = { ...second, releaseId: "b".repeat(64), overlay: "install" };
+  for (const invalid of [
+    null,
+    {},
+    { distribution: "../humble" },
+    { distribution: "Humble" },
+    { distribution: "a".repeat(33) },
+    { distribution: "humble", setup: "setup.sh" },
+    ...[null, false, 233, -1, 1.1].map((domainId) => ({ distribution: "humble", domainId })),
+    ...["", "../install", "/opt/ros", "~user", ".hidden", "foo/*", "dir/ test", "foo\u200e"].map(
+      (overlay) => ({ distribution: "humble", overlay }),
+    ),
+    ...[
+      null,
+      second,
+      { ...provider, releaseId: "current" },
+      { ...provider, overlay: "../outside" },
+      { ...provider, environment: "prod", projectId: first.projectId },
+      { ...provider, directory: "../other" },
+      { ...provider, extra: true },
+    ].map((provider) => ({ distribution: "humble", provider })),
+  ])
+    expect(() => validateProcessRequest({ ...shell, ros2: invalid } as RemoteProcessRequest)).toThrow();
+  for (const name of [
+    "ROS_DISTRO",
+    "ROS_DOMAIN_ID",
+    "COLCON_PREFIX_PATH",
+    "AMENT_PREFIX_PATH",
+    "CMAKE_PREFIX_PATH",
+  ]) {
+    const request = { ...run, runtime: { ...runtime, env: { [name]: "test" } } };
+    expect(validateProcessRequest(request)).toEqual(request);
+    expect(() => validateProcessRequest({ ...request, ros2: { distribution: "humble" } })).toThrow(
+      /reserved/,
+    );
+  }
+});
 
 it("copies the approved destination and structured runtime without interpreting arguments", () => {
   const clean = validateProcessRequest(run);
@@ -102,6 +162,25 @@ update={"sessionId":identity["sessionId"],"status":"running","accepted":0,"outpu
 poll=read()
 assert poll["method"]=="process.poll" and poll["params"]=={"sessionId":identity["sessionId"]}
 `;
+
+it.each([
+  [-32040, /^ROS 2 distribution unavailable/],
+  [-32041, /^ROS 2 overlay missing or invalid/],
+  [-32042, /^ROS 2 provider release unavailable/],
+] as const)("reports ROS 2 launch error %i without exposing raw device output", async (code, message) => {
+  const { connection } = setup(
+    support +
+      `
+assert params["ros2"]=={"distribution":"humble","overlay":"merged install"}
+print(json.dumps({"jsonrpc":"2.0","id":2,"error":{"code":${code},"message":"private details"}}))
+sys.stdin.read()
+`,
+  );
+  await connection.connect();
+  const ros2 = { distribution: "humble", overlay: "merged install" };
+  await expect(connection.startProcess({ ...run, ros2 }, vi.fn())).rejects.toThrow(message);
+  expect(connection.connected).toBe(true);
+});
 
 it("keeps the parent usable on a legacy Runner and rejects pre-cancelled launches locally", async () => {
   const legacy = setup(session);

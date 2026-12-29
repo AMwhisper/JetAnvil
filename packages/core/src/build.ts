@@ -1,9 +1,11 @@
 import type { BuildOptions, EnvironmentPatchV2 } from "@jetanvil/contracts";
 import { ProjectConfigError } from "./yaml.ts";
 
+type Workspace = { source: string; packages: readonly { name: string; path: string }[] };
+
 /** Declarative local commands. The executor owns the private work and output directories. */
 export type ProjectBuildPlan = {
-  system: "python" | "cmake" | "custom";
+  system: "python" | "cmake" | "custom" | "colcon";
   location: "local";
   source: string;
   directory: string;
@@ -13,7 +15,12 @@ export type ProjectBuildPlan = {
   outputs: string[];
   env: Record<string, string>;
   timeoutSeconds: number;
+  rosDistribution?: string;
+  workspace?: Workspace;
 };
+
+export const managedRosVariable = /^(ROS_|AMENT_|COLCON_|CMAKE_PREFIX_PATH$|LD_|PYTHON|PATH$)/;
+export const rosDistributionName = /^[a-z][a-z0-9_]{0,31}$/;
 
 const buildKeys = new Set([
   "system",
@@ -124,8 +131,45 @@ function customCommand(command: BuildOptions["command"]) {
   return [...command];
 }
 
-/** Plan one expanded environment. Unsupported backends stay readable in Project v2. */
-export function projectBuildPlan(settings: EnvironmentPatchV2): ProjectBuildPlan | undefined {
+function workspacePackages(source: string, workspace: Workspace) {
+  if (
+    !record(workspace) ||
+    workspace.source !== source ||
+    !Array.isArray(workspace.packages) ||
+    !workspace.packages.length ||
+    workspace.packages.length > 512
+  )
+    invalid("source", "Expected 1 to 512 ROS 2 packages from this source directory.");
+  const names = new Set<string>();
+  const directories = new Set<string>();
+  const packages = Array.from(workspace.packages, (pkg) => {
+    if (!record(pkg) || typeof pkg.name !== "string" || !/^[a-zA-Z][a-zA-Z0-9_-]{0,127}$/.test(pkg.name))
+      invalid("source", "Invalid ROS 2 package name.");
+    const { name, path: directory } = pkg;
+    if (directory !== ".") path("source", directory);
+    if (source !== "." && directory !== source && !directory.startsWith(source + "/"))
+      invalid("source", "ROS 2 package lies outside the selected workspace source.");
+    if (names.has(name) || directories.has(directory))
+      invalid("source", "Duplicate ROS 2 package name or directory.");
+    names.add(name);
+    directories.add(directory);
+    return { name, path: directory };
+  });
+  for (const directory of directories) {
+    let parent = directory;
+    while (parent !== ".") {
+      parent = parent.includes("/") ? parent.slice(0, parent.lastIndexOf("/")) : ".";
+      if (directories.has(parent)) invalid("source", "Nested ROS 2 packages are not supported.");
+    }
+  }
+  return packages;
+}
+
+/** Plan one expanded environment. Discovery supplies package paths after configuration validation. */
+export function projectBuildPlan(
+  settings: EnvironmentPatchV2,
+  workspace?: Workspace,
+): ProjectBuildPlan | undefined {
   const build = settings.build;
   if (build === undefined) return;
   if (!record(build) || Object.keys(build).some((key) => !buildKeys.has(key)))
@@ -133,7 +177,7 @@ export function projectBuildPlan(settings: EnvironmentPatchV2): ProjectBuildPlan
   const {
     system,
     location = "local",
-    source = ".",
+    source = system === "colcon" ? "src" : ".",
     directory = "artifacts",
     profile = "Release",
     timeoutSeconds = 600,
@@ -143,11 +187,9 @@ export function projectBuildPlan(settings: EnvironmentPatchV2): ProjectBuildPlan
     command,
   } = build;
   if (system === "none" || !Object.keys(build).length) return;
-  if (system === "colcon")
-    invalid("system", "Colcon builds are not supported yet. Choose a local custom build.");
   if (location !== "local")
     invalid("location", "Target builds are not supported yet. Set build.location to local.");
-  if (system !== "python" && system !== "cmake" && system !== "custom")
+  if (system !== "python" && system !== "cmake" && system !== "custom" && system !== "colcon")
     invalid("system", "Choose a supported build.system.");
   if (source !== ".") path("source", source);
   path("directory", directory);
@@ -160,8 +202,8 @@ export function projectBuildPlan(settings: EnvironmentPatchV2): ProjectBuildPlan
   const flags = definitions(options);
   if (system !== "custom" && command !== undefined)
     invalid("command", "Only custom builds accept build.command.");
-  if (system !== "cmake" && flags.length)
-    invalid("options/" + Object.keys(options)[0], "Only CMake builds accept build.options.");
+  if (system !== "cmake" && system !== "colcon" && flags.length)
+    invalid("options/" + Object.keys(options)[0], "Only CMake and colcon builds accept build.options.");
   if (system === "custom" && !files.length)
     invalid("outputs", "A custom build requires at least one file in build.outputs.");
   const plan = {
@@ -174,6 +216,57 @@ export function projectBuildPlan(settings: EnvironmentPatchV2): ProjectBuildPlan
     env: environment(env),
     timeoutSeconds,
   } as const;
+
+  if (system === "colcon") {
+    if (files.length) invalid("outputs", "Colcon publishes a complete merged install. Remove build.outputs.");
+    if (Object.hasOwn(options, "CMAKE_SKIP_RPATH"))
+      invalid("options/CMAKE_SKIP_RPATH", "JetAnvil disables RPATH for relocatable ROS 2 overlays.");
+    const rosDistribution = settings.target?.rosDistribution ?? "humble";
+    if (typeof rosDistribution !== "string" || !rosDistributionName.test(rosDistribution))
+      throw new ProjectConfigError([
+        {
+          path: "/target/rosDistribution",
+          code: "invalid-build",
+          message: "Invalid ROS 2 distribution name.",
+        },
+      ]);
+    for (const name of Object.keys(plan.env)) {
+      if (managedRosVariable.test(name))
+        invalid("env/" + name, "JetAnvil manages the ROS 2 build environment.");
+    }
+    const ros = { ...plan, rosDistribution, options: { ...options } };
+    if (!workspace) return { ...ros, commands: [] };
+    const packages = workspacePackages(source, workspace);
+    return {
+      ...ros,
+      workspace: { source, packages },
+      commands: [
+        {
+          argv: [
+            "colcon",
+            "--log-base",
+            "@LOG@",
+            "build",
+            "--merge-install",
+            "--executor",
+            "sequential",
+            "--build-base",
+            "@BUILD@",
+            "--install-base",
+            "@OUTPUT@",
+            "--paths",
+            ...packages.map((pkg) => (pkg.path === "." ? "." : "./" + pkg.path)),
+            "--packages-select",
+            ...packages.map((pkg) => pkg.name),
+            "--cmake-args",
+            "-DCMAKE_BUILD_TYPE=" + profile,
+            "-DCMAKE_SKIP_RPATH=ON",
+            ...flags,
+          ],
+        },
+      ],
+    };
+  }
 
   // Placeholders occupy entire arguments in generated commands only. Custom arguments stay literal.
   if (system === "custom") return { ...plan, commands: [{ argv: customCommand(command) }] };

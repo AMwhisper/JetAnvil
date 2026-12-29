@@ -7,7 +7,7 @@ import {
   type ProjectV1,
   type ProjectV2,
 } from "@jetanvil/contracts";
-import { projectBuildPlan } from "./build.ts";
+import { managedRosVariable, projectBuildPlan, rosDistributionName } from "./build.ts";
 import { freeze, readonlyIndex } from "./immutable.ts";
 import { expandProjectV1, parseProject, selectEnvironment, type ProjectEnvironment } from "./project.ts";
 import { taskNames } from "./task-graph.ts";
@@ -138,13 +138,22 @@ function checkTasks(settings: EnvironmentPatchV2, fail: Fail) {
 }
 
 function assess(config: ProjectV2, name: string, layer: Layer, report: Fail): ExpandedEnvironment {
-  const { settings, origins } = layer;
+  const { build } = layer.settings;
+  const adapterSource = config.adapters?.ros2?.sourceDirectory;
+  const inheritSource = build?.system === "colcon" && build.source === undefined;
+  const settings = inheritSource
+    ? { ...layer.settings, build: { ...build, source: adapterSource ?? "src" } }
+    : layer.settings;
+  const origins =
+    inheritSource && adapterSource !== undefined
+      ? { ...layer.origins, "/build/source": "/adapters/ros2/sourceDirectory" }
+      : layer.origins;
   const path = "environments" in config ? "/environments/" + name : "";
   const origin = (field: string) => origins[field] ?? path + field;
   const fail: Fail = (field, msg, code) => report(origin(field), msg, code);
   checkTasks(settings, fail);
   // Validate only after inheritance. Keep declarations for future backends editable.
-  if (settings.build?.system !== "colcon" && settings.build?.location !== "target") {
+  if (settings.build?.location !== "target") {
     try {
       projectBuildPlan(settings);
     } catch (error) {
@@ -154,6 +163,17 @@ function assess(config: ProjectV2, name: string, layer: Layer, report: Fail): Ex
     }
   }
   const { target, capabilities, inference, models, isolation, deployment } = settings;
+  const { runtime } = settings;
+  if (runtime?.ros2 || runtime?.type === "ros2" || build?.system === "colcon") {
+    if (target?.rosDistribution && !rosDistributionName.test(target.rosDistribution))
+      fail("/target/rosDistribution", "Invalid ROS 2 distribution name.");
+    if (runtime?.ros2?.provider && isolation?.ros2?.mode === "system")
+      fail("/runtime/ros2/provider", "A ROS 2 provider requires an overlay. Change isolation.ros2.mode.");
+    for (const key of Object.keys(runtime?.env ?? {})) {
+      if (managedRosVariable.test(key))
+        fail("/runtime/env/" + key, "JetAnvil manages this variable in the ROS 2 runtime.");
+    }
+  }
   const strategy = isolation?.strategy;
   if (target?.mode && strategy && strategy !== "auto" && strategy !== target.mode)
     fail("/isolation/strategy", "Isolation strategy conflicts with target mode");
@@ -224,7 +244,7 @@ function assess(config: ProjectV2, name: string, layer: Layer, report: Fail): Ex
     pending.push("Package evidence required");
   if (config.interfaces?.requires && Object.keys(config.interfaces.requires).length)
     pending.push("Interface binding required");
-  return { ...layer, name, pending, resolverInput };
+  return { ...layer, settings, origins, name, pending, resolverInput };
 }
 
 /** Explicit upgrade proposal. The caller owns UUID allocation and user confirmation. */

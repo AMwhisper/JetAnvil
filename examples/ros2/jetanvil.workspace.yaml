@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=../../contracts/workspace/v1.schema.json
+version: 1
+workspace: { id: "d12a4842-9602-45ce-a03b-5c43d9995a16", name: ros-lab }
+projects:
+  sensors: { projectId: "7383090e-f2e0-43c4-9a22-11f664885b1e", path: workspace }
+  dashboard: { projectId: "2787ab67-4ee0-464e-b16a-a3dab44b734d", path: client }
+devices:
+  edge:
+    displayName: Orin Nano 8GB
+    target: { hardware: jetson-orin-nano-series, minMemoryMiB: 8192 }
+defaultProfile: lab
+profiles:
+  lab:
+    device: edge
+    members: { sensors: dev, dashboard: dev }
+bindings:
+  - consumer: dashboard.reading
+    provider: sensors.reading
