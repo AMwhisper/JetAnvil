@@ -451,6 +451,16 @@ module.exports = async function processes({
   });
   const releaseAction = (action, id) => command("deviceExplorer", releaseIntent(action, id));
   const restore = () => confirm("deviceExplorer", releaseIntent("rollback"));
+  const summary = (id) => history().releases.find((release) => release.releaseId === id);
+  assert.equal(Math.min(...history().releases.map((release) => release.number)), 1);
+  assert.equal(Math.min(...history("second").releases.map((release) => release.number)), 1);
+  assert.equal(summary(newRelease).number, summary(oldRelease).number + 1);
+  assert.deepEqual(summary(newRelease).metadata, { commit: expected.counts.commit, dirty: true });
+  assert.equal(await releaseAction("delete", newRelease), undefined);
+  assert.equal(await confirm("deviceExplorer", releaseIntent("markStable")), true, history().error);
+  assert(summary(oldRelease).stable);
+  assert.equal(await releaseAction("delete", oldRelease), undefined);
+  checks.push("Independent release numbers, Git provenance, stable and current deletion guards");
   assert.equal(await releaseAction("rollback"), undefined);
   assert.equal(await releaseAction("verify", history("second").current), undefined);
   assert.equal(await releaseAction("verify", newRelease), undefined);
@@ -458,8 +468,31 @@ module.exports = async function processes({
     assert.equal(await releaseAction("verify"), true, history().error);
     assert.equal(history().preview.releaseId, oldRelease);
     assert(history().preview.paths.includes("ja-probe/check.py"));
+    assert.deepEqual(history().preview.diff, [{ path: "ja-probe/check.py", kind: "modified" }]);
     assert(history().preview.packages.some((p) => p.name === "ja-fixture" && p.version === "1.0"));
   };
+  await verifyOld();
+  assert.equal(
+    await command("deviceExplorer", { ...releaseIntent("compare"), index: 0, path: "ignored" }),
+    true,
+    history().error,
+  );
+  const comparison = await waitFor(() => {
+    const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+    return input instanceof vscode.TabInputTextDiff && input;
+  }, "native release diff");
+  for (const [uri, expectedText] of [
+    [comparison.original, revised],
+    [comparison.modified, original],
+  ]) {
+    assert.equal(uri.scheme, "jetanvil-release");
+    const document = await vscode.workspace.openTextDocument(uri);
+    assert.equal(document.getText(), expectedText);
+    assert(!document.isDirty);
+  }
+  await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+  assert.equal(await releaseAction("discard"), true);
+  checks.push("Native read-only rollback diff · current on the left and verified older source on the right");
   const oldPath = join(dirname(upstream.first), "releases", oldRelease, "files");
   for (const marker of [join(oldPath, "ja-probe", "untracked.txt"), join(prefixes.first, "drift")]) {
     await verifyOld();
@@ -673,6 +706,25 @@ module.exports = async function processes({
   assert(idle.at(-1).cpuPercent !== null);
   checks.push(
     "Monitoring stopped while hidden, resumed on reveal and sampled the idle host after disconnect and reconnect",
+  );
+  assert.equal(await act("select", "first"), true);
+  assert(summary(oldRelease).stable);
+  assert.equal(await confirm("deviceExplorer", releaseIntent("unmarkStable")), true, history().error);
+  assert(!summary(oldRelease).stable);
+  assert.equal(await confirm("deviceExplorer", releaseIntent("delete", newRelease)), undefined);
+  assert(summary(newRelease));
+  const deletion = releaseAction("delete", newRelease);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  await vscode.commands.executeCommand("workbench.action.quickOpenSelectNext");
+  await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+  assert.equal(await deletion, true, history().error);
+  assert(!summary(newRelease));
+  assert(!existsSync(join(dirname(upstream.first), "releases", newRelease)));
+  assert.equal(realpathSync(upstream.first), oldPath);
+  assert.equal(realpathSync(upstream.second), realpathSync(join(home, "JetAnvil/second")));
+  assert(existsSync(newer.directory));
+  checks.push(
+    "Stable mark survived reconnect · Cancel by default · explicit single release deletion preserved both links and venv",
   );
   await command("sshDisconnect");
   checks.push(

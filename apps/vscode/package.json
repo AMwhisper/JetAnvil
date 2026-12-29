@@ -3,7 +3,7 @@
   "license": "MIT",
   "displayName": "JetAnvil",
   "description": "Edit local sources, build, deploy and debug Python and C++ on Jetson over SSH. Manage services, health and rollback in Device Explorer.",
-  "version": "0.2.38",
+  "version": "0.2.39",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -462,6 +462,13 @@
         "title": "Open Remote Terminal",
         "icon": "$(terminal)",
         "enablement": "isWorkspaceTrusted && jetanvil.sshConnected"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.releaseDetails",
+        "title": "Set Release Details",
+        "icon": "$(tag)",
+        "enablement": "!jetanvil.busy && isWorkspaceTrusted && jetanvil.projectV2"
       },
       {
         "category": "JetAnvil",

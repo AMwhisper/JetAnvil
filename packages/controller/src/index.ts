@@ -37,6 +37,8 @@ export { validateCaptureSource, type CaptureSource } from "./capture.ts";
 export type { AptRequirement, AptRequest, AptInstall, AptPlan } from "./apt.ts";
 export {
   ProjectTransport,
+  validateReleaseMetadata,
+  type ReleaseMetadata,
   type ProjectTarget,
   type ProjectInspection,
   type ProjectSource,
@@ -47,6 +49,8 @@ export {
 export type {
   DeploymentBinding,
   ProjectHistory,
+  ReleaseDiff,
+  ReleaseFileComparison,
   ReleaseSelection,
   ReleaseSummary,
   VerifiedRelease,

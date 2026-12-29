@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import type { Execution, ExecutionStatus, TaskStatus } from "@jetanvil/controller";
 import type { TaskName } from "@jetanvil/core";
 import {
+  deployedLabel,
   processPhases,
   scenarioLabels,
   serviceBadge,
@@ -93,7 +94,7 @@ function memberRows(state: ViewState, f: FoundationView) {
       const row = observed.find((r) => r.projectId === m.projectId && r.environment === m.environment);
       const active = m.alias === f.alias;
       const status = runtimeStatus(row) ?? m.status;
-      const release = row?.releaseId?.slice(0, 12);
+      const release = row?.releaseId && deployedLabel(row, row.releaseId);
       rows.push(
         item(
           "member:" + m.alias,

@@ -3,8 +3,20 @@ import { withPythonLock, type PythonLockInput } from "@jetanvil/core";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { ProjectTransport, type DeploymentBinding, type ProjectTarget } from "../src/index.ts";
-import { deploymentBinding, historyResult, verifiedRelease } from "../src/releases.ts";
+import {
+  ProjectTransport,
+  validateReleaseMetadata,
+  type DeploymentBinding,
+  type ProjectTarget,
+} from "../src/index.ts";
+import {
+  comparisonResult,
+  deleteResult,
+  deploymentBinding,
+  historyResult,
+  stableResult,
+  verifiedRelease,
+} from "../src/releases.ts";
 
 const target: ProjectTarget = {
   projectId: "2b990ff4-f2c5-44da-82be-b4e451cf039f",
@@ -14,6 +26,7 @@ const target: ProjectTarget = {
 const releaseId = "a".repeat(64);
 const current = "b".repeat(64);
 const selection = { ...target, expectedCurrent: current, releaseId };
+const metadata = { name: "Camera replay", notes: "FPS test", commit: "a".repeat(40), dirty: false };
 const pythonEnvironment: PythonLockInput = {
   mode: "isolated",
   source: "wheelhouse",
@@ -38,6 +51,105 @@ const peer =
   String.raw`
 hello["capabilities"].extend(["project.history","project.verify","project.rollback"])
 `;
+const managedPeer =
+  peer + '\nhello["capabilities"].extend(["project.stable","project.delete","project.compare"])\n';
+
+it("preserves older history access without silently sending unsupported actions or metadata", async () => {
+  const { connection, dir } = setup(
+    peer +
+      String.raw`
+send(hello)
+request=read()
+assert request["method"] == "project.history"
+send({**request["params"],"current":None,"releases":[],"skipped":0},2)
+sys.stdin.read()
+`,
+  );
+  await connection.connect();
+  const transport = new ProjectTransport(connection, dir);
+  await expect(
+    transport.preview(target, sources, signal, undefined, source, undefined, metadata),
+  ).rejects.toThrow(/lacks/);
+  await expect(connection.setReleaseStable({ ...selection, stable: true })).rejects.toThrow(/lacks/);
+  await expect(connection.deleteRelease(selection)).rejects.toThrow(/lacks/);
+  await expect(connection.compareReleaseFile({ ...selection, path: file.path })).rejects.toThrow(/lacks/);
+  await expect(connection.projectHistory(target)).resolves.toMatchObject({ current: null, releases: [] });
+  expect(stub).toHaveBeenCalledTimes(1);
+});
+
+it("counts Unicode code points, accepts both Git object formats and rejects ambiguous metadata", () => {
+  for (const valid of [
+    {},
+    metadata,
+    { name: "🚀".repeat(80), notes: "文".repeat(500), commit: current, dirty: true },
+  ])
+    expect(validateReleaseMetadata(valid)).toEqual(valid);
+  for (const invalid of [
+    null,
+    [],
+    new Date(),
+    { extra: "unknown" },
+    { name: undefined },
+    { name: "" },
+    { name: "🚀".repeat(81) },
+    { name: "v1 " },
+    { notes: "\uFEFFtest" },
+    { name: "a\nb" },
+    { notes: "a\u0085b" },
+    { notes: "a\u2028b" },
+    { name: "a\uD800b" },
+    { notes: "n".repeat(501) },
+    { notes: 1 },
+    { dirty: false },
+    { ...metadata, dirty: 1 },
+    { commit: "A".repeat(40) },
+    { commit: "1".repeat(41) },
+  ])
+    expect(() => validateReleaseMetadata(invalid)).toThrow(/metadata/);
+});
+
+it("pins deployment details to the preview before hashing, including an unchanged deployment", async () => {
+  const { connection, dir } = setup(
+    managedPeer +
+      String.raw`
+send(hello)
+preview=read()
+assert preview["method"]=="project.status"
+manifest=preview["params"]
+assert manifest["metadata"]=={"name":"Camera replay","notes":"FPS test","commit":"a"*40,"dirty":False}
+result={"directory":manifest["directory"],"current":True,"previous":"b"*64,"needed":[],"removed":[]}
+send(result,2)
+deploy=read()
+assert deploy["method"]=="project.begin" and deploy["params"]==manifest
+send(result,3)
+sys.stdin.read()
+`,
+  );
+  await connection.connect();
+  const transport = new ProjectTransport(connection, dir);
+  writeFileSync(join(dir, "app.py"), "print(42)");
+  const editable = { ...metadata };
+  const plan = await transport.preview(
+    target,
+    sources,
+    signal,
+    () => {
+      editable.notes = "changed";
+    },
+    source,
+    "demo",
+    editable,
+  );
+  expect(plan.metadata).toEqual(metadata);
+  const sync = (details?: typeof metadata) =>
+    transport.sync(target, sources, plan, signal, undefined, source, "demo", details);
+  for (const changed of [undefined, editable, { ...metadata, dirty: true }, { ...metadata, commit: current }])
+    await expect(sync(changed)).rejects.toThrow(/Preview/);
+  plan.metadata!.name = "changed";
+  await expect(sync(metadata)).rejects.toThrow(/Preview/);
+  plan.metadata!.name = metadata.name;
+  await expect(sync(metadata)).resolves.toMatchObject({ current: true, metadata, uploaded: [] });
+});
 
 it("keeps legacy SSH peers usable but never drops an explicit binding", async () => {
   const { connection, dir } = setup(session + "send(request['params'],2)\nsys.stdin.read()");
@@ -143,7 +255,8 @@ it("accepts bounded, newest-first history including legacy or skipped damaged en
     lockDigest,
   };
   const legacy = { ...latest, releaseId: "e".repeat(64), createdAt: 0, kind: "legacy" };
-  const history = { ...target, current, releases: [latest, prior, legacy], skipped: 0 };
+  const numbered = { ...latest, number: 3, stable: true, metadata };
+  const history = { ...target, current, releases: [numbered, prior, legacy], skipped: 0 };
   expect(historyResult(target, history)).toEqual(history);
   expect(historyResult(target, { ...history, releases: [prior], skipped: 1 }).current).toBe(current);
   for (const change of [
@@ -153,6 +266,9 @@ it("accepts bounded, newest-first history including legacy or skipped damaged en
     { skipped: -1 },
     { releases: [] },
     { releases: [latest, latest] },
+    { releases: [numbered, { ...prior, number: 3 }] },
+    ...[0, 1.5, Number.MAX_SAFE_INTEGER + 1].map((number) => ({ releases: [{ ...numbered, number }] })),
+    { releases: [{ ...numbered, stable: false }] },
     { releases: [legacy, latest] },
     { token: "extra" },
     {
@@ -175,6 +291,86 @@ it("accepts bounded, newest-first history including legacy or skipped damaged en
     ].map((patch) => ({ releases: [latest, { ...prior, ...patch }] })),
   ])
     expect(() => historyResult(target, { ...history, ...change })).toThrow(/history/);
+  expect(() =>
+    historyResult(target, { ...history, releases: [{ ...numbered, metadata: { dirty: true } }] }),
+  ).toThrow(/metadata/);
+});
+
+it("checks both trees of a rollback diff and keeps an unavailable baseline distinct from no changes", () => {
+  const diff = [
+    { path: "app.py", kind: "added" },
+    { path: "app.py/old", kind: "removed" },
+    { path: "bin", kind: "mode" },
+    { path: "config", kind: "modified" },
+  ];
+  const candidate = { ...verified, files: ["app.py", "bin", "config"].map((path) => ({ ...file, path })) };
+  for (const changes of [diff, []])
+    expect(verifiedRelease("project.verify", selection, { ...candidate, diff: changes }).diff).toEqual(
+      changes,
+    );
+  expect(verifiedRelease("project.verify", selection, candidate).diff).toBeUndefined();
+  for (const changes of [
+    null,
+    [...diff].reverse(),
+    [...diff, diff[3]],
+    [diff[1]],
+    [{ ...diff[2], extra: true }],
+    [{ path: "missing", kind: "modified" }],
+    [{ path: "bin", kind: "removed" }],
+    [{ path: "../other", kind: "removed" }],
+    [{ path: "bin", kind: "unknown" }],
+  ])
+    expect(() => verifiedRelease("project.verify", selection, { ...candidate, diff: changes })).toThrow();
+  expect(() =>
+    verifiedRelease("project.rollback", selection, { ...candidate, current: releaseId, diff }),
+  ).toThrow();
+  expect(() =>
+    verifiedRelease(
+      "project.verify",
+      { ...selection, releaseId: current },
+      { ...candidate, releaseId: current, diff: [] },
+    ),
+  ).toThrow();
+});
+
+it("rejects dangerous or ambiguous release actions before opening SSH and checks exact acknowledgements", async () => {
+  const { connection } = setup(managedPeer + "send(hello)\nsys.stdin.read()");
+  await connection.connect();
+  const stable = { ...selection, stable: true };
+  const compare = { ...selection, path: file.path };
+  await expect(
+    connection.setReleaseStable({ ...selection, stable: 1 as unknown as boolean }),
+  ).rejects.toThrow();
+  await expect(connection.deleteRelease({ ...selection, releaseId: current })).rejects.toThrow();
+  await expect(connection.deleteRelease(stable)).rejects.toThrow();
+  await expect(connection.compareReleaseFile({ ...compare, releaseId: current })).rejects.toThrow();
+  await expect(connection.compareReleaseFile({ ...compare, path: ".ssh/id_rsa" })).rejects.toThrow();
+  expect(stub).toHaveBeenCalledTimes(1);
+  const identity = { ...target, current, releaseId };
+  expect(() => stableResult(stable, { ...identity, stable: false })).toThrow();
+  expect(() => deleteResult(selection, { ...identity, deleted: 1 })).toThrow();
+  const valid = { ...identity, path: file.path, before: null, after: "" };
+  expect(comparisonResult(compare, valid)).toEqual(valid);
+  for (const change of [
+    { releaseId: current },
+    { current: releaseId },
+    { extra: 1 },
+    { environment: "prod" },
+  ]) {
+    expect(() => stableResult(stable, { ...identity, stable: true, ...change })).toThrow();
+    expect(() => deleteResult(selection, { ...identity, deleted: true, ...change })).toThrow();
+    expect(() => comparisonResult(compare, { ...valid, ...change })).toThrow();
+  }
+  for (const patch of [
+    { path: "elsewhere" },
+    { after: null },
+    { before: "" },
+    { before: undefined },
+    { before: "\0" },
+    { after: "\uD800" },
+    { after: "é".repeat(128 * 1024 + 1) },
+  ])
+    expect(() => comparisonResult(compare, { ...valid, ...patch })).toThrow();
 });
 
 it("checks the active pointer, selected manifest and bound lock before returning a verified release", () => {
@@ -279,6 +475,57 @@ while line := sys.stdin.buffer.readline():
     await pending;
   }
   await expect(terminal.stop()).resolves.toEqual({ status: "stopped" });
+});
+
+it("manages numbered releases and opens verified text diffs with the bundled Runner", async () => {
+  const { connection, dir } = setup();
+  await connection.connect();
+  const root = join(dir, "local");
+  mkdirSync(root);
+  const transport = new ProjectTransport(connection, root);
+  async function deploy(content: string) {
+    writeFileSync(join(root, file.path), content);
+    const plan = await transport.preview(target, sources, signal, undefined, source, "demo", metadata);
+    const result = await transport.sync(target, sources, plan, signal, undefined, source, "demo", metadata);
+    return result.previous!;
+  }
+  const first = await deploy("first");
+  expect(await deploy("first")).toBe(first);
+  const second = await deploy("second");
+  const request = { ...target, releaseId: first, expectedCurrent: second };
+  await expect(connection.verifyRelease(request)).resolves.toMatchObject({
+    diff: [{ path: file.path, kind: "modified" }],
+  });
+  await expect(connection.compareReleaseFile({ ...request, path: file.path })).resolves.toEqual({
+    ...target,
+    releaseId: first,
+    current: second,
+    path: file.path,
+    before: "second",
+    after: "first",
+  });
+  await expect(connection.compareReleaseFile({ ...request, path: "missing" })).rejects.toThrow(
+    /Text comparison unavailable/,
+  );
+  await connection.setReleaseStable({ ...request, stable: true });
+  expect((await connection.projectHistory(target)).releases).toMatchObject([
+    { number: 2, releaseId: second, metadata },
+    { number: 1, releaseId: first, metadata, stable: true },
+  ]);
+  await expect(connection.deleteRelease(request)).rejects.toThrow(/protected/);
+  await connection.rollbackRelease(request);
+  const stale = { ...target, releaseId: second, expectedCurrent: first };
+  await expect(connection.deleteRelease(stale)).resolves.toEqual({
+    ...target,
+    current: first,
+    releaseId: second,
+    deleted: true,
+  });
+  const third = await deploy("third");
+  expect((await connection.projectHistory(target)).releases).toMatchObject([
+    { number: 3, releaseId: third, metadata },
+    { number: 1, releaseId: first, stable: true },
+  ]);
 });
 
 it("deploys, lists, verifies and rolls back a retained release using the bundled Runner", async () => {

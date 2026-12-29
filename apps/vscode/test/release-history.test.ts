@@ -131,3 +131,64 @@ it("launches the verified environment with only the saved local command, enforci
   delivery.settings.lock = { mode: "frozen" };
   expect(() => deployedProcessRequest(delivery, saved)).toThrow(/Frozen/);
 });
+
+it("accepts only a release key, identity and bounded comparison index from the panel", () => {
+  const request = {
+    type: "releaseAction",
+    key,
+    revision: 12,
+    releaseId,
+    path: "/tmp/ignored",
+    confirmed: true,
+  };
+  expect(parseMessage({ ...request, action: "details", name: "ignored" }, 12)).toEqual({
+    type: "releaseAction",
+    key,
+    action: "details",
+  });
+  for (const action of ["markStable", "unmarkStable", "delete"]) {
+    expect(parseMessage({ ...request, action }, 12)).toEqual({
+      type: "releaseAction",
+      key,
+      action,
+      releaseId,
+    });
+    expect(parseMessage({ ...request, action }, 13)).toBeUndefined();
+  }
+  expect(parseMessage({ ...request, action: "compare", index: 3999 }, 12)).toEqual({
+    type: "releaseAction",
+    key,
+    action: "compare",
+    releaseId,
+    index: 3999,
+  });
+  for (const index of [undefined, -1, 0.5, "1", 4000, NaN])
+    expect(parseMessage({ ...request, action: "compare", index }, 12)).toBeUndefined();
+});
+
+it("resolves comparison indices against the original verified snapshot and expires them on refresh", async () => {
+  const { item, client } = await fixture();
+  client.verifyRelease.mockResolvedValueOnce({
+    ...structuredClone(result),
+    diff: [
+      { path: "gone", kind: "removed" },
+      { path: "src/main.py", kind: "mode" },
+    ],
+  });
+  expect(item.compare(releaseId, 0)).toBeUndefined();
+  await item.verify(client, "verify", releaseId, signal);
+  item.view.preview!.diff![0]!.path = "untrusted";
+  expect(item.compare(releaseId, 0)).toEqual({
+    ...target,
+    expectedCurrent: current,
+    releaseId,
+    path: "gone",
+  });
+  expect(item.compare(releaseId, 1)).toBeUndefined();
+  expect(item.compare(current, 0)).toBeUndefined();
+  client.projectHistory.mockRejectedValueOnce(Error("Disconnected"));
+  await item.read(client, signal);
+  expect(item.compare(releaseId, 0)).toBeUndefined();
+  expect(item.view.releases).toEqual([]);
+  expect(item.view.error).toBe("Disconnected");
+});

@@ -318,6 +318,17 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   assert.equal(readlinkSync(upstream.first), previous);
   const changed = await preview();
   assert.equal(changed.needed.length, 1);
+  const editDetails = command("projectDeploy");
+  for (let step = 0; step < 3; step++) {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    if (step === 0) await vscode.commands.executeCommand("workbench.action.quickOpenSelectNext");
+    await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+  }
+  assert.equal(await editDetails, true, view().error);
+  assert.equal(wire(), count);
+  assert.equal(readlinkSync(upstream.first), previous);
+  assert.deepEqual(view().plan.needed, changed.needed);
+  checks.push("Release name and notes prompts returned to preview without publishing");
   await deploy("first", changed);
   assert.notEqual(readlinkSync(upstream.first), previous);
   if (changed.files.length > 1) {
@@ -330,6 +341,47 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   }
   assert.equal(readlinkSync(upstream.second), second);
   verify("second", published.second);
+  assert.equal(await command("deviceExplorer"), true);
+  const explorer = () => state().foundation.explorer;
+  const member = (alias) => explorer().rows.find((r) => r.alias === alias);
+  const firstKey = member("first").key;
+  if (explorer().selected !== firstKey)
+    await command("deviceExplorer", {
+      type: "explorer",
+      action: "select",
+      key: firstKey,
+      revision: state().revision,
+    });
+  const history = () => member("first").history;
+  assert.deepEqual(
+    history().releases.map((r) => r.number),
+    changed.files.length > 1 ? [3, 2, 1] : [2, 1],
+  );
+  assert.deepEqual(
+    member("second").history.releases.map((r) => r.number),
+    [1],
+  );
+  const id = published.first.previous;
+  const intent = (action) => ({
+    type: "releaseAction",
+    key: firstKey,
+    action,
+    releaseId: id,
+    revision: state().revision,
+  });
+  if (history().releases.find((r) => r.releaseId === id).kind === "unlocked") {
+    assert.equal(await command("deviceExplorer", intent("verify")), undefined);
+    assert.equal(await confirm("deviceExplorer", intent("markStable")), true, history().error);
+    assert.equal(await command("deviceExplorer", intent("delete")), undefined);
+    assert(history().releases.find((r) => r.releaseId === id).stable);
+    checks.push("Unlocked deployment protected without granting rollback");
+  }
+  assert.equal(readlinkSync(upstream.second), second);
+  assert.equal(
+    await command("deviceExplorer", { type: "explorer", action: "back", revision: state().revision }),
+    true,
+  );
+  checks.push("Numbered history for each project · link repair and stale approval consumed no numbers");
   await command("sshDisconnect");
   assert(!view().plan);
   await command("sshReconnect");

@@ -1,5 +1,5 @@
-import type { ProjectTarget, ReleaseSelection, SSHConnection } from "@jetanvil/controller";
-import type { ReleaseHistoryView } from "./protocol.ts";
+import type { ProjectTarget, ReleaseDiff, ReleaseSelection, SSHConnection } from "@jetanvil/controller";
+import { releaseLabel, type ReleaseHistoryView } from "./protocol.ts";
 
 type Channel = Pick<SSHConnection, "projectHistory" | "verifyRelease" | "rollbackRelease">;
 
@@ -7,15 +7,18 @@ type Channel = Pick<SSHConnection, "projectHistory" | "verifyRelease" | "rollbac
 export class ReleaseHistory {
   readonly view: ReleaseHistoryView = { current: null, releases: [], skipped: 0 };
   private approval?: ReleaseSelection;
+  private comparison?: ReleaseDiff[];
   constructor(readonly target: ProjectTarget) {}
 
   async read(client: Channel, signal: AbortSignal) {
+    this.discard();
     try {
       const { current, releases, skipped } = await client.projectHistory(this.target, signal);
       signal.throwIfAborted();
       Object.assign(this.view, { current, releases, skipped });
     } catch (err) {
       signal.throwIfAborted();
+      Object.assign(this.view, { current: null, releases: [], skipped: 0 });
       this.view.error = (err as Error).message;
     }
   }
@@ -40,8 +43,20 @@ export class ReleaseHistory {
 
   discard() {
     this.approval = undefined;
+    this.comparison = undefined;
     this.view.preview = undefined;
     this.view.message = this.view.error = undefined;
+  }
+
+  compare(releaseId: string, index: number) {
+    const entry = this.comparison?.[index];
+    if (!entry || entry.kind === "mode" || !this.approval || !this.select("rollback", releaseId)) return;
+    return { ...this.approval, path: entry.path };
+  }
+
+  label(releaseId: string) {
+    const item = this.view.releases.find((release) => release.releaseId === releaseId);
+    return releaseLabel(releaseId, item);
   }
 
   async verify(
@@ -73,8 +88,10 @@ export class ReleaseHistory {
     if (action === "verify") {
       const python = binding.kind === "locked" ? binding.pythonEnvironment : undefined;
       this.approval = selection;
+      this.comparison = result.diff;
       this.view.preview = {
         releaseId,
+        ...(result.diff && { diff: structuredClone(result.diff) }),
         paths: files.map((file) => file.path),
         packages: python?.lock.packages.map(({ name, version }) => ({ name, version })) ?? [],
         source: python?.source,
@@ -82,7 +99,7 @@ export class ReleaseHistory {
     } else if (action === "rollback") {
       this.view.current = result.current;
       this.view.message =
-        "Restored release " + releaseId.slice(0, 12) + ". Running sessions have not been restarted.";
+        "Restored release " + this.label(releaseId) + ". Running sessions have not been restarted.";
     }
     return result;
   }

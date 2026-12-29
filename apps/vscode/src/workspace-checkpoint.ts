@@ -8,7 +8,21 @@ import type { ServiceStep } from "./orchestration.ts";
 type Store = Pick<Memento, "get" | "update">;
 type Saved = { createdAt: number; members: WorkspacePin[] };
 const digest = (id: unknown) => typeof id === "string" && /^[0-9a-f]{64}$/.test(id);
+const checkpointPrefix = "workspaceCheckpoint.v1.";
 type Selection = { members: WorkspaceMember[] } | { blocked: string };
+
+/** Protect inactive profiles too. The release digest already includes the target and nonce. */
+export function checkpointProtections(store: Pick<Memento, "keys" | "get">) {
+  const blocked: Record<string, string> = {};
+  for (const key of store.keys()) {
+    if (!key.startsWith(checkpointPrefix)) continue;
+    const saved = store.get<Saved>(key);
+    if (!Array.isArray(saved?.members)) continue;
+    for (const pin of saved.members)
+      if (digest(pin?.releaseId)) blocked[pin.releaseId] = "Saved workspace checkpoint";
+  }
+  return blocked;
+}
 
 /** Only the last explicitly saved healthy set persists. Approval to switch it is
  * ephemeral, tied to the connection and the exact observed release/unit pairs. */
@@ -27,7 +41,7 @@ export class WorkspaceCheckpoint {
       return;
     }
     const key =
-      "workspaceCheckpoint.v1." +
+      checkpointPrefix +
       createHash("sha256")
         .update(JSON.stringify([host, this.scope, this.steps]))
         .digest("hex");

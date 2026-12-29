@@ -66,7 +66,10 @@ PROJECT_INSPECT = "project.inspect"
 PROJECT_HISTORY = "project.history"
 PROJECT_VERIFY = "project.verify"
 PROJECT_ROLLBACK = "project.rollback"
-RELEASE_METHODS = (PROJECT_HISTORY, PROJECT_VERIFY, PROJECT_ROLLBACK)
+PROJECT_STABLE = "project.stable"
+PROJECT_DELETE = "project.delete"
+PROJECT_COMPARE = "project.compare"
+RELEASE_METHODS = (PROJECT_HISTORY, PROJECT_VERIFY, PROJECT_ROLLBACK, PROJECT_STABLE, PROJECT_DELETE, PROJECT_COMPARE)
 SERVICE_STATUS = "service.status"
 SERVICE_INSTALL = "service.install"
 SERVICE_CONTROL = "service.control"
@@ -832,6 +835,10 @@ class Transfer:
 PROJECT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 PROJECT_ENV = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 PROJECT_OWNER = ".jetanvil-project.json"
+PROJECT_COUNTER = ".jetanvil-number.json"
+RELEASE_STABLE = "stable.json"
+MAX_RELEASE_NUMBER = (1 << 53) - 1
+MAX_COMPARE_BYTES = 256 * 1024
 PROJECT_LINK = ".jetanvil-link.json"
 PROJECT_LINK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 PROJECT_TARGET = {"projectId", "environment", "directory"}
@@ -854,6 +861,30 @@ class ProjectBusy(Exception):
 
 class ReleaseUnavailable(Exception):
     """A release cannot be restored from its original source and environment."""
+
+
+class ReleaseProtected(Exception):
+    """A retained release or its management data cannot safely be changed."""
+
+
+class ComparisonUnavailable(Exception):
+    """Only small changed UTF-8 files can be opened in the text diff editor."""
+
+
+def project_metadata(metadata):
+    if not isinstance(metadata, dict) or metadata.keys() - {"name", "notes", "commit", "dirty"}:
+        raise ValueError
+    for key, limit in (("name", 80), ("notes", 500)):
+        if key in metadata:
+            text = metadata[key]
+            if (not isinstance(text, str) or not 1 <= len(text) <= limit or text.strip() != text
+                    or text.strip("\ufeff") != text or re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]", text)):
+                raise ValueError
+    if "commit" in metadata and (not isinstance(metadata["commit"], str)
+                                 or not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", metadata["commit"])):
+        raise ValueError
+    if "dirty" in metadata and ("commit" not in metadata or type(metadata["dirty"]) is not bool):
+        raise ValueError
 
 
 def project_parts(path):
@@ -945,8 +976,10 @@ def project_params(method, params):
     if not isinstance(params, dict):
         raise ValueError
     if method in (PROJECT_STATUS, PROJECT_BEGIN):
-        if params.keys() - {"binding", "linkName"} != PROJECT_TARGET | {"files"}:
+        if params.keys() - {"binding", "linkName", "metadata"} != PROJECT_TARGET | {"files"}:
             raise ValueError
+        if "metadata" in params:
+            project_metadata(params["metadata"])
         if "linkName" in params and (not isinstance(params["linkName"], str)
                                      or not PROJECT_LINK_NAME.fullmatch(params["linkName"])):
             raise ValueError
@@ -1153,13 +1186,13 @@ def project_tree(root, files, identities=None):
     return matches(root, expected)
 
 
-def project_release(stack, releases, release_id, params):
+def project_release(stack, releases, release_id, params, *, folder=None):
     """Share the same canonical release and ownership checks for publication and execution."""
     if release_id is None:
         return {}, None
     if releases is None:
         raise ProjectDestinationError
-    release = directory(stack, releases, release_id, False)
+    release = folder if folder is not None else directory(stack, releases, release_id, False)
     if release is None:
         raise ProjectDestinationError
     raw = workspace_file(release, MANIFEST, MAX_RESPONSE)
@@ -1167,13 +1200,17 @@ def project_release(stack, releases, release_id, params):
         raise ProjectDestinationError
     saved = decode(raw.decode())
     if (not isinstance(saved, dict)
-            or saved.keys() - {"createdAt", "binding"} != PROJECT_TARGET | {"version", "files", "nonce"}
+            or saved.keys() - {"createdAt", "binding", "metadata", "number"} != PROJECT_TARGET | {"version", "files", "nonce"}
             or any(saved[key] != params[key] for key in PROJECT_TARGET)
             or type(saved["version"]) is not int or saved["version"] != 1
             or not isinstance(saved["nonce"], str) or not PROJECT_KEY.fullmatch(saved["nonce"])
             or type(saved.get("createdAt", 0)) is not int
             or not (1 if "binding" in saved else 0) <= saved.get("createdAt", 0) <= 8_640_000_000_000_000):
         raise ProjectDestinationError
+    if "number" in saved or "metadata" in saved:
+        if type(saved.get("number")) is not int or not 1 <= saved["number"] <= MAX_RELEASE_NUMBER:
+            raise ProjectDestinationError
+        project_metadata(saved.get("metadata"))
     project_files(saved["files"])
     # A device upgrade can leave a valid lock for a different Python version.
     # Keep the history visible and check platform compatibility at activation.
@@ -1207,13 +1244,63 @@ def recheck_project(stack, params, root, releases, expected_current):
     return versions
 
 
+def counter_record(params, number):
+    # The high-water mark survives deleting the newest release and restoring older ones.
+    identity = canonical({**{key: params[key] for key in PROJECT_TARGET}, "number": number})
+    return canonical({"version": 1, "number": number, "sha256": hashlib.sha256(identity).hexdigest()})
+
+
+def project_counter(root, releases, params):
+    try:
+        raw = workspace_file(root, PROJECT_COUNTER, 256)
+        if raw is None:
+            # Only an empty or pre-numbering project may initialize a counter.
+            with os.scandir(releases) as entries:
+                for entry in entries:
+                    if SHA256.fullmatch(entry.name):
+                        with ExitStack() as stack:
+                            saved, _ = project_release(stack, releases, entry.name, params)
+                            if "number" in saved:
+                                raise ReleaseProtected
+            return 0
+        data = decode(raw.decode())
+        if (not isinstance(data, dict) or type(data.get("number")) is not int
+                or not 1 <= data["number"] <= MAX_RELEASE_NUMBER or raw != counter_record(params, data["number"])):
+            raise ReleaseProtected
+        return data["number"]
+    except (OSError, ValueError, ProjectDestinationError, RecursionError) as exc:
+        raise ReleaseProtected from exc
+
+
+def stability_record(release_id, stable):
+    return canonical({"version": 1, "releaseId": release_id, "stable": stable})
+
+
+def release_stable(folder, release_id, saved):
+    raw = workspace_file(folder, RELEASE_STABLE, 256)
+    if raw is None and "number" not in saved:
+        return False
+    for stable in (True, False):
+        if raw == stability_record(release_id, stable):
+            return stable
+    raise ValueError
+
+
 def release_summary(releases, release_id, params):
     with ExitStack() as stack:
-        saved, _ = project_release(stack, releases, release_id, params)
+        folder = directory(stack, releases, release_id, False)
+        if folder is None:
+            raise ProjectDestinationError
+        saved, _ = project_release(stack, releases, release_id, params, folder=folder)
+        stable = release_stable(folder, release_id, saved)
     binding = saved.get("binding", {"kind": "legacy"})
     summary = {"releaseId": release_id, "createdAt": saved.get("createdAt", 0),
                "files": len(saved["files"]), "bytes": sum(item["size"] for item in saved["files"]),
                "kind": binding["kind"]}
+    if "number" in saved:
+        summary.update(number=saved["number"], metadata=saved["metadata"])
+    if stable:
+        summary["stable"] = True
     if binding["kind"] == "locked":
         lock = binding["pythonEnvironment"]["lock"]
         summary.update(lockDigest=binding["lockDigest"], pythonVersion=lock["pythonVersion"],
@@ -1248,21 +1335,170 @@ def project_history(params, root, releases, current):
             "skipped": count - len(newest) + int(not seen_current)}
 
 
-def project_selection(params, rollback):
+def project_selection(params, method):
     keys = {"expectedCurrent", "releaseId"}
-    if (not isinstance(params, dict) or params.keys() != PROJECT_TARGET | keys
+    extra = {PROJECT_STABLE: {"stable"}, PROJECT_COMPARE: {"path"}}.get(method, set())
+    if (not isinstance(params, dict) or params.keys() != PROJECT_TARGET | keys | extra
             or any(not isinstance(params[k], str) or not SHA256.fullmatch(params[k]) for k in keys)
-            or (rollback and params["expectedCurrent"] == params["releaseId"])):
+            or (method in (PROJECT_ROLLBACK, PROJECT_COMPARE) and params["expectedCurrent"] == params["releaseId"])
+            or (method == PROJECT_STABLE and type(params["stable"]) is not bool)):
         raise ValueError
+    if method == PROJECT_COMPARE:
+        project_parts(params["path"])
     project_target(params)
+
+
+def release_diff(before, after):
+    origin = {item["path"]: item for item in before}
+    target = {item["path"]: item for item in after}
+    diff = []
+    for path in sorted(origin.keys() | target.keys(), key=lambda p: p.encode("utf-16-be")):
+        if path not in origin:
+            kind = "added"
+        elif path not in target:
+            kind = "removed"
+        elif any(origin[path][key] != target[path][key] for key in ("sha256", "size")):
+            kind = "modified"
+        elif origin[path]["executable"] != target[path]["executable"]:
+            kind = "mode"
+        else:
+            continue
+        diff.append({"path": path, "kind": kind})
+    return diff
+
+
+def compare_text(source, files, path):
+    item = next((item for item in files if item["path"] == path), None)
+    if item is None:
+        return None
+    if item["size"] > MAX_COMPARE_BYTES:
+        raise ComparisonUnavailable
+    data = io.BytesIO()
+    if project_content(source, item, data) is None:
+        raise ReleaseUnavailable
+    try:
+        text = data.getvalue().decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ComparisonUnavailable from exc
+    if "\x00" in text:
+        raise ComparisonUnavailable
+    return text
+
+
+def move_private(folder, source, destination):
+    """Stage privately within the pinned directory. Never replace a racing writer's entry."""
+    import ctypes
+
+    rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if rename is None:
+        raise OSError(errno.ENOSYS, "Atomic retirement is unavailable.")
+    if rename(folder, source.encode(), folder, destination.encode(), 1):  # RENAME_NOREPLACE
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+
+
+def require_no_service_reference(stack, release_id):
+    """Installed services pin both the launch release and any ROS provider, even when stopped."""
+    _, home = environment_home(stack)
+    base = directory(stack, home, ".jetanvil", False)
+    graph = directory(stack, base, "services", False) if base is not None else None
+    if graph is None:
+        return
+    fcntl.flock(graph, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    # Inspect immutable receipts under the graph lock, independent of XDG_CONFIG_HOME.
+    for project in os.listdir(graph):
+        if not PROJECT_ID.fullmatch(project):
+            continue
+        with ExitStack() as project_stack:
+            parent = directory(project_stack, graph, project, False)
+            if parent is None:
+                raise ReleaseProtected
+            for environment in os.listdir(parent):
+                if not PROJECT_ENV.fullmatch(environment):
+                    continue
+                with ExitStack() as env_stack:
+                    folder = directory(env_stack, parent, environment, False)
+                    if folder is None:
+                        raise ReleaseProtected
+                    revisions = {name.split(".")[0] for name in os.listdir(folder)
+                                 if re.fullmatch(r"[a-f0-9]{64}\.(?:py|json)", name)}
+                    for revision in revisions:
+                        request = service_receipt(folder, revision)["request"]
+                        provider = request.get("ros2", {}).get("provider", {})
+                        if release_id in (request["releaseId"], provider.get("releaseId")):
+                            raise ReleaseProtected
+
+
+def remove_release_files(source, identities):
+    # Only unlink verified manifest entries. Never recursively delete an arbitrary tree.
+    parents = set()
+    for path, identity in identities.items():
+        with ExitStack() as stack:
+            parent, name = project_parent(stack, source, path)
+            if project_identity(os.stat(name, dir_fd=parent, follow_symlinks=False)) != identity:
+                raise ReleaseProtected
+            os.unlink(name, dir_fd=parent)
+        while "/" in path:
+            path = path.rsplit("/", 1)[0]
+            parents.add(path)
+    for path in sorted(parents, reverse=True):
+        with ExitStack() as stack:
+            parent, name = project_parent(stack, source, path)
+            os.rmdir(name, dir_fd=parent)
+
+
+def manage_release(stack, method, params, root, releases, current, saved, source, identities):
+    release_id = params["releaseId"]
+    folder = directory(stack, releases, release_id, False)
+    if folder is None or set(os.listdir(folder)) - {MANIFEST, "files", RELEASE_STABLE}:
+        raise ReleaseProtected
+    stable = release_stable(folder, release_id, saved)
+    _, check = project_release(stack, releases, release_id, params, folder=folder)
+    if not os.path.sameopenfile(check, source):
+        raise ProjectBusy
+    if method == PROJECT_STABLE:
+        if stable != params["stable"]:
+            atomic_write(folder, RELEASE_STABLE, stability_record(release_id, params["stable"]))
+        return {"stable": params["stable"]}
+    if stable or release_id == current:
+        raise ReleaseProtected
+    # Check that current still exists and keep all cooperative publishers and launches out.
+    project_release(stack, releases, current, params)
+    fcntl.flock(source, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    require_no_service_reference(stack, release_id)
+    pending = ".deleting-" + secrets.token_hex(16)
+    move_private(releases, release_id, pending)
+    try:
+        recheck_project(stack, params, root, releases, current)
+        staged = directory(stack, releases, pending, False)
+        if (staged is None or not os.path.sameopenfile(staged, folder)
+                or set(os.listdir(staged)) - {MANIFEST, "files", RELEASE_STABLE}
+                or release_stable(staged, release_id, saved)):
+            raise ReleaseProtected
+        _, check = project_release(stack, releases, release_id, params, folder=staged)
+        if not os.path.sameopenfile(check, source) or not project_tree(check, saved["files"], identities):
+            raise ReleaseProtected
+    except BaseException:
+        move_private(releases, pending, release_id)
+        raise
+    # Once removal starts a partial tree must never reappear as a retained release.
+    remove_release_files(source, identities)
+    os.rmdir("files", dir_fd=folder)
+    os.unlink(MANIFEST, dir_fd=folder)
+    if RELEASE_STABLE in os.listdir(folder):
+        os.unlink(RELEASE_STABLE, dir_fd=folder)
+    os.rmdir(pending, dir_fd=releases)
+    os.fsync(releases)
+    return {"deleted": True}
 
 
 def project_versions(method, params):
     """Verify retained sources and the exact bound Python generation without installing anything."""
     rollback = method == PROJECT_ROLLBACK
+    management = method in (PROJECT_STABLE, PROJECT_DELETE)
     with ExitStack() as stack:
         try:
-            root, releases = project_root(stack, params, False, exclusive=rollback)
+            root, releases = project_root(stack, params, False, exclusive=rollback or management)
             current = current_project(root)
         except (OSError, ValueError) as exc:
             raise ProjectDestinationError from exc
@@ -1271,29 +1507,55 @@ def project_versions(method, params):
         if current != params["expectedCurrent"]:
             raise ProjectBusy
         release_id = params["releaseId"]
+        identity = {key: params[key] for key in PROJECT_TARGET}
+        identity.update(current=current, releaseId=release_id)
         try:
             saved, source = project_release(stack, releases, release_id, params)
-            if saved.get("binding", {}).get("kind") not in ("source", "locked"):
-                raise ReleaseUnavailable
             files = saved["files"]
+            if method == PROJECT_COMPARE:
+                active, origin = project_release(stack, releases, current, params)
+                path = params["path"]
+                if not any(item["path"] == path and item["kind"] != "mode"
+                           for item in release_diff(active["files"], files)):
+                    raise ComparisonUnavailable
+                before = compare_text(origin, active["files"], path)
+                after = compare_text(source, files, path)
+                versions = recheck_project(stack, params, root, releases, current)
+                for key, pinned in ((current, origin), (release_id, source)):
+                    _, check = project_release(stack, versions, key, params)
+                    if not os.path.sameopenfile(check, pinned):
+                        raise ProjectBusy
+                return {**identity, "path": path, "before": before, "after": after}
+            if not management and saved.get("binding", {}).get("kind") not in ("source", "locked"):
+                raise ReleaseUnavailable
             identities = {item["path"]: project_content(source, item) for item in files}
             if None in identities.values():
                 raise ReleaseUnavailable
-            require_release_environment(saved)
+            if not management:
+                require_release_environment(saved)
             versions = recheck_project(stack, params, root, releases, current)
             _, target = project_release(stack, versions, release_id, params)
             if not os.path.sameopenfile(target, source):
                 raise ProjectBusy
             if not project_tree(target, files, identities):
                 raise ReleaseUnavailable
-        except (ProjectDestinationError, OSError, ValueError, RecursionError) as exc:
+            if management:
+                action = manage_release(stack, method, params, root, versions, current, saved, target, identities)
+                return {**identity, **action}
+        except (ProjectDestinationError, ReleaseUnavailable, OSError, ValueError, RecursionError) as exc:
+            if management:
+                raise ReleaseProtected from exc
             raise ReleaseUnavailable from exc
         if rollback:
             switch_project(root, release_id, current)
             os.fsync(root)
-            current = release_id
-        result = {key: saved[key] for key in PROJECT_TARGET | {"files", "binding"}}
-        return {**result, "current": current, "releaseId": release_id}
+            identity["current"] = release_id
+        elif current != release_id:
+            # A broken active release must not block recovery from a verified target.
+            with suppress(ProjectDestinationError, OSError, ValueError, RecursionError):
+                active, _ = project_release(stack, versions, current, params)
+                identity["diff"] = release_diff(active["files"], files)
+        return {**identity, "files": files, "binding": saved["binding"]}
 
 
 FILE_TARGET = PROJECT_TARGET | {"root", "releaseId", "path"}
@@ -1650,27 +1912,17 @@ class ProjectLink:
         # Leave any user replacement alone, including a newly created symlink
         # with the same target. Never unlink the public name after checking it:
         # another writer could have replaced it between the check and unlink.
-        import ctypes
-
-        def move(source, destination):
-            rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
-            if rename is None:
-                raise OSError(errno.ENOSYS, "Atomic link retirement is unavailable.")
-            if rename(folder, source.encode(), folder, destination.encode(), 1):  # RENAME_NOREPLACE
-                error = ctypes.get_errno()
-                raise OSError(error, os.strerror(error))
-
         with suppress(ProjectLinkError, FileNotFoundError), ExitStack() as stack:
             pinned = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=folder)
             stack.callback(os.close, pinned)
             if not expected or self.receipt(folder, name) != expected:
                 return
             pending = ".retiring-" + secrets.token_hex(16)
-            move(name, pending)
+            move_private(folder, name, pending)
             if os.path.samestat(os.fstat(pinned), os.stat(pending, dir_fd=folder, follow_symlinks=False)):
                 os.unlink(pending, dir_fd=folder)
             else:
-                move(pending, name)
+                move_private(folder, pending, name)
             os.fsync(folder)
 
     @contextmanager
@@ -1771,6 +2023,11 @@ class ProjectTransfer:
                 self.release_id = self.previous
                 self.target = self.source
                 return result
+            if "metadata" in self.params:
+                last = project_counter(self.root, self.releases, self.params)
+                if last >= MAX_RELEASE_NUMBER or last < saved.get("number", 0):
+                    raise ReleaseProtected
+                self.params["number"] = last + 1
             self.manifest = canonical({"version": 1, **self.params, "nonce": secrets.token_hex(16),
                                        "createdAt": time.time_ns() // 1_000_000})
             self.release_id = hashlib.sha256(self.manifest).hexdigest()
@@ -1831,6 +2088,8 @@ class ProjectTransfer:
         require_release_environment(self.params)
         if not self.link_only:
             atomic_write(self.release, MANIFEST, self.manifest)
+            if "number" in self.params:
+                atomic_write(self.release, RELEASE_STABLE, stability_record(self.release_id, False))
             os.fsync(self.target)
             os.fsync(self.releases)
         # Reopen the destination before publishing to detect parent swaps,
@@ -1854,6 +2113,13 @@ class ProjectTransfer:
             if not project_tree(target, self.files, identities):
                 raise ProjectBusy
             if not self.link_only:
+                if "number" in self.params:
+                    number = self.params["number"]
+                    expected = counter_record(self.params, number - 1) if number > 1 else None
+                    if workspace_file(self.root, PROJECT_COUNTER, 256) != expected:
+                        raise ReleaseProtected
+                    # Persist before switching current. A crash can leave a gap but never a reused number.
+                    atomic_write(self.root, PROJECT_COUNTER, counter_record(self.params, number))
                 switch_project(self.root, self.release_id, self.previous)
             self.published = True
         os.fsync(self.root)
@@ -4272,7 +4538,15 @@ def launch_identities(source, items):
     return identities
 
 
-def ros_provider(stack, target, *, pinned, service):
+def pin_release(lifetime, source):
+    """Keep the files in use without holding the publication lock across the session."""
+    if lifetime is not None:
+        fd = os.dup(source)
+        lifetime.callback(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+
+
+def ros_provider(stack, target, *, pinned, service, lifetime):
     """Pin just the provider's verified release. Never acquire its process mutex or import its venv."""
     try:
         root, releases = project_root(stack, target, False)
@@ -4280,6 +4554,7 @@ def ros_provider(stack, target, *, pinned, service):
         if not pinned and current_project(root) != release:
             raise ProjectDestinationError
         saved, source = project_release(stack, releases, release, target)
+        pin_release(lifetime, source)
         if service and saved.get("binding", {}).get("kind") not in ("source", "locked"):
             raise ProjectDestinationError
         paths = launch_identities(source, saved["files"])
@@ -4290,11 +4565,11 @@ def ros_provider(stack, target, *, pinned, service):
         raise RosRuntimeError(-32042) from exc
 
 
-def ros_environment(stack, params, source, files, *, pinned, service):
+def ros_environment(stack, params, source, files, *, pinned, service, lifetime):
     ros = params["ros2"]
     prefixes = [ros_distribution(ros["distribution"])]
     if "provider" in ros:
-        prefixes.insert(0, ros_provider(stack, ros["provider"], pinned=pinned, service=service))
+        prefixes.insert(0, ros_provider(stack, ros["provider"], pinned=pinned, service=service, lifetime=lifetime))
     if "overlay" in ros:
         prefixes.insert(0, ros_overlay(source, params, files, ros["overlay"]))
     # Follow merged-install precedence without evaluating generated environment hooks.
@@ -4323,7 +4598,7 @@ def ros_environment(stack, params, source, files, *, pinned, service):
     return env
 
 
-def execution_files(stack, params, *, pinned=False, service=False):
+def execution_files(stack, params, *, pinned=False, service=False, lifetime=None):
     """Only a previously approved service may keep using a non-current, immutable release."""
     try:
         root, releases = project_root(stack, params, False)
@@ -4331,6 +4606,7 @@ def execution_files(stack, params, *, pinned=False, service=False):
         if not pinned and current_project(root) != release_id:
             raise ProjectDestinationError
         saved, source = project_release(stack, releases, release_id, params)
+        pin_release(lifetime, source)
         # Check the actual release under the launch lock, even when a client has
         # already verified it. Binary entry points never activate a Python prefix.
         runtime = params.get("runtime", {})
@@ -4365,7 +4641,7 @@ def execution_files(stack, params, *, pinned=False, service=False):
             else:
                 raise ProjectDestinationError
             command.extend([filename, *runtime["args"]])
-        ros = (ros_environment(stack, params, source, files, pinned=pinned, service=service)
+        ros = (ros_environment(stack, params, source, files, pinned=pinned, service=service, lifetime=lifetime)
                if "ros2" in params else {})
         if not project_tree(source, files.values(), identities) or (not pinned and current_project(root) != release_id):
             raise ProjectDestinationError
@@ -4519,7 +4795,7 @@ class TerminalProcess(SupervisedProcess):
         self.session_id = secrets.token_hex(16)
         self.stack = ExitStack()
         with self.stack, ExitStack() as pins:
-            command, cwd, inherit, ros = execution_files(pins, params)
+            command, cwd, inherit, ros = execution_files(pins, params, lifetime=self.stack)
             if params["mode"] != "shell":
                 lock_process(self.stack, params)
             self.children = supervise_children()
@@ -4782,7 +5058,7 @@ class DebugProcess(SupervisedProcess):
         self.closed_at = None
         self.stack = ExitStack()
         with self.stack, ExitStack() as pins:
-            command, cwd, _, ros = execution_files(pins, params)
+            command, cwd, _, ros = execution_files(pins, params, lifetime=self.stack)
             root = release_path(params, cwd, params["runtime"].get("cwd", ""))
             lock_process(self.stack, params)
             env = process_environment(params, command, ros)
@@ -6632,7 +6908,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.38",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.39",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
@@ -6744,8 +7020,8 @@ class Session:
             if self.transfer is not None or self.job is not None or self.frame is not None:
                 return packet(rid, code=-32015, message="Another operation is active.")
             try:
-                if method in (PROJECT_VERIFY, PROJECT_ROLLBACK):
-                    project_selection(params, method == PROJECT_ROLLBACK)
+                if method in RELEASE_METHODS and method != PROJECT_HISTORY:
+                    project_selection(params, method)
                 else:
                     if not isinstance(params, dict) or params.keys() != PROJECT_TARGET:
                         raise ValueError
@@ -6758,6 +7034,10 @@ class Session:
                 return packet(rid, result=inspect_project(params))
             except PythonEnvironmentError as error:
                 return packet(rid, code=error.code, message=str(error))
+            except ComparisonUnavailable:
+                return packet(rid, code=-32067, message="Choose a changed UTF-8 text file up to 256 KiB per side.")
+            except ReleaseProtected:
+                return packet(rid, code=-32066, message="Release protected, in use, changed or unsafe to manage.")
             except ReleaseUnavailable:
                 return packet(rid, code=-32025, message="Release is missing, modified or cannot be rolled back.")
             except ProjectDestinationError:
@@ -6832,6 +7112,8 @@ class Session:
                 return self.error(rid, -32013, "Unsafe project destination or conflicting project identity.")
             except ProjectLinkError:
                 return self.error(rid, -32065, "Unsafe or occupied project link under ~/JetAnvil. Choose another name.")
+            except ReleaseProtected:
+                return self.error(rid, -32066, "Deployment counter is damaged, exhausted or has changed.")
             except ProjectBusy:
                 return self.error(rid, -32015, "The destination is busy or has changed. Preview again.")
             except (OSError, ValueError, RecursionError):

@@ -275,6 +275,7 @@ show()
             read(running, app, b"new 1.1")
             request = selection(third, first)
             verified = call(VERIFY, request)
+            assert verified.pop("diff") == [{"path": "v", "kind": "modified"}]
             assert verified == {**plan(data), "binding": old, "current": third, "releaseId": first}
             restored = call(ROLLBACK, request)
             assert restored == {**verified, "current": first}

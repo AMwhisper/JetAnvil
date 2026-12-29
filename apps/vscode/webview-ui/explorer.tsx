@@ -10,7 +10,7 @@ import { PortForwarding } from "./forwarding.tsx";
 import { DeviceMonitor } from "./monitor.tsx";
 import { UserManager } from "./user-manager.tsx";
 import { ServiceGroup } from "./orchestration.tsx";
-import { processPhases as phases, serviceBadge, serviceRunning } from "../src/protocol.ts";
+import { deployedLabel, processPhases as phases, serviceBadge, serviceRunning } from "../src/protocol.ts";
 import { active, phaseTone, sessionTitle } from "./project-process.tsx";
 import { BackgroundService } from "./services.tsx";
 import { RemoteFiles } from "./remote-files.tsx";
@@ -51,7 +51,7 @@ function releaseLabel(row: ExplorerRow) {
   if (row.error) return "Check failed";
   if (row.integrity === "missing") return "Not deployed";
   if (!row.releaseId) return "Not checked";
-  return row.releaseId.slice(0, 12);
+  return deployedLabel(row, row.releaseId);
 }
 
 function ProjectList({
@@ -144,7 +144,7 @@ function Session({ session, row, disabled, send }: PanelProps & { session: Proce
       <details>
         <summary>
           <Chevron /> Session <code>{session.sessionId?.slice(0, 8) ?? "pending"}</code> · Release{" "}
-          <code>{session.releaseId.slice(0, 12)}</code>
+          <code>{deployedLabel(row, session.releaseId)}</code>
         </summary>
         {session.sessionId && (
           <div>

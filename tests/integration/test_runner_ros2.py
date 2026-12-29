@@ -171,6 +171,19 @@ def test_provider_must_be_current_verified_and_owned_even_when_only_used_as_a_li
         call(START, app, -32042)
 
 
+def test_active_consumer_pins_another_projects_ros_release(tmp_path, bundle):
+    with session(tmp_path, bundle) as call, session(tmp_path, bundle) as other:
+        external = provider(call)
+        app = consumer(call, external)
+        del app["runtime"]
+        shell = call(START, dict(app, mode="shell"))
+        current = publish(other, {"new": b"new"}, project=SECOND, directory=PROVIDER["directory"])
+        request = {**PROVIDER, "releaseId": external["releaseId"], "expectedCurrent": current}
+        other("project.delete", request, -32066)
+        stop(call, shell)
+        assert other("project.delete", request)["deleted"]
+
+
 @pytest.mark.parametrize("binding", [UNLOCKED, SOURCE])
 def test_installed_ros_service_rechecks_and_pins_provider_without_importing_its_runtime(
         tmp_path, manager, monkeypatch, bundle, binding):
@@ -189,7 +202,8 @@ def test_installed_ros_service_rechecks_and_pins_provider_without_importing_its_
     assert status["ros2"] == manager.request()["ros2"] == install["ros2"]
     revision = status["revision"]
     with session(tmp_path) as call:
-        publish(call, {"new": b"new"}, project=SECOND, directory=PROVIDER["directory"])
+        current = publish(call, {"new": b"new"}, project=SECOND, directory=PROVIDER["directory"])
+        call("project.delete", {**PROVIDER, "releaseId": external["releaseId"], "expectedCurrent": current}, -32066)
     with pytest.raises(runner.RosRuntimeError) as exc:
         manager.request(CREATE, **install, expected=revision)
     assert exc.value.code == -32042 and manager.request() == status

@@ -715,7 +715,7 @@ it("shows deployment history only for a connected workspace member with a releas
     expect(html).not.toMatch(/Refresh history|Preview rollback|Restart deployed|eeeeeeeeeeee/);
 });
 
-it("distinguishes current, running and local versions and leaves legacy and unlocked releases read-only", () => {
+it("distinguishes current, running and local versions and leaves legacy and unnumbered unlocked records read-only", () => {
   const html = historyView(
     {},
     {
@@ -741,11 +741,105 @@ it("distinguishes current, running and local versions and leaves legacy and unlo
   ])
     expect(html).toContain(label);
   const list = html.split('aria-label="Remote releases"')[1]!.split("</ol>")[0]!;
-  const [deployed, previous] = list.split("</li>");
+  const [deployed, previous, unlocked, legacy] = list.split("</li>");
   expect(deployed).toMatch(/Current.*aaaaaaaaaaaa.*Restart deployed/);
   expect(previous).toMatch(/Running.*eeeeeeeeeeee.*Preview rollback/);
-  expect(list.match(/<button/g)).toHaveLength(2);
+  expect(unlocked).not.toContain("<button");
+  expect(legacy).not.toContain("<button");
   expect(html).not.toContain("Roll back deployment");
+});
+
+it("allows retention management for numbered unlocked deployments without granting rollback", () => {
+  const html = historyView({
+    releases: [
+      { ...releases.releases[0]!, number: 2, metadata: { name: "Camera-free" } },
+      { ...releases.releases[2]!, number: 1 },
+    ],
+  });
+  expect(html).toContain("#002 · Camera-free");
+  expect(html).toContain("Unlocked Python · Rollback unavailable");
+  expect(html.match(/>Mark stable</g)).toHaveLength(2);
+  expect(html.match(/>Delete release…</g)).toHaveLength(2);
+  expect(html).not.toContain("Preview rollback");
+});
+
+it("offers next-deployment details only on the active project, even before history is loaded", () => {
+  expect(render()).toContain("Set release details…");
+  expect(historyView({}, { active: false })).not.toContain("Set release details…");
+  for (const html of [
+    historyView({ busy: "history" }),
+    historyView({}, { busy: true }),
+    historyView({ preview: review }),
+    historyView({}, {}, { dirty: true }),
+  ])
+    expect(html).toContain('disabled="">Set release details…');
+});
+
+it("shows numbered releases, saved notes and Git state without interpreting user text as markup", () => {
+  const commit = "ca17".repeat(10);
+  const html = historyView({
+    releases: [
+      { ...releases.releases[0]!, number: 1200 },
+      {
+        ...stored,
+        number: 1,
+        stable: true,
+        metadata: { name: "Camera <v1>", notes: "<img src=x> & replay", commit, dirty: true },
+      },
+    ],
+  });
+  for (const value of [
+    "#1200",
+    "#001",
+    "Camera &lt;v1&gt;",
+    "&lt;img src=x&gt; &amp; replay",
+    "Git commit",
+    commit,
+    "Uncommitted changes",
+    stored.releaseId,
+    ">Stable<",
+    ">Mark stable<",
+    ">Unmark stable<",
+  ])
+    expect(html).toContain(value);
+  expect(html).not.toContain("<img src=x>");
+});
+
+it("protects current, stable, in-use and checkpoint releases and disables mutations while pending", () => {
+  const normal = historyView();
+  expect(normal).toContain("Deletion blocked · Current deployment");
+  expect(normal.match(/disabled="">Delete release…/g)).toHaveLength(1);
+  expect(normal.match(/>Delete release…/g)).toHaveLength(2);
+  const protectedViews = [
+    [
+      historyView({ releases: [releases.releases[0]!, { ...stored, stable: true }] }),
+      "Unmark stable before deleting",
+    ],
+    [historyView({}, { app: { ...first.app!, releaseId: stored.releaseId } }), "In use by the application"],
+    [historyView({}, { shell: { ...second.shell!, releaseId: stored.releaseId } }), "In use by the terminal"],
+    [serviceView(stopped), "Pinned by the background service"],
+    [historyView({}, { busy: true }), "Another session holds the application lock"],
+    [
+      historyView({ deleteBlocked: { [stored.releaseId]: "Checkpoint <latest>" } }),
+      "Checkpoint &lt;latest&gt;",
+    ],
+  ] as const;
+  for (const [html, reason] of protectedViews) {
+    expect(html).toContain("Deletion blocked · " + reason);
+    expect(html.match(/disabled="">Delete release…/g)).toHaveLength(2);
+  }
+  for (const html of [
+    historyView({ busy: "delete" }),
+    historyView({ busy: "markStable" }),
+    historyView({ busy: "unmarkStable" }),
+    historyView({}, {}, { dirty: true }),
+    historyView({}, {}, { loading: true }),
+  ]) {
+    expect(html.match(/disabled="">Delete release…/g)).toHaveLength(2);
+    expect(html.match(/disabled="">Mark stable/g)).toHaveLength(2);
+  }
+  expect(historyView({ current: null })).not.toMatch(/Mark stable|Delete release…/);
+  expect(historyView({ preview: review })).not.toMatch(/Mark stable|Delete release…/);
 });
 
 it("separates local environment readiness from the deployed lock after rollback", () => {
@@ -786,6 +880,39 @@ it("reviews verified paths and locked packages together before confirming a remo
   expect(historyView({ current: stored.releaseId, releases: [source] }, { app: undefined })).toContain(
     "Start deployed",
   );
+});
+
+it("compares current to target with separate executable-only changes and optional text comparisons", () => {
+  const preview: typeof review = {
+    ...review,
+    diff: [
+      { kind: "added", path: "assets/<icon>.svg" },
+      { kind: "mode", path: "run.sh" },
+      { kind: "removed", path: "output.dat" },
+      { kind: "modified", path: "lib/time.py" },
+    ],
+  };
+  const html = historyView({
+    releases: [
+      { ...releases.releases[0]!, number: 2 },
+      { ...stored, number: 1 },
+    ],
+    preview,
+  });
+  expect(html).toMatch(/Current .*#002.*→ Restore .*#001/);
+  expect(html).toContain("1 added · 1 removed · 1 modified · 1 executable bit only");
+  expect(html).toContain("Executable bit changed");
+  expect(html).toContain("run.sh");
+  expect(html).not.toContain("Compare run.sh");
+  for (const path of ["assets/&lt;icon&gt;.svg", "output.dat", "lib/time.py"])
+    expect(html).toContain('aria-label="Compare ' + path + '"');
+  expect(html).toContain("UTF-8 text up to 256 KiB per side");
+  const busy = historyView({ preview, busy: "compare" });
+  expect(busy).toContain("Opening comparison…");
+  expect(busy.match(/disabled="">Compare</g)).toHaveLength(3);
+  expect(busy).toContain('disabled="">Roll back deployment');
+  expect(historyView({ preview: review })).toContain("File comparison unavailable");
+  expect(historyView({ preview: { ...review, diff: [] } })).toContain("No file changes on rollback.");
 });
 
 it("gates deployment actions by selection, device state and pending work", () => {

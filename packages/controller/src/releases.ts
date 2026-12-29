@@ -7,8 +7,10 @@ import {
   filePath,
   maxManifestBytes,
   maxProjectFiles,
+  validateReleaseMetadata,
   type ProjectFile,
   type ProjectTarget,
+  type ReleaseMetadata,
 } from "./project.ts";
 import { validatePythonEnvironmentSpec } from "./python-environment.ts";
 
@@ -26,6 +28,9 @@ export type DeploymentBinding =
 
 export type ReleaseSummary = {
   releaseId: string;
+  number?: number;
+  metadata?: ReleaseMetadata;
+  stable?: true;
   createdAt: number;
   files: number;
   bytes: number;
@@ -40,15 +45,27 @@ export type ProjectHistory = ProjectTarget & {
   skipped: number;
 };
 export type ReleaseSelection = ProjectTarget & { expectedCurrent: string; releaseId: string };
-export type VerifiedRelease = ProjectTarget & {
+export type ReleaseDiff = { path: string; kind: "added" | "removed" | "modified" | "mode" };
+type ReleaseIdentity = ProjectTarget & {
   current: string;
   releaseId: string;
+};
+export type ReleaseFileComparison = ReleaseIdentity & {
+  path: string;
+  before: string | null;
+  after: string | null;
+};
+export type VerifiedRelease = ReleaseIdentity & {
   files: ProjectFile[];
   binding: Exclude<DeploymentBinding, { kind: "unlocked" }>;
+  /** Manifest changes from current to selected. Omitted if the baseline is unavailable. */
+  diff?: ReleaseDiff[];
 };
 
 export const releaseMethods = ["project.history", "project.verify", "project.rollback"] as const;
+export const releaseActions = ["project.stable", "project.delete", "project.compare"] as const;
 export type ReleaseMethod = (typeof releaseMethods)[number];
+export type ReleaseAction = (typeof releaseActions)[number];
 type SelectionMethod = Exclude<ReleaseMethod, "project.history">;
 const targetKeys = ["projectId", "environment", "directory"];
 const count = (v: unknown, min: number, max = Number.MAX_SAFE_INTEGER): v is number =>
@@ -111,12 +128,16 @@ export function historyResult(target: ProjectTarget, value: unknown): ProjectHis
   )
     throw invalid();
   const ids = new Set<string>();
+  const numbers = new Set<number>();
   const summaries: ReleaseSummary[] = [];
   let latest = 8_640_000_000_000_000; // Largest representable JavaScript date.
   for (const item of releases) {
     if (
       !fields(item, [
         "releaseId",
+        "number",
+        "metadata",
+        "stable",
         "createdAt",
         "files",
         "bytes",
@@ -137,7 +158,17 @@ export function historyResult(target: ProjectTarget, value: unknown): ProjectHis
       (kind !== "source" && kind !== "unlocked" && kind !== "legacy" && kind !== "locked")
     )
       throw invalid();
-    const summary = { releaseId, createdAt, files, bytes };
+    const summary: ReleaseSummary = { releaseId, createdAt, files, bytes, kind };
+    if ("number" in item) {
+      if (!count(item.number, 1) || numbers.has(item.number)) throw invalid();
+      numbers.add(item.number);
+      summary.number = item.number;
+    }
+    if ("stable" in item) {
+      if (item.stable !== true) throw invalid();
+      summary.stable = true;
+    }
+    if ("metadata" in item) summary.metadata = validateReleaseMetadata(item.metadata);
     if (kind === "locked") {
       if (
         !digest(lockDigest) ||
@@ -146,10 +177,10 @@ export function historyResult(target: ProjectTarget, value: unknown): ProjectHis
         !count(packageCount, 1, 512)
       )
         throw invalid();
-      summaries.push({ ...summary, kind, lockDigest, pythonVersion, packageCount });
+      summaries.push({ ...summary, lockDigest, pythonVersion, packageCount });
     } else {
       if ("lockDigest" in item || "pythonVersion" in item || "packageCount" in item) throw invalid();
-      summaries.push({ ...summary, kind });
+      summaries.push(summary);
     }
     ids.add(releaseId);
     latest = createdAt;
@@ -159,15 +190,91 @@ export function historyResult(target: ProjectTarget, value: unknown): ProjectHis
   return { ...target, current, releases: summaries, skipped };
 }
 
-export function releaseSelection(method: SelectionMethod, input: ReleaseSelection): ReleaseSelection {
+export function releaseSelection(
+  method: SelectionMethod | ReleaseAction,
+  input: ReleaseSelection,
+): ReleaseSelection {
+  const extras = method === "project.stable" ? ["stable"] : method === "project.compare" ? ["path"] : [];
   if (
-    !fields(input, [...targetKeys, "expectedCurrent", "releaseId"]) ||
+    !fields(input, [...targetKeys, "expectedCurrent", "releaseId", ...extras]) ||
     !digest(input.expectedCurrent) ||
     !digest(input.releaseId) ||
-    (method === "project.rollback" && input.releaseId === input.expectedCurrent)
+    (method !== "project.verify" && method !== "project.stable" && input.releaseId === input.expectedCurrent)
   )
     throw new Error("Invalid release selection. Refresh deployment history.");
   return { ...destination(input), expectedCurrent: input.expectedCurrent, releaseId: input.releaseId };
+}
+
+function actionIdentity(request: ReleaseSelection, value: unknown, extra: string[]) {
+  if (
+    !fields(value, [...targetKeys, "current", "releaseId", ...extra]) ||
+    !sameTarget(request, value) ||
+    value.releaseId !== request.releaseId ||
+    value.current !== request.expectedCurrent
+  )
+    throw new Error("Unexpected SSH Runner release identity. Refresh deployment history.");
+  const identity = {
+    ...destination(request),
+    current: request.expectedCurrent,
+    releaseId: request.releaseId,
+  };
+  return { identity, result: value };
+}
+
+export function stableResult(request: ReleaseSelection & { stable: boolean }, value: unknown) {
+  const { identity, result } = actionIdentity(request, value, ["stable"]);
+  if (result.stable !== request.stable) throw new Error("SSH Runner did not confirm the stable marker.");
+  return { ...identity, stable: request.stable };
+}
+
+export function deleteResult(request: ReleaseSelection, value: unknown) {
+  const { identity, result } = actionIdentity(request, value, ["deleted"]);
+  if (result.deleted !== true) throw new Error("SSH Runner did not confirm release deletion.");
+  return { ...identity, deleted: true as const };
+}
+
+export function comparisonResult(
+  request: ReleaseSelection & { path: string },
+  value: unknown,
+): ReleaseFileComparison {
+  const { identity, result } = actionIdentity(request, value, ["path", "before", "after"]);
+  const text = (v: unknown): v is string | null =>
+    v === null ||
+    (typeof v === "string" && v.isWellFormed() && !v.includes("\0") && Buffer.byteLength(v) <= 256 * 1024);
+  if (
+    result.path !== request.path ||
+    !text(result.before) ||
+    !text(result.after) ||
+    result.before === result.after
+  )
+    throw new Error("Unexpected SSH Runner release file comparison.");
+  return { ...identity, path: request.path, before: result.before, after: result.after };
+}
+
+function releaseDiff(files: ProjectFile[], value: unknown): ReleaseDiff[] {
+  const invalid = () => new Error("Unexpected SSH Runner release diff.");
+  if (!Array.isArray(value) || value.length > 2 * maxProjectFiles) throw invalid();
+  const baseline = new Set(files.map((file) => file.path));
+  const diff: ReleaseDiff[] = [];
+  let previous = "";
+  for (const entry of value) {
+    if (!fields(entry, ["path", "kind"]) || typeof entry.path !== "string") throw invalid();
+    const { path, kind } = entry;
+    if (
+      filePath(path) <= previous ||
+      (kind !== "added" && kind !== "removed" && kind !== "modified" && kind !== "mode") ||
+      baseline.has(path) === (kind === "removed")
+    )
+      throw invalid();
+    if (kind === "removed") baseline.add(path);
+    if (kind === "added") baseline.delete(path);
+    previous = path;
+    diff.push({ path, kind });
+  }
+  // The source and target may replace a file with a directory, so check each tree separately.
+  if (!baseline.size || baseline.size > maxProjectFiles) throw invalid();
+  checkFilePaths([...baseline].sort());
+  return diff;
 }
 
 export function verifiedRelease(
@@ -179,7 +286,7 @@ export function verifiedRelease(
   const { expectedCurrent, releaseId, ...target } = request;
   const current = method === "project.rollback" ? releaseId : expectedCurrent;
   if (
-    !fields(value, [...targetKeys, "current", "releaseId", "files", "binding"]) ||
+    !fields(value, [...targetKeys, "current", "releaseId", "files", "binding", "diff"]) ||
     !sameTarget(target, value) ||
     value.releaseId !== releaseId ||
     value.current !== current ||
@@ -209,5 +316,9 @@ export function verifiedRelease(
   }
   checkFilePaths(files.map((file) => file.path));
   if (Buffer.byteLength(JSON.stringify({ ...target, files, binding })) > maxManifestBytes) throw invalid();
+  if ("diff" in value) {
+    if (method !== "project.verify" || current === releaseId) throw invalid();
+    return { ...target, current, releaseId, files, binding, diff: releaseDiff(files, value.diff) };
+  }
   return { ...target, current, releaseId, files, binding };
 }

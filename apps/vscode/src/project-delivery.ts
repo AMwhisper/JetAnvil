@@ -5,6 +5,7 @@ import {
   type ProjectPlan,
   type DeploymentBinding,
   type ProjectProgress,
+  type ReleaseMetadata,
   type SSHConnection,
 } from "@jetanvil/controller";
 import { checkDeploymentDirectory, parseLock, checkLock, type ProjectDocument } from "@jetanvil/core";
@@ -13,6 +14,7 @@ import { readManifest } from "@jetanvil/discovery/import";
 import type { ProjectRos } from "./ros-workspace.ts";
 import { WorkspaceBuilds, type ProjectBuild } from "./project-build.ts";
 import type { ProjectEnvironment } from "./environments.ts";
+import { gitProvenance, plainLabel, promptReleaseDetails } from "./release-metadata.ts";
 import type { ProjectDeliveryView } from "./protocol.ts";
 
 export function directoryError(value: string) {
@@ -45,6 +47,10 @@ export function deliverySummary(plan: ProjectPlan, host: string) {
   return {
     description: host + " · " + root + "/current",
     detail: [
+      ...(!plan.current && plan.metadata?.name ? [plainLabel(plan.metadata.name)] : []),
+      ...(!plan.current && plan.metadata?.commit
+        ? ["Git " + plan.metadata.commit.slice(0, 12) + (plan.metadata.dirty ? " · Uncommitted changes" : "")]
+        : []),
       ...(plan.linkName ? ["~/JetAnvil/" + plan.linkName] : []),
       plan.needed.length + " uploads (" + bytes + " bytes)",
       plan.files.length - plan.needed.length + " reused",
@@ -58,7 +64,7 @@ export function deliverySummary(plan: ProjectPlan, host: string) {
                 (plan.binding.pythonEnvironment.source === "pypi" ? "PyPI" : "Offline wheels")
               : plan.binding.kind === "source"
                 ? "Source only"
-                : "Unlocked Python · View only in history",
+                : "Unlocked Python · Rollback unavailable",
           ]
         : []),
       ...(plan.untracked ? ["Untracked files remain in the old release only"] : []),
@@ -68,7 +74,18 @@ export function deliverySummary(plan: ProjectPlan, host: string) {
 
 /** Descriptive Quick Pick rows cannot grant approval. Keep omissions visible even for lock-only releases. */
 export function deliveryReview(plan: ProjectPlan) {
+  const metadata = !plan.current ? plan.metadata : undefined;
   return [
+    ...(metadata?.name ? [{ label: "Release name", description: plainLabel(metadata.name) }] : []),
+    ...(metadata?.notes ? [{ label: "Deployment notes", description: plainLabel(metadata.notes) }] : []),
+    ...(metadata?.commit
+      ? [
+          {
+            label: "Git commit",
+            description: metadata.commit + (metadata.dirty ? " · Uncommitted changes" : ""),
+          },
+        ]
+      : []),
     ...(plan.linkPending
       ? [
           {
@@ -98,6 +115,7 @@ export class ProjectDelivery {
   readonly view: ProjectDeliveryView;
   private approved?: ProjectPlan;
   private verified?: ProjectPlan;
+  private draft: Pick<ReleaseMetadata, "name" | "notes"> = {};
   processError?: string;
   python?: ProjectEnvironment;
   readonly build?: ProjectBuild;
@@ -168,6 +186,29 @@ export class ProjectDelivery {
     this.clear();
     await this.preferences.update(this.linkKey, name);
     return true;
+  }
+
+  async chooseReleaseDetails(
+    prompt: (options: InputBoxOptions) => Thenable<string | undefined>,
+    stillActive: () => boolean,
+  ) {
+    const draft = await promptReleaseDetails(
+      this.project.name + " · " + this.environment,
+      this.draft,
+      prompt,
+      stillActive,
+    );
+    if (!draft || !stillActive()) return false;
+    this.draft = draft;
+    if (!this.approved?.current) {
+      this.approved = undefined;
+      if (!this.verified) delete this.view.plan;
+    }
+    return true;
+  }
+
+  clearDetails() {
+    this.draft = {};
   }
 
   lockStatus() {
@@ -316,11 +357,25 @@ export class ProjectDelivery {
     this.clear();
     const { target, sources, root } = await this.inputs(signal, architecture);
     const binding = await this.deploymentBinding();
+    const metadata =
+      write && approved?.current
+        ? approved.metadata
+        : { ...this.draft, ...(await gitProvenance(this.root, signal)) };
     const transport = new ProjectTransport(client, root);
     const plan = write
-      ? await transport.sync(target, sources, approved!, signal, progress, binding, this.view.linkName)
-      : await transport.preview(target, sources, signal, progress, binding, this.view.linkName);
+      ? await transport.sync(
+          target,
+          sources,
+          approved!,
+          signal,
+          progress,
+          binding,
+          this.view.linkName,
+          metadata,
+        )
+      : await transport.preview(target, sources, signal, progress, binding, this.view.linkName, metadata);
     signal.throwIfAborted();
+    if (write && !approved?.current) this.clearDetails();
     if (!write) this.approved = plan;
     if (plan.current) this.verified = plan;
     const { binding: _private, ...display } = plan;

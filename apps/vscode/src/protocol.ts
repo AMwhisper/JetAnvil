@@ -12,6 +12,8 @@ import type {
   CaptureSource,
   DeviceSample,
   DebugpyStatus,
+  ReleaseDiff,
+  ReleaseMetadata,
   ReleaseSummary,
   ServiceStatus,
   ManagerStatus,
@@ -208,6 +210,7 @@ export type ProjectDeliveryView = {
   error?: string;
   progress?: { phase: "hash" | "upload" | "verify"; path: string; bytes: number; total: number };
   plan?: {
+    metadata?: ReleaseMetadata;
     linkPending?: true;
     linkUpdated?: true;
     version?: { kind: "source" | "unlocked" | "locked"; lockDigest?: string; packages?: number };
@@ -318,8 +321,10 @@ export type ReleaseHistoryView = {
   skipped: number;
   error?: string;
   message?: string;
-  busy?: "verify" | "rollback" | "launch" | "history";
+  busy?: "verify" | "rollback" | "launch" | "history" | "markStable" | "unmarkStable" | "delete" | "compare";
+  deleteBlocked?: Record<string, string>;
   preview?: {
+    diff?: ReleaseDiff[];
     releaseId: string;
     packages: { name: string; version: string }[];
     paths: string[];
@@ -329,12 +334,48 @@ export type ReleaseHistoryView = {
 };
 export type ReleaseMessage =
   | { type: "releaseAction"; action: "history"; key: string }
+  | { type: "releaseAction"; action: "details"; key: string }
+  | { type: "releaseAction"; action: "compare"; key: string; releaseId: string; index: number }
   | {
       type: "releaseAction";
-      action: "verify" | "rollback" | "discard" | "launch";
+      action: "verify" | "rollback" | "discard" | "launch" | "markStable" | "unmarkStable" | "delete";
       key: string;
       releaseId: string;
     };
+export function releaseLabel(id: string, release?: ReleaseSummary) {
+  return release?.number ? "#" + String(release.number).padStart(3, "0") : id.slice(0, 12);
+}
+
+export function deployedLabel(row: ExplorerRow, id: string) {
+  const item = row.history?.releases.find((r) => r.releaseId === id);
+  return releaseLabel(id, item) + (item?.metadata?.name ? " · " + item.metadata.name : "");
+}
+
+// New, numbered deployments can be protected or retired even without a reproducible Python lock.
+export function manageableRelease(release: ReleaseSummary) {
+  return (
+    release.kind === "locked" ||
+    release.kind === "source" ||
+    (release.kind === "unlocked" && !!release.number)
+  );
+}
+
+/** Shared by the Device Explorer controls and the host before requesting deletion. */
+export function releaseDeleteProtection(row: ExplorerRow, release: ReleaseSummary): string | undefined {
+  const { releaseId } = release;
+  if (!row.history?.current) return "No current deployment";
+  if (releaseId === row.history.current) return "Current deployment";
+  if (!manageableRelease(release)) return "Read-only release";
+  if (release.stable) return "Unmark stable before deleting";
+  const inUse = (session?: ProcessView) =>
+    session?.releaseId === releaseId && ["starting", "running", "stopping"].includes(session.status);
+  if (inUse(row.app)) return "In use by the application";
+  if (inUse(row.shell)) return "In use by the terminal";
+  if (row.service?.status?.releaseId === releaseId) return "Pinned by the background service";
+  if (row.busy) return "Another session holds the application lock";
+  return row.history.deleteBlocked?.[releaseId];
+}
+
 export const serviceRunning = (status?: ServiceStatus) =>
   !!status && ["active", "activating", "deactivating"].includes(status.state);
 

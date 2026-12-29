@@ -17,6 +17,36 @@ export const maxProjectFiles = 2000;
 export const maxManifestBytes = 480 * 1024;
 
 export type ProjectTarget = { projectId: string; environment: string; directory: string };
+export type ReleaseMetadata = { name?: string; notes?: string; commit?: string; dirty?: boolean };
+
+/** Snapshot the user-visible details and Git provenance before asynchronous hashing. */
+export function validateReleaseMetadata(value: unknown): ReleaseMetadata {
+  const invalid = () =>
+    new Error("Invalid deployment metadata. Check the version name, notes and Git commit.");
+  if (
+    !fields(value, ["name", "notes", "commit", "dirty"]) ||
+    Object.prototype.toString.call(value) !== "[object Object]"
+  )
+    throw invalid();
+  const metadata = { ...value };
+  const text = (v: unknown, limit: number): v is string =>
+    typeof v === "string" &&
+    v.length > 0 &&
+    v.length <= 2 * limit &&
+    [...v].length <= limit &&
+    v.trim() === v &&
+    !/[\p{Cc}\p{Cs}\u2028\u2029]/u.test(v);
+  if (
+    ("name" in metadata && !text(metadata.name, 80)) ||
+    ("notes" in metadata && !text(metadata.notes, 500)) ||
+    ("commit" in metadata &&
+      (typeof metadata.commit !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(metadata.commit))) ||
+    ("dirty" in metadata && (typeof metadata.dirty !== "boolean" || !("commit" in metadata)))
+  )
+    throw invalid();
+  return metadata;
+}
+
 /** A remote manifest observation never authorizes a deployment or launch. */
 export type ProjectInspection = ProjectTarget & {
   releaseId: string | null;
@@ -47,6 +77,7 @@ type ProjectSelection = ProjectTarget & {
   files: ProjectFile[];
   binding?: DeploymentBinding;
   linkName?: string;
+  metadata?: ReleaseMetadata;
 };
 export type ProjectPlan = ProjectSelection & Status & { uploaded?: number[] };
 
@@ -68,6 +99,7 @@ export type ProjectOperation = {
   approved?: ProjectPlan;
   binding?: DeploymentBinding;
   linkName?: string;
+  metadata?: ReleaseMetadata;
 };
 export type ProjectRequest = <T>(
   method: ProjectMethod,
@@ -268,6 +300,7 @@ export async function transferProject(
   signal.throwIfAborted();
   verifyProjectRoot(root);
   const target = destination(operation.target);
+  const metadata = operation.metadata === undefined ? undefined : validateReleaseMetadata(operation.metadata);
   if (
     linkName !== undefined &&
     (typeof linkName !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(linkName))
@@ -282,6 +315,7 @@ export async function transferProject(
       saved.client !== client ||
       !isDeepStrictEqual(saved.snapshot, approved) ||
       !isDeepStrictEqual(saved.snapshot.binding, binding) ||
+      !isDeepStrictEqual(saved.snapshot.metadata, metadata) ||
       saved.snapshot.linkName !== linkName ||
       !isDeepStrictEqual(saved.sources, sources) ||
       !isDeepStrictEqual(destination(saved.snapshot), target)
@@ -303,7 +337,13 @@ export async function transferProject(
   }
   if (saved && !isDeepStrictEqual(files, saved.snapshot.files))
     throw new Error("Local project files changed. Preview again before deploying.");
-  const request = { ...target, files, ...(binding && { binding }), ...(linkName && { linkName }) };
+  const request = {
+    ...target,
+    files,
+    ...(binding && { binding }),
+    ...(linkName && { linkName }),
+    ...(metadata && { metadata }),
+  };
   if (Buffer.byteLength(JSON.stringify(request)) > maxManifestBytes)
     throw new Error("Project manifest exceeds 480 KiB. Select fewer files.");
   const verify = (done: boolean) => {
@@ -423,6 +463,7 @@ export class ProjectTransport {
     onProgress?: Progress,
     binding?: DeploymentBinding,
     linkName?: string,
+    metadata?: ReleaseMetadata,
   ) {
     return this.#client.transferProject({
       root: this.#root,
@@ -432,6 +473,7 @@ export class ProjectTransport {
       onProgress,
       binding,
       linkName,
+      metadata,
     });
   }
   sync(
@@ -442,6 +484,7 @@ export class ProjectTransport {
     onProgress?: Progress,
     binding?: DeploymentBinding,
     linkName?: string,
+    metadata?: ReleaseMetadata,
   ) {
     if (!plan) return Promise.reject(new Error("Preview this project before deploying."));
     return this.#client.transferProject({
@@ -453,6 +496,7 @@ export class ProjectTransport {
       onProgress,
       binding,
       linkName,
+      metadata,
     });
   }
 }

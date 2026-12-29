@@ -29,7 +29,10 @@ import { WorkspaceApt } from "./apt.ts";
 import { WorkspaceJetPack } from "./jetpack.ts";
 import { ProjectEnvironments, type ProjectEnvironment } from "./environments.ts";
 import { allowedServiceAction, serviceInstallBlock, servicePrompt } from "./service.ts";
-import { serviceRunning } from "./protocol.ts";
+import { manageableRelease, releaseDeleteProtection, serviceRunning } from "./protocol.ts";
+import { ReleaseDiffDocuments } from "./release-diff.ts";
+import { plainLabel } from "./release-metadata.ts";
+import { checkpointProtections } from "./workspace-checkpoint.ts";
 import { serviceGroup, type ServiceGroup } from "./orchestration.ts";
 import { HealthAlerts } from "./health.ts";
 import { DeviceExplorer } from "./device-explorer.ts";
@@ -122,6 +125,7 @@ class Workspace {
   private readonly approvedRoots = new Set<string>();
   private readonly directories = new Map<string, string>();
   private readonly builds = new WorkspaceBuilds();
+  private readonly releaseDiff: ReleaseDiffDocuments;
   private delivery?: ProjectDelivery;
   private readonly debugpy = new DebugpySetup();
   private confirming = false;
@@ -194,6 +198,7 @@ class Workspace {
   private choosingMedia = false;
 
   constructor(private readonly context: vscode.ExtensionContext) {
+    this.releaseDiff = new ReleaseDiffDocuments(context);
     this.views = new NativeViews(context);
     this.serviceTimer = setInterval(() => void this.safe(() => this.pollServices()), 5000);
     this.wizard = new ImportWizard(context, this.output);
@@ -357,6 +362,7 @@ class Workspace {
     register("refreshDeviceExplorer", () => this.explorerAction({ type: "explorer", action: "refresh" }));
     scoped("projectDirectory", () => this.chooseDirectory());
     scoped("projectLinkName", () => this.chooseLinkName());
+    scoped("releaseDetails", () => this.chooseReleaseDetails());
     // Legacy callers may supply options here. Ignore all caller-provided paths,
     // commands and approvals; use only the active project's build and file plan.
     for (const id of ["projectBuild", "projectPreview"])
@@ -683,6 +689,15 @@ class Workspace {
       foundation.explorer = observed;
       if (focusDiagnostics) foundation.explorer.focusDiagnostics = state.revision;
       const explorer = foundation.explorer;
+      if (explorer.rows.some((r) => r.history?.releases.length)) {
+        const pins = checkpointProtections(this.context.workspaceState);
+        for (const { history } of explorer.rows) {
+          if (!history) continue;
+          history.deleteBlocked = {};
+          for (const { releaseId } of history.releases)
+            if (pins[releaseId]) history.deleteBlocked[releaseId] = pins[releaseId];
+        }
+      }
       explorer.files = this.remoteFiles.view(
         this.remote.client,
         explorer.rows.find((r) => r.key === explorer.selected),
@@ -898,6 +913,8 @@ class Workspace {
 
   private async resetConnection() {
     this.debugpy.clear();
+    this.releaseDiff.clear();
+    this.delivery?.clearDetails();
     this.remoteFiles.clear();
     this.forwardingError = undefined;
     if (
@@ -988,6 +1005,41 @@ class Workspace {
       delivery === this.delivery && !this.probe && !this.stopped && !this.confirming && workspace.isTrusted;
     if ((await delivery.chooseLinkName((options) => window.showInputBox(options), current)) && current())
       return this.refresh();
+  }
+
+  private async chooseReleaseDetails(): Promise<boolean | undefined> {
+    const delivery = this.delivery;
+    const revision = this.revision;
+    const client = this.remote.client;
+    const current = () =>
+      workspace.isTrusted &&
+      !this.stopped &&
+      !this.probe &&
+      !this.controller.activeId &&
+      this.delivery === delivery &&
+      client === this.remote.client &&
+      this.current?.revision === revision &&
+      revision === this.revision &&
+      !this.current.loading &&
+      !this.current.dirty;
+    if (!delivery || this.confirming || !current()) return;
+    const review = !!delivery.pending && !delivery.pending.current;
+    this.confirming = true;
+    try {
+      if (
+        !(await delivery.chooseReleaseDetails((options) => window.showInputBox(options), current)) ||
+        !current()
+      )
+        return;
+    } finally {
+      this.confirming = false;
+    }
+    this.publish({ ...this.current!, revision: ++this.revision });
+    if (review) return !!(await this.publishFiles(false));
+    void window.showInformationMessage(
+      "JetAnvil · Release details set for the next new deployment. Select Preview Changes to review.",
+    );
+    return true;
   }
 
   private async chooseDirectory() {
@@ -2128,6 +2180,11 @@ class Workspace {
       await this.refreshExplorer();
       return true;
     }
+    if (action === "details") {
+      if (row.active && key === delivery.key && !row.history?.preview && !row.busy)
+        return this.chooseReleaseDetails();
+      return;
+    }
     const history = this.explorer.history(key);
     if (!history || history.target.directory !== row.directory) return;
     const { releaseId } = intent;
@@ -2137,6 +2194,8 @@ class Workspace {
       this.publish({ ...state, revision: ++this.revision });
       return true;
     }
+    if (action === "compare" || action === "markStable" || action === "unmarkStable" || action === "delete")
+      return this.manageRelease(row, action, releaseId, action === "compare" ? intent.index : undefined);
     const release = history.select(action, releaseId);
     if (!release || state.dirty) return;
     const session = this.sessions.get(key, "app");
@@ -2163,8 +2222,10 @@ class Workspace {
             ? "Saved runtime · " +
               delivery.settings.runtime!.entry +
               (delivery.ros?.summary ? " · " + delivery.ros.summary : "")
-            : history.view.current!.slice(0, 12) + " →",
-          releaseId.slice(0, 12),
+            : history.label(history.view.current!) + " →",
+          history.label(releaseId) +
+            (release.metadata?.name ? " · " + plainLabel(release.metadata.name) : ""),
+          ...(release.number ? [releaseId.slice(0, 12)] : []),
           release.lockDigest ? "Python lock " + release.lockDigest.slice(0, 12) : "Source only",
         ].join(" · "),
       };
@@ -2248,6 +2309,153 @@ class Workspace {
           // The device may have switched even if the acknowledgement was lost.
           if (switching && this.explorer.history(key) === history) this.explorer.invalidate(key);
           else this.sessions.logs.event(key, "Deployment action interrupted or rejected · Refresh to verify");
+          throw error;
+        } finally {
+          history.view.busy = undefined;
+        }
+      },
+      false,
+    );
+    return reply?.result;
+  }
+
+  private async manageRelease(
+    row: ExplorerRow,
+    action: "compare" | "markStable" | "unmarkStable" | "delete",
+    releaseId: string,
+    index?: number,
+  ) {
+    const { key } = row;
+    const revision = this.revision;
+    const delivery = this.delivery;
+    const client = this.remote.client;
+    const host = this.remote.label;
+    const history = this.explorer.history(key);
+    const expectedCurrent = history?.view.current;
+    const release = history?.view.releases.find((r) => r.releaseId === releaseId);
+    if (
+      !history ||
+      !client ||
+      !host ||
+      !expectedCurrent ||
+      !release ||
+      !manageableRelease(release) ||
+      history.view.busy
+    )
+      return;
+    const selection = { ...history.target, expectedCurrent, releaseId };
+    const comparison =
+      action === "compare" && index !== undefined ? history.compare(releaseId, index) : undefined;
+    const label = history.label(releaseId);
+    const project = (row.alias ?? row.name) + " · " + row.environment;
+    const valid = () => {
+      const explorer = this.current?.foundation?.explorer;
+      const selected = explorer?.rows.find((r) => r.key === key);
+      if (
+        !workspace.isTrusted ||
+        this.stopped ||
+        this.current?.dirty ||
+        !selected?.member ||
+        explorer?.selected !== key ||
+        this.remote.client !== client ||
+        this.delivery !== delivery ||
+        this.explorer.history(key) !== history ||
+        history.view.current !== expectedCurrent ||
+        !history.view.releases.includes(release) ||
+        selected.directory !== history.target.directory
+      )
+        return false;
+      if (action === "compare")
+        return !!comparison && history.compare(releaseId, index!)?.path === comparison.path;
+      if (history.view.preview) return false;
+      if (action === "delete")
+        return (
+          !releaseDeleteProtection(selected, release) &&
+          !checkpointProtections(this.context.workspaceState)[releaseId]
+        );
+      return (action === "markStable") !== !!release.stable;
+    };
+    if (!valid()) return;
+    if (action !== "compare") {
+      const removing = action === "delete";
+      const option = {
+        label:
+          (removing ? "Permanently delete " : action === "markStable" ? "Mark stable " : "Unmark stable ") +
+          label,
+        description:
+          (release.metadata?.name ? plainLabel(release.metadata.name) + " · " : "") +
+          release.files +
+          " files · " +
+          release.bytes +
+          " bytes",
+        detail: removing
+          ? "Cannot be undone. Check external processes and other workspaces first. Shared files and Python environments stay."
+          : action === "markStable"
+            ? "Protect this release from deletion on this device."
+            : "Remove deletion protection from this release.",
+      };
+      const cancel = { label: "Cancel" };
+      this.confirming = true;
+      try {
+        const answer = await window.showQuickPick(
+          [
+            ...(removing ? [cancel, option] : [option, cancel]),
+            { label: "Release ID", description: releaseId },
+            { label: "Directory", description: history.target.directory },
+          ],
+          {
+            title: "JetAnvil · " + host + " · " + project,
+            placeHolder: removing
+              ? "Delete only this retained deployment? Cancel is the default."
+              : "Review this release before changing its stable mark.",
+          },
+        );
+        if (answer !== option) return;
+      } finally {
+        this.confirming = false;
+      }
+    }
+    if (!this.accessAvailable(revision) || !valid()) return;
+    const reply = await this.deviceOperation(
+      "explorer",
+      async (signal) => {
+        if (!valid()) return;
+        this.explorer.error = undefined;
+        history.view.busy = action;
+        history.view.error = history.view.message = undefined;
+        this.publish(this.current!, false);
+        try {
+          if (comparison) {
+            const result = await client.compareReleaseFile(comparison, signal);
+            signal.throwIfAborted();
+            if (!valid()) return;
+            await this.releaseDiff.open(
+              result,
+              project + " · " + history.label(expectedCurrent) + " → " + label,
+            );
+          } else {
+            if (action === "delete") await client.deleteRelease(selection, signal);
+            else await client.setReleaseStable({ ...selection, stable: action === "markStable" }, signal);
+            signal.throwIfAborted();
+            const event =
+              label +
+              (action === "delete"
+                ? " deleted."
+                : action === "markStable"
+                  ? " marked stable."
+                  : " no longer marked stable.");
+            this.sessions.logs.event(key, event);
+            await history.read(client, signal);
+            if (history.view.current !== expectedCurrent && !history.view.error)
+              this.explorer.invalidate(key);
+            else history.view.message = event;
+          }
+          return true;
+        } catch (error) {
+          if (!comparison) history.discard();
+          history.view.error = signal.aborted
+            ? "Action interrupted. Refresh deployment history."
+            : message(error);
           throw error;
         } finally {
           history.view.busy = undefined;
@@ -2940,6 +3148,7 @@ class Workspace {
     const plan = delivery.pending;
     const linkOnly = !!(plan?.current && plan.linkPending);
     const tag = [state.project, state.environment, host].join(" · ");
+    let editDetails = false;
     if (write) {
       if (!plan) return;
       this.confirming = true;
@@ -2948,20 +3157,28 @@ class Workspace {
           label: linkOnly ? "Update Project Link" : "Deploy Files",
           ...deliverySummary(plan, host),
         };
-        const answer = await window.showQuickPick([option, { label: "Cancel" }, ...deliveryReview(plan)], {
-          title:
-            "JetAnvil · " +
-            (linkOnly ? "Update link for " : "Publish ") +
-            state.project +
-            " · " +
-            state.environment +
-            "?",
-          matchOnDescription: true,
-          placeHolder: linkOnly
-            ? "Only the link will change. The current release and running processes stay in place."
-            : "Switch the active release on this SSH host. Existing processes are left running.",
-        });
-        if (answer !== option) return;
+        const details = {
+          label: "Set release details…",
+          description: "Edit name and notes, then preview again",
+        };
+        const answer = await window.showQuickPick(
+          [option, ...(linkOnly ? [] : [details]), { label: "Cancel" }, ...deliveryReview(plan)],
+          {
+            title:
+              "JetAnvil · " +
+              (linkOnly ? "Update link for " : "Publish ") +
+              state.project +
+              " · " +
+              state.environment +
+              "?",
+            matchOnDescription: true,
+            placeHolder: linkOnly
+              ? "Only the link will change. The current release and running processes stay in place."
+              : "Switch the active release on this SSH host. Existing processes are left running.",
+          },
+        );
+        editDetails = answer === details;
+        if (answer !== option && !editDetails) return;
       } finally {
         this.confirming = false;
       }
@@ -2976,6 +3193,7 @@ class Workspace {
       plan !== delivery.pending
     )
       return;
+    if (editDetails) return this.chooseReleaseDetails();
     this.debugpy.clear();
     this.output.show(true);
     this.output.appendLine(

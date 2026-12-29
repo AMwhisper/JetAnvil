@@ -15,6 +15,7 @@ import {
 } from "./artifacts.ts";
 import {
   destination,
+  filePath,
   inspection,
   projectMethods,
   transferProject,
@@ -34,15 +35,19 @@ import {
   type RemoteFileRequest,
 } from "./remote-files.ts";
 import {
+  comparisonResult,
+  deleteResult,
   deploymentBinding,
   historyResult,
+  releaseActions,
   releaseMethods,
   releaseSelection,
+  stableResult,
   verifiedRelease,
   type ProjectHistory,
+  type ReleaseAction,
   type ReleaseMethod,
   type ReleaseSelection,
-  type VerifiedRelease,
 } from "./releases.ts";
 import {
   recoveryMethods,
@@ -133,6 +138,7 @@ type Method =
   | ProjectMethod
   | RemoteFileMethod
   | ReleaseMethod
+  | ReleaseAction
   | ServiceMethod
   | (typeof managerMethods)[number]
   | ProcessMethod
@@ -223,6 +229,9 @@ const rpcReasons: Record<number, string> = {
     "Could not store, verify or load private debugpy. Check the SSH home directory and Python interpreter.",
   [-32065]:
     "Project link unavailable. Check ~/JetAnvil permissions or choose another name in Advanced → Project Link Name. Existing files are never overwritten.",
+  [-32066]:
+    "Release protected or deployment metadata conflict. Refresh deployment history and check the current release, stable markers and installed services.",
+  [-32067]: "Text comparison unavailable. Choose a changed UTF-8 text file up to 256 KiB per version.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
@@ -384,7 +393,7 @@ function handshake(value: unknown) {
     manager: managerMethods.every((method) => methods.includes(method)),
     services: serviceMethods.every((method) => methods.includes(method)),
     recovery: recoveryMethods.every((method) => methods.includes(method)),
-    releases: releaseMethods.every((method) => methods.includes(method)),
+    releases: new Set([...releaseMethods, ...releaseActions].filter((method) => methods.includes(method))),
     inspection: methods.includes("project.inspect"),
     monitoring: methods.includes("device.sample"),
     environments: methods.includes("environment.inspect") && methods.includes("environment.install"),
@@ -489,6 +498,8 @@ function interruptedWrite(method: Method | undefined, job: JobKind | "project" |
     return "Workspace rollback state is unknown. Inspect all releases and services before retrying.";
   if (method === "project.rollback")
     return "Active release is unknown. Refresh deployment history before retrying.";
+  if (method === "project.stable" || method === "project.delete")
+    return "Release update status is unknown. Refresh deployment history before retrying.";
   if (job && (job !== "project" || method === "project.commit"))
     return "Remote " + job + " state is unknown. Check the workspace before retrying.";
   if (method === "workspace.prepare" || method === "artifact.commit" || method === "project.commit")
@@ -520,7 +531,7 @@ export class SSHConnection {
   #job?: JobKind | "project";
   #projects = false;
   #files = false;
-  #releases = false;
+  #releases = new Set<ReleaseMethod | ReleaseAction>();
   #manager = false;
   #services = false;
   #recovery = false;
@@ -571,7 +582,7 @@ export class SSHConnection {
     this.#manager = capabilities.manager;
     this.#services = capabilities.services;
     this.#recovery = capabilities.recovery;
-    this.#releases = capabilities.projects && capabilities.releases;
+    this.#releases = capabilities.releases;
     this.#inspection = capabilities.inspection;
     this.#monitoring = capabilities.monitoring;
     this.#environments = capabilities.environments;
@@ -899,9 +910,12 @@ export class SSHConnection {
     }
   }
 
-  #requireReleases() {
+  #requireReleases(method?: ReleaseAction | ReleaseMethod) {
     if (!this.connected) throw new Error("Connect to the SSH host first.");
-    if (!this.#releases) throw new Error("SSH Runner lacks deployment versioning support.");
+    if (!this.#projects || !releaseMethods.every((base) => this.#releases.has(base)))
+      throw new Error("SSH Runner lacks deployment versioning support.");
+    if (method && !this.#releases.has(method))
+      throw new Error("SSH Runner lacks support for " + method + ".");
   }
 
   async projectHistory(input: ProjectTarget, signal?: AbortSignal): Promise<ProjectHistory> {
@@ -919,34 +933,57 @@ export class SSHConnection {
     return result;
   }
 
-  verifyRelease(input: ReleaseSelection, signal?: AbortSignal) {
-    return this.#release("project.verify", input, signal);
+  async verifyRelease(input: ReleaseSelection, signal?: AbortSignal) {
+    const request = releaseSelection("project.verify", input);
+    return this.#release(
+      "project.verify",
+      request,
+      (value) => verifiedRelease("project.verify", request, value),
+      signal,
+    );
   }
 
-  rollbackRelease(input: ReleaseSelection, signal?: AbortSignal) {
-    return this.#release("project.rollback", input, signal);
+  async rollbackRelease(input: ReleaseSelection, signal?: AbortSignal) {
+    const request = releaseSelection("project.rollback", input);
+    return this.#release(
+      "project.rollback",
+      request,
+      (value) => verifiedRelease("project.rollback", request, value),
+      signal,
+    );
+  }
+
+  async setReleaseStable(input: ReleaseSelection & { stable: boolean }, signal?: AbortSignal) {
+    const request = { ...releaseSelection("project.stable", input), stable: input.stable };
+    if (typeof request.stable !== "boolean") throw new Error("Expected a boolean stable marker.");
+    return this.#release("project.stable", request, (value) => stableResult(request, value), signal);
+  }
+
+  async deleteRelease(input: ReleaseSelection, signal?: AbortSignal) {
+    const request = releaseSelection("project.delete", input);
+    return this.#release("project.delete", request, (value) => deleteResult(request, value), signal);
+  }
+
+  async compareReleaseFile(input: ReleaseSelection & { path: string }, signal?: AbortSignal) {
+    const request = { ...releaseSelection("project.compare", input), path: filePath(input.path) };
+    return this.#release("project.compare", request, (value) => comparisonResult(request, value), signal);
   }
 
   /** Rehashing an entire release may take minutes. Cancellation must not tear down other PTYs. */
-  async #release(
-    method: "project.verify" | "project.rollback",
-    input: ReleaseSelection,
+  async #release<T>(
+    method: "project.verify" | "project.rollback" | ReleaseAction,
+    request: ReleaseSelection,
+    decode: (value: unknown) => T,
     signal?: AbortSignal,
-  ): Promise<VerifiedRelease> {
+  ): Promise<T> {
     if (signal?.aborted) throw canceled();
-    this.#requireReleases();
-    const request = releaseSelection(method, input);
+    this.#requireReleases(method);
     const scope = [request.projectId, request.environment, "release"].join("/");
     const { channel, lifetime, dispose } = this.#session(scope, signal);
     try {
       await channel.connect(lifetime);
-      channel.#requireReleases();
-      return await channel.#request(
-        method,
-        request,
-        (value) => verifiedRelease(method, request, value),
-        lifetime,
-      );
+      channel.#requireReleases(method);
+      return await channel.#request(method, request, decode, lifetime);
     } finally {
       await dispose();
     }
@@ -957,6 +994,8 @@ export class SSHConnection {
     if (!this.connected) throw new Error("Connect to the SSH host first.");
     if (!this.#projects) throw new Error("SSH Runner lacks multi-file project deployment support.");
     if (operation.binding !== undefined) this.#requireReleases();
+    // The first Runner accepting numbered deployment metadata advertises project.stable.
+    if (operation.metadata !== undefined) this.#requireReleases("project.stable");
     return this.#locked("project", () =>
       transferProject(
         this,
@@ -1336,6 +1375,7 @@ export class SSHConnection {
               "project.status",
               "project.inspect",
               ...releaseMethods,
+              ...releaseActions,
               "workspace.verify",
               "session.control",
               "service.install",

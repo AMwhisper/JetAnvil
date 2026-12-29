@@ -1,5 +1,6 @@
 /** Build an ephemeral import from two roots. Never modify them or inherit deployment endpoints. */
 import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, writeFileSync, lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { draftProject, discoverProject } from "@jetanvil/discovery";
@@ -112,6 +113,19 @@ export async function prepareProjects(
       counts[key] += index ? 3 : 1;
     }
     writeFileSync(join(dir, "jetanvil.yaml"), JSON.stringify(config));
+    if (processes && !serviceIds && !index) {
+      // Only this disposable copy has a repository. Never stage the imported project files.
+      const git = (...args) =>
+        execFileSync("/usr/bin/git", args, {
+          cwd: dir,
+          env: { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+          encoding: "utf8",
+        }).trim();
+      git("init", "-q", "--template=");
+      git("add", "-f", "--", "ja-probe/check.py");
+      git("-c", "user.name=JetAnvil Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Probe");
+      counts.commit = git("rev-parse", "HEAD");
+    }
   }
   const checks = { intervalSeconds: 1, timeoutSeconds: 20, retries: 2 };
   const services = diagnostics

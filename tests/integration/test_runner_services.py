@@ -377,3 +377,13 @@ time.sleep(20)
     (Path(prefix) / "unexpected").write_text("drift")
     with manager.launch(revision) as process:
         assert process.wait(timeout=5) != 0
+
+
+def test_inactive_service_retains_its_release_until_explicitly_removed(manager):
+    status = manager.install()
+    with session(manager.home) as call:
+        current = publish(call, {"app.py": b"print(1)\n"})
+        selection = {**TARGET, "releaseId": status["releaseId"], "expectedCurrent": current}
+        call("project.delete", selection, -32066)
+        manager.control("remove", status["revision"])
+        assert call("project.delete", selection)["deleted"]

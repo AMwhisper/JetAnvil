@@ -349,7 +349,7 @@ function ProjectDelivery({
                             " packages"
                           : plan.version.kind === "source"
                             ? "Source only · No managed venv"
-                            : "Unlocked Python · View only in history. Apply a lock to enable rollback."}
+                            : "Unlocked Python · Apply a lock to enable rollback."}
                       </div>
                     )}
                   </div>

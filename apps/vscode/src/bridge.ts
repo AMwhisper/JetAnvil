@@ -114,13 +114,26 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
       break;
     }
     case "releaseAction": {
-      const { action, key, releaseId } = raw as Record<string, unknown>;
+      const { action, key, releaseId, index } = raw as Record<string, unknown>;
       if (!isProjectKey(key)) return;
-      if (action === "history") return { type, action, key };
+      if (action === "history" || action === "details") return { type, action, key };
+      if (typeof releaseId !== "string" || !/^[a-f0-9]{64}$/.test(releaseId)) return;
       if (
-        (action === "verify" || action === "rollback" || action === "discard" || action === "launch") &&
-        typeof releaseId === "string" &&
-        /^[a-f0-9]{64}$/.test(releaseId)
+        action === "compare" &&
+        typeof index === "number" &&
+        Number.isInteger(index) &&
+        index >= 0 &&
+        index < 4000
+      )
+        return { type, action, key, releaseId, index };
+      if (
+        action === "verify" ||
+        action === "rollback" ||
+        action === "discard" ||
+        action === "launch" ||
+        action === "markStable" ||
+        action === "unmarkStable" ||
+        action === "delete"
       )
         return { type, action, key, releaseId };
       break;

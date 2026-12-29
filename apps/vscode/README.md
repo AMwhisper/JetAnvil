@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-**0.2.38 · SSH login and project links**
+**0.2.39 · Numbered deployments, rollback comparisons and protected deletion**
 
 Open a Project v2 folder or workspace in VS Code and select the JetAnvil icon. Choose the project to operate on under **Projects**. Changing the member, environment or profile keeps your editor tab, cursor and selection in place. Opening another source file also leaves the deployment target unchanged. For a Python entry, **Open Local Entry** maps the published path back to the selected source on the workspace host.
 
@@ -11,6 +11,14 @@ Open a Project v2 folder or workspace in VS Code and select the JetAnvil icon. C
 3. Once verified, choose **Start**, **Project Shell** or **Debug in VS Code**. Application terminals open in the bottom panel. A breakpoint reveals the mapped local source. Select another member to run both projects independently.
 4. The status bar shows the connected host, active project and current state. Click the adjacent shortcut for the next available action. Switching members or reconnecting requires a fresh preview before a new launch. Saving a source under the active project clears the previous file preview. Existing processes keep running.
 5. Open **Advanced → Project Overview** when you need the complete review. The same section provides the YAML, file selection, deployment directory, dependencies and session commands. The v1 example retains its task plan and original view names.
+
+### Name and protect a deployment
+
+In **Device Explorer → Deployment history**, choose **Set release details…** for the active project. Enter an optional name and a short note before deploying. You can also use **JetAnvil: Set Release Details** or edit the details in the **Deploy Files** review. Changes to a pending deployment require another preview and confirmation. Details are saved on the device with the next new release. Leave secrets out.
+
+Each project, environment and deployment directory has its own sequence starting at `#001`. Older records keep their IDs. A rollback, a link update or a change to the description alone creates no release. When available, Git records the local HEAD and flags uncommitted changes under the project. Expand the row for the note, commit and full release ID.
+
+Choose **Mark stable** to protect a known good release. **Delete release…** permanently removes one eligible historical deployment after explicit confirmation. The default is **Cancel**. Current, stable, in-use, service-pinned and locally checkpointed releases are protected. Check other workspaces and processes started in a full SSH terminal yourself. Shared files, virtual environments and local files are retained.
 
 ### Device login and project paths
 
@@ -159,8 +167,8 @@ Set `lock.mode` to `frozen` to require a matching lock and prevent lock edits. A
 ## Restore a deployment
 
 1. Apply a Python lock if the project declares Python packages. Choose **Preview changes → Deploy Files**. Changing just the lock creates a new release with zero file uploads. Publish a second version to try rollback.
-2. Under **Device Explorer → Deployment history**, compare **Current** and **Running** for the selected project and environment. Check the timestamps, file counts and lock digests. Legacy deployments and projects with unpinned Python dependencies are view-only.
-3. Choose **Preview rollback** on a retained version and review the verified paths and packages. Confirm **Roll back deployment** for the intended host and directory. The device verifies the source and any bound environment again before switching the remote `current` link. No downloads or local edits are needed.
+2. Under **Device Explorer → Deployment history**, compare **Current** and **Running** for the selected project and environment. Check the timestamps, file counts and lock digests. Numbered releases without a Python lock can be marked stable or deleted. Rollback requires either a matching Python lock or a source-only release.
+3. Choose **Preview rollback** to review additions, removals, edits, executable-bit changes and the target packages. **Compare** opens a read-only VS Code diff for UTF-8 text up to 256 KiB per side. The current deployment is on the left and the restore target is on the right. Confirm **Roll back deployment** for the intended host and directory. The device verifies the source and any bound environment again before switching the remote `current` link.
 4. Existing processes keep running. Open the project and use **Restart deployed** or **Start deployed** for the current release. This action uses the saved local Python, binary or ROS 2 entry, arguments and working directory. Check their compatibility with the older source. Other members and existing shells keep their sessions.
 
 See the [deployment history guide](https://github.com/AMwhisper/JetAnvil/blob/main/docs/vscode/releases.md) for verification, retention and recovery. System packages, databases and device drivers are outside the rollback.

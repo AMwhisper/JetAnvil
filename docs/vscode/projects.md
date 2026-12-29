@@ -67,7 +67,7 @@ deployment:
 
 [文件筛选](../../packages/discovery/src/deployment.ts)和[传输器](../../packages/controller/src/project.ts)分开运行。预览、确认各扫描一次，按目标相对路径、大小、可执行位和 SHA-256 对照。变更的文件整份传输，每块最多 256 KiB。未变更文件从远程当前版本复制，减少网络流量。仅移除文件时可以上传零字节并切换版本。预览后源文件、成员、远端版本或差异集合发生变化时需要再次确认。
 
-[Runner](../../python/runner/runner.py)在目标目录记录 `.jetanvil-project.json`。每次发布都在单独的 `releases/<release-id>/files/` 中准备完整副本，逐文件核对内容、权限和清单，最后原子替换 `current` 链接。旧版本仍保留。运行时数据和日志应存放在发布目录之外，当前版本中的未跟踪内容不会自动合入新版本。每次变更都需要容纳一整套新文件的磁盘空间。从 0.2.24 起，发布清单还记录部署时间及 Python 环境绑定。仅更换锁也会创建新版本。可以在 Device Explorer 中[回滚已有版本](releases.md)。当前没有自动清理，显式 `deployment.retention` 会提示不支持。
+[Runner](../../python/runner/runner.py)在目标目录记录 `.jetanvil-project.json`。每次发布都在单独的 `releases/<release-id>/files/` 中准备完整副本，逐文件核对内容、权限和清单，最后原子替换 `current` 链接。旧版本仍保留。运行时数据和日志应存放在发布目录之外，当前版本中的未跟踪内容不会自动合入新版本。每次变更都需要容纳一整套新文件的磁盘空间。从 0.2.24 起，发布清单还记录部署时间及 Python 环境绑定。仅更换锁也会创建新版本。从 0.2.39 起，扩展还会记录部署编号、可选名称和备注、能读取的 Git 提交与改动状态。可在 Device Explorer 中[保护稳定版本、比较回滚差异和手动清理旧版本](releases.md)。当前没有自动清理，显式 `deployment.retention` 会提示不支持。
 
 遇到失败时，先看 **Output → JetAnvil**。切换前的校验失败不会替换 `current`。若提交时断连或取消，客户端可能无法确定切换是否已经发生。重新连接并预览，检查活动版本和摘要，勿直接重复提交。强制终止或掉电可能留下未激活的草稿。目录冲突时应改用新的专属目录，不要删除其他工程的归属标记。
 
@@ -87,4 +87,4 @@ npm run vscode:projects
 npm run vscode:projects -- /path/to/project-a /path/to/project-b
 ```
 
-测试在临时 VS Code 配置中离线安装 VSIX，使用仅监听回环地址的 SSH 服务。它重新扫描两个根目录并生成临时导入草案，不沿用项目的已有部署设置。第一个副本使用托管目录，第二个使用专属绝对目录。测试检查实际上传字节数、远程文件摘要和权限、无变更、过期预览、修改、移除、独立发布和重连。只修改临时副本，不执行工程代码。该测试使用 Ubuntu 工作站架构。另可用 [Registry 验收](jetpack.md)覆盖 Orin Nano 8GB 模拟观测。原仓库、用户日常 VS Code 配置和系统 sshd 均保持不变。
+测试在临时 VS Code 配置中离线安装 VSIX，使用仅监听回环地址的 SSH 服务。它重新扫描两个根目录并生成临时导入草案，不沿用项目的已有部署设置。第一个副本使用托管目录，第二个使用专属绝对目录。测试检查实际上传字节数、远程文件摘要和权限、无变更、过期预览、修改、移除、发布详情确认、独立编号和重连。只修改临时副本，不执行工程代码。该测试使用 Ubuntu 工作站架构。另可用 [Registry 验收](jetpack.md)覆盖 Orin Nano 8GB 模拟观测。原仓库、用户日常 VS Code 配置和系统 sshd 均保持不变。

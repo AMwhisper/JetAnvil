@@ -1,4 +1,12 @@
-import type { ExplorerRow, ReleaseHistoryView, ReleaseMessage, ReleaseSummary } from "../src/protocol.ts";
+import {
+  releaseDeleteProtection,
+  releaseLabel as label,
+  manageableRelease,
+  type ExplorerRow,
+  type ReleaseHistoryView,
+  type ReleaseMessage,
+  type ReleaseSummary,
+} from "../src/protocol.ts";
 import { active } from "./project-process.tsx";
 import { Chevron, fileSize } from "./ui.tsx";
 
@@ -7,6 +15,10 @@ const pending = {
   verify: "Verifying release…",
   rollback: "Restoring deployment…",
   launch: "Starting deployed application…",
+  compare: "Opening comparison…",
+  markStable: "Marking release stable…",
+  unmarkStable: "Removing stable mark…",
+  delete: "Deleting release…",
 };
 
 function restorable(release: ReleaseSummary) {
@@ -14,13 +26,20 @@ function restorable(release: ReleaseSummary) {
 }
 
 function Summary({ release }: { release: ReleaseSummary }) {
-  const { releaseId, kind, files, bytes, createdAt, lockDigest, pythonVersion, packageCount } = release;
+  const { releaseId, kind, files, bytes, createdAt, lockDigest, pythonVersion, packageCount, metadata } =
+    release;
   const date = createdAt ? new Date(createdAt).toISOString() : undefined;
   return (
     <div className="release-info">
       <details>
         <summary>
-          <Chevron /> <code>{releaseId.slice(0, 12)}</code>
+          <Chevron /> <code title={releaseId}>{label(releaseId, release)}</code>
+          {metadata?.name && (
+            <strong>
+              {" "}
+              <bdi>{metadata.name}</bdi>
+            </strong>
+          )}
           {" · "}
           {date ? (
             <time dateTime={date}>
@@ -29,7 +48,18 @@ function Summary({ release }: { release: ReleaseSummary }) {
           ) : (
             "Date unknown"
           )}
+          {metadata?.notes && " · Notes"}
         </summary>
+        {metadata?.notes && (
+          <div className="release-notes" dir="auto">
+            {metadata.notes}
+          </div>
+        )}
+        {metadata?.commit && (
+          <div>
+            Git commit <code>{metadata.commit}</code>
+          </div>
+        )}
         <div>
           Release ID <code>{releaseId}</code>
         </div>
@@ -39,6 +69,17 @@ function Summary({ release }: { release: ReleaseSummary }) {
           </div>
         )}
       </details>
+      {(metadata?.commit || metadata?.dirty) && (
+        <div className="muted">
+          {metadata.commit && (
+            <>
+              Git <code title={metadata.commit}>{metadata.commit.slice(0, 12)}</code>
+            </>
+          )}
+          {metadata.commit && metadata.dirty && " · "}
+          {metadata.dirty && <span className="warning">Uncommitted changes</span>}
+        </div>
+      )}
       <div className="muted">
         {files} {files === 1 ? "file" : "files"} · {fileSize(bytes)} ·{" "}
         {kind === "locked" && (
@@ -48,10 +89,65 @@ function Summary({ release }: { release: ReleaseSummary }) {
           </>
         )}
         {kind === "source" && "Source only · No managed venv"}
-        {kind === "unlocked" && "Unlocked Python · View only"}
+        {kind === "unlocked" &&
+          (release.number ? "Unlocked Python · Rollback unavailable" : "Unlocked Python · View only")}
         {kind === "legacy" && "Legacy release · View only"}
       </div>
     </div>
+  );
+}
+
+type RollbackPreview = NonNullable<ReleaseHistoryView["preview"]>;
+
+const changeLabels = {
+  added: "Added",
+  removed: "Removed",
+  modified: "Modified",
+  mode: "Executable bit changed",
+};
+
+function FileChanges({
+  diff,
+  compare,
+  disabled,
+}: {
+  diff: RollbackPreview["diff"];
+  compare: (index: number) => void;
+  disabled: boolean;
+}) {
+  if (!diff)
+    return (
+      <div className="warning">File comparison unavailable. Review the verified files before rollback.</div>
+    );
+  if (!diff.length) return <div>No file changes on rollback.</div>;
+  const counts = { added: 0, removed: 0, modified: 0, mode: 0 };
+  for (const { kind } of diff) counts[kind]++;
+  return (
+    <>
+      <div>
+        <strong>File changes on rollback</strong> · {counts.added} added · {counts.removed} removed ·{" "}
+        {counts.modified} modified · {counts.mode} executable bit only
+      </div>
+      <ul className="wheel-changes release-diff" aria-label="File changes on rollback">
+        {diff.map(({ kind, path }, index) => (
+          <li key={path}>
+            <span>{changeLabels[kind]}</span>
+            <code>{path}</code>
+            {kind !== "mode" && (
+              <button
+                className="link"
+                title="Compare in VS Code · UTF-8 text up to 256 KiB per side"
+                aria-label={"Compare " + path}
+                disabled={disabled}
+                onClick={() => compare(index)}
+              >
+                Compare
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -59,19 +155,28 @@ function Preview({
   preview,
   target,
   current,
+  deployed,
+  compare,
+  disabled,
 }: {
-  preview: NonNullable<ReleaseHistoryView["preview"]>;
+  preview: RollbackPreview;
   target: ReleaseSummary;
   current: string;
+  deployed?: ReleaseSummary;
+  compare: (index: number) => void;
+  disabled: boolean;
 }) {
   const { packages, paths, source } = preview;
   return (
     <>
       <strong>Deployment rollback preview</strong>
       <div>
-        <code title={current}>{current.slice(0, 12)}</code> → <code>{target.releaseId.slice(0, 12)}</code>
+        Current <code title={current}>{label(current, deployed)}</code> → Restore{" "}
+        <code title={target.releaseId}>{label(target.releaseId, target)}</code>{" "}
+        {target.stable && <span className="badge up-to-date">Stable</span>}
       </div>
       <Summary release={target} />
+      <FileChanges diff={preview.diff} compare={compare} disabled={disabled} />
       <details>
         <summary>
           <Chevron /> Verified files · {paths.length}
@@ -149,33 +254,65 @@ export function ReleaseHistory({
     const { releaseId } = release;
     const selected = releaseId === current;
     const live = running && app.releaseId === releaseId;
-    const actionable = current && restorable(release) && (!selected || (row.active && !launchBlocked));
+    const manageable = !!current && manageableRelease(release);
+    const protection = manageable && releaseDeleteProtection(row, release);
     return (
       <li key={releaseId} aria-current={selected || undefined} className="row">
-        <div>
-          {(selected || live) && (
+        <div className="release-body">
+          {(selected || live || release.stable) && (
             <div className="controls">
               {selected && <span className="planned">Current</span>}
               {live && <span className="status succeeded">Running</span>}
+              {release.stable && <span className="badge up-to-date">Stable</span>}
             </div>
           )}
           <Summary release={release} />
+          {protection && <div className="muted">Deletion blocked · {protection}</div>}
         </div>
-        {actionable && (
-          <button
-            className="secondary"
-            title={
-              selected
-                ? "Use the saved local runtime settings with this remote release"
-                : "Verify release " + releaseId
-            }
-            disabled={unavailable || dirty || (selected && active(app) && !running)}
-            onClick={() =>
-              send({ type: "releaseAction", action: selected ? "launch" : "verify", key, releaseId })
-            }
+        {manageable && (
+          <div
+            className="controls release-actions"
+            role="group"
+            aria-label={"Release " + label(releaseId, release)}
           >
-            {selected ? (running ? "Restart deployed" : "Start deployed") : "Preview rollback"}
-          </button>
+            {restorable(release) && (!selected || (row.active && !launchBlocked)) && (
+              <button
+                className="secondary"
+                title={
+                  selected
+                    ? "Use the saved local runtime settings with this remote release"
+                    : "Verify release " + releaseId
+                }
+                disabled={unavailable || dirty || (selected && active(app) && !running)}
+                onClick={() =>
+                  send({ type: "releaseAction", action: selected ? "launch" : "verify", key, releaseId })
+                }
+              >
+                {selected ? (running ? "Restart deployed" : "Start deployed") : "Preview rollback"}
+              </button>
+            )}
+            <button
+              className="link"
+              disabled={unavailable || dirty}
+              onClick={() =>
+                send({
+                  type: "releaseAction",
+                  action: release.stable ? "unmarkStable" : "markStable",
+                  key,
+                  releaseId,
+                })
+              }
+            >
+              {release.stable ? "Unmark stable" : "Mark stable"}
+            </button>
+            <button
+              className="delete-release"
+              disabled={unavailable || dirty || !!protection}
+              onClick={() => send({ type: "releaseAction", action: "delete", key, releaseId })}
+            >
+              Delete release…
+            </button>
+          </div>
         )}
       </li>
     );
@@ -187,21 +324,33 @@ export function ReleaseHistory({
         <h3>
           Deployment history{releases.length > 0 && <span className="muted"> · {releases.length}</span>}
         </h3>
-        {busy ? (
-          <span className="planned" role="status">
-            {pending[busy]}
-          </span>
-        ) : (
-          !preview && (
+        <div className="controls">
+          {row.active && (
             <button
               className="secondary"
-              disabled={disabled}
-              onClick={() => send({ type: "releaseAction", action: "history", key })}
+              title="Set a name and notes for the next deployment. Preview changes in Project Actions."
+              disabled={unavailable || dirty || !!preview || row.busy}
+              onClick={() => send({ type: "releaseAction", action: "details", key })}
             >
-              {history ? "Refresh history" : "View history"}
+              Set release details…
             </button>
-          )
-        )}
+          )}
+          {busy ? (
+            <span className="planned" role="status">
+              {pending[busy]}
+            </span>
+          ) : (
+            !preview && (
+              <button
+                className="secondary"
+                disabled={disabled}
+                onClick={() => send({ type: "releaseAction", action: "history", key })}
+              >
+                {history ? "Refresh history" : "View history"}
+              </button>
+            )
+          )}
+        </div>
       </div>
       {error && (
         <div className="blocked" role="alert">
@@ -209,11 +358,22 @@ export function ReleaseHistory({
         </div>
       )}
       {message && <div role="status">{message}</div>}
-      {history && dirty && <div className="warning">Save jetanvil.yaml before changing deployments.</div>}
+      {(history || row.active) && dirty && (
+        <div className="warning">Save jetanvil.yaml before changing deployments.</div>
+      )}
       {preview ? (
         <section className="lock-preview" aria-label="Deployment rollback preview">
           {target ? (
-            <Preview preview={preview} target={target} current={current} />
+            <Preview
+              preview={preview}
+              target={target}
+              current={current}
+              deployed={deployed}
+              disabled={unavailable || dirty}
+              compare={(index) =>
+                send({ type: "releaseAction", action: "compare", key, releaseId: target.releaseId, index })
+              }
+            />
           ) : (
             <div className="warning">Release unavailable. Discard this preview and refresh history.</div>
           )}
@@ -251,7 +411,7 @@ export function ReleaseHistory({
               !error && !busy && <div className="muted">No releases found.</div>
             )}
             {releases.length > 0 && !current && (
-              <div className="warning">Deploy a current release to enable rollback.</div>
+              <div className="warning">Deploy a current release to enable release management.</div>
             )}
             {skipped > 0 && (
               <div className="warning">

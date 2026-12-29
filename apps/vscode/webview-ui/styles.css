@@ -719,7 +719,7 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 }
 .explorer-list button > .muted, .explorer-list-state { font-size: .93em; }
 .explorer-list-state { margin-top: 2px; gap: 2px 8px; }
-.explorer-list-state code { font-size: .93em; }
+.explorer-list-state code { font-size: .93em; min-width: 0; overflow-wrap: anywhere; }
 .explorer-inspector { display: flex; flex-direction: column; min-width: 0; }
 .explorer-inspector > * { padding: 15px var(--inset); min-width: 0; }
 .explorer-inspector p { margin: 8px 0 0; }
@@ -778,12 +778,23 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 .release-list li { padding: 7px 10px; gap: 4px 10px; }
 .release-list li + li { border-top: 1px solid var(--line); }
 .release-list li[aria-current=true] { box-shadow: inset 2px 0 var(--link); background: var(--tint); }
-.release-list li > div { min-width: 0; flex: 1 1 23em; }
-.release-list li > button { margin-inline-start: auto; }
-.release-list .controls { font-weight: 600; gap: 4px 12px; }
+.release-body { min-width: 0; flex: 1 1 21em; }
+.release-body .controls { font-weight: 600; gap: 4px 12px; }
+.release-actions { gap: 4px 12px; }
+.delete-release { color: var(--error); padding-inline: 0; }
+.delete-release:disabled { color: var(--muted); }
+.release-info, .explorer-fields > div { min-width: 0; overflow-wrap: anywhere; }
+.release-info strong { color: var(--fg); }
+.release-notes { white-space: pre-wrap; }
+.release-body > .muted { font-size: .94em; margin-inline-start: 16px; }
 .release-history > .muted, .release-info > .muted { font-size: .94em; }
 .release-info > .muted { margin-inline-start: 16px; }
 .release-history details + details { border-top: 0; }
+.release-diff li { display: grid; grid-template-columns: 8em minmax(0, 1fr) auto; align-items: baseline; }
+@media (max-width: 480px) {
+  .release-diff li { grid-template-columns: minmax(0, 1fr) auto; }
+  .release-diff li code { grid-area: 2 / 1 / 3 / 3; }
+}
 .explorer-environment .row > .controls { font-size: 1em; gap: 5px 12px; }
 .explorer-environment .foundation-list, .environment-packages, .environment-requirements {
   max-height: 22em; overflow-y: auto; overscroll-behavior: contain;
