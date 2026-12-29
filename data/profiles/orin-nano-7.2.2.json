@@ -1,0 +1,49 @@
+{
+  "jetpack": "7.2.2",
+  "l4t": "39.2.2",
+  "hardware": "jetson-orin-nano-series",
+  "channel": "ga",
+  "ubuntu": "24.04",
+  "providers": [
+    {
+      "capability": "cuda.runtime",
+      "packageName": "cuda-cudart-13-2",
+      "version": "13.2.86-1",
+      "path": "/usr/local/cuda-13.2/targets/sbsa-linux/lib/libcudart.so.13.2.86",
+      "sha256": "17515a9dd5f56015baac7a7d94617e87ad802345ced2248fa37c4b5d1fd88235",
+      "requires": []
+    },
+    {
+      "capability": "tensorrt.runtime",
+      "packageName": "libnvinfer11",
+      "version": "11.4.1.31-1+cuda13.4",
+      "path": "/usr/lib/aarch64-linux-gnu/libnvinfer.so.11.4.1",
+      "sha256": "9c9e185c3dc9a4b872241048b7cc727d96d6523c3d7ed188f13dec8dfbb7b352",
+      "requires": ["cuda.runtime"]
+    },
+    {
+      "capability": "tensorrt.onnx.parse",
+      "packageName": "libnvonnxparsers11",
+      "version": "11.4.1.31-1+cuda13.4",
+      "path": "/usr/lib/aarch64-linux-gnu/libnvonnxparser.so.11.4.1",
+      "sha256": "ada71146b9d885d3fbe4eb759146d9453499e641de6e8d82c5f27210c1818f76",
+      "requires": ["tensorrt.runtime"]
+    },
+    {
+      "capability": "tensorrt.python",
+      "packageName": "python3-libnvinfer",
+      "version": "11.4.1.31-1+cuda13.4",
+      "path": "/usr/lib/python3.12/dist-packages/tensorrt/tensorrt.so",
+      "sha256": "4893b49008d19f44265c13afc3ff7fda52c65da4139e1a06845e7b7e988355ef",
+      "requires": ["tensorrt.runtime"]
+    },
+    {
+      "capability": "tensorrt.engine.build",
+      "packageName": "libnvinfer-bin",
+      "version": "11.4.1.31-1+cuda13.4",
+      "path": "/usr/bin/trtexec",
+      "sha256": "4ad54b66735677292a0a7ea18f3119c1e9936912c69c081473eace20ea218542",
+      "requires": ["tensorrt.onnx.parse", "tensorrt.python"]
+    }
+  ]
+}

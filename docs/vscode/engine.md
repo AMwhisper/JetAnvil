@@ -13,7 +13,7 @@
 code --install-extension ./dist/jetanvil-0.2.12.vsix
 ```
 
-连接前参考 [SSH 配置](ssh.md#主机配置) 和 [文件同步要求](artifacts.md)。需要受信任的工作区、已核验主机密钥的 OpenSSH 连接、远端 Linux 的 `/usr/bin/python3` 3.10+ 和可写的私有家目录。两端需要 `/proc/self/fd`，远端工作区文件系统需要支持 `O_TMPFILE`。使用 VS Code Remote SSH 时，连接从扩展宿主发起。单独探测 **Local host** 不会启用远程构建。
+连接前参考 [SSH 配置](ssh.md#主机配置) 和 [文件同步要求](artifacts.md)。需要受信任的工作区、已核验主机密钥的 OpenSSH 连接、远端 Linux 的 `/usr/bin/python3` 3.10+ 和可写的私有家目录。两端需要 `/proc/self/fd`，远端工作区文件系统需要支持硬链接。使用 VS Code Remote SSH 时，连接从扩展宿主发起。单独探测 **Local host** 不会启用远程构建。
 
 1. 执行 **JetAnvil: Open YOLOv8 Example**，点击 **Target → Connect via SSH**。在 **Device** 页选择 **Orin Nano 8GB sample → Inspect**，确认出现 **Simulated over SSH**。样本重放 JetPack 6.2.1、L4T 36.4.4。SSH 连接与文件写入真实发生，**Demo files** 和模拟输出是占位文件。
 2. 选择 **orin-nano-dev**，在 **Remote workspace** 核对主机与目录，点击 **Prepare workspace** 或 **Update workspace**。显示 **Ready** 后，在 **Artifact sync** 点击 **Preview changes**，确认 ONNX 和应用程序，按需点击 **Sync artifacts**。
@@ -33,7 +33,9 @@ code --install-extension ./dist/jetanvil-0.2.12.vsix
 - **Inspect dependencies** 中开发环境必须没有待安装的软件包，且 `tensorrt.engine.build` 所选 `trtexec` 文件与 Registry 的 SHA-256 匹配。样本中开发环境还需 6 个软件包，发布环境新增 0 个。扩展不会安装软件。补齐依赖后用 **Refresh** 重新探测。
 - 准备开发工作区并同步文件，点击 **Build FP16 engine** 或 **Target → Build Remote Engine**。核对确认框内的主机、环境与 ONNX 摘要，确认 **Build Engine**。原生任务不满足条件时会停止，不会自动改用模拟模式。
 
-Runner 限定为 ARM64 Jetson 上由 root 拥有、组和其他人不可写的固定工具。进程使用独立参数和已打开的文件描述符，参数形式如下。占位符由 Runner 填写，界面不能提交路径、命令或附加参数。[NVIDIA 的 trtexec 说明](https://docs.nvidia.com/tao/tao-toolkit/latest/text/trtexec_integration/index.html)列出了 FP16 构建、保存 Engine 和跳过推理的相关选项。
+[Orin Nano Super 实测配置](orin-super-acceptance.md)使用 L4T 39.2.2、Ubuntu 24.04 和 TensorRT 11。Runner 先用匹配版本的 TensorRT Python 解析器验证 FP32 输入输出，要求至少一个卷积或矩阵乘法层，且这些层的首个输入和输出均为 FP16。验证通过才用 `/usr/bin/trtexec` 构建，省略 `--fp16`，保留 `--skipInference`。普通 FP32 图会被拒绝。工具、模型、设备或精度方式变化将使缓存失效。
+
+TensorRT 10 保留以下命令。Runner 限定为 ARM64 Jetson 上由 root 拥有、组和其他人不可写的固定工具。进程使用独立参数和已打开的文件描述符，参数形式如下。占位符由 Runner 填写，界面不能提交路径、命令或附加参数。[NVIDIA 的 trtexec 说明](https://docs.nvidia.com/tao/tao-toolkit/latest/text/trtexec_integration/index.html)列出了 FP16 构建、保存 Engine 和跳过推理的相关选项。
 
 ```text
 /usr/src/tensorrt/bin/trtexec --onnx=/proc/self/fd/<model> --fp16 --saveEngine=/proc/self/fd/<output> --skipInference

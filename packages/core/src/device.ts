@@ -1,3 +1,5 @@
+import { matchesInstalledProfile } from "./orin-runtime.ts";
+import { validProbe, type JetsonProbe } from "./jetson.ts";
 import type { PackageInfo } from "./debian.ts";
 import type { Need, Registry, Target } from "./registry.ts";
 import { canonicalL4T } from "./jetpack-version.ts";
@@ -9,6 +11,7 @@ export type InstalledPackage = PackageInfo & {
 };
 
 export type Device = {
+  jetson?: JetsonProbe;
   source: "simulated" | "observed";
   target: Target;
   memoryMiB?: number;
@@ -49,9 +52,10 @@ export type Diagnostic = {
 };
 
 export function matchDevice(registry: Registry, env: Environment, device: Device): Diagnostic[] {
-  const issues: Diagnostic[] = registry
-    .matchTarget(device.target)
-    .map((message) => ({ code: "target", message }));
+  const measured = matchesInstalledProfile(device);
+  const issues: Diagnostic[] = measured
+    ? []
+    : registry.matchTarget(device.target).map((message) => ({ code: "target", message }));
   for (const key of ["releaseRef", "platformRef", "hardwareRef", "architecture", "mode"] as const) {
     if (env.target[key] !== device.target[key]) {
       issues.push({
@@ -122,7 +126,9 @@ export function matchDevice(registry: Registry, env: Environment, device: Device
     }
     seen.add(pkg.packageName);
   }
-  const platform = registry.platforms.get(device.target.platformRef);
+  const platform = measured
+    ? { kind: "l4t", version: device.target.platformRef.split(":").at(-1) }
+    : registry.platforms.get(device.target.platformRef);
   const core = device.installed.find((pkg) => pkg.packageName === "nvidia-l4t-core");
   if (
     platform?.kind === "l4t" &&
@@ -175,6 +181,8 @@ export function parseDevice(input: unknown): Device {
     (input.target.mode !== "container" && input.target.mode !== "native") ||
     (input.source !== "simulated" && input.source !== "observed") ||
     (input.inventory !== "complete" && input.inventory !== "partial") ||
+    (input.jetson !== undefined &&
+      (input.source !== "observed" || input.target.architecture !== "arm64" || !validProbe(input.jetson))) ||
     !Array.isArray(input.installed) ||
     !input.installed.every(isInstalledPackage) ||
     (input.memoryMiB !== undefined && !Number.isSafeInteger(input.memoryMiB)) ||

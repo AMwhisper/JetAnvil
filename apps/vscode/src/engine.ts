@@ -27,7 +27,17 @@ function buildBlocker(state: ViewState, simulation: boolean) {
   const tool = resolution.capabilities.find(
     (c) => c.phase === "build" && c.capability === "tensorrt.engine.build",
   );
-  if (!tool || tool.precision !== "fp16" || tool.filePath !== "/usr/src/tensorrt/bin/trtexec")
+  if (
+    !tool ||
+    tool.precision !== "fp16" ||
+    (tool.filePath !== "/usr/src/tensorrt/bin/trtexec" &&
+      !(
+        tool.filePath === "/usr/bin/trtexec" &&
+        !simulation &&
+        state.preview?.report?.jetson?.tool?.precisionMode === "explicit-fp16" &&
+        state.preview.report.jetson.tool.sha256 === tool.fileSha256
+      ))
+  )
     return "This build requires the registered TensorRT FP16 tool.";
   if (!simulation && (resolution.install.length || tool.fileState !== "digest-match"))
     return "Install the missing build dependencies and refresh the SSH host. A verified trtexec is required.";
@@ -125,8 +135,13 @@ export class EngineSession {
     }
     const artifacts = ssh.artifacts!;
     const files = artifacts.plan!.files;
-    const local = { target, sources: artifacts.sources };
-    const { plan, lineage } = state.preview;
+    const { plan, lineage, runtimePlan, report } = state.preview;
+    const snapshot = operation === "build" ? plan.resolution?.snapshotId : runtimePlan?.snapshotId;
+    const local = {
+      target,
+      sources: artifacts.sources,
+      ...(mode === "native" && snapshot?.startsWith("installed:") ? { profile: report } : {}),
+    };
     if (operation === "build") {
       if (!plan.resolution?.ok || files[0]?.role !== "model") return;
       const entry = { ...plan.configuration, lineage, origins: {}, needOrigins: {} };
@@ -155,7 +170,7 @@ export class EngineSession {
     this.job = job;
     publish();
     try {
-      await recheckInputs(client, root, work, signal);
+      await recheckInputs(client, root, work, signal, operation === "build");
       const result = await executeEngine(client, request, signal, (line) => {
         if (this.job !== job) return;
         if (job.logs.length >= 200) {

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { JetPackView, RegistryMessage } from "../src/protocol.ts";
+import { JetsonDiagnostics } from "./hardware.tsx";
 import { Chevron } from "./ui.tsx";
 
 const labels = {
@@ -163,6 +164,7 @@ export function JetPackCompatibility({
         {via === "sample" && (
           <div className="notice">Preview only. Deployment requires a fresh check over SSH.</div>
         )}
+        <JetsonDiagnostics probe={device?.jetson} />
         {diagnostics.length > 0 && (
           <div className={"notice " + tone[status]} role="status">
             {diagnostics.map((d, i) => (

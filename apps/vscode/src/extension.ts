@@ -70,6 +70,7 @@ import type {
   ReleaseMessage,
   ServiceMessage,
   OrchestrationMessage,
+  UserManagerMessage,
   AptMessage,
   RegistryMessage,
   EnvironmentMessage,
@@ -89,6 +90,21 @@ const { workspace, window, commands } = vscode;
 const configLimit = 256 * 1024;
 const envKey = (file: vscode.Uri) => "environment:" + file.toString();
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+// Keep the default choice inert. Show each digest as a separate, searchable
+// row and require an explicit choice of the named action.
+async function reviewNative(title: string, { detail }: { modal: boolean; detail: string }, action: string) {
+  const [warning, ...lines] = detail.split("\n").filter(Boolean);
+  const option = { label: action, detail: warning };
+  const answer = await window.showQuickPick(
+    [{ label: "Cancel" }, option, ...lines.map((label) => ({ label, alwaysShow: true }))],
+    {
+      title: "JetAnvil · " + title,
+      placeHolder: "Review the SSH target and input hashes. Only proceed with trusted files.",
+    },
+  );
+  return answer === option ? action : undefined;
+}
 
 class Workspace {
   private readonly views: NativeViews;
@@ -306,6 +322,7 @@ class Workspace {
       }
       if (intent?.type === "monitor") return this.monitorAction(intent);
       if (intent?.type === "acknowledgeAlert") return this.acknowledgeAlert(intent);
+      if (intent?.type === "userManager") return this.userManagerAction(intent);
       if (intent?.type === "orchestrationAction") return this.groupAction(intent);
       if (intent?.type === "serviceAction") return this.serviceAction(intent);
       if (intent?.type === "releaseAction") return this.releaseAction(intent);
@@ -979,6 +996,67 @@ class Workspace {
     )
       return;
     return this.monitoring.control(intent);
+  }
+
+  private async userManagerAction({ action }: UserManagerMessage) {
+    const state = this.current;
+    const client = this.remote.client;
+    const host = this.remote.label;
+    const manager = this.explorer.manager;
+    const ready = () =>
+      workspace.isTrusted &&
+      !this.stopped &&
+      client?.connected &&
+      this.remote.client === client &&
+      this.explorer.manager === manager &&
+      !this.confirming &&
+      !this.probe &&
+      !this.controller.activeId &&
+      state?.revision === this.revision &&
+      this.current?.tab === "device" &&
+      this.panel.visible;
+    if (!client || !host || !state?.foundation?.explorer || state.loading || !ready()) return;
+    if (action === "refresh") {
+      await this.refreshExplorer();
+      return this.current?.foundation?.explorer?.userManager;
+    }
+    if (!manager?.token || manager.change !== action) return;
+    const expected = manager.token;
+    const option = {
+      label: action === "start" ? "Start temporary user manager" : "End temporary user session",
+      description: "root · " + host,
+      detail:
+        action === "start"
+          ? "Dedicated devices only. Services stop automatically after 25 minutes, even after disconnecting."
+          : "Only the temporary manager created by JetAnvil can be stopped. Active services block this action.",
+    };
+    this.confirming = true;
+    try {
+      const answer = await window.showQuickPick([option, { label: "Cancel" }], {
+        title: "JetAnvil · SSH user session",
+        placeHolder:
+          "This affects the root account on this host. PAM, lingering and autostart stay unchanged.",
+      });
+      if (answer !== option) return;
+    } finally {
+      this.confirming = false;
+    }
+    if (!ready()) return;
+    const result = await this.deviceOperation(
+      "explorer",
+      async (signal) => {
+        this.explorer.manager = undefined;
+        this.explorer.group?.checkpoint.discard();
+        try {
+          await client.controlUserManager({ action, expected }, signal);
+        } finally {
+          if (client.connected && !signal.aborted && this.remote.client === client)
+            await this.explorer.inspect(client, signal);
+        }
+      },
+      false,
+    );
+    if (result) return this.current?.foundation?.explorer?.userManager;
   }
 
   private async refreshExplorer() {
@@ -2984,7 +3062,8 @@ class Workspace {
             ? "Check Compatibility"
             : "Run Inference";
       const app = work.candidate.work.local.sources.find((f) => f.role === "application")!;
-      const confirmation = await window.showWarningMessage(
+      const review = native && !video ? reviewNative : window.showWarningMessage;
+      const confirmation = await review(
         native
           ? "Execute " + app.path + " on " + ssh.host + "?"
           : live
@@ -3070,12 +3149,15 @@ class Workspace {
     const work = this.engines.prepare(file.toString(), state, ssh, operation);
     if (!work) return;
     if (operation === "build" && work.request.mode === "native") {
-      const confirmation = await window.showWarningMessage(
+      const explicit = state.preview?.report?.jetson?.tool?.precisionMode === "explicit-fp16";
+      const confirmation = await reviewNative(
         "Build a TensorRT FP16 engine on " + ssh.host + "?",
         {
           modal: true,
           detail:
-            "Only build trusted ONNX files. JetAnvil runs trtexec on the SSH host with inference disabled.\n\nEnvironment: " +
+            "Only build trusted ONNX files. JetAnvil runs trtexec on the SSH host with inference disabled." +
+            (explicit ? "\nTensorRT 11 · Check explicit FP16 layers and FP32 I/O before building." : "") +
+            "\n\nEnvironment: " +
             state.environment +
             "\nONNX SHA-256: " +
             work.request.files[0]!.sha256,
@@ -3489,6 +3571,7 @@ class Workspace {
     if (m.type === "remoteFiles") return this.remoteFileAction(m);
     if (m.type === "forwardPort") return this.forwardAction(m);
     if (m.type === "acknowledgeAlert") return this.acknowledgeAlert(m);
+    if (m.type === "userManager") return this.userManagerAction(m);
     if (m.type === "orchestrationAction") return this.groupAction(m);
     if (m.type === "serviceAction") return this.serviceAction(m);
     if (m.type === "releaseAction") return this.releaseAction(m);

@@ -49,6 +49,7 @@ export function allowedServiceAction(intent: ServiceMessage, row: ExplorerRow, d
   if (!row.member || !row.directory || row.key !== intent.key) return false;
   const { status, busy, installBlocked, logs } = row.service ?? {};
   if (busy) return false;
+  if (row.service?.temporary && ["enable", "disable", "linger"].includes(intent.action)) return false;
   if (intent.action === "refresh") return true;
   if (intent.action === "clearLogs") return !!logs;
   if (!status?.available) return false;

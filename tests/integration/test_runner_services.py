@@ -1,6 +1,7 @@
 """Use a fake manager and a real pinned launcher. Never touch the workstation's login session."""
 
 import os
+import socket
 import stat
 import subprocess
 import sys
@@ -97,6 +98,53 @@ def rejected(code):
     with pytest.raises(runner.ServiceError) as exc:
         yield
     assert exc.value.code == code
+
+
+def test_runtime_fallback_requires_private_directory_and_owned_socket(tmp_path, monkeypatch):
+    parent = tmp_path / str(os.geteuid())
+    parent.mkdir(mode=0o700)
+    manager = parent / "systemd"
+    manager.mkdir(mode=0o700)
+    endpoint = manager / "private"
+    assert runner.user_runtime_directory(tmp_path) is None
+    endpoint.touch()
+    assert runner.user_runtime_directory(tmp_path) is None
+    endpoint.unlink()
+    with socket.socket(socket.AF_UNIX) as sock:
+        # Keep the bind address short even under long test checkout paths.
+        monkeypatch.chdir(manager)
+        sock.bind("private")
+        assert runner.user_runtime_directory(tmp_path) == str(parent)
+        parent.chmod(0o755)
+        assert runner.user_runtime_directory(tmp_path) is None
+        parent.chmod(0o700)
+        manager.chmod(0o777)
+        assert runner.user_runtime_directory(tmp_path) is None
+        manager.chmod(0o700)
+        actual = manager.rename(parent / "other")
+        manager.symlink_to(actual)
+        assert runner.user_runtime_directory(tmp_path) is None
+
+
+def test_service_command_discovers_runtime_only_for_missing_user_session(monkeypatch):
+    seen = []
+
+    def command(args, **options):
+        seen.append(options["env"])
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    monkeypatch.setattr(runner.subprocess, "run", command)
+    monkeypatch.setattr(runner, "user_runtime_directory", lambda: "/run/user/test")
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/untrusted")
+    runner.service_command("show")
+    assert seen[-1]["XDG_RUNTIME_DIR"] == "/run/user/test"
+    assert "DBUS_SESSION_BUS_ADDRESS" not in seen[-1]
+    runner.service_command("show-user", "0", login=True)
+    assert "XDG_RUNTIME_DIR" not in seen[-1]
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/session")
+    runner.service_command("show")
+    assert seen[-1]["XDG_RUNTIME_DIR"] == "/session"
 
 
 def test_service_rpc_handshake_unavailable_and_rejected_inputs(tmp_path):

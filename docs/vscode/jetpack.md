@@ -49,7 +49,7 @@ dependencies:
 4. CUDA、TensorRT、cuDNN 分别取 `cuda-cudart-X-Y`、`libnvinferN`、`libcudnnN` 或 `libcudnnN-cuda-M`。**Default** 和 **Observed** 可不同。对单独更新的计算库，以真实运行库包及声明范围为准。未收录的 JetPack 与 BSP 组合无法自动放行。
 5. **Deploy Files**、应用启动和调试、启动已部署版本、服务安装与启动、启用自启、服务组启动及 APT 写入前会重新检查 SSH 目标。检查未通过时仍可预览文件、查看日志、打开终端和停止服务。APT 新增清单若会引入冲突，也会在写入前被拦截。Registry 不会执行刷机、升级 JetPack 或自动把 SDK 名称转换成 APT 包。
 
-设备兼容性检查不能保证程序、模型、ABI 或 TensorRT Engine 可运行。已核验的 Provider 文件与原 v1 求解器保持 [JetPack 6.2.1 的证据范围](../registry/enrichment-6.2.1.md)。例如 5.1 系列的发行数据可离线检查，实际连接仍要求目标机提供 `/usr/bin/python3` 3.10+ 及 [SSH 所需环境](ssh.md)。
+设备兼容性检查不能保证程序、模型、ABI 或 TensorRT Engine 可运行。v1 求解器保留 [JetPack 6.2.1 的 DEB 证据](../registry/enrichment-6.2.1.md)，并为 [Orin Nano 的 L4T 39.2.2 镜像](orin-super-acceptance.md)单独比对五项已装文件。例如 5.1 系列的发行数据可离线检查，实际连接仍要求目标机提供 `/usr/bin/python3` 3.10+ 及 [SSH 所需环境](ssh.md)。
 
 ## 命令行与工作站验收
 

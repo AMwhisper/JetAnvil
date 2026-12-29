@@ -43,6 +43,7 @@ export interface JetPackReport {
     source: "simulated" | "observed";
     capturedAt: string;
     architecture: string;
+    jetson?: Observation["jetson"];
     model?: string;
     os?: string;
     hardware?: string;
@@ -101,6 +102,7 @@ function inspect(raw: Observation, diagnostics: string[]) {
     source: raw.deviceId === "local" ? "observed" : "simulated",
     capturedAt: raw.capturedAt,
     architecture: raw.architecture,
+    ...(raw.jetson && { jetson: raw.jetson }),
     model: raw.model,
     os: raw.os,
     hardware,

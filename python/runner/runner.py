@@ -6,6 +6,7 @@ import errno
 import fcntl
 import hashlib
 import heapq
+import io
 import json
 import os
 import re
@@ -34,7 +35,7 @@ BUNDLE = globals().get("__jetanvil_bundle__")
 ROOT = Path(__file__).resolve().parent if BUNDLE is None else None
 MAX_REQUEST = (64 if BUNDLE is None else 512) * 1024
 MAX_RESPONSE = 8 * 1024 * 1024
-MAX_FILE = 512 * 1024 * 1024
+MAX_FILE = 1024 * 1024 * 1024  # TensorRT 11 ships a ~910 MB libnvinfer on ARM64.
 NAME = re.compile(r"[a-z0-9][a-z0-9+.-]*")
 ARCH = re.compile(r"[a-z0-9][a-z0-9-]*")
 FORMAT = (r"${Package}\t${Version}\t${Architecture}\t${db:Status-Status}\t"
@@ -71,6 +72,8 @@ SERVICE_INSTALL = "service.install"
 SERVICE_CONTROL = "service.control"
 SERVICE_LOGS = "service.logs"
 SERVICE_METHODS = (SERVICE_STATUS, SERVICE_INSTALL, SERVICE_CONTROL, SERVICE_LOGS)
+SESSION_STATUS = "session.status"
+SESSION_CONTROL = "session.control"
 WORKSPACE_VERIFY = "workspace.verify"
 WORKSPACE_ROLLBACK = "workspace.rollback"
 WORKSPACE_METHODS = (WORKSPACE_VERIFY, WORKSPACE_ROLLBACK)
@@ -109,7 +112,7 @@ if BUNDLE is not None:
     METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS, *ENGINE_METHODS, *DEPLOY_METHODS, DEPLOY_FRAME,
                     *VIDEO_METHODS, *PROJECT_METHODS, *PROCESS_METHODS, *DEBUG_METHODS, PROJECT_INSPECT, DEVICE_SAMPLE,
                     ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE, *RELEASE_METHODS, *SERVICE_METHODS, *FILES_METHODS,
-                    APT_INSPECT, APT_INSTALL, *WORKSPACE_METHODS))
+                    APT_INSPECT, APT_INSTALL, *WORKSPACE_METHODS, SESSION_STATUS, SESSION_CONTROL))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -309,6 +312,23 @@ def observe_files(installed: list[dict], warnings: list[str]) -> None:
             pkg.setdefault("files", []).append(item)
 
 
+def jetson_probe(installed):
+    # Read fixed OS paths and package evidence. Inspection never starts a user
+    # manager, loads a model, initializes CUDA or executes the build tool.
+    release = dict(line.split("=", 1) for line in optional("/etc/os-release").splitlines() if "=" in line)
+    ubuntu = release.get("VERSION_ID", "").strip('"') if release.get("ID", "").strip('"') == "ubuntu" else ""
+    tracking = ("children" if process_children_file().is_file() else
+                "proc-stat" if Path("/proc/self/stat").is_file() and hasattr(os, "waitid") else "unavailable")
+    runtime = ("session" if os.environ.get("XDG_RUNTIME_DIR") else
+               "discovered" if user_runtime_directory() else "missing")
+    result = {"kernel": os.uname().release, "ubuntu": ubuntu or "unknown",
+              "processTracking": tracking, "userRuntime": runtime}
+    tool = tensorrt_tool(installed)
+    if tool:
+        result["tool"] = tool
+    return result
+
+
 def inspect_local() -> dict:
     device = local_device()
     warnings = []
@@ -332,6 +352,8 @@ def inspect_local() -> dict:
     release = re.match(r"#\s*R(\d+)\s+\(release\),\s*REVISION:\s*(\d+(?:\.\d+)*)(?:,|$)", tegra)
     if release:
         result["l4t"] = ".".join(release.groups())
+        if device["architecture"] == "arm64":
+            result["jetson"] = jetson_probe(installed)
     elif tegra:
         warnings.append("Unrecognized L4T release file.")
     for pkg in installed:
@@ -647,12 +669,62 @@ def object_status(objects: int | None, item: dict, previous: dict | None) -> str
 
 
 class UnsupportedStaging(Exception):
-    """The remote filesystem cannot publish anonymous files."""
+    """The remote filesystem cannot safely publish a staged file."""
+
+
+class PrivateStage(io.BufferedRandom):
+    """Fallback on overlay mounts without O_TMPFILE. Pin and publish by fd."""
+
+    def __init__(self, folder):
+        name = ".pending-" + secrets.token_hex(16)
+        flags = os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW
+        fd = os.open(name, flags, 0o600, dir_fd=folder)
+        with ExitStack() as guard:
+            guard.callback(os.unlink, name, dir_fd=folder)
+            raw = guard.enter_context(io.FileIO(fd, "r+b"))
+            os.fchmod(fd, 0o600)
+            super().__init__(raw)
+            self.pending = (folder, name)
+            guard.pop_all()
+
+    def check_name(self):
+        folder, name = self.pending
+        actual = os.stat(name, dir_fd=folder, follow_symlinks=False)
+        if not os.path.samestat(actual, os.fstat(self.fileno())):
+            raise ValueError
+        return folder, name
+
+    def unname(self):
+        if self.pending:
+            folder, name = self.check_name()
+            os.unlink(name, dir_fd=folder)
+            self.pending = None
+
+    def close(self):
+        try:
+            if not self.closed:
+                # A removed or replaced temporary name is no longer ours.
+                with suppress(FileNotFoundError, ValueError):
+                    self.unname()
+        finally:
+            super().close()
+
+
+def staged_links(stream):
+    return int(isinstance(stream, PrivateStage) and bool(stream.pending))
 
 
 def link_staged(objects, stream, name):
+    info = os.fstat(stream.fileno())
+    if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_uid != os.geteuid() or info.st_nlink != staged_links(stream)):
+        raise ValueError
     try:
+        if isinstance(stream, PrivateStage):
+            stream.check_name()
         os.link(f"/proc/self/fd/{stream.fileno()}", name, dst_dir_fd=objects, follow_symlinks=True)
+        if isinstance(stream, PrivateStage):
+            stream.unname()
     except OSError as exc:
         if exc.errno in (errno.ENOENT, errno.EPERM, errno.EXDEV, errno.EOPNOTSUPP):
             raise UnsupportedStaging from exc
@@ -661,12 +733,12 @@ def link_staged(objects, stream, name):
 
 def staged_file(folder):
     if not hasattr(os, "O_TMPFILE"):
-        raise UnsupportedStaging
+        return PrivateStage(folder)
     try:
         fd = os.open(".", os.O_TMPFILE | os.O_RDWR, 0o600, dir_fd=folder)
     except OSError as exc:
-        if exc.errno in (errno.EOPNOTSUPP, errno.EISDIR, errno.EINVAL, errno.ENOENT):
-            raise UnsupportedStaging from exc
+        if exc.errno in (errno.EOPNOTSUPP, errno.EISDIR, errno.EINVAL):
+            return PrivateStage(folder)
         raise
     try:
         os.fchmod(fd, 0o600)
@@ -677,7 +749,7 @@ def staged_file(folder):
 
 
 class Transfer:
-    """Anonymous Linux staging files disappear on abort, EOF or process termination."""
+    """Discard unpublished staged data on abort or EOF."""
 
     def __init__(self, params, previous, objects, needed):
         self.token = secrets.token_hex(16)
@@ -1361,8 +1433,7 @@ class RemoteFiles:
                     remote_slot(self.parent, self.name)
                 except FileExistsError as exc:
                     raise RemoteFileError(-32035) from exc
-            # Anonymous staging requires neither a visible temporary file nor
-            # a shared directory until commit. EOF and death discard it.
+            # No shared directory or final filename is needed until commit.
             self.stream = self.stack.enter_context(staged_file(self.root))
         else:
             if missing:
@@ -1443,7 +1514,7 @@ class RemoteFiles:
             actual = os.stat(self.name, dir_fd=self.parent, follow_symlinks=False)
             if project_identity(actual) != self.identity or info.st_size != self.size:
                 raise ProjectBusy
-        elif info.st_nlink or info.st_size != self.stream.tell():
+        elif info.st_nlink != staged_links(self.stream) or info.st_size != self.stream.tell():
             raise ValueError
 
     def chunk(self, params, data):
@@ -1644,6 +1715,7 @@ class ProjectTransfer:
 
 
 TRTEXEC = "/usr/src/tensorrt/bin/trtexec"
+TRTEXEC_11 = "/usr/bin/trtexec"
 RECEIPT = "engine.json"
 SIMULATION = """
 import os, sys, time
@@ -1658,23 +1730,54 @@ class ToolUnavailable(Exception):
     pass
 
 
+class ModelPrecisionError(Exception):
+    pass
+
+
 class JobCanceled(Exception):
     pass
 
 
+def tensorrt_tool(installed=None):
+    """Select a package-owned tool without executing it or consulting the SSH user's PATH."""
+    if installed is None:
+        _, installed = packages("arm64", [])
+    versions = {p["packageName"]: p["packageVersion"] for p in installed if p["architecture"] == "arm64"}
+    version = versions.get("libnvinfer-bin", "")
+    match = re.fullmatch(r"(?:[0-9]+:)?(10|11)\.[0-9][A-Za-z0-9.+~-]*", version)
+    if not match:
+        return None
+    major = match[1]
+    required = ["libnvinfer" + major, "libnvonnxparsers" + major]
+    if major == "11":
+        required.append("python3-libnvinfer")
+    if any(versions.get(package) != version for package in required):
+        return None
+    path = TRTEXEC_11 if major == "11" else TRTEXEC
+    try:
+        paths = query(["/usr/bin/dpkg-query", "-L", "libnvinfer-bin:arm64"]).splitlines()
+        info = os.stat(path, follow_symlinks=False)
+        if (path not in paths or not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+                or info.st_mode & 0o022 or not os.access(path, os.X_OK)):
+            return None
+        return {"path": path, "version": version, "sha256": digest(path),
+                "precisionMode": "explicit-fp16" if major == "11" else "fp16-flag"}
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+        return None
+
+
 def engine_tool(mode):
     if mode == "simulation":
-        return hashlib.sha256(SIMULATION.encode()).hexdigest()
-    try:
-        info = os.stat(TRTEXEC)
-        release = optional("/etc/nv_tegra_release")
-        if (os.uname().machine != "aarch64" or not release or not stat.S_ISREG(info.st_mode)
-                or info.st_uid != 0 or info.st_mode & 0o022 or not os.access(TRTEXEC, os.X_OK)):
-            raise ToolUnavailable
-        identity = [digest(TRTEXEC), release, tree("compatible"), tree("model")]
-        return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
-    except (OSError, ValueError, RuntimeError) as error:
-        raise ToolUnavailable from error
+        return hashlib.sha256(SIMULATION.encode()).hexdigest(), None
+    release = optional("/etc/nv_tegra_release")
+    if os.uname().machine != "aarch64" or not release:
+        raise ToolUnavailable
+    tool = tensorrt_tool()
+    if tool is None:
+        raise ToolUnavailable
+    # The same model bytes can produce different plans under different typing rules.
+    identity = [tool, release, tree("compatible"), tree("model")]
+    return hashlib.sha256(canonical(identity)).hexdigest(), tool
 
 
 def engine_params(method, params):
@@ -1940,7 +2043,7 @@ class RemoteJob:
             status, details = "canceled", {}
         except TimeoutError:
             status, details = "failed", {"error": self.category.capitalize() + " job timed out."}
-        except CaptureFailure as error:
+        except (CaptureFailure, ModelPrecisionError) as error:
             status, details = "failed", {"error": str(error)}
         except subprocess.CalledProcessError as error:
             code = error.returncode
@@ -1998,12 +2101,45 @@ class RemoteJob:
             return final_line.json()
 
 
+# TensorRT 11 removed --fp16. Inspect the parsed, strongly typed graph before
+# building. A cast or a half initializer alone is not evidence of FP16 compute.
+# Keep the native parser in a cancellable child, outside the stdlib-only Runner.
+EXPLICIT_FP16_PROBE = """
+import os, sys
+os.environ["CUDA_CACHE_DISABLE"] = "1"
+import tensorrt as trt
+
+if trt.__version__ != sys.argv[2]:
+    sys.exit("TensorRT Python version differs from the installed builder.")
+logger = trt.Logger(trt.Logger.ERROR)
+builder = trt.Builder(logger)
+network = builder.create_network(0)
+parser = trt.OnnxParser(network, logger)
+if not parser.parse_from_file(sys.argv[1]):
+    sys.exit("Cannot parse the ONNX model with TensorRT.")
+if (network.num_inputs != 1 or network.num_outputs != 1
+        or network.get_input(0).dtype != trt.DataType.FLOAT
+        or network.get_output(0).dtype != trt.DataType.FLOAT):
+    sys.exit("The YOLOv8 application requires one FP32 input and one FP32 output.")
+compute = 0
+for index in range(network.num_layers):
+    layer = network.get_layer(index)
+    if layer.type in (trt.LayerType.CONVOLUTION, trt.LayerType.MATRIX_MULTIPLY):
+        if layer.get_input(0).dtype != trt.DataType.HALF or layer.get_output(0).dtype != trt.DataType.HALF:
+            sys.exit("Found non-FP16 convolution or matrix multiplication in ONNX.")
+        compute += 1
+if not compute:
+    sys.exit("No FP16 convolution or matrix multiplication in ONNX.")
+print(f"Verified {compute} FP16 convolution/matrix layers and FP32 I/O in the TensorRT network.")
+"""
+
+
 class EngineJob(RemoteJob):
     category = "engine"
 
     def preflight(self):
         self.mode = self.params["mode"]
-        self.tool = None if self.params["operation"] == "verify" else engine_tool(self.mode)
+        self.tool, self.builder = (None, None) if self.params["operation"] == "verify" else engine_tool(self.mode)
         self.deadline = time.monotonic() + (30 if self.mode == "simulation" else 1800)
         self.workspace = EngineWorkspace(self.stack, self.params, self.tool)
 
@@ -2014,7 +2150,19 @@ class EngineJob(RemoteJob):
                     str(output_fd), self.params["files"][0]["sha256"]]
             fds = (output_fd,)
         else:
-            args = [TRTEXEC, f"--onnx=/proc/self/fd/{model.fileno()}", "--fp16",
+            source = f"/proc/self/fd/{model.fileno()}"
+            flags = ["--fp16"]
+            if self.builder["precisionMode"] == "explicit-fp16":
+                self.log("system", "Checking explicitly typed FP16 ONNX for TensorRT 11.")
+                version = self.builder["version"].split(":")[-1].split("-")[0].split("+")[0]
+                try:
+                    self.invoke(["/usr/bin/python3", "-I", "-B", "-c", EXPLICIT_FP16_PROBE, source, version],
+                                (model.fileno(),))
+                except subprocess.CalledProcessError as exc:
+                    raise ModelPrecisionError("TensorRT 11 requires explicit FP16 ONNX with FP32 I/O. "
+                                              "Check the parser log and Python bindings.") from exc
+                flags = []
+            args = [self.builder["path"], f"--onnx={source}", *flags,
                     f"--saveEngine=/proc/self/fd/{output_fd}", "--skipInference"]
             fds = (model.fileno(), output_fd)
         self.invoke(args, fds)
@@ -2063,12 +2211,14 @@ class EngineJob(RemoteJob):
             os.fsync(output.fileno())
             info = os.fstat(output.fileno())
             if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
-                    or info.st_nlink != 0 or not 1 <= info.st_size <= MAX_ARTIFACT):
+                    or info.st_nlink != staged_links(output) or not 1 <= info.st_size <= MAX_ARTIFACT):
                 raise ValueError
             output.seek(0)
             engine = {"size": info.st_size, "sha256": stream_digest(output, info.st_size, self.checkpoint)}
             if op == "reuse" and engine != origin:
                 raise ValueError
+            if self.mode == "native" and engine_tool(self.mode)[0] != self.tool:
+                raise ModelPrecisionError("TensorRT changed during this operation. Refresh the SSH host.")
             recheck()
             workspace.publish(output, engine, self.checkpoint)
             return self.result(engine, False)
@@ -2313,7 +2463,7 @@ class DeploymentJob(RemoteJob):
         self.frame = None
         self.deadline = time.monotonic() + (30 if self.mode == "simulation" else 300)
         runtime = runtime_identity(self.mode)
-        tool = None if request["operation"] == "verify" else engine_tool(self.mode)
+        tool = None if request["operation"] == "verify" else engine_tool(self.mode)[0]
         self.workspace = EngineWorkspace(self.stack, request, tool)
         self.pinned = CheckedInputs(self.stack, self.workspace, self.checkpoint)
         self.folder = self.workspace.deploy
@@ -2406,6 +2556,8 @@ class DeploymentJob(RemoteJob):
     def executable(self, app):
         # No permanent executable and no writable descriptor left at exec time.
         with staged_file(self.folder) as copy:
+            if isinstance(copy, PrivateStage):
+                copy.unname()
             self.copy(app, self.app, copy)
             require_native_app(copy)
             os.fchmod(copy.fileno(), 0o500)
@@ -4061,14 +4213,54 @@ def controlling_terminal():
     fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
 
+def process_children_file():
+    return Path(f"/proc/self/task/{os.getpid()}/children")
+
+
+def has_children():
+    # WNOWAIT leaves the leader's exit status for Popen.poll(). A None result
+    # means there are live children but none has exited yet.
+    try:
+        os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    except ChildProcessError:
+        return False
+    return True
+
+
+def child_pids(children, child):
+    if children is not None:
+        return [int(pid) for pid in children.read_bytes().split()]
+    # Some Tegra kernels omit CONFIG_PROC_CHILDREN. Only scan on teardown,
+    # using PPid as a hint. stop_children still verifies ownership via waitpid.
+    parent = str(os.getpid()).encode()
+    pids = set() if child.returncode is not None else {child.pid}
+    with os.scandir("/proc") as entries:
+        for entry in entries:
+            if not entry.name.isdecimal() or int(entry.name) <= 0:
+                continue
+            try:
+                # The comm field can contain spaces, newlines and ')' itself.
+                fields = (Path(entry.path) / "stat").read_bytes().rpartition(b")")[2].split(None, 2)
+            except (FileNotFoundError, ProcessLookupError, PermissionError):
+                continue
+            if len(fields) == 3 and fields[1] == parent:
+                pids.add(int(entry.name))
+    return pids
+
+
 def supervise_children():
     # One runner per PTY or debugger. Adopt orphaned descendants, including shell jobs in
     # other process groups, rather than signaling an arbitrary PID or session.
     import ctypes
     if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
         raise OSError
-    children = Path(f"/proc/self/task/{os.getpid()}/children")
-    if children.read_bytes().strip():
+    children = process_children_file()
+    try:
+        busy = bool(children.read_bytes().strip())
+    except FileNotFoundError:
+        children = None
+        busy = has_children()
+    if busy:
         raise ProjectBusy
     return children
 
@@ -4079,12 +4271,13 @@ def stop_children(child, children, *, grace=0.25):
     notified = set()
     while True:
         child.poll()
-        pids = children.read_bytes().split()
-        if not pids:
+        pids = child_pids(children, child)
+        # A parent can exit while /proc is being read. Recheck for adopted
+        # descendants before assuming the child set is empty.
+        if not pids and not has_children():
             return
         elapsed = time.monotonic() - start
-        for token in pids:
-            pid = int(token)
+        for pid in pids:
             with suppress(ChildProcessError, ProcessLookupError):
                 # We are the sole waiter. An unreaped child cannot have its PID
                 # recycled between this parent check and the signal.
@@ -4339,6 +4532,7 @@ class ServiceError(Exception):
         -32058: "Workspace verification failed. Check service revisions, dependencies, releases and Python locks.",
         -32059: "Workspace rollback failed. Previous deployments and running services were restored.",
         -32060: "Workspace recovery could not be confirmed. Inspect all services and releases.",
+        -32061: "Cannot change the temporary user manager. Recheck the account and active services.",
     }
 
     def __init__(self, code):
@@ -4422,6 +4616,27 @@ SERVICE_STOP_SECONDS = 10
 SERVICE_SUPERVISED_SECONDS = 2 * 120 + 10
 
 
+def user_runtime_directory(parent=Path("/run/user")):
+    # An SSH session without pam_systemd can lack XDG_RUNTIME_DIR even when
+    # the user's manager is running. Only reconnect to an existing local socket.
+    uid = os.geteuid()
+    root = parent / str(uid)
+    try:
+        directory = root.lstat()
+        if (directory.st_uid != uid or not stat.S_ISDIR(directory.st_mode)
+                or stat.S_IMODE(directory.st_mode) != 0o700 or root.resolve(strict=True) != root):
+            return None
+        manager = (root / "systemd").lstat()
+        if manager.st_uid != uid or not stat.S_ISDIR(manager.st_mode) or manager.st_mode & 0o022:
+            return None
+        endpoint = (root / "systemd/private").lstat()
+        if endpoint.st_uid == uid and stat.S_ISSOCK(endpoint.st_mode):
+            return str(root)
+    except (OSError, RuntimeError):
+        pass
+    return None
+
+
 def service_command(*args, login=False, deadline=None):
     # The user bus is selected by the login session. Never import an executable, a
     # DBus endpoint, a pager or a command line from a project or service request.
@@ -4432,6 +4647,10 @@ def service_command(*args, login=False, deadline=None):
     for key in ("XDG_RUNTIME_DIR", "XDG_CONFIG_HOME"):
         if key in os.environ:
             env[key] = os.environ[key]
+    if not login and not env.get("XDG_RUNTIME_DIR"):
+        runtime = user_runtime_directory()
+        if runtime:
+            env["XDG_RUNTIME_DIR"] = runtime
     failure = -32026 if args[0] == "show" else -32029
     try:
         timeout = 20
@@ -4449,6 +4668,146 @@ def service_command(*args, login=False, deadline=None):
     if result.returncode and not (args[0] == "show" and b"LoadState=not-found" in result.stdout):
         raise ServiceError(failure)
     return result.stdout.decode("utf-8", errors="replace").strip()
+
+
+# This fallback is for dedicated root-only Jetson images without a login
+# manager. Never enable lingering, change PAM, or take over user@0.service.
+SESSION_UNIT = "jetanvil-user-session-0.service"
+SESSION_DESCRIPTION = "JetAnvil temporary user manager"
+SESSION_SECONDS = 25 * 60
+SESSION_RUNTIME = Path("/run/user/0")
+SESSION_RECEIPT = ".jetanvil-session"
+
+
+def manager_command(tool, *args, timeout=6):
+    env = {"LC_ALL": "C.UTF-8", "PATH": "/usr/bin:/bin", "HOME": "/root", "SYSTEMD_COLORS": "0"}
+    try:
+        options = [] if tool == "systemd-run" else ["--no-pager"]
+        result = subprocess.run(["/usr/bin/" + tool, *options, *args], cwd="/", stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ServiceError(-32061) from exc
+    if result.returncode and not (args[0] == "show" and b"LoadState=not-found" in result.stdout):
+        raise ServiceError(-32061)
+    return result.stdout.decode("utf-8", errors="replace").strip()
+
+
+def manager_properties(unit):
+    names = "LoadState,ActiveState,Description,InvocationID,Transient,MainPID,ActiveEnterTimestampMonotonic"
+    text = manager_command("systemctl", "show", "--property=" + names, unit)
+    return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+
+
+def session_identity(props):
+    invocation = props.get("InvocationID", "")
+    pid = int(props.get("MainPID", "0"))
+    if (props.get("ActiveState") != "active" or props.get("Transient") != "yes"
+            or props.get("Description") != SESSION_DESCRIPTION or not PROJECT_KEY.fullmatch(invocation)
+            or pid <= 1 or not os.path.samefile(f"/proc/{pid}/exe", "/usr/lib/systemd/systemd")
+            or user_runtime_directory() != str(SESSION_RUNTIME)):
+        raise ServiceError(-32061)
+    return invocation
+
+
+def session_guard():
+    if (manager_properties("user@0.service").get("ActiveState") != "inactive"
+            or os.path.lexists("/var/lib/systemd/linger/root")
+            or manager_command("loginctl", "list-sessions", "--no-legend")):
+        return "occupied"
+    return None
+
+
+def session_view(state, reason, change=None, token=None, seconds=None):
+    return {"state": state, "reason": reason, "change": change, "token": token, "remainingSeconds": seconds}
+
+
+def inspect_user_manager():
+    try:
+        service_command("show", "--property=ActiveState", "basic.target")
+        available = True
+    except ServiceError:
+        available = False
+    if (os.geteuid() != 0 or os.uname().machine != "aarch64" or not optional("/etc/nv_tegra_release")
+            or os.environ.get("HOME") != "/root" or os.environ.get("XDG_RUNTIME_DIR") not in (None, "", "/run/user/0")):
+        return session_view("available", "standard") if available else session_view("blocked", "unsupported")
+    try:
+        props = manager_properties(SESSION_UNIT)
+        if props.get("LoadState") == "not-found":
+            if available:
+                return session_view("available", "standard")
+            if (session_guard() or os.path.lexists(SESSION_RUNTIME)
+                    or manager_properties("user-runtime-dir@0.service").get("ActiveState") != "inactive"):
+                return session_view("blocked", "occupied")
+            boot = optional("/proc/sys/kernel/random/boot_id").strip().replace("-", "")
+            if not PROJECT_KEY.fullmatch(boot) or not os.access("/usr/bin/systemd-run", os.X_OK):
+                return session_view("blocked", "unsupported")
+            return session_view("missing", "no-manager", "start", boot)
+        # A matching name is not proof of ownership. Check the transient unit,
+        # executable, live private manager socket and the receipt for this boot.
+        token = session_identity(props)
+        folder = os.open(SESSION_RUNTIME, DIR_FLAGS)
+        try:
+            if workspace_file(folder, SESSION_RECEIPT, 32) != token.encode():
+                return session_view("blocked", "foreign")
+        finally:
+            os.close(folder)
+        elapsed = time.monotonic() - int(props["ActiveEnterTimestampMonotonic"]) / 1_000_000
+        seconds = max(0, min(SESSION_SECONDS, int(SESSION_SECONDS - elapsed)))
+        reason = session_guard()
+        if not reason:
+            busy = service_command("list-units", "--type=service,scope", "--state=running,activating,deactivating",
+                                   "--no-legend", "--plain")
+            # The user manager itself always occupies init.scope on systemd 255.
+            # Every application service or additional scope still blocks early shutdown.
+            if any(line.split()[0] != "init.scope" for line in busy.splitlines() if line.strip()):
+                reason = "busy"
+        return session_view("temporary", reason or "temporary", None if reason else "stop", token, seconds)
+    except (OSError, KeyError, ValueError, ServiceError):
+        return session_view("blocked", "unverified")
+
+
+def start_user_manager():
+    # Boot basic.target explicitly. Do not start the account's default target
+    # or implicitly enable its application services during a temporary session.
+    manager_command("systemd-run", "--unit=" + SESSION_UNIT, "--description=" + SESSION_DESCRIPTION,
+                    "--collect", "--property=Requires=user-runtime-dir@0.service",
+                    "--property=After=user-runtime-dir@0.service", "--property=Type=notify",
+                    "--property=Delegate=yes", "--property=DelegateSubgroup=init.scope", "--property=KillMode=mixed",
+                    "--property=RuntimeMaxSec=" + str(SESSION_SECONDS), "--property=TimeoutStartSec=15",
+                    "--property=TimeoutStopSec=30", "--setenv=XDG_RUNTIME_DIR=/run/user/0",
+                    "--setenv=HOME=/root", "--setenv=USER=root", "/usr/lib/systemd/systemd", "--user",
+                    "--unit=basic.target", timeout=25)
+    invocation = session_identity(manager_properties(SESSION_UNIT))
+    # The private runtime directory belongs to this session. The receipt is
+    # removed by user-runtime-dir@0 when the last requirement goes away.
+    fd = os.open(SESSION_RUNTIME / SESSION_RECEIPT, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(invocation.encode())
+
+
+def manager_request(method, params):
+    if method == SESSION_STATUS:
+        if params != {}:
+            raise ValueError
+        return inspect_user_manager()
+    if (not isinstance(params, dict) or params.keys() != {"action", "expected"}
+            or params["action"] not in ("start", "stop") or not isinstance(params["expected"], str)
+            or not PROJECT_KEY.fullmatch(params["expected"])):
+        raise ValueError
+    status = inspect_user_manager()
+    if status["change"] != params["action"] or status["token"] != params["expected"]:
+        raise ServiceError(-32061)
+    try:
+        if params["action"] == "start":
+            start_user_manager()
+        else:
+            # Do not stop another session which replaced the one inspected.
+            if session_identity(manager_properties(SESSION_UNIT)) != params["expected"]:
+                raise ServiceError(-32061)
+            manager_command("systemctl", "stop", SESSION_UNIT, timeout=40)
+    except (OSError, ValueError, KeyError) as exc:
+        raise ServiceError(-32061) from exc
+    return inspect_user_manager()
 
 
 def service_linger():
@@ -5447,6 +5806,8 @@ class UserService:
 
     def control(self, status, action, *, prechecked=False):
         state = status["state"]
+        if action in ("linger", "enable", "disable") and os.geteuid() == 0 and (SESSION_RUNTIME / SESSION_RECEIPT).exists():
+            raise ServiceError(-32061)
         if action == "remove":
             return self.update(status)
         if action == "linger":
@@ -5936,7 +6297,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.34",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.35",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
@@ -5972,15 +6333,17 @@ class Session:
             except ProjectBusy:
                 return self.error(rid, -32015, "Deployment busy or changed. Refresh and try again.")
             except UnsupportedStaging:
-                return self.error(rid, -32006, "Uploads require O_TMPFILE and /proc/self/fd support.")
+                return self.error(rid, -32006, "Uploads need hard links and /proc/self/fd support.")
             except (OSError, ValueError, RecursionError):
                 return self.error(rid, -32034, RemoteFileError.messages[-32034])
         if isinstance(self.transfer, RemoteFiles):
             return self.error(rid, -32015, "Finish the current file transfer first.")
-        if method in SERVICE_METHODS or method in WORKSPACE_METHODS:
+        if method in SERVICE_METHODS or method in WORKSPACE_METHODS or method in (SESSION_STATUS, SESSION_CONTROL):
             if self.transfer is not None or self.job is not None or self.frame is not None:
                 return packet(rid, code=-32028, message="Another operation is active.")
             try:
+                if method in (SESSION_STATUS, SESSION_CONTROL):
+                    return packet(rid, result=manager_request(method, params))
                 handler = workspace_request if method in WORKSPACE_METHODS else service_request
                 return packet(rid, result=handler(method, params))
             except (ServiceError, PythonEnvironmentError, RosRuntimeError) as error:
@@ -6131,7 +6494,7 @@ class Session:
             try:
                 return packet(rid, result=self.artifacts(method, params, data))
             except UnsupportedStaging:
-                return self.error(rid, -32006, "Artifact transfers require O_TMPFILE and /proc/self/fd support.")
+                return self.error(rid, -32006, "Artifact transfers need hard links and /proc/self/fd support.")
             except (OSError, ValueError, RecursionError):
                 return self.error(rid, -32005, "Artifact state, storage or integrity check failed.")
         if method in (STATUS, PREPARE):

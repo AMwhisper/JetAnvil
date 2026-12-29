@@ -1,3 +1,4 @@
+import { matchesInstalledProfile, resolveInstalled } from "./orin-runtime.ts";
 import { DebianFactsError, DebianIndex } from "./debian.ts";
 import { matchDevice, type Device, type Diagnostic, type Environment } from "./device.ts";
 import {
@@ -141,6 +142,7 @@ export class Resolver {
     if (!Number.isSafeInteger(limit) || limit < 1) {
       diagnostics.push({ code: "limit", message: "maxStates must be a positive integer" });
     }
+    if (matchesInstalledProfile(device)) return resolveInstalled(env, device, diagnostics);
     const roots = new Map<string, Need>();
     for (const need of env.needs) {
       const prev = roots.get(key(need));

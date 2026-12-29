@@ -39,6 +39,12 @@ const catalog = graph.providers.map(({ artifactRef, filePath }) => {
     throw new Error("Provider lacks a declared file in the bundled registry.");
   return { packageName: artifact.packageName, path: filePath };
 });
+// A separate installed-only profile keeps the frozen 6.2.1 graph intact.
+const installed = await readFile("../../data/profiles/orin-nano-7.2.2.json");
+if (createHash("sha256").update(installed).digest("hex") !== "6767a743b29fbe7ecb5e39ab219f868fe850d08ac33279e94ed66ec9c489f0e3")
+  throw new Error("Check the installed-file profile for Orin Nano.");
+const native = JSON.parse(installed.toString());
+for (const { packageName, path } of native.providers) catalog.push({ packageName, path });
 await writeFile("dist/runner/catalog.json", JSON.stringify(catalog) + "\n");
 await copyFile("../../python/runner/runner.py", "dist/runner/runner.py");
 await copyFile("src/image.py", "dist/image.py");

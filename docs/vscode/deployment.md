@@ -37,7 +37,7 @@ code --install-extension ./dist/jetanvil-0.2.13.vsix
 
 ### 编译示例程序
 
-在具备 TensorRT 10.3 和 CUDA 开发头文件、链接库及 C++17 编译器的 Jetson 开发环境中，从仓库根目录编译。使用其他构建机时请采用对应的 ARM64 工具链和 sysroot。将生成的 ARM64 文件放入扩展宿主项目内相同的相对路径，也可用 **Choose file** 选择。扩展不编译 C++。
+在具备 TensorRT 10.3 或 11.4.1 及对应 CUDA 开发头文件、链接库及 C++17 编译器的 Jetson 开发环境中，从仓库根目录编译。使用其他构建机时请采用对应的 ARM64 工具链和 sysroot。将生成的 ARM64 文件放入扩展宿主项目内相同的相对路径，也可用 **Choose file** 选择。扩展不编译 C++。
 
 ```sh
 cd examples/yolov8-tensorrt
@@ -50,9 +50,9 @@ g++ -std=c++17 -O2 -Wall -Wextra native/main.cpp \
 [示例程序](../../examples/yolov8-tensorrt/native/main.cpp)使用 [TensorRT C++ Runtime API](https://docs.nvidia.com/deeplearning/tensorrt/latest/inference-library/c-api-docs.html) 反序列化 Engine、检查张量、创建执行上下文，在 CUDA 流上调用 `enqueueV3`。兼容范围如下。
 
 - 使用独立的静态 YOLOv8 COCO 检测模型，示例文件为 `models/yolov8.onnx`。输入为 `[1,3,640,640]`，输出为 `[1,84,8400]`，包含四个框参数和 80 个类别分数。模型不含内置 NMS、自定义插件或动态维度。
-- 开发环境由 `trtexec --fp16` 构建。应用要求设备端线性 FP32 输入输出。张量接口类型与 Engine 内部计算精度是两个独立条件。加载外部 Engine 成功不能证明每层计算精度。
-- **Run inference** 使用一帧全黑 RGB 图像。耗时从准备 GPU 输入到输出复制并同步完成，包含首帧开销，不含加载和后处理。[后处理](../../examples/yolov8-tensorrt/native/detections.hpp)检查数值范围，以 0.25 作为置信度阈值，按类别执行 IoU 阈值 0.45 的非极大值抑制。零检测也可能是有效结果。
-- 工作区文件系统须支持 `O_TMPFILE` 和执行临时 ELF，系统须提供 `/proc/self/fd`。Runner 不继承调用方的 `LD_LIBRARY_PATH`，动态链接库需要能通过系统加载器或应用的可信运行路径找到。
+- TensorRT 10 由 `trtexec --fp16` 构建。TensorRT 11 验证显式 FP16 的 ONNX 后调用 `trtexec`，见[真机示例](orin-super-acceptance.md)。应用要求设备端线性 FP32 输入输出。张量接口类型与 Engine 内部计算精度是两个独立条件。加载外部 Engine 成功不能证明每层计算精度。
+- 未选图片时，**Run inference** 使用一帧全黑 RGB 图像。耗时从准备 GPU 输入到输出复制并同步完成，包含首帧开销，不含加载和后处理。[后处理](../../examples/yolov8-tensorrt/native/detections.hpp)检查数值范围，以 0.25 作为置信度阈值，按类别执行 IoU 阈值 0.45 的非极大值抑制。零检测也可能是有效结果。
+- 工作区文件系统须支持硬链接和执行临时 ELF，系统须提供 `/proc/self/fd`。Runner 不继承调用方的 `LD_LIBRARY_PATH`，动态链接库需要能通过系统加载器或应用的可信运行路径找到。
 
 ### 应用协议 v1
 

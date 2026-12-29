@@ -49,7 +49,7 @@ def test_runner_handshake_and_real_workstation_inventory(tmp_path):
     (tmp_path / "catalog.json").write_text("[]")
     init, discovery, inspection, unknown = run(tmp_path, INIT, DISCOVER, LOCAL, SAMPLE)
     assert [reply["id"] for reply in (init, discovery, inspection, unknown)] == [0, 1, 2, 3]
-    assert init["result"] == {"protocolVersion": 1, "runnerVersion": "0.2.34",
+    assert init["result"] == {"protocolVersion": 1, "runnerVersion": "0.2.35",
                               "capabilities": ["device.discover", "device.inspect"]}
     (candidate,) = discovery["result"]["devices"]
     data = inspection["result"]
@@ -118,7 +118,7 @@ def test_runner_rejects_unknown_commands_parameters_and_oversized_requests_then_
 def test_inspection_collects_independent_board_package_and_file_evidence(tmp_path, monkeypatch, meta):
     files = {
         "/etc/nv_tegra_release": "# R36 (release), REVISION: 4.4, GCID: 999, BOARD: generic",
-        "/etc/os-release": 'PRETTY_NAME="Ubuntu 22.04 LTS"',
+        "/etc/os-release": 'PRETTY_NAME="Ubuntu 22.04 LTS"\nID=ubuntu\nVERSION_ID="22.04"',
         "/proc/meminfo": "MemTotal:       7832576 kB\nMemAvailable: 2048 kB",
         "/proc/device-tree/model": "NVIDIA Jetson Orin Nano Engineering Reference Developer Kit",
         "/proc/device-tree/compatible": "nvidia,p3768-0000+p3767-0005\x00nvidia,tegra234\x00",
@@ -149,7 +149,12 @@ def test_inspection_collects_independent_board_package_and_file_evidence(tmp_pat
     monkeypatch.setattr(runner, "query", lambda args, *rest: listing if args[1] == "-W" else "arm64\n")
     monkeypatch.setattr(runner, "digest", digest)
     monkeypatch.setattr(runner.os, "statvfs", lambda p: SimpleNamespace(f_bavail=500, f_frsize=4096))
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setattr(runner, "user_runtime_directory", lambda: None)
+    monkeypatch.setattr(runner, "process_children_file", lambda: tmp_path / "absent")
     data = runner.inspect_local()
+    assert data["jetson"] == {"kernel": runner.os.uname().release, "ubuntu": "22.04",
+                              "processTracking": "proc-stat", "userRuntime": "missing"}
     assert data["architecture"] == "arm64" and "Orin Nano" in data["model"]
     assert data["l4t"] == "36.4.4" and data["jetpack"] == "6.2.1"
     assert data["installed"][0]["packageVersion"] == meta

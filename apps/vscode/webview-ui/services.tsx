@@ -334,19 +334,24 @@ export function BackgroundService({
             )}
           </div>
           {logs && <ServiceLogs logs={logs} />}
-          <div className="row service-startup">
-            <span>
-              {status.linger ? "Start at boot" : "Start at login"} · {status.enabled ? "Enabled" : "Disabled"}
-            </span>
-            <button
-              className="secondary"
-              disabled={blocked || stopping}
-              onClick={() => action(status.enabled ? "disable" : "enable")}
-            >
-              {status.enabled ? "Disable autostart" : "Enable autostart"}
-            </button>
-          </div>
-          {status.linger !== true && (
+          {row.service?.temporary ? (
+            <div className="warning">Temporary session. Autostart and lingering are unavailable.</div>
+          ) : (
+            <div className="row service-startup">
+              <span>
+                {status.linger ? "Start at boot" : "Start at login"} ·{" "}
+                {status.enabled ? "Enabled" : "Disabled"}
+              </span>
+              <button
+                className="secondary"
+                disabled={blocked || stopping}
+                onClick={() => action(status.enabled ? "disable" : "enable")}
+              >
+                {status.enabled ? "Disable autostart" : "Enable autostart"}
+              </button>
+            </div>
+          )}
+          {!row.service?.temporary && status.linger !== true && (
             <div className="service-linger">
               <span className="warning">
                 {status.linger === null ? "Lingering status unknown." : "Lingering is off."} Starting at boot

@@ -4,14 +4,15 @@
 
 **JetAnvil is an open-source remote development platform for NVIDIA Jetson.** From VS Code on an Ubuntu workstation, inspect device dependencies, build projects, deploy changed files over SSH and debug Python and C++ side by side. Run projects in separate terminals or as systemd user services. Python scripts and prebuilt programs can run without an AI model.
 
-**Current release · VS Code extension 0.2.34 · Roadmap P2.32 Workspace Orchestration**
+**Current release · VS Code extension 0.2.35 · Roadmap P2.32.1 Jetson Hardware Compatibility**
 
-[Offline installation](#try-the-vs-code-extension-offline) · [Workspace rollback](#roll-back-a-workspace) · [Native debugging](#debug-two-projects-in-the-editor) · [Check JetPack compatibility](#check-jetpack-compatibility) · [APT](#manage-shared-apt-packages) · [ROS 2](#build-and-share-ros-2-interfaces) · [Builds](#build-and-deploy-projects) · [Files and ports](#browse-remote-files-and-forward-ports) · [Application diagnostics](#diagnose-application-faults) · [Service orchestration](#orchestrate-services-and-check-health) · [Background services](#run-a-background-service) · [Deployment history](#restore-a-deployment) · [Python locks](#lock-update-and-roll-back-python-environments) · [Python environments](#isolate-python-dependencies) · [Device monitoring](#monitor-device-load-and-power) · [Device Explorer](#manage-projects-in-device-explorer) · [General software projects](#plan-a-project-without-an-ai-model) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
+[Offline installation](#try-the-vs-code-extension-offline) · [Orin Nano Super inference](#run-yolov8n-on-orin-nano-super) · [Workspace rollback](#roll-back-a-workspace) · [Native debugging](#debug-two-projects-in-the-editor) · [Check JetPack compatibility](#check-jetpack-compatibility) · [APT](#manage-shared-apt-packages) · [ROS 2](#build-and-share-ros-2-interfaces) · [Builds](#build-and-deploy-projects) · [Files and ports](#browse-remote-files-and-forward-ports) · [Application diagnostics](#diagnose-application-faults) · [Service orchestration](#orchestrate-services-and-check-health) · [Background services](#run-a-background-service) · [Deployment history](#restore-a-deployment) · [Python locks](#lock-update-and-roll-back-python-environments) · [Python environments](#isolate-python-dependencies) · [Device monitoring](#monitor-device-load-and-power) · [Device Explorer](#manage-projects-in-device-explorer) · [General software projects](#plan-a-project-without-an-ai-model) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
 
 ## Choose an example
 
 | Goal | Start here | Requirements |
 | --- | --- | --- |
+| Deploy YOLOv8n to Orin Nano Super | [Run hardware inference](#run-yolov8n-on-orin-nano-super) | L4T 39.2.2, TensorRT 11.4.1, an explicitly typed FP16 model and an ARM64 executable |
 | Restore two dependent services together | [Save and restore a healthy set](#roll-back-a-workspace) | One SSH host with systemd user services and retained releases and environments |
 | Find a JetPack release for two projects | [Check JetPack compatibility](#check-jetpack-compatibility) | Try the Orin Nano 8GB sample offline on a workstation |
 | Check shared system packages and version conflicts | [Manage shared APT packages](#manage-shared-apt-packages) | Offline for constraints, Debian or Ubuntu over SSH for installed versions |
@@ -31,7 +32,7 @@
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in 0.2.34 |
+| Goal | Available in 0.2.35 |
 | --- | --- |
 | Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
 | Check a workspace | Select project environments by profile and verify UUIDs, interface bindings, target constraints and file selections |
@@ -113,8 +114,8 @@ Projects that declare only capabilities support configuration checks and depende
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. To build from source, use Node.js 24 or 26 and run `npm ci` and `npm run vsix` from the repository root. Git does not include the generated `dist/` directory. If you already have the VSIX, use **Extensions → … → Install from VSIX…** or verify and install it from the command line.
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.34.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.34.vsix
+(cd dist && sha256sum -c jetanvil-0.2.35.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.35.vsix
 ```
 
 ### Run and debug projects in VS Code terminals
@@ -138,6 +139,18 @@ Open the [debug workspace](examples/debug/jetanvil.workspace.yaml), select `deve
 
 Launch mode starts a new process from the verified release. Attaching to existing PIDs or services is unavailable. No manual port configuration or `launch.json` is needed. Debug expressions can run code as the SSH user. See [debugger setup and source mapping](apps/vscode/README.md#debug-python-and-c).
 
+### Run YOLOv8n on Orin Nano Super
+
+We tested 0.2.35 from VS Code on Ubuntu with an 8 GB Orin Nano Super running Ubuntu 24.04.5 and L4T 39.2.2. The BSP identifies JetPack 7.2.2 by inference. The extension verified the installed CUDA runtime, TensorRT runtime, ONNX parser, Python bindings and `trtexec`. No package installation was needed.
+
+1. Open the [hardware example](examples/orin-super/jetanvil.yaml). Use the [preparation script](examples/yolov8-tensorrt/native/prepare_yolov8n.py) with the exact [YOLOv8n export](https://huggingface.co/mobilint/YOLOv8n/blob/d39c9254ebe3d8fc057e6f07e09f2b34ac5ce37d/yolov8n.onnx) to produce `models/yolov8.onnx`. Compile the [C++ example](examples/yolov8-tensorrt/native/main.cpp) against the target CUDA and TensorRT libraries and place the ARM64 executable in `bin/yolov8-onnx`. Weights and engines are excluded from Git and the VSIX. TensorRT 11 uses explicit FP16 with FP32 input and output. The [JetPack 6.2.1 example](examples/yolov8-tensorrt/jetanvil.yaml) retains the TensorRT 10 `--fp16` flag.
+2. Connect over SSH, select **SSH host → Inspect** and review **Jetson diagnostics**. In `orin-nano-dev`, prepare the workspace, preview and sync the artifacts, then choose **Build FP16 engine**. Confirm the host and digests.
+3. Select **Check compatibility → Deploy application → Use sample → Run inference → Verify result**. Both the check and the inference run execute the uploaded program on the device. **Use sample** selects the coffee photo. Switch to `orin-nano-release`, prepare its workspace, select **Reuse engine**, then repeat the check, deployment and inference steps.
+
+Both runs verified the same engine digest and returned identical boxes for cup (92.3%) and dining table (73.6%). This single-image check does not establish model accuracy or sustained throughput. See the [hardware acceptance record](docs/vscode/orin-super-acceptance.md).
+
+For Project v2, **Device Explorer → SSH user session** reports the account's systemd status. An idle, dedicated root-only Jetson without a normal user manager may offer **Start temporary session**. **Services stop after 25 minutes**, even if SSH disconnects. Use a normal user manager for long-running deployments.
+
 ### Check JetPack compatibility
 
 Run **JetAnvil: Open JetAnvil Workspace** in a trusted VS Code window and select the [two-project JetPack example](examples/jetpack/jetanvil.workspace.yaml). Open **Target → Device Explorer → JetPack compatibility**.
@@ -146,7 +159,7 @@ Run **JetAnvil: Open JetAnvil Workspace** in a trusted VS Code window and select
 2. Use **JetAnvil: Switch Workspace Profile** to select `portable` and compare six candidates. `legacy` selects 6.0 GA and `modern` selects the 7.2 series. In `conflict` the two CUDA ranges do not overlap, so **Incompatible** appears even offline.
 3. Connect to your device and choose **Check SSH device**. JetAnvil checks the SSH host again before publishing or launching projects that target Jetson. Resolve incompatible requirements or missing evidence for the indicated member first. The sample cannot authorize deployment.
 
-The [catalog](docs/registry/compatibility.md) covers 17 JetPack version numbers, distinguishes 6.0 DP from GA and retains both L4T versions for 5.1.5. Component defaults come from NVIDIA release documentation. Verified Provider file evidence remains specific to 6.2.1. See [configuration, CLI checks and acceptance tests](docs/vscode/jetpack.md).
+The [catalog](docs/registry/compatibility.md) covers 17 JetPack version numbers, distinguishes 6.0 DP from GA and retains both L4T versions for 5.1.5. Component defaults come from NVIDIA release documentation. The 6.2.1 resolver keeps its DEB snapshot. The [7.2.2 profile](data/profiles/orin-nano-7.2.2.json) only reuses installed files with matching versions and SHA-256 digests. See [configuration, CLI checks and acceptance tests](docs/vscode/jetpack.md).
 
 ### Manage shared APT packages
 
@@ -386,7 +399,8 @@ The table uses roadmap IDs. Install by extension version. Earlier milestones [0.
 | P2.30 | Registry Expansion | Match devices and shared dependencies across JetPack releases | 0.2.32 |
 | P2.31 | Native Remote Debugging | Native Python and C++ debugging in VS Code | 0.2.33 |
 | P2.32 | Workspace Orchestration | Coordinated startup, health checks and multi-project rollback | 0.2.34 |
-| P2.33 | Remote Desktop & Application Access | Remote desktops and graphical application access | Next |
+| P2.32.1 | Jetson Hardware Compatibility | TensorRT 11, user sessions and Orin Nano Super hardware validation | 0.2.35 |
+| P2.33 | Remote Desktop & Application Access | Remote desktops and graphical application access | Paused |
 | P2.34 | Container Deployment | Docker, Compose and container isolation | Planned |
 | P2.35 | Universal AI Runtime | Model formats and inference backend adapters | Planned |
 | P2.36 | Stability & Release Preparation | Reliability, resource cleanup, setup wizard and release preparation | Planned |
@@ -559,6 +573,7 @@ Start with the [VS Code user guide](apps/vscode/README.md) in English. Most desi
 | [P2.19 remote terminals and processes](docs/vscode/processes.md) | Project terminals, start, stop, manual restart, Python debugging and multi-project loopback tests |
 | [P2.20 Device Explorer](docs/vscode/explorer.md) | Manage projects on one host, check integrity and running releases, pin logs and switch terminals |
 | [P2.23 dependency locking and rollback](docs/vscode/python-lock.md) | Wheel hashes, frozen policy, update previews, verified rollback and troubleshooting |
+| [0.2.35 hardware acceptance](docs/vscode/orin-super-acceptance.md) · [Model preparation](examples/yolov8-tensorrt/native/prepare_yolov8n.py) | Measured files, explicit FP16, engine reuse, inference and temporary user sessions |
 | [0.2.34 workspace orchestration](docs/vscode/workspace-rollback.md) · [Two-service example](examples/orchestration/jetanvil.workspace.yaml) | Health checkpoints, version comparison, coordinated rollback and failure recovery |
 | [0.2.33 native debugging](docs/vscode/debug.md) · [Two-project example](examples/debug/jetanvil.workspace.yaml) | SSH adapter sessions, source mapping and troubleshooting |
 | [0.2.32 JetPack compatibility](docs/vscode/jetpack.md) · [Registry sources](docs/registry/compatibility.md) | Device matching, shared SDK constraints and offline reproduction |

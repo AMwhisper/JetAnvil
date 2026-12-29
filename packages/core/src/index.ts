@@ -23,7 +23,7 @@ export {
   type TaskStep,
 } from "./lifecycle.ts";
 export type { Observation, ProviderObservation, DeviceReport } from "./observation.ts";
-export { parseObservation, assessObservation } from "./observation.ts";
+export { parseObservation, assessObservation, sameJetsonProfile } from "./observation.ts";
 export {
   parseProjectDocument,
   parseProjectV2,

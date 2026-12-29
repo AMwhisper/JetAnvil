@@ -2,7 +2,11 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-Version 0.2.34 adds coordinated workspace rollback. In **Device Explorer → Workspace orchestration**, start services in dependency order, check their health and save a set of working releases. A rollback restores the set together with its pinned Python environments.
+Version 0.2.35 adds Jetson hardware diagnostics for a tested Orin Nano Super image with L4T 39.2.2 and TensorRT 11.4.1. In **Device Inspector** or **Device Explorer → JetPack compatibility**, inspect the kernel, process tracking, user runtime and detected TensorRT builder. A missing user manager affects background services. You can still run foreground inference.
+
+For Project v2, **Device Explorer → SSH user session** detects an existing user manager. On a dedicated root-only Jetson without an active login manager or lingering, **Start temporary session** requires confirmation. The manager and its services expire after 25 minutes even if you disconnect. Reconnect and refresh, stop applications, remove test services, then choose **End temporary session**. Active services or other scopes block early shutdown. Use a normal systemd login for persistent services.
+
+In **Device Explorer → Workspace orchestration**, start services in dependency order, check their health and save a set of working releases. A rollback restores the set together with its pinned Python environments.
 
 You can debug deployed Python and C++ projects side by side in VS Code. Set breakpoints in your local sources and inspect variables, step through code and switch sessions in **Run and Debug**. Use **Device Explorer** to check which release is paused and stop a single session.
 
@@ -55,7 +59,7 @@ Only debug trusted code and hosts. The debug console and expressions can execute
 
 Open **Target → Device Explorer → JetPack compatibility**. The release matrix compares the active projects with NVIDIA defaults. Use **Try Orin sample** for a simulated JetPack 6.2.1 device, or **Check workspace host** to inspect the machine running the extension. Switch to `legacy` for 6.0 GA, `modern` for 7.2 or `conflict` to see incompatible CUDA ranges.
 
-After connecting, **Check SSH device** reads the selected host. Declare JetPack and L4T in `target`. Use `kind: sdk` or `kind: library` with `cuda`, `tensorrt` or `cudnn` for compute version requirements. JetAnvil checks the SSH device again before deployment, launch and system package installation. Missing evidence or conflicting requirements block these actions. The catalog describes release compatibility. Provider file verification for the bundled v1 resolver remains specific to JetPack 6.2.1.
+After connecting, **Check SSH device** reads the selected host. Declare JetPack and L4T in `target`. Use `kind: sdk` or `kind: library` with `cuda`, `tensorrt` or `cudnn` for compute version requirements. JetAnvil checks the SSH device again before deployment, launch and system package installation. Missing evidence or conflicting requirements block these actions. The catalog describes release compatibility. The v1 resolver separates JetPack 6.2.1 package evidence from a narrow installed-file profile for Orin Nano on Ubuntu 24.04 and L4T 39.2.2. It never proposes APT changes for this profile.
 
 ## Check shared APT packages
 
@@ -145,7 +149,7 @@ Connect to a trusted Linux SSH device in a Project v2 workspace. Choose **Device
 2. Switch to **Shared files** and choose **Upload file**. Select one regular file and review the SSH host, project, environment and paths. The first successful upload creates `shared/` beside `current/`. Shared files survive deployment and rollback. Your application must explicitly read them from this location.
 3. Expand **Port forwarding**. For a web service already listening on the device's loopback port 8080, set **Local port** to 18080 and **Device port** to 8080. Choose **Start forwarding** and confirm. Open `http://127.0.0.1:18080/` on the extension host. **Stop** closes the listener and active channels. Disconnecting SSH closes all forwards. Reconnecting starts with none.
 
-Transfers verify SHA-256 and never replace an existing destination. Each file can be up to 8 GiB. Directories are limited to 2,000 entries. The browser excludes hidden names, links and special files. Use a Linux filesystem supporting anonymous temporary files for uploads and hard links for downloads. Canceling a request near completion may leave a verified file at the destination. Refresh before retrying.
+Transfers verify SHA-256 and never replace an existing destination. Each file can be up to 8 GiB. Directories are limited to 2,000 entries. The browser excludes hidden names, links and special files. Uploads need Linux with /proc/self/fd and hard links. Downloads also need hard links. Canceling a request near completion may leave a verified file at the destination. Refresh before retrying.
 
 Each forward binds only `127.0.0.1` on the extension host and connects only to `127.0.0.1` on the device. All local processes with access to that listener can use it. Local ports range from 1024 to 65535 and device ports from 1 to 65535. Each device allows eight listeners with eight concurrent connections each. SSH must permit direct TCP channels. A listening port does not guarantee the remote application is reachable. With VS Code Remote SSH the extension host may be a different machine from your desktop.
 
@@ -274,17 +278,19 @@ When VS Code Remote SSH already hosts the extension on the target, **Local host*
 4. Click **Sync artifacts** to transfer missing or changed files. Each changed file is sent in full, in chunks up to 256 KiB. **Cancel** stops the operation. The Runner verifies all selected files before publishing `inputs/artifacts.json`. Unchanged files are reused. **Up to date** describes the last verification. Preview again after a file change, a disconnect or an interrupted transfer.
 5. **Staging only** means the target and dependencies pass but the existing engine still needs a compatibility check. A successful transfer establishes byte integrity only. It never marks an engine compatible, records a deployment or runs an uploaded application.
 
-Select nonempty regular files up to 8 GiB each, outside hidden folders and without links. Both hosts need Linux with `/proc/self/fd`. The remote filesystem must support `O_TMPFILE`. Verified objects remain under `inputs/objects/<sha256>` in each remote workspace. Old objects are retained for reuse. This release supports project-to-device file sync only.
+Select nonempty regular files up to 8 GiB each, outside hidden folders and without links. Both hosts need Linux with `/proc/self/fd`. The remote filesystem must support hard links. When `O_TMPFILE` is unavailable, JetAnvil uses private, randomly named staging files and removes them after publication, cancellation or normal disconnect. An abrupt process kill can leave a hidden pending file. Verified objects remain under `inputs/objects/<sha256>` in each remote workspace. Old objects are retained for reuse. This release supports project-to-device file sync only.
 
 ## Build and reuse a remote engine
 
 1. In **orin-nano-dev**, prepare the workspace and sync the ONNX model and application. Open **Device → Remote engine**. With **Orin Nano 8GB sample**, select **Simulate build**. The Runner writes a placeholder to the SSH host. This works on Ubuntu without TensorRT. **Project Tasks → Build** still opens a preview.
-2. For a real build, open your own trusted project, inspect **SSH host** on a matching Jetson and check the build dependencies. Use a trusted, self-contained ONNX file with no custom plugins. **Build FP16 engine** requires the registered `/usr/src/tensorrt/bin/trtexec` with matching file evidence and no pending installs. Check the host and ONNX SHA-256 before confirming **Build Engine**. There is no automatic fallback to simulation.
+2. For a real build, open your own trusted project, inspect **SSH host** on a matching Jetson and check the build dependencies. Use a trusted, self-contained ONNX file with no custom plugins. **Build FP16 engine** requires a registered `trtexec` with matching file evidence and no pending installs. Check the host and ONNX SHA-256 before confirming **Build Engine**. There is no automatic fallback to simulation.
 3. Follow the log or select **Open Output**. Use **Cancel** to stop a running job. On success, expand **Engine details** for the fingerprint and SHA-256. Repeat with unchanged inputs to see **Cache hit**. After changing only the application, sync again and repeat the build to update the receipt without recompiling.
 4. In the same session, switch to **orin-nano-release** and prepare its workspace. **Reuse engine** verifies the parent build and copies its engine to the release workspace on the same host. No local engine file or release upload is required. After a reconnect, inspect the device, preview the development inputs and run the development build again to revalidate the remote cache.
 5. For an independently supplied release engine, sync it with the application and use **Verify digest**. This checks the uploaded file independently of the development build. Neither action runs inference or confirms runtime compatibility.
 
-Remote builds use `trtexec --fp16 --skipInference` and keep verified output in `build/<sha256>.engine` with a receipt at `build/engine.json`. Simulation and native receipts are separate by mode. A native job is limited to 30 minutes. Only use trusted models and devices. Building and reusing engines do not execute the uploaded application.
+For the Orin Nano Super profile, use a local copy of the v1 YOLOv8 project with `jetpack: "7.2.2"` and `l4t: "39.2.2"`. Supply the ARM64 executable and a trusted ONNX model. TensorRT 11 uses `/usr/bin/trtexec --skipInference`. The matching Python parser must find FP16 convolution or matrix multiplication, no such layer with other compute tensor types, and FP32 input and output. A plain FP32 graph fails this check. The repository provides `examples/yolov8-tensorrt/native/prepare_yolov8n.py` for one specific export. No model weights or engines are included.
+
+TensorRT 10 retains `/usr/src/tensorrt/bin/trtexec --fp16 --skipInference`. Both paths keep verified output in `build/<sha256>.engine` with a receipt at `build/engine.json`. Simulation and native receipts are separate by mode. A native job is limited to 30 minutes. Only use trusted models and devices. Building and reusing engines do not execute the uploaded application.
 
 ## Deploy and verify inference
 

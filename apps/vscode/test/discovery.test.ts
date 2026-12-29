@@ -77,7 +77,7 @@ it("uses the actual bundled Runner and real provider catalog for two independent
     const preview = service.preview({ id: 1, yaml, environment, tasks: ["prepare"], binding });
     const report = preview.report!;
     expect(report.capabilities).toHaveLength(8);
-    expect(catalog).toHaveLength(8);
+    expect(catalog).toHaveLength(13);
     for (const row of report.capabilities) {
       expect(catalog).toContainEqual({ packageName: row.packageName, path: row.path });
       if (row.state === "verified") {

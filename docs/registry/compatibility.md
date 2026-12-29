@@ -18,7 +18,7 @@
 | 7.2、7.2.1 | 39.2、39.2.1 | 24.04 | 13.2 | 10.16 | 9.20 |
 | 7.2.2 | 39.2.2 | 24.04 | 13.2 | 11.4 | 9.20 |
 
-表中每组只描述发布页列出的默认组合，精度为主版本和次版本。NVIDIA 允许在部分设备上单独更新计算栈，例如 [JetPack 6.2.1 发布页](https://developer.nvidia.com/embedded/jetpack-sdk-621) 说明了使用 36.3 BSP 的场景。仅凭 BSP 无法证明 SDK、特定补丁版本、DEB 或动态库已经安装。自定义组合需要额外的设备证据。此目录没有增加任何软件包、Provider、Engine 兼容性或真机验证声明。[已采集的静态文件证据](enrichment-6.2.1.md)仍限于原先的 JetPack 6.2.1 范围。
+表中每组只描述发布页列出的默认组合，精度为主版本和次版本。NVIDIA 允许在部分设备上单独更新计算栈，例如 [JetPack 6.2.1 发布页](https://developer.nvidia.com/embedded/jetpack-sdk-621) 说明了使用 36.3 BSP 的场景。仅凭 BSP 无法证明 SDK、特定补丁版本、DEB 或动态库已经安装。自定义组合需要额外的设备证据。此目录没有增加任何软件包、Provider、Engine 兼容性或真机验证声明。[DEB 快照证据](enrichment-6.2.1.md)仍限于 JetPack 6.2.1。0.2.35 另设[已安装文件清单](../../data/profiles/orin-nano-7.2.2.json)，记录一台 Orin Nano Super 的包版本、路径和文件 SHA-256。它只允许复用通过比对的本机文件，不能生成 APT 安装计划或证明其他镜像可用。
 
 ## 离线复现
 

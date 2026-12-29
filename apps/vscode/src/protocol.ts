@@ -13,6 +13,7 @@ import type {
   DeviceSample,
   ReleaseSummary,
   ServiceStatus,
+  ManagerStatus,
   ServiceOrchestration,
   ServiceControl,
   VideoFrame,
@@ -357,6 +358,8 @@ export function serviceBadge(row: ExplorerRow) {
   return { label: "Service " + label.toLowerCase(), tone };
 }
 
+export type UserManagerMessage = { type: "userManager"; action: "start" | "stop" | "refresh" };
+export type UserManagerView = Omit<ManagerStatus, "token"> & { expiresAt?: number };
 export type ServiceMessage =
   | { type: "serviceAction"; key: string; action: "install"; restart: "no" | "on-failure"; releaseId: string }
   | {
@@ -414,6 +417,7 @@ export type ServiceAlertView = {
 };
 export type AcknowledgeAlertMessage = { type: "acknowledgeAlert"; key: string; id: string };
 export type ServiceView = {
+  temporary?: boolean;
   diagnostics?: { events: DiagnosticEventView[]; alert?: ServiceAlertView };
   plan?: ServiceOrchestration;
   dependencies?: string[];
@@ -506,6 +510,7 @@ export type JetPackView = JetPackReport & {
   matrix: readonly JetPackRelease[];
 };
 export type ExplorerView = {
+  userManager?: UserManagerView;
   jetpack?: JetPackView;
   apt?: AptView;
   files?: RemoteFilesView;
@@ -612,6 +617,7 @@ export type ViewMessage =
   | RemoteFilesMessage
   | ForwardPortMessage
   | ServiceMessage
+  | UserManagerMessage
   | OrchestrationMessage
   | AcknowledgeAlertMessage
   | ReleaseMessage

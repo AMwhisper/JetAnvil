@@ -4,14 +4,15 @@
 
 **JetAnvil 是面向 NVIDIA Jetson 的开源远程开发平台。** 在 Ubuntu 工作站上，你可以在 VS Code 中检查设备依赖、构建工程、通过 SSH 增量发布多个工程，并用编辑器断点调试 Python 和 C++，或让 systemd 在后台运行它们。普通 Python 工程和预编译程序无需 AI 模型。
 
-**当前版本 · VS Code 扩展 0.2.34 · 路线 P2.32 工作区编排**
+**当前版本 · VS Code 扩展 0.2.35 · 路线 P2.32.1 Jetson 真机兼容性**
 
-[离线安装](#在-vs-code-里离线试用) · [工作区联合回滚](#联合回滚工作区) · [原生远程调试](#在编辑器里并行调试两个工程) · [检查 JetPack 兼容性](#检查-jetpack-兼容性) · [APT](#管理设备上的-apt-依赖) · [ROS 2](#构建并共享-ros-2-接口) · [工程构建](#构建并发布工程) · [文件与端口](#浏览远程文件与转发端口) · [故障诊断](#诊断应用故障与查看告警) · [服务编排](#编排服务与检查健康状态) · [后台服务](#后台服务与开机自启动) · [部署版本回滚](#查看和回滚部署版本) · [Python 锁](#锁定更新和回滚-python-环境) · [Python 环境](#隔离两个工程的-python-依赖) · [设备监控](#实时查看设备负载和功耗) · [多工程管理](#在-device-explorer-中管理多个工程) · [普通软件工程](#普通软件工程无需模型) · [开发路线](#开发路线) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
+[离线安装](#在-vs-code-里离线试用) · [Orin Nano Super 真机推理](#在-orin-nano-super-上运行-yolov8n) · [工作区联合回滚](#联合回滚工作区) · [原生远程调试](#在编辑器里并行调试两个工程) · [检查 JetPack 兼容性](#检查-jetpack-兼容性) · [APT](#管理设备上的-apt-依赖) · [ROS 2](#构建并共享-ros-2-接口) · [工程构建](#构建并发布工程) · [文件与端口](#浏览远程文件与转发端口) · [故障诊断](#诊断应用故障与查看告警) · [服务编排](#编排服务与检查健康状态) · [后台服务](#后台服务与开机自启动) · [部署版本回滚](#查看和回滚部署版本) · [Python 锁](#锁定更新和回滚-python-环境) · [Python 环境](#隔离两个工程的-python-依赖) · [设备监控](#实时查看设备负载和功耗) · [多工程管理](#在-device-explorer-中管理多个工程) · [普通软件工程](#普通软件工程无需模型) · [开发路线](#开发路线) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
 
 ## 选择一个示例
 
 | 想体验什么 | 从哪里开始 | 需要什么 |
 | --- | --- | --- |
+| 在 Orin Nano Super 上部署 YOLOv8n | [真机配置与验证步骤](#在-orin-nano-super-上运行-yolov8n) | L4T 39.2.2、TensorRT 11.4.1、显式 FP16 模型和 ARM64 应用 |
 | 一起回滚相互依赖的两个服务 | [保存并恢复健康版本](#联合回滚工作区) | 同一台支持 systemd 用户服务的 SSH 主机，设备保留历史版本和对应环境 |
 | 为两个工程选择共同支持的 JetPack 版本 | [检查 JetPack 兼容性](#检查-jetpack-兼容性) | 在工作站使用 Orin Nano 8GB 样例即可，无需 SSH |
 | 检查两个工程的共享包和版本冲突 | [管理设备上的 APT 依赖](#管理设备上的-apt-依赖) | 离线检查无需 SSH，查询真实安装状态需 Debian 或 Ubuntu 设备 |
@@ -31,7 +32,7 @@
 
 新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
-| 目标 | 0.2.34 已支持 |
+| 目标 | 0.2.35 已支持 |
 | --- | --- |
 | 导入已有工程 | 静态检查源码和清单，预览 v2 配置，确认后创建新文件。已有 v1 文件保持原样 |
 | 检查多工程工作区 | 按 Profile 选择各工程的环境，检查 UUID、接口绑定、目标约束和文件筛选结果 |
@@ -113,8 +114,8 @@ npm run demo -- --project examples/cuda-tool/jetanvil.yaml --why cuda-cudart-12-
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。已有 VSIX 时，使用 **Extensions → … → Install from VSIX…** 选择安装包，或使用下面的校验和安装命令。若从源码构建，先在仓库根目录用 Node.js 24 或 26 运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.34.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.34.vsix
+(cd dist && sha256sum -c jetanvil-0.2.35.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.35.vsix
 ```
 
 ### 在 VS Code 终端运行和调试工程
@@ -138,6 +139,18 @@ code --install-extension ./dist/jetanvil-0.2.34.vsix
 
 原生调试会启动已核验发布中的新进程，暂不支持附加到已有 PID 或服务。无需手写 `launch.json` 或配置调试端口。调试表达式可使用 SSH 账号权限执行代码。参见[调试器配置、源码映射和工作站验收](docs/vscode/debug.md)。
 
+### 在 Orin Nano Super 上运行 YOLOv8n
+
+0.2.35 在 Ubuntu 工作站上通过 VS Code 扩展连接了一台 8 GB Orin Nano Super。设备运行 Ubuntu 24.04.5 和 L4T 39.2.2，JetPack 7.2.2 由 BSP 推断。扩展核对了 CUDA 运行库、TensorRT 运行库、ONNX 解析器、Python 绑定和 `trtexec`，无需安装系统包。
+
+1. 打开[真机示例](examples/orin-super/jetanvil.yaml)。按[验收指南](docs/vscode/orin-super-acceptance.md)准备 `models/yolov8.onnx` 和 `bin/yolov8-onnx`。模型与 Engine 均不随仓库或 VSIX 分发。TensorRT 11 要求图中显式声明 FP16，应用仍用 FP32 输入输出。原 [JetPack 6.2.1 示例](examples/yolov8-tensorrt/jetanvil.yaml)保留 TensorRT 10 的 `--fp16`。
+2. 连接 SSH，选择 **SSH host → Inspect**。查看 **Jetson diagnostics**。在 `orin-nano-dev` 中准备工作区，预览并同步文件，然后选 **Build FP16 engine**。核对主机和摘要后确认。
+3. 依次执行 **Check compatibility → Deploy application → Use sample → Run inference → Verify result**。兼容性检查和推理都会在设备上执行上传的程序。**Use sample** 在此处只选择咖啡照片。切换到 `orin-nano-release`，准备工作区并选择 **Reuse engine**，重复检查、部署和推理。
+
+真机两次独立运行得到相同的杯子（92.3%）和餐桌（73.6%）检测框，复用的 Engine 摘要一致。这是一张图片的功能验证，不能据此判断模型精度或持续帧率。
+
+对于 Project v2，**Device Explorer → SSH user session** 显示当前账号的 systemd 状态。缺少用户会话的专用 root Jetson 满足空闲条件后可手动开启[临时会话](docs/vscode/services.md#jetson-上的用户会话)。**25 分钟到期后服务会停止**，断开 SSH 不会重置计时。长期服务仍需正常登录会话及相应的持久化设置。
+
 ### 检查 JetPack 兼容性
 
 在受信任的 VS Code 窗口运行 **JetAnvil: Open JetAnvil Workspace**，选择 [JetPack 双工程示例](examples/jetpack/jetanvil.workspace.yaml)。打开 **Target → Device Explorer → JetPack compatibility**。
@@ -146,7 +159,7 @@ code --install-extension ./dist/jetanvil-0.2.34.vsix
 2. 用 **JetAnvil: Switch Workspace Profile** 切到 `portable` 查看六组候选。`legacy` 选择 6.0 GA，`modern` 选择 7.2 系列。`conflict` 中两个工程对 CUDA 的要求互斥，离线也能看到 **Incompatible**。
 3. 连接实际目标后点 **Check SSH device**。声明 Jetson 目标的工程会在发布和启动前复查 SSH 主机。版本不兼容或缺少必要证据时，先处理面板中标出的工程和依赖。模拟结果不能授权部署。
 
-[版本目录](docs/registry/compatibility.md)覆盖 17 个 JetPack 版本号，区分 6.0 DP 与 GA，也保留 5.1.5 的两种 L4T。默认组件版本来自 NVIDIA 发布资料。已校验的 Provider 文件证据仍限于 6.2.1。详见[配置、命令行检查与验收](docs/vscode/jetpack.md)。
+[版本目录](docs/registry/compatibility.md)覆盖 17 个 JetPack 版本号，区分 6.0 DP 与 GA，也保留 5.1.5 的两种 L4T。默认组件版本来自 NVIDIA 发布资料。6.2.1 继续使用 DEB 快照。7.2.2 使用[独立文件清单](data/profiles/orin-nano-7.2.2.json)，只复用版本和 SHA-256 均匹配的已装文件。详见[配置、命令行检查与验收](docs/vscode/jetpack.md)。
 
 ### 管理设备上的 APT 依赖
 
@@ -386,7 +399,8 @@ runtime:
 | P2.30 | Registry Expansion | 多版本设备匹配与共享依赖检查 | 0.2.32 |
 | P2.31 | Native Remote Debugging | VS Code 原生 Python、C++ 调试 | 0.2.33 |
 | P2.32 | Workspace Orchestration | 多工程协同启动、健康检查和跨工程联合回滚 | 0.2.34 |
-| P2.33 | Remote Desktop & Application Access | 远程桌面与图形应用访问 | 下一阶段 |
+| P2.32.1 | Jetson Hardware Compatibility | TensorRT 11、用户会话管理和 Orin Nano Super 真机验收 | 0.2.35 |
+| P2.33 | Remote Desktop & Application Access | 远程桌面与图形应用访问 | 暂停 |
 | P2.34 | Container Deployment | Docker、Compose 和容器隔离 | 待开发 |
 | P2.35 | Universal AI Runtime | 通用模型与推理后端适配 | 待开发 |
 | P2.36 | Stability & Release Preparation | 稳定性、资源清理、安装向导与发布准备 | 待开发 |
@@ -551,6 +565,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 | [P2.19 远程终端与进程管理](docs/vscode/processes.md) | 工程终端、启动与停止、手动重启、Python 调试与多工程回环验收 |
 | [P2.20 Device Explorer](docs/vscode/explorer.md) | 同一主机上的多工程视图、发布完整性、运行版本、项目日志与终端切换 |
 | [P2.23 Python 依赖锁定与环境回滚](docs/vscode/python-lock.md) | 版本与摘要、冻结策略、差异预览、独立更新、离线回滚及故障处理 |
+| [0.2.35 真机验收](docs/vscode/orin-super-acceptance.md) · [模型准备工具](examples/yolov8-tensorrt/native/prepare_yolov8n.py) | 设备证据、显式 FP16、双环境构建与推理、临时用户会话 |
 | [0.2.34 工作区编排](docs/vscode/workspace-rollback.md) · [双服务示例](examples/orchestration/jetanvil.workspace.yaml) | 健康检查点、版本对照、联合回滚与失败恢复 |
 | [0.2.33 原生远程调试](docs/vscode/debug.md) · [双工程示例](examples/debug/jetanvil.workspace.yaml) | SSH 调试通道、源码映射、并发会话和故障排查 |
 | [0.2.32 JetPack 兼容性](docs/vscode/jetpack.md) · [数据来源](docs/registry/compatibility.md) | 设备匹配、跨工程版本约束与离线复现 |

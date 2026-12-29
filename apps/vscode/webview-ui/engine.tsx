@@ -4,6 +4,7 @@ import { Chevron, Field, fileSize } from "./ui.tsx";
 
 type Props = {
   engine: EngineView;
+  explicitFp16: boolean;
   host: string;
   busy: boolean;
   send: (message: ViewMessage) => void;
@@ -42,7 +43,7 @@ function EngineResult({ result }: { result: NonNullable<Job["result"]> }) {
   );
 }
 
-export function RemoteEngine({ engine, host, busy, send }: Props) {
+export function RemoteEngine({ engine, explicitFp16, host, busy, send }: Props) {
   const { actions, mode, sourceEnvironment, hint, job } = engine;
   const simulated = mode === "simulation";
   const running = job?.status === "running";
@@ -54,6 +55,10 @@ export function RemoteEngine({ engine, host, busy, send }: Props) {
   const descriptions = {
     build: simulated ? (
       "Create a placeholder engine without running TensorRT."
+    ) : explicitFp16 ? (
+      <>
+        Check explicit FP16 in the synced ONNX model, then build with <code>trtexec --skipInference</code>.
+      </>
     ) : (
       <>
         Compile the synced ONNX model with <code>trtexec --fp16 --skipInference</code>.

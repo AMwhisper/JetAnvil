@@ -75,6 +75,7 @@ import {
   type ServiceControl,
   type ServiceSelection,
 } from "./services.ts";
+import { managerMethods, managerControl, managerStatus, type ManagerControl } from "./user-manager.ts";
 import {
   environmentRequest,
   environmentResolution,
@@ -125,6 +126,7 @@ type Method =
   | RemoteFileMethod
   | ReleaseMethod
   | ServiceMethod
+  | (typeof managerMethods)[number]
   | ProcessMethod
   | "initialize"
   | "device.discover"
@@ -147,7 +149,7 @@ const rpcReasons: Record<number, string> = {
   [-32004]: "Remote workspace is inaccessible or unsafe. Check its ownership and permissions.",
   [-32005]:
     "Remote artifact verification or storage failed. Check workspace status and storage, then preview again.",
-  [-32006]: "Remote filesystem needs O_TMPFILE support and /proc for artifact staging.",
+  [-32006]: "Remote filesystem needs hard links and /proc/self/fd for artifact staging.",
   [-32007]: "Remote engine job rejected. Check the workspace, artifacts and engine source.",
   [-32008]: "TensorRT trtexec is unavailable on the remote device. Check the native installation.",
   [-32009]: "Remote deployment rejected. Check the active workspace, engine and application.",
@@ -183,6 +185,7 @@ const rpcReasons: Record<number, string> = {
   [-32032]:
     "Service dependency is unavailable, invalid or cyclic. Verify the installed services and refresh.",
   [-32033]: "Remove dependent services before removing this service or its health checks.",
+  [-32061]: "Cannot change the temporary user manager. Refresh the session and check active services.",
   [-32034]: "Remote file unavailable, unsafe or changed.",
   [-32035]: "This file already exists. Choose a different name.",
   [-32036]: "Invalid or incomplete transfer, or digest mismatch.",
@@ -361,6 +364,7 @@ function handshake(value: unknown) {
   return {
     projects: projectMethods.every((method) => methods.includes(method)),
     files: remoteFileMethods.every((method) => methods.includes(method)),
+    manager: managerMethods.every((method) => methods.includes(method)),
     services: serviceMethods.every((method) => methods.includes(method)),
     recovery: recoveryMethods.every((method) => methods.includes(method)),
     releases: releaseMethods.every((method) => methods.includes(method)),
@@ -454,6 +458,8 @@ type Pending = {
 function interruptedWrite(method: Method | undefined, job: JobKind | "project" | undefined) {
   if (method === "files.commit")
     return "File transfer state is unknown. Check the destination before retrying.";
+  if (method === "session.control")
+    return "SSH user session state is unknown. Refresh Device Explorer before retrying.";
   if (method === "service.install" || method === "service.control")
     return "Remote service state is unknown. Refresh the service status before retrying.";
   if (method === "environment.install")
@@ -495,6 +501,7 @@ export class SSHConnection {
   #projects = false;
   #files = false;
   #releases = false;
+  #manager = false;
   #services = false;
   #recovery = false;
   #inspection = false;
@@ -540,6 +547,7 @@ export class SSHConnection {
     const capabilities = await this.#request("initialize", { protocolVersion: 1 }, handshake, signal);
     this.#projects = capabilities.projects;
     this.#files = capabilities.files;
+    this.#manager = capabilities.manager;
     this.#services = capabilities.services;
     this.#recovery = capabilities.recovery;
     this.#releases = capabilities.projects && capabilities.releases;
@@ -761,6 +769,27 @@ export class SSHConnection {
           channel.#request(method, params, decode, method === "files.abort" ? undefined : lifetime),
         lifetime,
       );
+    } finally {
+      await dispose();
+    }
+  }
+
+  async userManagerStatus(signal?: AbortSignal) {
+    if (!this.#manager) return;
+    const result = await this.#request("session.status", {}, managerStatus, signal);
+    if (signal?.aborted) throw canceled();
+    return result;
+  }
+
+  async controlUserManager(input: ManagerControl, signal?: AbortSignal) {
+    if (signal?.aborted) throw canceled();
+    if (!this.connected || !this.#manager) throw Error("SSH user session controls are unavailable.");
+    const request = managerControl(input);
+    const { channel, lifetime, dispose } = this.#session("user-manager", signal);
+    try {
+      await channel.connect(lifetime);
+      if (!channel.#manager) throw Error("SSH user session controls are unavailable.");
+      return await channel.#request("session.control", request, managerStatus, lifetime);
     } finally {
       await dispose();
     }
@@ -1198,6 +1227,7 @@ export class SSHConnection {
             method === "project.inspect" ||
             method === "project.history" ||
             method === "service.status" ||
+            method === "session.status" ||
             (this.#sessions.size && method.startsWith("project."))
           )
             return;
@@ -1246,6 +1276,7 @@ export class SSHConnection {
               "project.inspect",
               ...releaseMethods,
               "workspace.verify",
+              "session.control",
               "service.install",
               "service.control",
               "project.begin",

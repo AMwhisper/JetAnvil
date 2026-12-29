@@ -77,4 +77,5 @@ export type {
   ServiceControl,
   ServiceLogs,
 } from "./services.ts";
+export type { ManagerControl, ManagerStatus } from "./user-manager.ts";
 export type { WorkspacePin, WorkspaceMember } from "./workspace-recovery.ts";

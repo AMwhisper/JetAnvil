@@ -7,6 +7,7 @@ import { JetPackCompatibility } from "./jetpack.tsx";
 import { PythonEnvironment } from "./environment.tsx";
 import { PortForwarding } from "./forwarding.tsx";
 import { DeviceMonitor } from "./monitor.tsx";
+import { UserManager } from "./user-manager.tsx";
 import { ServiceGroup } from "./orchestration.tsx";
 import { processPhases as phases, serviceBadge, serviceRunning } from "../src/protocol.ts";
 import { active, phaseTone, sessionTitle } from "./project-process.tsx";
@@ -617,6 +618,9 @@ export function DeviceExplorer({
             disabled={disabled}
             send={send}
           />
+        )}
+        {connected && explorer.userManager && (
+          <UserManager manager={explorer.userManager} disabled={disabled} send={send} />
         )}
         {connected && (
           <ServiceGroup explorer={explorer} disabled={disabled} dirty={state.dirty} send={send} />

@@ -1,3 +1,4 @@
+import { parseObservation, sameJetsonProfile, type DeviceReport } from "@jetanvil/core";
 import { basename, relative } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -11,7 +12,7 @@ import type { ArtifactView, ViewState } from "./protocol.ts";
 
 export type EngineWork = {
   request: EngineRequest;
-  local: { target: WorkspaceParams; sources: ArtifactSource[] };
+  local: { target: WorkspaceParams; sources: ArtifactSource[]; profile?: DeviceReport };
 };
 
 // Reuse checks the parent's synchronized files. An unrelated local release
@@ -21,8 +22,14 @@ export async function recheckInputs(
   root: string,
   work: EngineWork,
   signal: AbortSignal,
+  build = false,
 ) {
   const { local, request } = work;
+  if (local.profile) {
+    const host = parseObservation(await client.inspect("local", signal), "local");
+    if (!sameJetsonProfile(local.profile, host, build))
+      throw Error("Jetson hardware or installed dependencies changed. Inspect the SSH host again.");
+  }
   const fresh = await new FileTransport(client, root).preview(local.target, local.sources, signal);
   if (!fresh.current || !isDeepStrictEqual(fresh.files, request.files))
     throw new Error("Artifacts changed. Preview and sync the source files again.");

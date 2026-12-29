@@ -3,6 +3,7 @@ import { ArtifactSync } from "./artifacts.tsx";
 import { RemoteDeployment } from "./deployment.tsx";
 import { RemoteEngine } from "./engine.tsx";
 import { isActive } from "./execution.tsx";
+import { JetsonDiagnostics } from "./hardware.tsx";
 import { bytes, Chevron, Field } from "./ui.tsx";
 
 type Props = { state: ViewState; send: (message: ViewMessage) => void };
@@ -131,6 +132,7 @@ function Snapshot({ report, host }: { report: DeviceReport; host?: string }) {
           </div>
         ))}
       </dl>
+      <JetsonDiagnostics probe={report.jetson} />
       {report.warnings.length > 0 && (
         <div className="warnings">
           <strong className="warning">Inspection notes</strong>
@@ -462,7 +464,13 @@ function RemoteFolder({ state, send }: Props) {
         />
       )}
       {ready && canStage && !state.dirty && ssh.engine && (
-        <RemoteEngine engine={ssh.engine} host={ssh.host} busy={busy} send={send} />
+        <RemoteEngine
+          engine={ssh.engine}
+          explicitFp16={state.preview?.report?.jetson?.tool?.precisionMode === "explicit-fp16"}
+          host={ssh.host}
+          busy={busy}
+          send={send}
+        />
       )}
       {ready && canStage && !state.dirty && ssh.deployment && (
         <RemoteDeployment

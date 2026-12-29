@@ -2,6 +2,14 @@
 
 在 **Target → Device Explorer** 选中一个工作区成员，打开 **Background service**。适合无需终端输入、以前台进程方式持续运行的 Python 程序或预编译可执行文件。需要输入、断点或单步时，用[交互终端和调试器](processes.md)。
 
+## Jetson 上的用户会话
+
+0.2.35 起，**Device Explorer → SSH user session** 先检查当前账号的用户管理器。在缺少登录环境变量时，Runner 仅在核实运行目录和 systemd 私有 socket 的归属与权限后尝试重连。普通账号请使用正常的 systemd 登录会话。
+
+专用 Jetson 上的 root 账号若没有现有管理器、运行目录、登录会话或 lingering，可手动确认 **Start temporary session**。管理器只引导 `basic.target`。断开 SSH 后倒计时继续，**25 分钟到期时会停止整个临时会话及其服务**。临时会话内禁用自启动设置和 lingering。操作不修改 PAM 或 SSH 配置。
+
+重连后点 **Refresh session**，停止应用并移除测试服务，再点 **End temporary session**。除管理器本身的 `init.scope` 外，其他运行中的服务和 scope 会阻止提前结束。调用标识或回执不匹配时，JetAnvil 拒绝接管。部署需要长期运行的服务前，请先配置正常的用户管理器。参见[真机验收记录](orin-super-acceptance.md)。
+
 ## 先试一个心跳服务
 
 1. [安装扩展](../../README.md#在-vs-code-里离线试用)。在受信任的 VS Code 窗口中打开本仓库，执行 **JetAnvil: Select Project Configuration**，选择 [examples/services/jetanvil.yaml](../../examples/services/jetanvil.yaml)。连接已核验主机密钥的 Linux SSH 账号。目标端需有 `/usr/bin/python3` 3.10+，当前账号能访问 systemd 用户管理器。

@@ -461,7 +461,7 @@ it("detects a corrupted remote blob and repairs only that role after a fresh pre
 
 it.each([
   [-32005, /verification or storage/],
-  [-32006, /O_TMPFILE/],
+  [-32006, /hard links/],
 ] as const)(
   "sanitizes staging error %i without replaying or aborting an already rejected transaction",
   async (code, reason) => {

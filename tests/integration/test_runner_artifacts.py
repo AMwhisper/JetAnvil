@@ -261,14 +261,67 @@ def test_concurrent_publication_rejects_outdated_transaction(tmp_path):
         assert second(STATUS, request)["needed"] == ["application"]
 
 
-def test_missing_anonymous_staging_support_returns_specific_error(tmp_path):
-    # Emulate a Linux host without O_TMPFILE support inside the isolated child.
-    unsupported = {**BUNDLE, "runner": 'import os\nif hasattr(os, "O_TMPFILE"):\n    del os.O_TMPFILE\n'
-                   + BUNDLE["runner"]}
+# Some Jetson images use overlayfs. Emulate EOPNOTSUPP only for O_TMPFILE.
+OVERLAY = {**BUNDLE, "runner": """
+import os, errno
+original_open = os.open
+def overlay_open(path, flags, *args, **kwargs):
+    if flags & os.O_TMPFILE == os.O_TMPFILE:
+        raise OSError(errno.EOPNOTSUPP, 'overlay')
+    return original_open(path, flags, *args, **kwargs)
+os.open = overlay_open
+""" + BUNDLE["runner"]}
+
+
+def test_overlay_publication_and_cleanup(tmp_path):
     params = workspace(RELEASE)
-    with session(tmp_path, unsupported) as call:
+    request = plan(params, PACKAGE)
+    folder = tmp_path / BASE / RELEASE / "inputs/objects"
+    with session(tmp_path, OVERLAY) as call:
         call(PREPARE, params)
-        token = call(BEGIN, plan(params, PACKAGE))["token"]
-        call(CHUNK, chunk(token, "application", APP), -32006)
-        call(COMMIT, {"token": token}, -32005)
-        assert not list((tmp_path / BASE / RELEASE / "inputs/objects").iterdir())
+        pending = upload(call, request, PACKAGE, list(PACKAGE))
+        files = list(folder.iterdir())
+        assert len(files) == 2 and all(p.name.startswith(".pending-") for p in files)
+        assert all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in files)
+        call(ABORT, pending)
+        assert not list(folder.iterdir())
+        bad = upload(call, request, {**PACKAGE, "application": b"X" * len(APP)}, list(PACKAGE))
+        call(COMMIT, bad, -32005)
+        assert not list(folder.iterdir())
+        upload(call, request, PACKAGE, list(PACKAGE))
+    assert not list(folder.iterdir())
+    with session(tmp_path, OVERLAY) as call:
+        assert call(COMMIT, upload(call, request, PACKAGE, list(PACKAGE)))["current"]
+        assert {p.name for p in folder.iterdir()} == {f["sha256"] for f in request["files"]}
+        assert all(p.stat().st_nlink == 1 for p in folder.iterdir())
+
+
+def test_overlay_rejects_linked_stage(tmp_path):
+    params = workspace(RELEASE)
+    request = plan(params, PACKAGE)
+    folder = tmp_path / BASE / RELEASE / "inputs/objects"
+    with session(tmp_path, OVERLAY) as call:
+        call(PREPARE, params)
+        pending = upload(call, request, PACKAGE, list(PACKAGE))
+        for p in folder.iterdir():
+            os.link(p, tmp_path / p.name)
+        call(COMMIT, pending, -32005)
+        assert not list(folder.iterdir())
+        assert not (folder.parent / "artifacts.json").exists()
+
+
+def test_overlay_stage_replacement_preserves_foreign_file_and_fails_closed(tmp_path):
+    params = workspace(RELEASE)
+    request = plan(params, PACKAGE)
+    folder = tmp_path / BASE / RELEASE / "inputs/objects"
+    with session(tmp_path, OVERLAY) as call:
+        call(PREPARE, params)
+        pending = upload(call, request, PACKAGE, list(PACKAGE))
+        paths = set(folder.iterdir())
+        for path in paths:
+            path.rename(tmp_path / path.name)
+            path.write_bytes(b"foreign file")
+        call(COMMIT, pending, -32005)
+        assert set(folder.iterdir()) == paths
+        assert all(p.read_bytes() == b"foreign file" for p in paths)
+        assert not (folder.parent / "artifacts.json").exists()

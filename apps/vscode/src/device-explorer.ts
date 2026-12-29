@@ -4,7 +4,7 @@ import { serviceRunning } from "./protocol.ts";
 import { ReleaseHistory } from "./release-history.ts";
 import { destination } from "@jetanvil/discovery/deployment";
 import type { ProjectDocument } from "@jetanvil/core";
-import type { ProjectPlan, SSHConnection, VerifiedRelease } from "@jetanvil/controller";
+import type { ManagerStatus, ProjectPlan, SSHConnection, VerifiedRelease } from "@jetanvil/controller";
 import type { Catalog } from "./foundation.ts";
 import type { ProjectSessions } from "./processes.ts";
 import type { ExplorerRow, ExplorerView } from "./protocol.ts";
@@ -30,6 +30,8 @@ const count = (n: number, label: string) => n + " " + label + (n === 1 ? "" : "s
 /** One authenticated host and one workspace. Inspection never grants deployment or launch approval. */
 export class DeviceExplorer {
   group?: ServiceGroup;
+  manager?: ManagerStatus;
+  private expiresAt?: number;
   private projects = new Map<string, Project>();
   private selected = "";
   private pin?: string;
@@ -92,6 +94,7 @@ export class DeviceExplorer {
   }
 
   reset() {
+    this.manager = undefined;
     this.leave();
     if (this.group) {
       this.group.checkpoint.reset();
@@ -139,6 +142,8 @@ export class DeviceExplorer {
     this.group?.checkpoint.discard();
     this.error = undefined;
     const scope = this.projects;
+    const manager = await client.userManagerStatus?.(signal);
+    const observedAt = Date.now();
     const results = new Map<Project, Observation>();
     const histories = new Map<Project, ReleaseHistory>();
     const services = new Map<Project, BackgroundService>();
@@ -177,6 +182,9 @@ export class DeviceExplorer {
     }
     signal.throwIfAborted();
     if (scope !== this.projects || !client.connected) return;
+    this.manager = manager;
+    this.expiresAt =
+      manager?.remainingSeconds == null ? undefined : observedAt + manager.remainingSeconds * 1000;
     for (const [project, observed] of results) {
       const before = project.observed;
       project.observed = observed;
@@ -327,6 +335,7 @@ export class DeviceExplorer {
       if (connected) {
         if (service) {
           row.service = { ...service.view };
+          if (this.manager?.state === "temporary") row.service.temporary = true;
           if (this.selected !== row.key) delete row.service.logs;
         }
         if (history) row.history = { ...history.view };
@@ -339,9 +348,14 @@ export class DeviceExplorer {
     }
     if (connected) decorateInstalled(rows);
     const logKey = this.pin ?? this.selected;
+    const { token: _token, ...manager } = this.manager ?? {};
     const logs = connected ? this.sessions.logs.read(logKey) : { events: [] };
     return {
       rows,
+      userManager:
+        connected && this.manager
+          ? ({ ...manager, expiresAt: this.expiresAt } as ExplorerView["userManager"])
+          : undefined,
       orchestration: connected ? this.group?.view(rows) : undefined,
       selected: this.selected,
       logKey,

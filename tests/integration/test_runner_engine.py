@@ -5,10 +5,12 @@ import os
 import re
 import stat
 from hashlib import sha256
+from types import SimpleNamespace
 
 import pytest
 
-from test_runner_artifacts import COMMIT, PACKAGE, plan, session, upload
+from test_runner import runner
+from test_runner_artifacts import COMMIT, OVERLAY, PACKAGE, plan, session, upload
 from test_runner_workspace import BASE, BUNDLE, DEV, KEY, PREPARE, RELEASE
 
 START = "engine.start"
@@ -64,10 +66,11 @@ def finish(call, params, *, failed=False):
     return result, logs
 
 
-def test_simulation_cache_revalidation_and_release_copy(tmp_path):
+@pytest.mark.parametrize("bundle", [BUNDLE, OVERLAY], ids=["anonymous", "overlay"])
+def test_simulation_cache_revalidation_and_release_copy(tmp_path, bundle):
     dev = tmp_path / BASE / DEV
     release = tmp_path / BASE / RELEASE
-    with session(tmp_path) as call:
+    with session(tmp_path, bundle) as call:
         build = prepare(call)
         result, events = finish(call, build)
         assert any(e["stream"] == "stdout" and "Simulation" in e["text"] for e in events)
@@ -174,16 +177,16 @@ def test_reuse_rejects_cross_mode_invalid_source_and_incompatible_target(tmp_pat
         assert not list((tmp_path / BASE / RELEASE / "build").iterdir())
 
 
-def fake_native(home, behavior):
+def fake_native(home, behavior, *, explicit=False):
     """Substitute a fixed test binary and platform probe in this child only."""
     executable = home / "test-trtexec"
     executable.write_text(f"""#!/usr/bin/python3 -I
 import os, sys, time
 from pathlib import Path
-assert len(sys.argv) == 5
+assert len(sys.argv) == {4 if explicit else 5}
 assert sys.argv[1].startswith("--onnx=/proc/self/fd/")
-assert sys.argv[2] == "--fp16" and sys.argv[4] == "--skipInference"
-assert sys.argv[3].startswith("--saveEngine=/proc/self/fd/")
+assert sys.argv[2:-2] == {[] if explicit else ['--fp16']} and sys.argv[-1] == "--skipInference"
+assert sys.argv[-2].startswith("--saveEngine=/proc/self/fd/")
 assert Path(sys.argv[1].split("=", 1)[1]).read_bytes() == {FILES['model']!r}
 assert sys.stdin.read() == "" and "HOME" not in os.environ
 Path({str(home / 'pid')!r}).write_text(str(os.getpid()))
@@ -201,12 +204,89 @@ if behavior == "verbose":
     for line in range(3000):
         print("step", line)
 if behavior != "empty":
-    Path(sys.argv[3].split("=", 1)[1]).write_bytes(b"fixture engine")
+    Path(sys.argv[-2].split("=", 1)[1]).write_bytes(b"fixture engine")
 """)
     executable.chmod(0o700)
-    overrides = f"TRTEXEC = {str(executable)!r}\nengine_tool = lambda mode: 'e' * 64\n"
+    tool = {"path": str(executable), "version": "11.4.1.31-1+cuda13.4" if explicit else "10.3.0.30-1+cuda12.5",
+            "precisionMode": "explicit-fp16" if explicit else "fp16-flag"}
+    overrides = f"engine_tool = lambda mode: ('e' * 64, {tool!r})\n"
+    if explicit:
+        # Substitute only the SDK. The production graph checks run in a real
+        # isolated child with the same pinned descriptor as the test builder.
+        sdk = f"""
+from types import SimpleNamespace as Obj
+assert sys.flags.isolated and sys.flags.dont_write_bytecode
+assert open(sys.argv[1], 'rb').read() == {FILES['model']!r}
+assert sys.argv[2] == "11.4.1.31"
+case = {behavior!r}
+class Logger:
+    ERROR = 3
+    def __init__(self, level): pass
+half = Obj(dtype="half")
+full = Obj(dtype="float")
+conv = Obj(type="conv", get_input=lambda i: full if case == 'fp32' else half,
+           get_output=lambda i: full if case == 'mixed' else half)
+net = Obj(num_inputs=1, num_outputs=1, num_layers=2,
+          get_input=lambda i: half if case == 'io' else full, get_output=lambda i: full,
+          get_layer=lambda i: conv if i and case != 'casts' else Obj(type="cast"))
+trt = Obj(__version__="11.4.1.30" if case == 'mismatch' else "11.4.1.31",
+          Logger=Logger, Builder=lambda _: Obj(create_network=lambda _: net),
+          OnnxParser=lambda n,l: Obj(parse_from_file=lambda path: path==sys.argv[1] and case != 'parse'),
+          DataType=Obj(FLOAT="float", HALF="half"),
+          LayerType=Obj(CONVOLUTION="conv", MATRIX_MULTIPLY="matmul"))
+"""
+        overrides += f"EXPLICIT_FP16_PROBE = EXPLICIT_FP16_PROBE.replace('import tensorrt as trt', {sdk!r})\n"
     marker = 'if __name__ == "__main__":'
     return {**BUNDLE, "runner": BUNDLE["runner"].replace(marker, overrides + marker)}
+
+
+@pytest.mark.parametrize("major", ["10", "11"])
+def test_selects_package_owned_tool_and_matching_parser(monkeypatch, major):
+    version = "11.4.1.31-1+cuda13.4" if major == "11" else "10.3.0.30-1+cuda12.5"
+    path = "/usr/bin/trtexec" if major == "11" else "/usr/src/tensorrt/bin/trtexec"
+    names = ["libnvinfer-bin", "libnvinfer" + major, "libnvonnxparsers" + major]
+    if major == "11":
+        names.append("python3-libnvinfer")
+    installed = [{"packageName": name, "packageVersion": version, "architecture": "arm64"} for name in names]
+    tool = SimpleNamespace(st_uid=0, st_mode=stat.S_IFREG | 0o755)
+    files = [path]
+    monkeypatch.setattr(runner, "query", lambda args: "\n".join(files))
+    monkeypatch.setattr(runner, "digest", lambda _: FINGERPRINT)
+    monkeypatch.setattr(runner, "os", SimpleNamespace(stat=lambda *args, **kwargs: tool,
+                                                     access=lambda *_: True, X_OK=os.X_OK))
+    assert runner.tensorrt_tool(installed) == {
+        "path": path, "version": version, "sha256": FINGERPRINT,
+        "precisionMode": "explicit-fp16" if major == "11" else "fp16-flag",
+    }
+    for index in range(len(names)):
+        assert runner.tensorrt_tool(installed[:index] + installed[index+1:]) is None
+    for change in ({"packageVersion": "9.9"}, {"architecture": "amd64"}):
+        assert runner.tensorrt_tool(installed[:-1] + [{**installed[-1], **change}]) is None
+    tool.st_uid = 1000
+    assert runner.tensorrt_tool(installed) is None
+    tool.st_uid, tool.st_mode = 0, stat.S_IFREG | 0o775
+    assert runner.tensorrt_tool(installed) is None
+    tool.st_mode = stat.S_IFLNK | 0o755
+    assert runner.tensorrt_tool(installed) is None
+    tool.st_mode = stat.S_IFREG | 0o755
+    files.clear()
+    assert runner.tensorrt_tool(installed) is None
+
+
+@pytest.mark.parametrize("behavior", ["success", "fp32", "mixed", "io", "casts", "parse", "mismatch"])
+def test_trt11_requires_typed_compute_before_invoking_builder(tmp_path, behavior):
+    with session(tmp_path, fake_native(tmp_path, behavior, explicit=True)) as call:
+        request = prepare(call, mode="native")
+        result, logs = finish(call, request, failed=behavior != "success")
+        if behavior != "success":
+            assert "explicit FP16 ONNX" in result
+            assert not (tmp_path / "pid").exists()
+            assert not list((tmp_path / BASE / DEV / "build").iterdir())
+            return
+        assert any("Verified 1 FP16" in event["text"] for event in logs)
+        assert finish(call, request)[0]["cached"]
+        reuse = prepare(call, "reuse", mode="native", origin=result["sha256"])
+        assert finish(call, reuse)[0]["sha256"] == result["sha256"]
 
 
 @pytest.mark.parametrize("behavior", ["success", "exit", "empty", "timeout"])

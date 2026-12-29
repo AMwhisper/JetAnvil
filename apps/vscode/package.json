@@ -3,7 +3,7 @@
   "license": "MIT",
   "displayName": "JetAnvil",
   "description": "Build, deploy and debug Python and C++ on Jetson over SSH. Start services together, check health and roll back workspace releases in Device Explorer.",
-  "version": "0.2.34",
+  "version": "0.2.35",
   "private": true,
   "publisher": "jetanvil",
   "engines": {

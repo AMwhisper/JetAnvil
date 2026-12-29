@@ -77,6 +77,11 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
       if (isProjectKey(key) && typeof id === "string" && /^[a-f0-9]{16}$/.test(id)) return { type, key, id };
       break;
     }
+    case "userManager": {
+      const { action } = raw as Record<string, unknown>;
+      if (action === "start" || action === "stop" || action === "refresh") return { type, action };
+      break;
+    }
     case "orchestrationAction": {
       const action = orchestrationActions.find((key) => key === (raw as Record<string, unknown>).action);
       if (action) return { type, action };

@@ -1,3 +1,5 @@
+import { validProbe, type JetsonProbe } from "./jetson.ts";
+import { installedRelease, matchesInstalledProfile, providerFiles } from "./orin-runtime.ts";
 import { isInstalledPackage, type Device, type InstalledPackage } from "./device.ts";
 import type { Project } from "./project.ts";
 import type { Registry } from "./registry.ts";
@@ -5,6 +7,7 @@ import type { Resolver } from "./resolver.ts";
 import { canonicalL4T, jetPackVersion } from "./jetpack-version.ts";
 
 export type Observation = {
+  jetson?: JetsonProbe;
   deviceId: "local" | "orin-sample";
   capturedAt: string;
   architecture: string;
@@ -104,6 +107,8 @@ export function parseObservation(value: unknown, expected: Observation["deviceId
     !/^[a-z0-9][a-z0-9-]*$/.test(raw.architecture) ||
     (raw.mode !== "native" && raw.mode !== "container") ||
     [raw.os, raw.model, raw.jetpack, raw.l4t].some((s) => s !== undefined && !text(s)) ||
+    (raw.jetson !== undefined &&
+      (expected !== "local" || raw.architecture !== "arm64" || !validProbe(raw.jetson))) ||
     !list(raw.compatible) ||
     !list(raw.warnings) ||
     (raw.inventory !== "complete" && raw.inventory !== "partial") ||
@@ -122,6 +127,7 @@ export function parseObservation(value: unknown, expected: Observation["deviceId
           "mode",
           "model",
           "compatible",
+          "jetson",
           "os",
           "jetpack",
           "l4t",
@@ -216,6 +222,48 @@ function capabilities(registry: Registry, device: Device): ProviderObservation[]
   return rows.sort((a, b) => a.capability.localeCompare(b.capability));
 }
 
+/** Refresh only the profile evidence relevant to the selected path. A change
+ * in user session or available memory does not invalidate a GPU build. */
+export function sameJetsonProfile(report: DeviceReport, fresh: Observation, build: boolean) {
+  const { l4t, explicit, conflict, bspConflict, core } = releaseEvidence(fresh);
+  const module = orinNanoModule(fresh);
+  const tool = fresh.jetson?.tool;
+  if (
+    !report.jetson ||
+    !fresh.jetson ||
+    !module ||
+    fresh.deviceId !== "local" ||
+    fresh.mode !== "native" ||
+    fresh.inventory !== "complete" ||
+    fresh.architecture !== "arm64" ||
+    fresh.model !== report.model ||
+    module.nominalMemoryMiB !== report.nominalMemoryMiB ||
+    !core ||
+    conflict ||
+    bspConflict ||
+    l4t !== report.l4t ||
+    (explicit && explicit !== report.jetpack) ||
+    fresh.jetson.ubuntu !== report.jetson.ubuntu ||
+    fresh.jetson.kernel !== report.jetson.kernel
+  )
+    return false;
+  if (
+    build &&
+    (!tool ||
+      tool.path !== report.jetson.tool?.path ||
+      tool.version !== report.jetson.tool.version ||
+      tool.sha256 !== report.jetson.tool.sha256 ||
+      tool.precisionMode !== report.jetson.tool.precisionMode)
+  )
+    return false;
+  const files = providerFiles(fresh);
+  return files.every(
+    (row) =>
+      (!build && row.capability !== "cuda.runtime" && row.capability !== "tensorrt.runtime") ||
+      row.state === "verified",
+  );
+}
+
 /** Reuse one inventory for every environment. Report the full-environment
  * resolution separately from any narrower task preview. */
 export function assessObservation(
@@ -237,7 +285,10 @@ export function assessObservation(
     mode,
   };
   // JetPack 6.0 GA and DP share a version. Only the platform claim distinguishes them.
-  const releases = registry.releasesFor(platform).filter((id) => !explicit || id.split(":")[3] === explicit);
+  const measured = raw.deviceId === "local" && raw.jetson ? installedRelease(platform) : undefined;
+  const releases = (measured ? [measured] : registry.releasesFor(platform)).filter(
+    (id) => !explicit || id.split(":")[3] === explicit,
+  );
   const releaseRef =
     conflict || bspConflict ? "release:conflict" : releases.length === 1 ? releases[0]! : "release:unknown";
   const jetpack = explicit ?? releaseRef.split(":")[3];
@@ -258,6 +309,7 @@ export function assessObservation(
   if (compatible) warnings.push("Engine compatibility is assumed for the bundled YOLOv8 sample only.");
   const device: Device = {
     source: simulated ? "simulated" : "observed",
+    ...(raw.jetson && { jetson: raw.jetson }),
     target: { ...platform, releaseRef },
     memoryMiB: module?.nominalMemoryMiB ?? memoryMiB,
     freeBytes,
@@ -334,7 +386,8 @@ export function assessObservation(
       packageCount: installed.length,
       warnings,
       environments,
-      capabilities: capabilities(registry, device),
+      ...(raw.jetson && { jetson: raw.jetson }),
+      capabilities: matchesInstalledProfile(device) ? providerFiles(device) : capabilities(registry, device),
     },
   };
 }

@@ -12,6 +12,7 @@ import pytest
 
 from test_runner_artifacts import session
 from test_runner_project import COMMIT, SECOND, plan, upload
+from test_runner_workspace import BUNDLE
 
 START = "process.start"
 POLL = "process.poll"
@@ -137,7 +138,7 @@ def test_preserves_final_large_and_binary_output(tmp_path):
         assert state["exitCode"] == 0 and out == b"\xff" * 152000
 
 
-def test_leader_exit_reaps_background_writer_and_drains_output(tmp_path):
+def test_leader_exit_reaps_background_writer_and_drains_output(tmp_path, process_bundle):
     entry = b"""import os, sys, time
 child = os.fork()
 if child:
@@ -149,7 +150,7 @@ while True:
     os.write(1, b'x' * 4096)
 """
     request = launch(tmp_path, {"src/app.py": entry})
-    with session(tmp_path) as call:
+    with session(tmp_path, process_bundle) as call:
         state, output = read(call, call(START, request))
         assert state["exitCode"] == 13
         child = int(re.search(rb"child (\d+) ready", output)[1])
@@ -246,28 +247,52 @@ def test_every_launch_revalidates_the_entire_release(tmp_path, drift):
         call(START, request, -32016)
 
 
+@pytest.fixture(params=["native", "missing-children"])
+def process_bundle(request):
+    if request.param == "native":
+        return BUNDLE
+    # Simulate kernels without CONFIG_PROC_CHILDREN in the real SSH bootstrap.
+    # Leave subreaping, process discovery, wait and signal delivery intact.
+    source = BUNDLE["runner"]
+    marker = source.index("def process_children_file()")
+    body = source.index("\n", marker) + 1
+    return {**BUNDLE, "runner": source[:body] + "    return Path('/proc/self/no-children')\n" + source[body:]}
+
+
 @pytest.mark.parametrize("end", ["stop", "eof", signal.SIGTERM, signal.SIGHUP])
-def test_disconnect_reaps_detached_descendants_and_releases_lock(tmp_path, end):
-    entry = b"""import os, signal, subprocess, sys, time
+def test_disconnect_reaps_detached_descendants_and_releases_lock(tmp_path, end, process_bundle):
+    entry = b"""import ctypes, os, signal, time
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
-child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True)
-print('runner', os.getppid(), 'child', child.pid, 'ready')
+runner = os.getppid()
+if not os.fork():
+    os.setsid()
+    # PR_SET_NAME exercises /proc/<pid>/stat parsing with an embedded closing parenthesis.
+    assert ctypes.CDLL(None).prctl(15, b'job) with space', 0, 0, 0) == 0
+    print('runner', runner, 'child', os.getpid(), 'ready')
 time.sleep(60)
 """
     request = launch(tmp_path, {"src/app.py": entry})
-    with session(tmp_path) as call:
-        start = call(START, request)
-        _, output = read(call, start, b"ready")
-        runner, child = map(int, re.search(rb"runner (\d+) child (\d+) ready", output).groups())
-        if end == "stop":
-            stop(call, start)
-        elif end != "eof":
-            assert str(runner) in Path(f"/proc/self/task/{os.getpid()}/children").read_text().split()
-            os.kill(runner, end)
-    assert not Path(f"/proc/{start['pid']}").exists()
-    assert not Path(f"/proc/{child}").exists()
-    with session(tmp_path) as call:
-        stop(call, call(START, request))
+    other = launch(tmp_path, project=SECOND)
+    with session(tmp_path, process_bundle) as peer:
+        unrelated = peer(START, other)
+        read(peer, unrelated, b"ready")
+        with session(tmp_path, process_bundle) as call:
+            start = call(START, request)
+            _, output = read(call, start, b"ready")
+            runner, child = map(int, re.search(rb"runner (\d+) child (\d+) ready", output).groups())
+            assert os.getsid(child) == child
+            if end == "stop":
+                stop(call, start)
+            elif end != "eof":
+                # Confirm a live child of this test without depending on procfs children.
+                assert os.waitid(os.P_PID, runner, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None
+                os.kill(runner, end)
+        assert not Path(f"/proc/{start['pid']}").exists()
+        assert not Path(f"/proc/{child}").exists()
+        with session(tmp_path, process_bundle) as call:
+            stop(call, call(START, request))
+        read(peer, unrelated, b"received alive", b"alive\n")
+        stop(peer, unrelated)
 
 
 def test_standalone_runner_has_no_process_capability(tmp_path):
