@@ -16,23 +16,22 @@ export async function prepareProjects(
   builds,
   ros2,
   apt,
+  registry,
 ) {
   if (roots.length !== 2 || !/\/jetanvil-loopback-[^/]+\/remote-home$/.test(remote))
     throw Error("Use the isolated SSH test with exactly two project roots.");
   const projects = {};
   const counts = {};
+  const target = registry
+    ? { hardware: "jetson-orin-nano-series", architecture: "arm64", minMemoryMiB: 8192 }
+    : { architecture: process.arch === "arm64" ? "arm64" : "amd64" };
   for (const [index, root] of roots.entries()) {
     const key = index ? "second" : "first";
     const dir = join(workspace, key);
     const report = await discoverProject(root);
     let config = draftProject(report, serviceIds?.[index] ?? randomUUID());
     config.environment = "orin-nano-dev";
-    config.target = {
-      hardware: "jetson-orin-nano-series",
-      jetpack: "6.2.1",
-      l4t: "36.4.4",
-      architecture: "arm64",
-    };
+    config.target = { ...target };
     config.deployment = index
       ? { mode: "direct", directory: join(remote, "custom projects", "second") }
       : { mode: "managed" };
@@ -106,6 +105,7 @@ export async function prepareProjects(
       config.debug = { type: "pdb", mode: "launch", terminal: true };
     }
     if (apt) config = configureApt(config, index, apt);
+    if (registry) config = configureRegistry(config, index);
     writeFileSync(join(dir, "jetanvil.yaml"), JSON.stringify(config));
   }
   const checks = { intervalSeconds: 1, timeoutSeconds: 20, retries: 2 };
@@ -126,9 +126,13 @@ export async function prepareProjects(
       version: 1,
       workspace: { id: randomUUID(), name: "project-check" },
       projects,
-      devices: { edge: { target: { hardware: "jetson-orin-nano-series", minMemoryMiB: 8192 } } },
+      devices: { edge: { target } },
       defaultProfile: "development",
       profiles: {
+        ...(registry && {
+          legacy: { device: "edge", members: { first: "legacy", second: "legacy" } },
+          conflict: { device: "edge", members: { first: "orin-nano-dev", second: "conflict" } },
+        }),
         ...(apt === "private" &&
           Object.fromEntries(
             ["conflict", "readonly", "base"].map((name) => [
@@ -149,6 +153,28 @@ export async function prepareProjects(
     }),
   );
   return counts;
+}
+
+// Review-only SDK declarations for the copied sources. Never run project code.
+function configureRegistry(config, index) {
+  const { version, project, adapters, interfaces, files, deployment, target, environment } = config;
+  const scenario = (jetpack, l4t, range) => ({
+    target: { jetpack, l4t },
+    dependencies: { run: [{ kind: "sdk", name: "cuda", version: range }] },
+  });
+  return {
+    version,
+    project,
+    adapters,
+    interfaces,
+    defaults: { files, deployment, target },
+    defaultEnvironment: environment,
+    environments: {
+      [environment]: scenario("6.2.1", "36.4.4", index ? "<13" : ">=12.6"),
+      legacy: scenario("6.0", "36.3", index ? "<12.3" : ">=12.2"),
+      ...(index && { conflict: scenario("6.2.1", "36.4.4", "<12.6") }),
+    },
+  };
 }
 
 // --builds explicitly opts into running the supplied setup and CMake code.
@@ -198,7 +224,6 @@ function configureBuilds(config, index, selected) {
 // Reviewed APT requirements for disposable copies. Never map imports to system packages by guesswork.
 function configureApt(config, index, mode) {
   const { version, project, adapters, interfaces, files, deployment, target, environment } = config;
-  target.architecture = process.arch === "arm64" ? "arm64" : "amd64";
   const requirement = (name, version) => ({ kind: "apt", name, version });
   const defaults = { target, files, deployment };
   const scenario = (name) => {

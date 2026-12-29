@@ -21,6 +21,9 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   assert.equal(state().foundation.members.length, 2);
   assert.equal(state().ssh.host, "ja-loopback");
   assert.equal(await command("projectDeploy"), undefined);
+  const registryTest =
+    expected.registry && require("./registry.cjs")({ state, command, checks, home, wire, confirm, view });
+  if (registryTest) await registryTest.offline();
   if (expected.builds) {
     assert.equal(state().foundation.alias, "first");
     assert.equal(view().build.status, "ready");
@@ -117,6 +120,7 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
     assert.equal(view().plan, undefined);
     assert.equal(await command("projectDeploy"), undefined);
   }
+  if (registryTest) await registryTest.check(preview);
   if (expected.builds)
     return require("./builds.cjs")({
       waitFor,
@@ -149,6 +153,7 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
     assert.equal(await command("projectDeploy"), undefined);
   }
   if (aptTest) return aptTest.verify();
+  if (registryTest) return registryTest.verify();
   if (expected.echoPort)
     return require("./remote-files.cjs")({
       api,

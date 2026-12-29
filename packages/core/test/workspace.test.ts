@@ -264,6 +264,20 @@ it("checks target equality but intersects minimum memory bounds by taking the la
   expect(config.devices!.edge!.target!.minMemoryMiB).toBe(2048);
 });
 
+it("accepts equivalent BSP IDs and a device-specified developer preview channel", () => {
+  const config = workspace({
+    devices: { edge: { target: { channel: "dp", l4t: "36.2.0" } } },
+    profiles: { prod: { members: { metrics: "default" }, device: "edge" } },
+  });
+  const project = parseProjectDocument(
+    JSON.stringify({ ...sample.get("metrics")!.source, target: { l4t: "36.2", jetpack: "6.0" } }),
+  );
+  const result = resolveWorkspace(config, new Map([["metrics", project]]));
+  expect(result.issues).toEqual([]);
+  expect(result.target).toMatchObject({ l4t: "36.2", channel: "dp" });
+  expect(config.devices!.edge!.target!.l4t).toBe("36.2.0");
+});
+
 it("reports candidates without binding implicitly or inventing a start order", () => {
   const result = resolveWorkspace(workspace(), sample);
   expect(result.ok).toBe(false);

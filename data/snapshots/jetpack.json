@@ -1,0 +1,347 @@
+{
+  "schemaVersion": 1,
+  "parentSnapshotId": "registry:sha256:975b10a91f0106f9a170d2ac60abb2cce11334c27b6f29671ea6ec20b118b4b6",
+  "releases": [
+    {
+      "jetpack": "5.1.1",
+      "channel": "ga",
+      "l4t": "35.3.1",
+      "hardware": [
+        "jetson-agx-orin-series",
+        "jetson-agx-xavier-series",
+        "jetson-orin-nano-series",
+        "jetson-orin-nx-series",
+        "jetson-xavier-nx-series"
+      ],
+      "ubuntu": "20.04",
+      "components": {
+        "cuda": "11.4",
+        "tensorrt": "8.5",
+        "cudnn": "8.6"
+      },
+      "source": "https://developer.nvidia.com/embedded/jetpack-sdk-511"
+    },
+    {
+      "jetpack": "5.1.2",
+      "channel": "ga",
+      "l4t": "35.4.1",
+      "hardware": [
+        "jetson-agx-orin-series",
+        "jetson-agx-xavier-series",
+        "jetson-orin-nano-series",
+        "jetson-orin-nx-series",
+        "jetson-xavier-nx-series"
+      ],
+      "ubuntu": "20.04",
+      "components": {
+        "cuda": "11.4",
+        "tensorrt": "8.5",
+        "cudnn": "8.6"
+      },
+      "source": "https://developer.nvidia.com/embedded/jetpack-sdk-512"
+    },
+    {
+      "jetpack": "5.1.3",
+      "channel": "ga",
+      "l4t": "35.5.0",
+      "hardware": [
+        "jetson-agx-orin-series",
+        "jetson-agx-xavier-series",
+        "jetson-orin-nano-series",
+        "jetson-orin-nx-series",
+        "jetson-xavier-nx-series"
+      ],
+      "ubuntu": "20.04",
+      "components": {
+        "cuda": "11.4",
+        "tensorrt": "8.5",
+        "cudnn": "8.6"
+      },
+      "source": "https://developer.nvidia.com/embedded/jetpack-sdk-513"
+    },
+    {
+      "jetpack": "5.1.4",
+      "channel": "ga",
+      "l4t": "35.6.0",
+      "hardware": [
+        "jetson-agx-orin-series",
+        "jetson-agx-xavier-series",
+        "jetson-orin-nano-series",
+        "jetson-orin-nx-series",
+        "jetson-xavier-nx-series"
+      ],
+      "ubuntu": "20.04",
+      "components": {
+        "cuda": "11.4",
+        "tensorrt": "8.5",
+        "cudnn": "8.6"
+      },
+      "source": "https://developer.nvidia.com/embedded/jetpack-sdk-514"
+    },
+    {
+      "jetpack": "5.1.5",
+      "channel": "ga",
+      "l4t": "35.6.1",
+      "hardware": [
+        "jetson-agx-orin-series",
+        "jetson-agx-xavier-series",
+        "jetson-orin-nano-series",
+        "jetson-orin-nx-series",
+        "jetson-xavier-nx-series"
+      ],
+      "ubuntu": "20.04",
+      "components": {
+        "cuda": "11.4",
+        "tensorrt": "8.5",
+        "cudnn": "8.6"
+      },
+      "source": "https://developer.nvidia.com/embedded/jetpack-sdk-515"
+    },
+    {
+      "jetpack": "5.1.5",
+      "channel": "ga",
+      "l4t": "35.6.2",
+      "hardware": [
+        "jetson-agx-orin-series",
+        "jetson-agx-xavier-series",
+        "jetson-orin-nano-series",
+        "jetson-orin-nx-series",
+        "jetson-xavier-nx-series"
+      ],
+      "ubuntu": "20.04",
+      "components": {
+        "cuda": "11.4",
+        "tensorrt": "8.5",
+        "cudnn": "8.6"
+      },
+      "source": "https://developer.nvidia.com/embedded/jetpack-sdk-515"
+    },
+    {
+      "jetpack": "5.1.6",
+      "channel": "ga",
+      "l4t": "35.6.4",
+      "hardware": [
+        "jetson-agx-orin-series",
+        "jetson-agx-xavier-series",
+        "jetson-orin-nano-series",
+        "jetson-orin-nx-series",
+        "jetson-xavier-nx-series"
+      ],
+      "ubuntu": "20.04",
+      "components": {
+        "cuda": "11.4",
+        "tensorrt": "8.5",
+        "cudnn": "8.6"
+      },
+      "source": "https://developer.nvidia.com/embedded/jetpack-sdk-516"
+    },
+    {
+      "jetpack": "5.1.7",
+      "channel": "ga",
+      "l4t": "35.6.5",
+      "hardware": [
+        "jetson-agx-orin-series",
+        "jetson-agx-xavier-series",
+        "jetson-orin-nano-series",
+        "jetson-orin-nx-series",
+        "jetson-xavier-nx-series"
+      ],
+      "ubuntu": "20.04",
+      "components": {
+        "cuda": "11.4",
+        "tensorrt": "8.5",
+        "cudnn": "8.6"
+      },
+      "source": "https://developer.nvidia.com/embedded/jetpack-sdk-517"
+    },
+    {
+      "jetpack": "5.1.8",
+      "channel": "ga",
+      "l4t": "35.7.0",
+      "hardware": [
+        "jetson-agx-orin-series",
+        "jetson-agx-xavier-series",
+        "jetson-orin-nano-series",
+        "jetson-orin-nx-series",
+        "jetson-xavier-nx-series"
+      ],
+      "ubuntu": "20.04",
+      "components": {
+        "cuda": "11.4",
+        "tensorrt": "8.5",
+        "cudnn": "8.6"
+      },
+      "source": "https://developer.nvidia.com/embedded/jetpack-sdk-518"
+    },
+    {
+      "jetpack": "6.0",
+      "channel": "dp",
+      "l4t": "36.2",
+      "hardware": [
+        "jetson-agx-orin-series",
+        "jetson-orin-nano-series",
+        "jetson-orin-nx-series"
+      ],
+      "ubuntu": "22.04",
+      "components": {
+        "cuda": "12.2",
+        "tensorrt": "8.6",
+        "cudnn": "8.9"
+      },
+      "source": "https://developer.nvidia.com/embedded/jetpack-sdk-60dp"
+    },
+    {
+      "jetpack": "6.0",
+      "channel": "ga",
+      "l4t": "36.3",
+      "hardware": [
+        "jetson-agx-orin-series",
+        "jetson-orin-nano-series",
+        "jetson-orin-nx-series"
+      ],
+      "ubuntu": "22.04",
+      "components": {
+        "cuda": "12.2",
+        "tensorrt": "8.6",
+        "cudnn": "8.9"
+      },
+      "source": "https://developer.nvidia.com/embedded/jetpack-sdk-60"
+    },
+    {
+      "jetpack": "6.1",
+      "channel": "ga",
+      "l4t": "36.4",
+      "hardware": [
+        "jetson-agx-orin-series",
+        "jetson-orin-nano-series",
+        "jetson-orin-nx-series"
+      ],
+      "ubuntu": "22.04",
+      "components": {
+        "cuda": "12.6",
+        "tensorrt": "10.3",
+        "cudnn": "9.3"
+      },
+      "source": "https://developer.nvidia.com/embedded/jetpack-sdk-61"
+    },
+    {
+      "jetpack": "6.2",
+      "channel": "ga",
+      "l4t": "36.4.3",
+      "hardware": [
+        "jetson-agx-orin-series",
+        "jetson-orin-nano-series",
+        "jetson-orin-nx-series"
+      ],
+      "ubuntu": "22.04",
+      "components": {
+        "cuda": "12.6",
+        "tensorrt": "10.3",
+        "cudnn": "9.3"
+      },
+      "source": "https://developer.nvidia.com/embedded/jetpack-sdk-62"
+    },
+    {
+      "jetpack": "6.2.1",
+      "channel": "ga",
+      "l4t": "36.4.4",
+      "hardware": [
+        "jetson-agx-orin-series",
+        "jetson-orin-nano-series",
+        "jetson-orin-nx-series"
+      ],
+      "ubuntu": "22.04",
+      "components": {
+        "cuda": "12.6",
+        "tensorrt": "10.3",
+        "cudnn": "9.3"
+      },
+      "source": "https://developer.nvidia.com/embedded/jetpack-sdk-621"
+    },
+    {
+      "jetpack": "6.2.2",
+      "channel": "ga",
+      "l4t": "36.5.0",
+      "hardware": [
+        "jetson-agx-orin-series",
+        "jetson-orin-nano-series",
+        "jetson-orin-nx-series"
+      ],
+      "ubuntu": "22.04",
+      "components": {
+        "cuda": "12.6",
+        "tensorrt": "10.3",
+        "cudnn": "9.3"
+      },
+      "source": "https://developer.nvidia.com/embedded/jetpack-sdk-622"
+    },
+    {
+      "jetpack": "6.2.3",
+      "channel": "ga",
+      "l4t": "36.5.2",
+      "hardware": [
+        "jetson-agx-orin-series",
+        "jetson-orin-nano-series",
+        "jetson-orin-nx-series"
+      ],
+      "ubuntu": "22.04",
+      "components": {
+        "cuda": "12.6",
+        "tensorrt": "10.3",
+        "cudnn": "9.3"
+      },
+      "source": "https://developer.nvidia.com/embedded/jetpack-sdk-623"
+    },
+    {
+      "jetpack": "7.2",
+      "channel": "ga",
+      "l4t": "39.2",
+      "hardware": [
+        "jetson-agx-orin-series",
+        "jetson-orin-nano-series",
+        "jetson-orin-nx-series"
+      ],
+      "ubuntu": "24.04",
+      "components": {
+        "cuda": "13.2",
+        "tensorrt": "10.16",
+        "cudnn": "9.20"
+      },
+      "source": "https://developer.nvidia.com/embedded/jetpack/downloads/archive-7.2"
+    },
+    {
+      "jetpack": "7.2.1",
+      "channel": "ga",
+      "l4t": "39.2.1",
+      "hardware": [
+        "jetson-agx-orin-series",
+        "jetson-orin-nano-series",
+        "jetson-orin-nx-series"
+      ],
+      "ubuntu": "24.04",
+      "components": {
+        "cuda": "13.2",
+        "tensorrt": "10.16",
+        "cudnn": "9.20"
+      },
+      "source": "https://developer.nvidia.com/embedded/jetpack/downloads/archive-7.2.1"
+    },
+    {
+      "jetpack": "7.2.2",
+      "channel": "ga",
+      "l4t": "39.2.2",
+      "hardware": [
+        "jetson-agx-orin-series",
+        "jetson-orin-nano-series",
+        "jetson-orin-nx-series"
+      ],
+      "ubuntu": "24.04",
+      "components": {
+        "cuda": "13.2",
+        "tensorrt": "11.4",
+        "cudnn": "9.20"
+      },
+      "source": "https://developer.nvidia.com/embedded/jetpack/downloads/archive-7.2.2"
+    }
+  ]
+}

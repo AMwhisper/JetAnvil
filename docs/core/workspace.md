@@ -151,6 +151,8 @@ files:
 
 默认是原生运行、Python 独立、ROS 2 Overlay、原生库共享且不允许修改系统。Python 版本比较支持数值版本的 `<`、`<=`、`==`、`>=` 和 `>` 及逗号组合。[APT 依赖](../vscode/apt.md)按 Debian 版本规则检查，构建宿主机和部署设备分开计算。Python 预发行版、环境标记等需要额外证据。Core 可接收受保护的环境请求，当前 CLI 只联合分析所选成员，不会枚举设备上其他工作区的进程。环境指纹、更新和回滚检查都是预览，不能切换运行中的版本。依赖冻结范围见[锁文件说明](lock.md)。
 
+从 0.2.32 起，[JetPack 检查](../vscode/jetpack.md)合并当前 Profile 的设备目标和受支持的 SDK、共享库声明。离线检查给出发行版候选，设备检查独立核对已安装包。
+
 ## P2.17.6 · Workspace、Profile 与绑定
 
 Workspace 的 `workspace.id` 和 `workspace.name` 必填。`projects` 至少有一个成员。别名在当前工作区内唯一，`projectId` 必须与加载的 v2 工程 UUID 一致。同一工作区登记两个相同 UUID 副本会报 `duplicate-project`，位置指向其他工程会报 `identity-mismatch`。

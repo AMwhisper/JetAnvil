@@ -1,5 +1,6 @@
 import type { PackageInfo } from "./debian.ts";
 import type { Need, Registry, Target } from "./registry.ts";
+import { canonicalL4T } from "./jetpack-version.ts";
 
 /** A fully configured package. Absence of a file observation means unmeasured. */
 export type InstalledPackage = PackageInfo & {
@@ -126,7 +127,7 @@ export function matchDevice(registry: Registry, env: Environment, device: Device
   if (
     platform?.kind === "l4t" &&
     ((device.source === "observed" && !core) ||
-      (core && core.packageVersion.split("-")[0] !== platform.version))
+      (core && canonicalL4T(core.packageVersion.split("-")[0]!) !== platform.version))
   ) {
     issues.push({
       code: "bsp",

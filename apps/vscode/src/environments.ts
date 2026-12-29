@@ -7,6 +7,7 @@ import {
   type ProjectDocument,
 } from "@jetanvil/core";
 import { WorkspaceApt } from "./apt.ts";
+import { WorkspaceJetPack } from "./jetpack.ts";
 import { PythonVersions } from "./python-lock.ts";
 import type { PythonEnvironmentSpec, PythonEnvironmentResult, SSHConnection } from "@jetanvil/controller";
 import type { Catalog } from "./foundation.ts";
@@ -150,12 +151,14 @@ export class ProjectEnvironment {
 }
 
 export class ProjectEnvironments {
+  registry?: WorkspaceJetPack;
   apt?: WorkspaceApt;
   private entries = new Map<string, ProjectEnvironment>();
   private definitions?: [ProjectDocument, string, string, Catalog | undefined];
 
   configure(active: ProjectDocument, name: string, file: string, catalog?: Catalog) {
     this.definitions = [active, name, file, catalog];
+    this.registry = new WorkspaceJetPack(active, name, catalog);
     this.apt = new WorkspaceApt(active, name, file, catalog);
     const entries = new Map<string, ProjectEnvironment>();
     const add = (
@@ -199,6 +202,7 @@ export class ProjectEnvironments {
   reset() {
     // Detach late replies from any operation on the old host.
     this.entries.clear();
+    this.registry = undefined;
     this.apt = undefined;
     if (this.definitions) this.configure(...this.definitions);
   }
@@ -216,6 +220,7 @@ export class ProjectEnvironments {
   }
 
   decorate(view: ExplorerView) {
+    if (this.registry?.applicable) view.jetpack = this.registry.view;
     if (this.apt) view.apt = this.apt.view;
     for (const row of view.rows) {
       const entry = row.member && this.get(row.key);

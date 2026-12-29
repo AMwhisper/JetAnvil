@@ -118,6 +118,11 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
         return { type, action, key, releaseId };
       break;
     }
+    case "registryAction": {
+      const { action } = raw as Record<string, unknown>;
+      if (action === "local" || action === "ssh" || action === "sample") return { type, action };
+      break;
+    }
     case "aptAction": {
       const { action, digest } = raw as Record<string, unknown>;
       if (action === "check") return { type, action };

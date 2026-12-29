@@ -49,7 +49,7 @@ def test_runner_handshake_and_real_workstation_inventory(tmp_path):
     (tmp_path / "catalog.json").write_text("[]")
     init, discovery, inspection, unknown = run(tmp_path, INIT, DISCOVER, LOCAL, SAMPLE)
     assert [reply["id"] for reply in (init, discovery, inspection, unknown)] == [0, 1, 2, 3]
-    assert init["result"] == {"protocolVersion": 1, "runnerVersion": "0.2.31",
+    assert init["result"] == {"protocolVersion": 1, "runnerVersion": "0.2.32",
                               "capabilities": ["device.discover", "device.inspect"]}
     (candidate,) = discovery["result"]["devices"]
     data = inspection["result"]
@@ -114,7 +114,8 @@ def test_runner_rejects_unknown_commands_parameters_and_oversized_requests_then_
     assert replies[-1]["result"]["devices"][0]["id"] == "local"
 
 
-def test_inspection_collects_independent_board_package_and_file_evidence(tmp_path, monkeypatch):
+@pytest.mark.parametrize("meta", ["6.2.1-b38", "6.2.1+b38"])
+def test_inspection_collects_independent_board_package_and_file_evidence(tmp_path, monkeypatch, meta):
     files = {
         "/etc/nv_tegra_release": "# R36 (release), REVISION: 4.4, GCID: 999, BOARD: generic",
         "/etc/os-release": 'PRETTY_NAME="Ubuntu 22.04 LTS"',
@@ -123,7 +124,7 @@ def test_inspection_collects_independent_board_package_and_file_evidence(tmp_pat
         "/proc/device-tree/compatible": "nvidia,p3768-0000+p3767-0005\x00nvidia,tegra234\x00",
     }
     listing = (
-        "nvidia-jetpack\t6.2.1-b38\tarm64\tinstalled\tok\tno\t\n"
+        f"nvidia-jetpack\t{meta}\tarm64\tinstalled\tok\tno\t\n"
         "nvidia-l4t-core\t36.4.4-20250616085344\tarm64\tinstalled\tok\tno\t\n"
         "libnvinfer10\t10.3.0.30-1+cuda12.5\tarm64\tinstalled\tok\tsame\tapi (= 10), x\n"
         "doc\t1.2\tall\tinstalled\tok\tforeign\t\n"
@@ -151,6 +152,7 @@ def test_inspection_collects_independent_board_package_and_file_evidence(tmp_pat
     data = runner.inspect_local()
     assert data["architecture"] == "arm64" and "Orin Nano" in data["model"]
     assert data["l4t"] == "36.4.4" and data["jetpack"] == "6.2.1"
+    assert data["installed"][0]["packageVersion"] == meta
     assert data["os"] == "Ubuntu 22.04 LTS" and data["compatible"][-1] == "nvidia,tegra234"
     assert data["memoryMiB"] == 7649 and data["freeBytes"] == 500 * 4096
     assert data["inventory"] == "complete" and len(data["installed"]) == 4

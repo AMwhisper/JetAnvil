@@ -21,7 +21,7 @@ import type {
 } from "@jetanvil/controller";
 import type { RosWorkspace } from "@jetanvil/discovery";
 import type { Explanation, LifecyclePlan, TaskName, ProjectIssue, Device } from "@jetanvil/core";
-import type { DeviceReport, Plan } from "@jetanvil/core";
+import type { DeviceReport, JetPackRelease, JetPackReport, Plan } from "@jetanvil/core";
 export type { DeviceReport, ReleaseSummary, ServiceStatus };
 
 export type DeviceId = "local" | "orin-sample";
@@ -469,7 +469,13 @@ export type AptView = {
   installBlocked?: string;
   installed?: { name: string; version: string }[];
 };
+export type RegistryMessage = { type: "registryAction"; action: "sample" | "local" | "ssh" };
+export type JetPackView = JetPackReport & {
+  via?: RegistryMessage["action"];
+  matrix: readonly JetPackRelease[];
+};
 export type ExplorerView = {
+  jetpack?: JetPackView;
   apt?: AptView;
   files?: RemoteFilesView;
   forwarding?: ForwardingView;
@@ -577,6 +583,7 @@ export type ViewMessage =
   | OrchestrationMessage
   | AcknowledgeAlertMessage
   | ReleaseMessage
+  | RegistryMessage
   | AptMessage
   | EnvironmentMessage
   | MonitorMessage

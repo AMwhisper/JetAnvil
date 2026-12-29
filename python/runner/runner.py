@@ -329,7 +329,9 @@ def inspect_local() -> dict:
         warnings.append("Unrecognized L4T release file.")
     for pkg in installed:
         if pkg["packageName"] == "nvidia-jetpack":
-            result["jetpack"] = pkg["packageVersion"].split("-", 1)[0]
+            # NVIDIA publishes both 6.2.1+b38 and 6.2.1-b38. Keep the full
+            # Debian coordinate in installed[] for independent checks.
+            result["jetpack"] = re.sub(r"^(\d+\.\d+(?:\.\d+)?)[+-]b\d+(?:-[\d.]+)?$", r"\1", pkg["packageVersion"])
     total = re.search(r"^MemTotal:\s*(\d+)\s+kB$", optional("/proc/meminfo"), re.MULTILINE)
     if total:
         result["memoryMiB"] = int(total.group(1)) // 1024
@@ -5547,7 +5549,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.31",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.32",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")

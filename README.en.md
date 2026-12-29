@@ -4,14 +4,15 @@
 
 **JetAnvil is an open-source remote development platform for NVIDIA Jetson.** From VS Code on an Ubuntu workstation, inspect device dependencies, build projects, deploy changed files over SSH and run multiple projects in separate terminals or as systemd user services. Python scripts and prebuilt programs can run without an AI model.
 
-**Current release · VS Code extension 0.2.31 · Roadmap P2.29 Native Dependency Management**
+**Current release · VS Code extension 0.2.32 · Roadmap P2.30 Registry Expansion**
 
-[Offline installation](#try-the-vs-code-extension-offline) · [APT](#manage-shared-apt-packages) · [ROS 2](#build-and-share-ros-2-interfaces) · [Builds](#build-and-deploy-projects) · [Files and ports](#browse-remote-files-and-forward-ports) · [Application diagnostics](#diagnose-application-faults) · [Service orchestration](#orchestrate-services-and-check-health) · [Background services](#run-a-background-service) · [Deployment history](#restore-a-deployment) · [Python locks](#lock-update-and-roll-back-python-environments) · [Python environments](#isolate-python-dependencies) · [Device monitoring](#monitor-device-load-and-power) · [Device Explorer](#manage-projects-in-device-explorer) · [General software projects](#plan-a-project-without-an-ai-model) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
+[Offline installation](#try-the-vs-code-extension-offline) · [Check JetPack compatibility](#check-jetpack-compatibility) · [APT](#manage-shared-apt-packages) · [ROS 2](#build-and-share-ros-2-interfaces) · [Builds](#build-and-deploy-projects) · [Files and ports](#browse-remote-files-and-forward-ports) · [Application diagnostics](#diagnose-application-faults) · [Service orchestration](#orchestrate-services-and-check-health) · [Background services](#run-a-background-service) · [Deployment history](#restore-a-deployment) · [Python locks](#lock-update-and-roll-back-python-environments) · [Python environments](#isolate-python-dependencies) · [Device monitoring](#monitor-device-load-and-power) · [Device Explorer](#manage-projects-in-device-explorer) · [General software projects](#plan-a-project-without-an-ai-model) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
 
 ## Choose an example
 
 | Goal | Start here | Requirements |
 | --- | --- | --- |
+| Find a JetPack release for two projects | [Check JetPack compatibility](#check-jetpack-compatibility) | Try the Orin Nano 8GB sample offline on a workstation |
 | Check shared system packages and version conflicts | [Manage shared APT packages](#manage-shared-apt-packages) | Offline for constraints, Debian or Ubuntu over SSH for installed versions |
 | Use the same ROS 2 message in two projects | [Build and share ROS 2 interfaces](#build-and-share-ros-2-interfaces) | Compatible ROS 2 Humble installations on both hosts, plus colcon, ament, rosidl, CMake and Python packaging tools on the extension host |
 | Build a Python wheel, a C++ executable and a source archive | [Build and deploy projects](#build-and-deploy-projects) | Python, pip, setuptools, wheel, CMake, Make and a C++ compiler on the Linux extension host |
@@ -28,10 +29,11 @@
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in 0.2.31 |
+| Goal | Available in 0.2.32 |
 | --- | --- |
 | Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
 | Check a workspace | Select project environments by profile and verify UUIDs, interface bindings, target constraints and file selections |
+| Match JetPack releases | Compare 19 JetPack, channel and L4T combinations. Check the module, memory, Ubuntu and declared CUDA, TensorRT and cuDNN versions |
 | Manage system packages | Combine APT requirements for the active profile, compare installed and candidate versions, and install missing packages and their dependencies after approval |
 | Manage ROS 2 workspaces | Discover packages from `package.xml`, review dependency order, build with colcon and set the distribution, domain ID and interface release for applications, terminals and services |
 | Build projects | Select Python, CMake or a custom command per environment. Follow the log, inspect artifact hashes and publish the results with selected sources |
@@ -53,7 +55,7 @@ For a new project, define the files, destination and entry point in `jetanvil.ya
 | Deploy the example application | Sync changed files by SHA-256, build an engine with `trtexec` and verify reuse in a release environment |
 | Monitor inference | View detections, live logs, FPS and host readings for images, video files, USB and CSI cameras or RTSP streams |
 
-In the **Release packages installed** scenario in VS Code, the simulated device already has 39 release dependencies. Development needs six more packages on that device. Release needs none. **The resolver produces a plan. JetAnvil does not install or upgrade system packages automatically.**
+In the **Release packages installed** scenario in VS Code, the simulated device already has 39 release dependencies. Development needs six more packages on that device. Release needs none. The bundled v1 example only produces a plan. Project v2 can request a separate approval to [install missing APT packages](#manage-shared-apt-packages).
 
 ## Inspect two projects locally
 
@@ -107,8 +109,8 @@ Projects that declare only capabilities support configuration checks and depende
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. To build from source, use Node.js 24 or 26 and run `npm ci` and `npm run vsix` from the repository root. Git does not include the generated `dist/` directory. If you already have the VSIX, use **Extensions → … → Install from VSIX…** or verify and install it from the command line.
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.31.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.31.vsix
+(cd dist && sha256sum -c jetanvil-0.2.32.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.32.vsix
 ```
 
 ### Run and debug projects in VS Code terminals
@@ -120,6 +122,16 @@ code --install-extension ./dist/jetanvil-0.2.31.vsix
 5. Press Enter in the `counter` terminal to increment the count. Choose **Restart** and check that the count resets to zero. Switch back to `clock`, choose **Show terminal** and press Enter. Its uptime should have kept increasing. Type `q` to exit either program.
 
 **Try a breakpoint.** Return to `counter`, choose **Stop**, then **Preview changes** to verify the release. Select **Debug**. At successive `(Pdb)` prompts, enter `break 7`, `continue` and `p count`. Expect `0`. Enter `continue` again and press Enter at the application prompt. At the next breakpoint, `p count` should print `1`. Use `quit` to leave the debugger. See [remote terminals and process management](docs/vscode/processes.md).
+
+### Check JetPack compatibility
+
+Run **JetAnvil: Open JetAnvil Workspace** in a trusted VS Code window and select the [two-project JetPack example](examples/jetpack/jetanvil.workspace.yaml). Open **Target → Device Explorer → JetPack compatibility**.
+
+1. Stay offline and select `development`. **Release matrix** shows that the two projects share JetPack 6.2.1 GA and L4T 36.4.4. Select **Try Orin sample** to compare the stock release with simulated CUDA 12.6 and TensorRT 10.3 packages. **Check workspace host** shows why an amd64 machine cannot match this target.
+2. Use **JetAnvil: Switch Workspace Profile** to select `portable` and compare six candidates. `legacy` selects 6.0 GA and `modern` selects the 7.2 series. In `conflict` the two CUDA ranges do not overlap, so **Incompatible** appears even offline.
+3. Connect to your device and choose **Check SSH device**. JetAnvil checks the SSH host again before publishing or launching projects that target Jetson. Resolve incompatible requirements or missing evidence for the indicated member first. The sample cannot authorize deployment.
+
+The [catalog](docs/registry/compatibility.md) covers 17 JetPack version numbers, distinguishes 6.0 DP from GA and retains both L4T versions for 5.1.5. Component defaults come from NVIDIA release documentation. Verified Provider file evidence remains specific to 6.2.1. See [configuration, CLI checks and acceptance tests](docs/vscode/jetpack.md).
 
 ### Manage shared APT packages
 
@@ -161,7 +173,7 @@ Each transfer verifies SHA-256 and accepts up to 8 GiB per file. Existing files 
 
 ### Diagnose application faults
 
-In the [two-project example](examples/diagnostics/jetanvil.workspace.yaml), `clock` serves local HTTP requests and `reader` consumes time samples. The profile targets an Orin Nano 8GB. Both programs use the Python standard library and run on Ubuntu.
+In the [two-project example](examples/diagnostics/jetanvil.workspace.yaml), `clock` serves local HTTP requests and `reader` consumes time samples. Both programs use the Python standard library and run on Ubuntu.
 
 1. Open the sample workspace and connect over SSH. Follow the [service installation steps](#orchestrate-services-and-check-health) for `clock` and then `reader`. Choose **On failure** for both. In **Device Explorer**, confirm **Start group** and wait for both services to become **Healthy**.
 2. `clock` uses `health: { type: http, port: 18766 }`. The device requests `127.0.0.1:18766/health` and expects HTTP 200 with the top-level JSON string `"status": "ok"`. Create a new empty directory named `.jetanvil-demo-busy-health` in the SSH account's home. The server still returns 200 but changes the status to `"busy"`.
@@ -250,7 +262,7 @@ To explore multiple environments, use **JetAnvil: Open JetAnvil Workspace** to s
 
 ### Publish two projects to the same SSH host
 
-This step requires a reachable Linux SSH host and a verified host key. **Confirming a deployment writes files to the selected host.** If the environment declares a local build, run **Build Project** first. Projects with deployment-phase APT requirements check those packages first. Publishing does not launch the application.
+The workspace below requires an Orin Nano 8GB with JetPack 6.2.1, L4T 36.4.4 and a verified SSH host key. For an ordinary Ubuntu workstation, use the [generic two-project example](examples/processes/jetanvil.workspace.yaml). **Confirming a deployment writes files to the selected host.** If the environment declares a local build, run **Build Project** first. Projects with deployment-phase APT requirements check those packages first. Publishing does not launch the application.
 
 1. In the [dashboard and metrics workspace](examples/workspace/jetanvil.workspace.yaml), select the `development` profile and `dashboard`, then choose **Connect via SSH** under **Project deployment**. Check the account, host and release path.
 2. The default `managed` mode uses `~/.jetanvil/projects/<project UUID>/<environment>` with an optional relative subdirectory from `deployment.directory`. Use **Change directory** or **JetAnvil: Set Project Deployment Directory** to override the destination for this project and environment during the current session. Clear the input to restore the YAML setting.
@@ -346,8 +358,8 @@ The table uses roadmap IDs. Install by extension version. Earlier milestones [0.
 | P2.27 | Universal Build System | Python, CMake and custom build adapters | 0.2.29 |
 | P2.28 | ROS 2 Workspace Support | ROS 2 workspaces, builds and environment management | 0.2.30 |
 | P2.29 | Native Dependency Management | APT, system dependencies and conflict protection | 0.2.31 |
-| P2.30 | Registry Expansion | More JetPack releases and compatibility data | Next |
-| P2.31 | Native Remote Debugging | Native Python and C++ debugging in VS Code | Planned |
+| P2.30 | Registry Expansion | Match devices and shared dependencies across JetPack releases | 0.2.32 |
+| P2.31 | Native Remote Debugging | Native Python and C++ debugging in VS Code | Next |
 | P2.32 | Workspace Orchestration | Coordinated startup, health checks and multi-project rollback | Partial |
 | P2.33 | Remote Desktop & Application Access | Remote desktops and graphical application access | Planned |
 | P2.34 | Container Deployment | Docker, Compose and container isolation | Planned |
@@ -475,6 +487,7 @@ Use an Ubuntu graphical session with desktop VS Code, the OpenSSH client and `py
 
 | Command | What it checks |
 | --- | --- |
+| `npm run vscode:registry` | Check Ubuntu host rejection, simulated 6.0 GA and 6.2.1, conflicting or missing dependencies, a target change after preview and two deployments |
 | `npm run vscode:apt` | Use a [private APT root](docs/vscode/apt.md#工作站验收) to check shared constraints, read-only policy, stale approvals, indirect packages and automatic preparation before deployment. Requires `dpkg-dev` and an unprivileged account |
 | `npm run vscode:apt-check` | Read the installed Python 3, ROS 2 Humble rclpy and geometry_msgs packages and verify independent deployments |
 | `npm run vscode:ros2` | [ROS 2 Humble smoke test](docs/vscode/ros2.md#工作站验收) covering package order, colcon, two deployments, concurrent message serialization, terminal paths and provider drift |
@@ -519,6 +532,7 @@ Start with the [VS Code user guide](apps/vscode/README.md) in English. Most desi
 | [P2.19 remote terminals and processes](docs/vscode/processes.md) | Project terminals, start, stop, manual restart, Python debugging and multi-project loopback tests |
 | [P2.20 Device Explorer](docs/vscode/explorer.md) | Manage projects on one host, check integrity and running releases, pin logs and switch terminals |
 | [P2.23 dependency locking and rollback](docs/vscode/python-lock.md) | Wheel hashes, frozen policy, update previews, verified rollback and troubleshooting |
+| [0.2.32 JetPack compatibility](docs/vscode/jetpack.md) · [Registry sources](docs/registry/compatibility.md) | Device matching, shared SDK constraints and offline reproduction |
 | [0.2.31 native dependencies](docs/vscode/apt.md) | APT constraints, simulation, installation, conflict protection and isolated tests |
 | [0.2.30 ROS 2 workspaces](docs/vscode/ros2.md) | Discovery, package order, merged colcon installs, shared interfaces and runtime checks |
 | [0.2.29 universal builds](docs/vscode/builds.md) | Python wheels, CMake install rules, custom outputs, architecture checks and deployment |

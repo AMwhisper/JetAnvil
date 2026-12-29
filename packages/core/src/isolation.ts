@@ -3,6 +3,7 @@ import type { EnvironmentPatchV2, PackageRequirement, Dependencies } from "@jeta
 import { createHash } from "node:crypto";
 import { canonical } from "./registry.ts";
 import { aptConstraintsCompatible, isAptPackageName, parseAptConstraints } from "./apt-version.ts";
+import { canonicalL4T } from "./jetpack-version.ts";
 
 export type EnvironmentRequest = {
   projectId: string;
@@ -159,9 +160,10 @@ export function analyzeDependencies(requests: readonly EnvironmentRequest[]): De
   for (const request of requests) {
     const owner = request.projectId + "/" + request.environment;
     const plan = isolationPlan(request.settings);
-    for (const key of ["hardware", "architecture", "jetpack", "l4t"] as const) {
-      const value = request.settings.target?.[key];
-      if (!value) continue;
+    for (const key of ["hardware", "architecture", "jetpack", "l4t", "channel"] as const) {
+      const raw = request.settings.target?.[key];
+      if (!raw) continue;
+      const value = key === "l4t" ? canonicalL4T(raw) : raw;
       const byValue = targets.get(key) ?? new Map<string, string[]>();
       byValue.set(value, [...(byValue.get(value) ?? []), owner]);
       targets.set(key, byValue);

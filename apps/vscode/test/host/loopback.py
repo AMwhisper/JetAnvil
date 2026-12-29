@@ -106,7 +106,40 @@ class RestrictedServer(paramiko.ServerInterface):
         return True
 
 
-def serve(connection, host_key, client_key, remote, resources, trace, services, echo):
+def registry_observation(root, result):
+    """Keep the VSIX Runner intact. Only this test relay can substitute inspection results."""
+    scenario = (root / "registry-scenario").read_text(encoding="ascii")
+    if scenario == "ubuntu":
+        return result
+    # Fixed inventories, never read device facts or commands from a project.
+    assert scenario in ("6.0", "6.2.1", "missing-cuda")
+    response = json.loads(result)
+    observed = response["result"]
+    assert observed["deviceId"] == "local"
+    legacy = scenario == "6.0"
+    installed = {"nvidia-l4t-core": "36.3.0-1" if legacy else "36.4.4-20250616085344"}
+    if not legacy:
+        installed["nvidia-jetpack"] = "6.2.1+b38"
+    if legacy:
+        installed["cuda-cudart-12-2"] = "12.2.140-1"
+    elif scenario != "missing-cuda":
+        installed["cuda-cudart-12-6"] = "12.6.68-1"
+    response["result"] = {
+        "deviceId": "local", "capturedAt": observed["capturedAt"],
+        "architecture": "arm64", "mode": "native", "os": "Ubuntu 22.04 LTS",
+        "model": "Simulated Jetson Orin Nano 8GB",
+        "compatible": ["nvidia,p3768-0000+p3767-0005", "nvidia,tegra234"],
+        "memoryMiB": 7620, "l4t": "36.3" if legacy else "36.4.4",
+        "inventory": "complete", "warnings": ["Simulated JetPack inspection in the SSH test relay."],
+        "installed": [{"packageName": name, "packageVersion": version, "architecture": "arm64"}
+                      for name, version in installed.items()],
+    }
+    if not legacy:
+        response["result"]["jetpack"] = installed["nvidia-jetpack"]
+    return (json.dumps(response) + "\n").encode()
+
+
+def serve(connection, host_key, client_key, remote, resources, trace, services, echo, registry):
     bootstrap, command, expected, *isolated = resources
     def video_event(*fields):
         # The driver checks independent byte counts and hashes. Keep RGB data,
@@ -212,6 +245,8 @@ def serve(connection, host_key, client_key, remote, resources, trace, services, 
                         result = process.stdout.readline(8 * 1024 * 1024 + 1)
                         if not result:
                             break
+                        if registry and method == "device.inspect" and params == {"deviceId": "local"}:
+                            result = registry_observation(remote.parent, result)
                         if method == "video.poll":
                             event = json.loads(result).get("result", {})
                             if event.get("status") == "frame":
@@ -258,7 +293,8 @@ def run_driver(listener, host, client, remote, resources, env, video, echo=None)
             except socket.timeout:
                 continue
             worker = threading.Thread(target=serve, args=(conn, host, client, remote, resources, not video,
-                                                                 "JETANVIL_SERVICE_TEST" in env, echo),
+                                                                 "JETANVIL_SERVICE_TEST" in env, echo,
+                                                                 "JETANVIL_REGISTRY_TEST" in env),
                                       daemon=True)
             workers = [(sock, thread) for sock, thread in workers if thread.is_alive()]
             workers.append((conn, worker))
@@ -359,6 +395,7 @@ def main():
     parser.add_argument("--processes", action="store_true", help="exercise interactive PTYs with --projects")
     parser.add_argument("--apt", action="store_true", help="exercise an offline, unprivileged APT database")
     parser.add_argument("--apt-check", action="store_true", help="check installed Ubuntu ROS packages read-only")
+    parser.add_argument("--registry", action="store_true", help="compare Ubuntu and simulated JetPack inspections")
     parser.add_argument("--ros2", action="store_true", help="build a trusted Python client and ROS 2 workspace")
     parser.add_argument("--builds", action="store_true", help="run trusted Python and CMake builds in project copies")
     parser.add_argument("--remote-files", action="store_true", help="test file transfers and loopback forwarding")
@@ -366,6 +403,9 @@ def main():
     parser.add_argument("--orchestration", action="store_true", help="exercise service health and dependency recovery")
     parser.add_argument("--services", action="store_true", help="test two temporary systemd user units with --projects")
     args = parser.parse_args()
+    if args.registry and (args.projects is None or args.apt or args.apt_check or args.ros2 or
+                          args.builds or args.processes or args.services or args.remote_files):
+        parser.error("--registry requires --projects and cannot use other project tests")
     if (args.apt or args.apt_check) and (args.projects is None or (args.apt and args.apt_check) or
                                        args.ros2 or args.builds or args.processes or args.services or args.remote_files):
         parser.error("Use one APT mode with --projects and no other project tests")
@@ -433,6 +473,10 @@ Host ja-loopback ja-untrusted
         env.pop("JETANVIL_FILE_ECHO", None)
         env.pop("JETANVIL_BUILD_TEST", None)
         env.pop("JETANVIL_APT_TEST", None)
+        env.pop("JETANVIL_REGISTRY_TEST", None)
+        if args.registry:
+            (root / "registry-scenario").write_text("ubuntu", encoding="ascii")
+            env["JETANVIL_REGISTRY_TEST"] = "1"
         if args.apt:
             sys.path.insert(0, str(HERE))
             import apt_fixture

@@ -5,6 +5,7 @@ import {
   Controller,
   FileTransport,
   localRehearsal,
+  type AptPlan,
   type ArtifactRole,
   type TransferProgress,
   type Execution,
@@ -22,6 +23,7 @@ import {
 import { DeviceMonitoring } from "./device-monitor.ts";
 import { readManifest } from "@jetanvil/discovery/import";
 import { WorkspaceApt } from "./apt.ts";
+import { WorkspaceJetPack } from "./jetpack.ts";
 import { ProjectEnvironments, type ProjectEnvironment } from "./environments.ts";
 import { allowedServiceAction, serviceInstallBlock, servicePrompt } from "./service.ts";
 import { serviceRunning } from "./protocol.ts";
@@ -69,6 +71,7 @@ import type {
   ServiceMessage,
   OrchestrationMessage,
   AptMessage,
+  RegistryMessage,
   EnvironmentMessage,
   MonitorMessage,
   EngineOperation,
@@ -306,6 +309,7 @@ class Workspace {
       if (intent?.type === "serviceAction") return this.serviceAction(intent);
       if (intent?.type === "releaseAction") return this.releaseAction(intent);
       if (intent?.type === "aptAction") return this.aptAction(intent);
+      if (intent?.type === "registryAction") return this.registryAction(intent);
       if (intent?.type === "environmentAction") return this.environmentAction(intent);
       if (intent?.type === "explorer") return this.explorerAction(intent);
     });
@@ -977,6 +981,10 @@ class Workspace {
       async (signal) => {
         await this.explorer.inspect(client, signal);
         if (this.remote.client === client) {
+          const registry = this.environments.registry;
+          if (registry?.applicable && !this.current?.dirty)
+            await registry.inspect(client, "ssh", signal).catch(() => signal.throwIfAborted());
+          if (client !== this.remote.client) return;
           // Workspace members may be outside the VS Code file watchers.
           await this.environments.loadLocks(this.context.workspaceState);
           signal.throwIfAborted();
@@ -1181,7 +1189,8 @@ class Workspace {
   }
 
   /** Re-read every active manifest, including members outside the editor's file watchers. */
-  private async validateApt(apt: WorkspaceApt, signal: AbortSignal) {
+  private async validateRequirements(signal: AbortSignal, apt?: WorkspaceApt) {
+    const registry = this.environments.registry;
     const file = this.uri?.fsPath;
     const environment = this.current?.environment;
     if (!file || !environment) throw Error("Refresh the project first.");
@@ -1191,15 +1200,63 @@ class Workspace {
     const paths = new Set([file, selection?.path]);
     for (const root of catalog?.roots.values() ?? []) paths.add(join(root, "jetanvil.yaml"));
     if (workspace.textDocuments.some((d) => d.isDirty && d.uri.scheme === "file" && paths.has(d.uri.fsPath)))
-      throw Error("Save all project and workspace manifests before managing APT packages.");
+      throw Error("Save all project and workspace manifests before checking dependencies.");
     signal.throwIfAborted();
     if (
       !workspace.isTrusted ||
       this.stopped ||
-      apt !== this.environments.apt ||
-      apt.signature !== new WorkspaceApt(project, environment, file, catalog).signature
+      !registry ||
+      registry !== this.environments.registry ||
+      registry.signature !== new WorkspaceJetPack(project, environment, catalog).signature
+    )
+      throw Error("Workspace requirements changed. Refresh and review JetPack compatibility.");
+    if (
+      apt &&
+      (apt !== this.environments.apt ||
+        apt.signature !== new WorkspaceApt(project, environment, file, catalog).signature)
     )
       throw Error("Workspace APT requirements changed. Refresh and review system packages.");
+  }
+
+  private async registryAction({ action }: RegistryMessage) {
+    const state = this.current;
+    const registry = this.environments.registry;
+    const client = this.remote.client;
+    if (
+      !workspace.isTrusted ||
+      !registry?.applicable ||
+      state?.tab !== "device" ||
+      !state.foundation?.explorer ||
+      state.dirty ||
+      this.confirming ||
+      (action === "ssh") !== !!client
+    )
+      return;
+    const reply = await this.deviceOperation(
+      "explorer",
+      async (signal) => {
+        await this.validateRequirements(signal);
+        if (registry !== this.environments.registry || client !== this.remote.client)
+          throw Error("Device changed. Refresh Device Explorer.");
+        this.explorer.error = undefined;
+        if (action === "ssh") return registry.inspect(client!, action, signal);
+        return this.devices.checkHost(registry, action, workspace.isTrusted, signal);
+      },
+      false,
+    );
+    return reply?.result?.status;
+  }
+
+  /** Always probe the authenticated host again. A previous check may be a local preview or a sample. */
+  private async requireTarget(signal: AbortSignal, apt?: WorkspaceApt, additions?: AptPlan["install"]) {
+    const registry = this.environments.registry;
+    const client = this.remote.client;
+    if (!registry || !client) throw Error("Refresh the project and SSH connection.");
+    if (!registry.applicable && !apt && !this.selection) return;
+    await registry.requireMatch(client, signal, additions);
+    await this.validateRequirements(signal, apt);
+    if (registry !== this.environments.registry || client !== this.remote.client)
+      throw Error("Device changed. Check JetPack compatibility again.");
   }
 
   /** Always require a new, host-owned approval for the full set, including transitive packages. */
@@ -1233,7 +1290,7 @@ class Workspace {
     } finally {
       this.confirming = false;
     }
-    await this.validateApt(apt, signal);
+    await this.requireTarget(signal, apt, plan.install);
     if (client !== this.remote.client || !client.connected) throw Error("SSH connection changed.");
     const result = await apt.install(client, digest, signal, () => this.publish(this.current!, false));
     if (client !== this.remote.client || apt !== this.environments.apt)
@@ -1267,7 +1324,7 @@ class Workspace {
     const reply = await this.deviceOperation(
       "apt",
       async (signal) => {
-        await this.validateApt(apt, signal);
+        await this.validateRequirements(signal, apt);
         if (client !== this.remote.client) throw Error("SSH connection changed.");
         if (intent.action === "install") return this.approveApt(apt, intent.digest, signal);
         return apt.inspect(client, signal, () => this.publish(this.current!, false));
@@ -1278,13 +1335,12 @@ class Workspace {
   }
 
   /** Check declared deployment/runtime prerequisites before writes or stopping an existing process. */
-  private async prepareApt(key: string, phase: "deploy" | "run", signal: AbortSignal) {
+  private async prepareTarget(key: string, phase: "deploy" | "run", signal: AbortSignal) {
     const apt = this.environments.apt;
+    await this.requireTarget(signal, apt?.affects(key, phase) ? apt : undefined);
     if (!apt?.affects(key, phase)) return;
     const client = this.remote.client;
     if (!client?.connected) throw Error("Connect to the SSH host first.");
-    await this.validateApt(apt, signal);
-    if (client !== this.remote.client) throw Error("SSH connection changed.");
     const plan = await apt.inspect(client, signal, () => this.publish(this.current!, false));
     signal.throwIfAborted();
     if (client !== this.remote.client || apt !== this.environments.apt)
@@ -1587,6 +1643,7 @@ class Workspace {
         };
         try {
           await this.checkSavedGroup(group);
+          if (action === "start") await this.requireTarget(signal);
           guard();
         } catch (error) {
           group.progress.message = undefined;
@@ -1721,7 +1778,10 @@ class Workspace {
         try {
           if (action === "install") {
             await validate();
-            await this.prepareApt(key, "run", signal);
+            await this.prepareTarget(key, "run", signal);
+            guard();
+          } else if (action === "start" || action === "restart" || action === "enable") {
+            await this.requireTarget(signal);
             guard();
           }
           const reply = await service.perform(
@@ -1877,7 +1937,7 @@ class Workspace {
           }
           const request = deployedProcessRequest(delivery, result);
           await this.checkMember(delivery, selection);
-          await this.prepareApt(key, "run", signal);
+          await this.prepareTarget(key, "run", signal);
           await delivery.checkSaved();
           guard();
           if (session !== this.sessions.get(key, "app")) throw Error("The active session changed.");
@@ -2269,7 +2329,7 @@ class Workspace {
       async (signal) => {
         await this.checkMember(delivery, selection);
         if (!python || install) await delivery.recheck(client, signal);
-        if (!shell) await this.prepareApt(delivery.key, "run", signal);
+        if (!shell) await this.prepareTarget(delivery.key, "run", signal);
         signal.throwIfAborted();
         if (python) {
           await this.validateEnvironment(python, signal);
@@ -2432,7 +2492,7 @@ class Workspace {
       return;
     const reply = await this.deviceOperation("project", async (signal) => {
       await this.checkMember(delivery, selection);
-      if (write) await this.prepareApt(delivery.key, "deploy", signal);
+      if (write) await this.prepareTarget(delivery.key, "deploy", signal);
       signal.throwIfAborted();
       let last = 0;
       const result = await delivery.transfer(
@@ -3252,6 +3312,7 @@ class Workspace {
     if (m.type === "serviceAction") return this.serviceAction(m);
     if (m.type === "releaseAction") return this.releaseAction(m);
     if (m.type === "aptAction") return this.aptAction(m);
+    if (m.type === "registryAction") return this.registryAction(m);
     if (m.type === "environmentAction") return this.environmentAction(m);
     if (m.type === "explorer") return this.explorerAction(m);
     if (m.type === "process") return this.projectAction(m.action);

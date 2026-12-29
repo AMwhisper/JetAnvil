@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { RunnerClient, type DeviceCandidate, type SSHConnection } from "@jetanvil/controller";
 import { parseObservation } from "@jetanvil/core";
 import { localFacts } from "./facts.ts";
+import type { WorkspaceJetPack } from "./jetpack.ts";
 import type { Binding, DeviceId } from "./protocol.ts";
 
 /** The extension owns all process names and routes. No workspace-supplied
@@ -25,6 +26,11 @@ export class DiscoveryService {
         },
       ];
     return (ssh ?? this.client).discover(signal);
+  }
+
+  checkHost(registry: WorkspaceJetPack, via: "local" | "sample", allowed: boolean, signal: AbortSignal) {
+    if (!allowed) throw Error("Trust the workspace before inspecting devices.");
+    return registry.inspect(this.client, via, signal);
   }
 
   async inspect(

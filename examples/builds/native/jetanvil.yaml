@@ -3,8 +3,7 @@ version: 2
 project: { id: "196c7705-d9ff-4923-b629-c183d8ede137", name: native-status }
 adapters: { cmake: {} }
 defaultEnvironment: dev
-defaults:
-  target: { hardware: jetson-orin-nano-series, jetpack: "6.2.1", l4t: "36.4.4", architecture: arm64 }
+# Build on a host with the same CPU architecture as the deployment device.
 environments:
   dev:
     runtime: { type: binary, entry: artifacts/bin/status }

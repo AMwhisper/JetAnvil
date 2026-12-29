@@ -66,6 +66,7 @@ async function prepareSmoke() {
   let counts;
   const services = process.env.JETANVIL_SERVICE_TEST;
   const apt = process.env.JETANVIL_APT_TEST;
+  const registry = process.env.JETANVIL_REGISTRY_TEST === "1";
   const ros2 = process.env.JETANVIL_BUILD_TEST === "ros2";
   const builds = ros2 || process.env.JETANVIL_BUILD_TEST === "1";
   const echoPort = Number(process.env.JETANVIL_FILE_ECHO) || undefined;
@@ -93,8 +94,10 @@ async function prepareSmoke() {
       builds,
       ros2,
       apt,
+      registry,
     );
     if (apt) copyFileSync(new URL("./apt.cjs", import.meta.url), dir("driver/apt.cjs"));
+    if (registry) copyFileSync(new URL("./registry.cjs", import.meta.url), dir("driver/registry.cjs"));
     if (ros2) copyFileSync(new URL("./ros2.cjs", import.meta.url), dir("driver/ros2.cjs"));
     if (builds) copyFileSync(new URL("./builds.cjs", import.meta.url), dir("driver/builds.cjs"));
     if (echoPort)
@@ -137,6 +140,7 @@ async function prepareSmoke() {
     builds,
     ros2,
     apt,
+    registry,
     services: !!services,
     echoPort,
     diagnostics,

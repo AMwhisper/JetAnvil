@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=../../../contracts/project/v2.schema.json
+version: 2
+project: {id: "deea8ca5-560d-448e-8699-68c0a4a833c2", name: runtime-report}
+adapters: {python: {}}
+defaultEnvironment: dev
+defaults:
+  target: {hardware: jetson-orin-nano-series, channel: ga}
+  runtime: {type: python, entry: report.py}
+environments:
+  portable:
+    dependencies:
+      run:
+        - {kind: sdk, name: cuda, version: ">=12.2,<13"}
+        - {kind: library, name: tensorrt, version: ">=8.6"}
+  dev:
+    target: {jetpack: "6.2.1", l4t: "36.4.4"}
+    dependencies:
+      run:
+        - {kind: sdk, name: cuda, version: ">=12.6,<13"}
+        - {kind: library, name: tensorrt, version: ">=10.3,<11"}
+  legacy:
+    extends: portable
+    target: {jetpack: "6.0", l4t: "36.3"}
+  modern:
+    target: {os: Ubuntu, osVersion: "24.04"}
+    dependencies:
+      run:
+        - {kind: sdk, name: cuda, version: ">=13"}
+        - {kind: library, name: tensorrt, version: ">=10.16"}

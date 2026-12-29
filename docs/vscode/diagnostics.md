@@ -4,7 +4,7 @@
 
 ## 在 Ubuntu 上试用双工程样例
 
-[示例工作区](../../examples/diagnostics/jetanvil.workspace.yaml)以 Orin Nano 8GB 和 JetPack 6.2.1 为规划目标。两个程序只用 Python 标准库，可以在普通 Ubuntu 主机上运行。设备端需要 Linux、可访问的 systemd 用户管理器和 `/usr/bin/python3` 3.10 或更新版本。准备好[离线安装的 VSIX](../../README.md#在-vs-code-里离线试用)和[可用的 SSH 连接](ssh.md)。
+[示例工作区](../../examples/diagnostics/jetanvil.workspace.yaml)中的两个程序只用 Python 标准库，可以在普通 Ubuntu 主机上运行。设备端需要 Linux、可访问的 systemd 用户管理器和 `/usr/bin/python3` 3.10 或更新版本。准备好[离线安装的 VSIX](../../README.md#在-vs-code-里离线试用)和[可用的 SSH 连接](ssh.md)。
 
 | 工程 | 业务行为 | 健康检查 |
 | --- | --- | --- |

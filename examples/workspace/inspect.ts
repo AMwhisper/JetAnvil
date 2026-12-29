@@ -10,6 +10,8 @@ import { projectInputs } from "@jetanvil/discovery/deployment";
 import {
   analyzeDependencies,
   planAptEnvironment,
+  checkJetPack,
+  parseObservation,
   checkLock,
   generateLock,
   isolationPlan,
@@ -62,6 +64,7 @@ async function inspect() {
       profile: { type: "string" },
       local: { type: "string" },
       device: { type: "string" },
+      observation: { type: "string" },
       "allow-root": { type: "string", multiple: true },
       "create-lock": { type: "boolean" },
       "check-lock": { type: "boolean" },
@@ -71,17 +74,25 @@ async function inspect() {
   if (
     [v.project, v.discover, v.workspace].filter((x) => x !== undefined).length > 1 ||
     (!v.project && (locking || v.env || v.device)) ||
+    (v.observation !== undefined && (v.discover !== undefined || v.device !== undefined || locking)) ||
     ((v.project || v.discover) && (v.profile || v.local || v["allow-root"])) ||
     (locking && v.env) ||
     (v["create-lock"] && v["check-lock"])
   )
     throw Error(
-      "Choose one of --discover DIR, --project FILE [--env NAME | --check-lock | --create-lock] or --workspace FILE [--profile NAME].",
+      "Choose --discover DIR, --project FILE [--env NAME | --check-lock | --create-lock] or --workspace FILE [--profile NAME]. Use --observation FILE only for read-only project or workspace checks.",
     );
   if (v.discover !== undefined) {
     const { mode, yaml, report } = await inspectFolder(v.discover);
     return { mode, draft: yaml, report };
   }
+  // An exported Runner observation is for offline comparison only. It cannot authorize an SSH operation.
+  const raw =
+    v.observation === undefined ? undefined : JSON.parse(await readManifest(v.observation, 16 * 1024 * 1024));
+  const observation =
+    raw === undefined
+      ? undefined
+      : parseObservation(raw, raw?.deviceId === "orin-sample" ? "orin-sample" : "local");
   if (v.project !== undefined) {
     const path = resolve(v.project);
     const project = parseProjectDocument(await readManifest(path));
@@ -134,10 +145,13 @@ async function inspect() {
       const assessment = analyzeDependencies(requests);
       const apt = planAptEnvironment(requests);
       if (apt.blocked) process.exitCode = 1;
+      const jetpack = checkJetPack([{ alias: project.name, environment: entry }], observation);
+      if (jetpack.status === "incompatible" || jetpack.status === "unverified") process.exitCode = 1;
       environments.push({
         ...summary(project, entry),
         dependencies: assessment,
         ...(apt.declarations.length && { apt }),
+        ...(jetpack.status !== "not-applicable" && { jetpack }),
         origins: entry.origins,
         registry: plan?.ok
           ? { install: plan.install.length, reuse: plan.reuse.length, warnings: plan.warnings }
@@ -160,6 +174,15 @@ async function inspect() {
     process.exitCode = 1;
   const members = [];
   const issues = [...plan.issues];
+  const jetpack = checkJetPack(plan.members, observation, plan.target);
+  if (jetpack.status === "incompatible" || jetpack.status === "unverified") {
+    process.exitCode = 1;
+    issues.push({
+      path: "/projects",
+      code: "jetpack",
+      message: "JetPack compatibility " + jetpack.status + ". Review jetpack.checks and jetpack.diagnostics.",
+    });
+  }
   const apt = planAptEnvironment(
     plan.members.map(({ project, environment }) => ({
       projectId: project.id!,
@@ -189,6 +212,7 @@ async function inspect() {
     members,
     dependencies,
     ...(apt.declarations.length && { apt }),
+    ...(jetpack.status !== "not-applicable" && { jetpack }),
   };
 }
 

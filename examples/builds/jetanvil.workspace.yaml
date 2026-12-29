@@ -6,8 +6,7 @@ projects:
   native: { projectId: "196c7705-d9ff-4923-b629-c183d8ede137", path: native }
 devices:
   edge:
-    displayName: Orin Nano 8GB
-    target: { hardware: jetson-orin-nano-series, minMemoryMiB: 8192 }
+    displayName: Ubuntu host
 defaultProfile: development
 profiles:
   development:

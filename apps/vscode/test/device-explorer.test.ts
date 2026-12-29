@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
+import { checkJetPack, parseProjectV2 } from "@jetanvil/core";
 import { inspectWorkspace } from "@jetanvil/discovery/workspace";
 import type { ProjectInspection, ProjectPlan, ProjectTarget, SSHConnection } from "@jetanvil/controller";
 import { parseMessage } from "../src/bridge.ts";
@@ -69,6 +71,33 @@ function running(): ProcessView {
   return { mode: "run", status: "running", releaseId: "b".repeat(64), pid: 19, sessionId: "f".repeat(32) };
 }
 
+it("shows JetPack only when the project declares a Jetson target", () => {
+  const { explorer, row, configure } = fixture();
+  const target = { hardware: "jetson-orin-nano-series", jetpack: "6.2.1", l4t: "36.4.4" };
+  const deviceProject = parseProjectV2(JSON.stringify({ ...clock.project.source, target }));
+  explorer.configure(deviceProject, "default", undefined, new Map());
+  expect(row().target).toBe("jetson-orin-nano-series · JetPack 6.2.1");
+  configure();
+  expect(row().target).toBeUndefined();
+});
+
+it.each(["processes", "diagnostics", "orchestration", "builds", "ros2"])(
+  "keeps the %s workstation example independent of JetPack",
+  async (example) => {
+    const file = new URL("../../../examples/" + example + "/jetanvil.workspace.yaml", import.meta.url);
+    const { plan } = await inspectWorkspace(fileURLToPath(file));
+    expect(plan.ok).toBe(true);
+    expect(checkJetPack(plan.members, undefined, plan.target).status).toBe("not-applicable");
+  },
+);
+
+it("keeps the standalone service example independent of JetPack", () => {
+  const file = new URL("../../../examples/services/jetanvil.yaml", import.meta.url);
+  const project = parseProjectV2(readFileSync(file, "utf8"));
+  const environment = project.environments.get(project.defaultEnvironment)!;
+  expect(checkJetPack([{ alias: project.name, environment }]).status).toBe("not-applicable");
+});
+
 it("uses host-owned directories for both workspace and standalone projects", async () => {
   const { explorer, configure, inspect, peer, row, view } = fixture();
   expect(view()).toMatchObject({ selected: key, logKey: key, pinned: false, architecture: "amd64" });
@@ -79,7 +108,7 @@ it("uses host-owned directories for both workspace and standalone projects", asy
     alias: "clock",
     active: true,
     member: true,
-    target: "jetson-orin-nano-series · JetPack 6.2.1",
+    target: undefined,
   });
   expect(row(other)).toMatchObject({ active: false, member: true, directory: ".jetanvil/projects/" + other });
   expect(explorer.select(other)).toBe(true);

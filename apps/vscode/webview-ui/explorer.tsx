@@ -3,6 +3,7 @@ import type { ExplorerRow, ExplorerView, ProcessView, ViewMessage, ViewState } f
 import { DiscoveryControl } from "./device.tsx";
 import { ServiceAlerts } from "./diagnostics.tsx";
 import { SystemPackages } from "./apt.tsx";
+import { JetPackCompatibility } from "./jetpack.tsx";
 import { PythonEnvironment } from "./environment.tsx";
 import { PortForwarding } from "./forwarding.tsx";
 import { DeviceMonitor } from "./monitor.tsx";
@@ -556,6 +557,14 @@ export function DeviceExplorer({
         {connected && <ServiceAlerts explorer={explorer} disabled={disabled} send={send} />}
         {connected && explorer.monitor && (
           <DeviceMonitor key={ssh.host} monitor={explorer.monitor} send={send} />
+        )}
+        {explorer.jetpack && (
+          <JetPackCompatibility
+            report={explorer.jetpack}
+            connected={connected}
+            disabled={disabled || state.dirty}
+            send={send}
+          />
         )}
         {explorer.apt && (
           <SystemPackages

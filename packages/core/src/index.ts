@@ -73,3 +73,10 @@ export {
   aptConstraintsCompatible,
 } from "./apt-version.ts";
 export { planAptEnvironment, type AptEnvironmentPlan } from "./apt.ts";
+export {
+  checkJetPack,
+  jetPackReleases,
+  type JetPackRelease,
+  type JetPackReport,
+  type JetPackCheck,
+} from "./jetpack.ts";

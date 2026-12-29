@@ -6,8 +6,7 @@ projects:
   dashboard: { projectId: "2787ab67-4ee0-464e-b16a-a3dab44b734d", path: client }
 devices:
   edge:
-    displayName: Orin Nano 8GB
-    target: { hardware: jetson-orin-nano-series, minMemoryMiB: 8192 }
+    displayName: Ubuntu host
 defaultProfile: lab
 profiles:
   lab:

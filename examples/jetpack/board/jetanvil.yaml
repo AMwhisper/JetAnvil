@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=../../../contracts/project/v2.schema.json
+version: 2
+project: {id: "aa78ecdc-7b80-4402-bdab-fc7d1e89ea3e", name: board-report}
+adapters: {python: {}}
+defaultEnvironment: shared
+defaults:
+  target: {hardware: jetson-orin-nano-series}
+  runtime: {type: python, entry: board.py}
+environments:
+  shared:
+    dependencies:
+      run:
+        - {kind: sdk, name: l4t, version: ">=36.3,<37"}
+        - {kind: sdk, name: cuda, version: "<13"}
+  modern:
+    dependencies:
+      run:
+        - {kind: sdk, name: l4t, version: ">=39.2"}
+  # Intentionally incompatible with runtime/dev.
+  legacy-only:
+    dependencies:
+      run:
+        - {kind: sdk, name: cuda, version: "<12.6"}

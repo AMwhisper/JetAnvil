@@ -41,7 +41,10 @@ export function SystemPackages({
   const results = new Map(plan?.packages.map((p) => [p.name, p]));
   const additions = plan?.install.length ? plan.install : installed;
   return (
-    <details className="system-packages" open={blocked || status === "missing" || status === "installing"}>
+    <details
+      className="dependency-panel system-packages"
+      open={blocked || status === "missing" || status === "installing"}
+    >
       <summary>
         <Chevron />
         <strong>System packages</strong>

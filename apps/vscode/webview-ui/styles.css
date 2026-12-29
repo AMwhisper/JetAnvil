@@ -891,14 +891,14 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
   .monitor-readings dd:first-of-type { margin-block: 0; }
 }
 
-.system-packages { border-bottom: 1px solid var(--line); }
-.system-packages > summary { display: flex; flex-wrap: wrap; gap: 4px 9px; align-items: center; padding: 9px var(--inset); }
-.system-packages > summary .status { margin-inline-start: auto; }
-.system-packages > section {
+.dependency-panel { border-bottom: 1px solid var(--line); }
+.dependency-panel > summary { display: flex; flex-wrap: wrap; gap: 4px 9px; align-items: center; padding: 9px var(--inset); }
+.dependency-panel > summary .status { margin-inline-start: auto; }
+.dependency-panel > section {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px;
   padding: 0 var(--inset) 12px; overflow-wrap: anywhere;
 }
-.system-packages .muted { font-size: .94em; }
+.dependency-panel .muted { font-size: .94em; }
 .apt-list, .apt-pins {
   max-height: max(12em, 32vh); overflow-y: auto; overscroll-behavior: contain;
   margin: 0; padding: 0; list-style: none;
@@ -911,3 +911,24 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 .apt-versions code { color: var(--fg); }
 .apt-pins { padding: 4px 0 4px 16px; }
 .apt-pins code { user-select: all; }
+
+.jp-checks, .jp-scroll {
+  max-height: max(14em, 36vh); overflow: auto; overscroll-behavior: contain;
+  border: 1px solid var(--line); border-radius: 4px; margin: 0; padding: 0;
+}
+.jp-checks li {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto;
+  gap: 5px 12px; align-items: center; padding: 8px 10px;
+}
+.jp-checks li + li { border-top: 1px solid var(--line); }
+.jp-releases > summary { padding: 6px 0; }
+.jp-releases .row { margin: 5px 0; }
+.jp-scroll table { border-collapse: collapse; width: 100%; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.jp-scroll th, .jp-scroll td { text-align: left; padding: 4px 9px; }
+.jp-scroll thead th { position: sticky; top: 0; color: var(--muted); background: var(--canvas); }
+.jp-scroll tr:nth-child(even) { background: var(--hover); }
+.jp-scroll tr.jp-current { background: var(--tint); color: var(--link); }
+@media (max-width: 620px) {
+  .jp-checks li { grid-template-columns: minmax(0, 1fr) auto; }
+  .jp-checks li > div:nth-child(2) { grid-row: 2; grid-column: 1 / -1; }
+}

@@ -207,6 +207,27 @@ it("distinguishes the 4 GB module, the 8 GB production SKU and unknown nominal c
 });
 
 it.each([
+  ["36.2", "6.0+b52", "6.0:dp"],
+  ["36.3", "6.0+b106", "6.0:ga"],
+  ["36.4", "6.1+b123", "6.1:ga"],
+])("uses the exact graph channel for L4T %s without extending provider scope", (l4t, meta, ref) => {
+  const installed = sample.installed.filter((p) => p.packageName !== "nvidia-l4t-core");
+  const { report, device } = assess({
+    ...local,
+    l4t,
+    jetpack: meta.split("+")[0],
+    installed: [
+      ...installed,
+      { packageName: "nvidia-l4t-core", packageVersion: l4t + ".0-1", architecture: "arm64" },
+      { packageName: "nvidia-jetpack", packageVersion: meta, architecture: "arm64" },
+    ],
+  });
+  expect(device.target.releaseRef).toBe("release:nvidia:jetpack:" + ref);
+  expect(report.capabilities.every((c) => c.state === "unsupported")).toBe(true);
+  expect(report.environments.every((e) => !e.matched)).toBe(true);
+});
+
+it.each([
   { model: "NVIDIA Jetson Orin NX" },
   { compatible: ["nvidia,p3768-0000+p3767-0000"] },
   { model: "Unknown", compatible: ["nvidia,p3768-0000", "nvidia,tegra234"] },

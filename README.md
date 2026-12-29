@@ -4,14 +4,15 @@
 
 **JetAnvil 是面向 NVIDIA Jetson 的开源远程开发平台。** 在 Ubuntu 工作站上，你可以在 VS Code 中检查设备依赖、构建工程、通过 SSH 增量发布多个工程，并在独立终端中调试程序，或让 systemd 在后台运行它们。普通 Python 工程和预编译程序无需 AI 模型。
 
-**当前版本 · VS Code 扩展 0.2.31 · 路线 P2.29 原生依赖管理**
+**当前版本 · VS Code 扩展 0.2.32 · 路线 P2.30 Registry 扩展**
 
-[离线安装](#在-vs-code-里离线试用) · [APT](#管理设备上的-apt-依赖) · [ROS 2](#构建并共享-ros-2-接口) · [工程构建](#构建并发布工程) · [文件与端口](#浏览远程文件与转发端口) · [故障诊断](#诊断应用故障与查看告警) · [服务编排](#编排服务与检查健康状态) · [后台服务](#后台服务与开机自启动) · [部署版本回滚](#查看和回滚部署版本) · [Python 锁](#锁定更新和回滚-python-环境) · [Python 环境](#隔离两个工程的-python-依赖) · [设备监控](#实时查看设备负载和功耗) · [多工程管理](#在-device-explorer-中管理多个工程) · [普通软件工程](#普通软件工程无需模型) · [开发路线](#开发路线) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
+[离线安装](#在-vs-code-里离线试用) · [检查 JetPack 兼容性](#检查-jetpack-兼容性) · [APT](#管理设备上的-apt-依赖) · [ROS 2](#构建并共享-ros-2-接口) · [工程构建](#构建并发布工程) · [文件与端口](#浏览远程文件与转发端口) · [故障诊断](#诊断应用故障与查看告警) · [服务编排](#编排服务与检查健康状态) · [后台服务](#后台服务与开机自启动) · [部署版本回滚](#查看和回滚部署版本) · [Python 锁](#锁定更新和回滚-python-环境) · [Python 环境](#隔离两个工程的-python-依赖) · [设备监控](#实时查看设备负载和功耗) · [多工程管理](#在-device-explorer-中管理多个工程) · [普通软件工程](#普通软件工程无需模型) · [开发路线](#开发路线) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
 
 ## 选择一个示例
 
 | 想体验什么 | 从哪里开始 | 需要什么 |
 | --- | --- | --- |
+| 为两个工程选择共同支持的 JetPack 版本 | [检查 JetPack 兼容性](#检查-jetpack-兼容性) | 在工作站使用 Orin Nano 8GB 样例即可，无需 SSH |
 | 检查两个工程的共享包和版本冲突 | [管理设备上的 APT 依赖](#管理设备上的-apt-依赖) | 离线检查无需 SSH，查询真实安装状态需 Debian 或 Ubuntu 设备 |
 | 让两个工程使用同一份 ROS 2 消息 | [构建并共享 ROS 2 接口](#构建并共享-ros-2-接口) | 两端安装兼容的 ROS 2 Humble，扩展宿主机安装 colcon、ament、rosidl、CMake 和 Python 打包工具 |
 | 生成 Python wheel、C++ 可执行文件和源码归档 | [构建并发布工程](#构建并发布工程) | Linux 扩展宿主机上的 Python、pip、setuptools、wheel、CMake、Make 和 C++ 编译器 |
@@ -28,10 +29,11 @@
 
 新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
-| 目标 | 0.2.31 已支持 |
+| 目标 | 0.2.32 已支持 |
 | --- | --- |
 | 导入已有工程 | 静态检查源码和清单，预览 v2 配置，确认后创建新文件。已有 v1 文件保持原样 |
 | 检查多工程工作区 | 按 Profile 选择各工程的环境，检查 UUID、接口绑定、目标约束和文件筛选结果 |
+| 匹配 JetPack | 对照 19 组 JetPack、渠道和 L4T 组合，核对模块、内存、Ubuntu 及声明的 CUDA、TensorRT、cuDNN 版本 |
 | 管理系统包 | 合并当前 Profile 的 APT 需求，检查已装版本、候选和间接依赖。仅在明确允许并确认后自动安装缺失包 |
 | 管理 ROS 2 工作区 | 从 `package.xml` 识别多包依赖、查看构建顺序、运行 colcon，给进程、终端和服务指定发行版、Domain ID 和接口发布版本 |
 | 构建工程 | 按工程和环境选择 Python、CMake 或自定义命令，跟踪日志，核对产物和 SHA-256，随选定源码一起发布 |
@@ -53,7 +55,7 @@
 | 远程部署示例应用 | 按 SHA-256 同步变更文件，调用 `trtexec` 构建 Engine，在发布环境复用并校验 |
 | 观察推理过程 | 使用图片、视频、USB 或 CSI 摄像头及 RTSP 流，查看检测结果、实时日志、FPS 与主机读数 |
 
-以 VS Code 内置的 **Release packages installed** 场景为例，模拟设备已安装 39 个发布依赖。开发环境需要新增 6 个包，发布环境新增 0 个。**求解只生成计划，JetAnvil 当前不会自动安装或更新系统软件包。**
+以 VS Code 内置的 **Release packages installed** 场景为例，模拟设备已安装 39 个发布依赖。开发环境需要新增 6 个包，发布环境新增 0 个。内置 v1 示例只生成依赖计划。v2 工程可单独声明并确认安装[缺失的 APT 包](#管理设备上的-apt-依赖)。
 
 ## 在本机检查两个工程
 
@@ -107,8 +109,8 @@ npm run demo -- --project examples/cuda-tool/jetanvil.yaml --why cuda-cudart-12-
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。已有 VSIX 时，使用 **Extensions → … → Install from VSIX…** 选择安装包，或使用下面的校验和安装命令。若从源码构建，先在仓库根目录用 Node.js 24 或 26 运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.31.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.31.vsix
+(cd dist && sha256sum -c jetanvil-0.2.32.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.32.vsix
 ```
 
 ### 在 VS Code 终端运行和调试工程
@@ -120,6 +122,16 @@ code --install-extension ./dist/jetanvil-0.2.31.vsix
 5. 在 `counter` 终端按 Enter 增加计数，点 **Restart** 确认计数归零。切回 `clock`，点 **Show terminal** 并按 Enter，运行时长应继续增长。两个程序均可输入 `q` 退出。
 
 **试一次断点调试。** 切回 `counter`，先点 **Stop**，再点 **Preview changes** 核验已部署版本。选择 **Debug** 后，在 `(Pdb)` 提示符依次输入 `break 7`、`continue` 和 `p count`，应看到 `0`。再次输入 `continue`，等程序提示时按 Enter，下次断点处输入 `p count` 应看到 `1`。用 `quit` 退出调试器。详见[远程终端与进程管理](docs/vscode/processes.md)。
+
+### 检查 JetPack 兼容性
+
+在受信任的 VS Code 窗口运行 **JetAnvil: Open JetAnvil Workspace**，选择 [JetPack 双工程示例](examples/jetpack/jetanvil.workspace.yaml)。打开 **Target → Device Explorer → JetPack compatibility**。
+
+1. 保持离线，选 `development`。**Release matrix** 显示两个工程共同匹配 JetPack 6.2.1 GA 和 L4T 36.4.4。点击 **Try Orin sample**，比较默认版本与模拟设备上的 CUDA 12.6、TensorRT 10.3。点击 **Check workspace host** 可对照当前工作站，amd64 与该目标不兼容。
+2. 用 **JetAnvil: Switch Workspace Profile** 切到 `portable` 查看六组候选。`legacy` 选择 6.0 GA，`modern` 选择 7.2 系列。`conflict` 中两个工程对 CUDA 的要求互斥，离线也能看到 **Incompatible**。
+3. 连接实际目标后点 **Check SSH device**。声明 Jetson 目标的工程会在发布和启动前复查 SSH 主机。版本不兼容或缺少必要证据时，先处理面板中标出的工程和依赖。模拟结果不能授权部署。
+
+[版本目录](docs/registry/compatibility.md)覆盖 17 个 JetPack 版本号，区分 6.0 DP 与 GA，也保留 5.1.5 的两种 L4T。默认组件版本来自 NVIDIA 发布资料。已校验的 Provider 文件证据仍限于 6.2.1。详见[配置、命令行检查与验收](docs/vscode/jetpack.md)。
 
 ### 管理设备上的 APT 依赖
 
@@ -250,7 +262,7 @@ code --install-extension ./dist/jetanvil-0.2.31.vsix
 
 ### 将两个工程发布到同一台 SSH 主机
 
-这一步需要可访问的 Linux SSH 主机和已核验的主机密钥。**确认部署会实际写入所选主机。** 配置本地构建的工程请先执行 **Build Project**。声明了部署阶段 APT 依赖的工程会先检查系统包。文件发布不会自动启动程序。
+下方示例指定 Orin Nano 8GB、JetPack 6.2.1 和 L4T 36.4.4，发布时需要匹配的 SSH 主机和已核验的主机密钥。普通 Ubuntu 工作站请用[通用双工程示例](examples/processes/jetanvil.workspace.yaml)。**确认部署会实际写入所选主机。** 配置本地构建的工程请先执行 **Build Project**。声明了部署阶段 APT 依赖的工程会先检查系统包。文件发布不会自动启动程序。
 
 1. 在 [dashboard 和 metrics 工作区](examples/workspace/jetanvil.workspace.yaml) 选择 `development` Profile 和 `dashboard`，在 **Project deployment** 点击 **Connect via SSH**。核对 SSH 账号、主机和发布路径。
 2. 默认 `managed` 模式使用 `~/.jetanvil/projects/<工程 UUID>/<环境>`，可用 `deployment.directory` 指定其下的相对子目录。选择 **Change directory** 或 **JetAnvil: Set Project Deployment Directory** 可在当前会话中为这个工程和环境临时指定专属目录。清空输入即可恢复 YAML 设置。
@@ -346,8 +358,8 @@ runtime:
 | P2.27 | Universal Build System | Python、CMake、自定义构建适配器 | 0.2.29 |
 | P2.28 | ROS 2 Workspace Support | ROS 2 工作区、构建与环境管理 | 0.2.30 |
 | P2.29 | Native Dependency Management | APT、系统依赖管理与冲突保护 | 0.2.31 |
-| P2.30 | Registry Expansion | 扩充 JetPack 版本与兼容性数据 | 下一阶段 |
-| P2.31 | Native Remote Debugging | VS Code 原生 Python、C++ 调试 | 待开发 |
+| P2.30 | Registry Expansion | 多版本设备匹配与共享依赖检查 | 0.2.32 |
+| P2.31 | Native Remote Debugging | VS Code 原生 Python、C++ 调试 | 下一阶段 |
 | P2.32 | Workspace Orchestration | 多工程协同启动、健康检查和跨工程联合回滚 | 部分完成 |
 | P2.33 | Remote Desktop & Application Access | 远程桌面与图形应用访问 | 待开发 |
 | P2.34 | Container Deployment | Docker、Compose 和容器隔离 | 待开发 |
@@ -467,6 +479,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 
 | 命令 | 验收内容 |
 | --- | --- |
+| `npm run vscode:registry` | 核对 Ubuntu 架构、模拟 6.0 GA 和 6.2.1，验证冲突、证据缺失、预览后换版和双工程部署 |
 | `npm run vscode:apt` | 在[临时 APT 根目录](docs/vscode/apt.md#工作站验收)检查共享约束、只读保护、过期计划、间接包安装和部署前自动准备。需普通用户和 `dpkg-dev` |
 | `npm run vscode:apt-check` | 只读核对工作站已安装的 Python 3、ROS 2 Humble 的 rclpy 和 geometry_msgs，验证两个工程独立发布 |
 | `npm run vscode:ros2` | [ROS 2 Humble 验收](docs/vscode/ros2.md#工作站验收)，验证多包排序、colcon、两个工程的部署、并发消息编解码、终端路径与接口变更保护 |
@@ -511,6 +524,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 | [P2.19 远程终端与进程管理](docs/vscode/processes.md) | 工程终端、启动与停止、手动重启、Python 调试与多工程回环验收 |
 | [P2.20 Device Explorer](docs/vscode/explorer.md) | 同一主机上的多工程视图、发布完整性、运行版本、项目日志与终端切换 |
 | [P2.23 Python 依赖锁定与环境回滚](docs/vscode/python-lock.md) | 版本与摘要、冻结策略、差异预览、独立更新、离线回滚及故障处理 |
+| [0.2.32 JetPack 兼容性](docs/vscode/jetpack.md) · [数据来源](docs/registry/compatibility.md) | 设备匹配、跨工程版本约束与离线复现 |
 | [0.2.31 原生依赖管理](docs/vscode/apt.md) | APT 版本合并、模拟、新增包安装、冲突保护和验收 |
 | [0.2.30 ROS 2 工作区](docs/vscode/ros2.md) | 工作区识别、包排序、colcon 合并安装、共享接口、运行环境与验收 |
 | [0.2.29 通用构建系统](docs/vscode/builds.md) | Python wheel、CMake 安装、自定义产物选择、架构核对和部署 |

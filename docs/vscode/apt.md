@@ -49,6 +49,8 @@ isolation:
 
 `python` 仍由[独立 Python 环境](environments.md)处理。`ros2`、`library`、`sdk`、`tool` 和导入时推断的模块都不会被擅自转换成 APT 包。由工程生成的 [ROS 2 接口](ros2.md)使用发布版本中的 overlay。容器依赖需要在镜像里准备。
 
+对声明 Jetson 平台的工程，扩展还会在安装前复查 [JetPack 兼容性](jetpack.md)。如设备证据不足、版本冲突或新增清单会破坏已声明的约束，请先处理兼容性问题。
+
 ## 允许自动安装
 
 确认信任工程、目标机及其软件源后，在需要安装的工程中将 `isolation.system.allowChanges` 改为 `true` 并保存。**这只是允许提出写入请求，每次实际安装仍需确认。**

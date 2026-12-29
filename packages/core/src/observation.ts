@@ -2,6 +2,7 @@ import { isInstalledPackage, type Device, type InstalledPackage } from "./device
 import type { Project } from "./project.ts";
 import type { Registry } from "./registry.ts";
 import type { Resolver } from "./resolver.ts";
+import { canonicalL4T, jetPackVersion } from "./jetpack-version.ts";
 
 export type Observation = {
   deviceId: "local" | "orin-sample";
@@ -138,7 +139,7 @@ export function parseObservation(value: unknown, expected: Observation["deviceId
 
 // NVIDIA Jetson Linux r36.4.4 Quick Start, module table. The Orin Nano
 // carrier alone does not identify a module (it also accepts Orin NX).
-function hardware({ model, compatible }: Observation) {
+export function orinNanoModule({ model, compatible }: Observation) {
   const ids = new Set(
     compatible.flatMap((part) => [...part.matchAll(/\bp3767-(\d{4})\b/gi)].map((m) => m[1]!)),
   );
@@ -153,6 +154,19 @@ function hardware({ model, compatible }: Observation) {
     return;
   const nominalMemoryMiB = sku === "0004" ? 4096 : sku ? 8192 : undefined;
   return { hardwareRef: "hw:nvidia:jetson-orin-nano-series", nominalMemoryMiB };
+}
+
+export function releaseEvidence(raw: Observation) {
+  const installed = (name: string) => raw.installed.find((p) => p.packageName === name)?.packageVersion;
+  const corePackage = installed("nvidia-l4t-core");
+  const core = corePackage && canonicalL4T(corePackage.split("-")[0]!);
+  const l4t = raw.l4t ? canonicalL4T(raw.l4t) : core;
+  const metaPackage = installed("nvidia-jetpack");
+  const meta = metaPackage && jetPackVersion(metaPackage);
+  const explicit = raw.jetpack ? jetPackVersion(raw.jetpack) : meta;
+  const conflict = !!(meta && explicit && meta !== explicit);
+  const bspConflict = !!(core && l4t && core !== l4t);
+  return { core, l4t, meta, explicit, conflict, bspConflict };
 }
 
 function capabilities(registry: Registry, device: Device): ProviderObservation[] {
@@ -214,26 +228,18 @@ export function assessObservation(
   const { deviceId, capturedAt, architecture, mode, model, os, memoryMiB, freeBytes, inventory, installed } =
     raw;
   const warnings = [...raw.warnings];
-  const module = hardware(raw);
-  const core = installed.find((p) => p.packageName === "nvidia-l4t-core")?.packageVersion.split("-")[0];
-  const l4t = raw.l4t ?? core;
+  const module = orinNanoModule(raw);
+  const { l4t, explicit, conflict, bspConflict } = releaseEvidence(raw);
   const platform = {
     platformRef: l4t ? "platform:nvidia:l4t:" + l4t : "platform:unknown",
     hardwareRef: module?.hardwareRef ?? "hw:unknown",
     architecture,
     mode,
   };
-  const releases = registry.releasesFor(platform);
-  const meta = installed.find((p) => p.packageName === "nvidia-jetpack")?.packageVersion.split("-")[0];
-  const conflict = meta && raw.jetpack && meta !== raw.jetpack;
-  const explicit = raw.jetpack ?? meta;
-  const releaseRef = conflict
-    ? "release:conflict"
-    : explicit
-      ? "release:nvidia:jetpack:" + explicit + ":ga"
-      : releases.length === 1
-        ? releases[0]!
-        : "release:unknown";
+  // JetPack 6.0 GA and DP share a version. Only the platform claim distinguishes them.
+  const releases = registry.releasesFor(platform).filter((id) => !explicit || id.split(":")[3] === explicit);
+  const releaseRef =
+    conflict || bspConflict ? "release:conflict" : releases.length === 1 ? releases[0]! : "release:unknown";
   const jetpack = explicit ?? releaseRef.split(":")[3];
   if (conflict) warnings.push("The installed JetPack package contradicts the reported version.");
   if (!explicit && jetpack)
@@ -242,7 +248,7 @@ export function assessObservation(
         jetpack +
         " is inferred from the Registry's L4T mapping. The SDK installation is unconfirmed.",
     );
-  if (core && l4t && core !== l4t) warnings.push("The L4T release file disagrees with nvidia-l4t-core.");
+  if (bspConflict) warnings.push("The L4T release file disagrees with nvidia-l4t-core.");
   if (module?.nominalMemoryMiB)
     warnings.push(
       "The memory requirement uses the module's nominal capacity. Linux reports usable memory separately.",

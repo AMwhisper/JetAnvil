@@ -5,4 +5,6 @@ fixtures/registry/catalog-source.json -text
 data/snapshots/registry-v2.json -text
 data/enrichment/jetpack-6.2.1/*.json -text
 data/snapshots/registry-v2-jetpack-6.2.1.json -text
+data/enrichment/jetpack.json -text
+data/snapshots/jetpack.json -text
 examples/yolov8-tensorrt/debian-facts.json -text

@@ -11,6 +11,7 @@ import {
 } from "@jetanvil/contracts";
 import { freeze } from "./immutable.ts";
 import { isolationPlan } from "./isolation.ts";
+import { canonicalL4T } from "./jetpack-version.ts";
 import type { ExpandedEnvironment, ProjectDocument } from "./project-document.ts";
 import { ProjectConfigError, type ProjectIssue, readYaml } from "./yaml.ts";
 
@@ -319,6 +320,7 @@ export function resolveWorkspace(
   };
   if (profile.services) result.services = profile.services;
   const target = device ? { ...workspace.devices![device]!.target } : undefined;
+  if (target?.l4t) target.l4t = canonicalL4T(target.l4t);
   for (const alias of Object.keys(members).sort()) {
     const project = projectsByAlias.get(alias);
     const path = "/projects/" + alias;
@@ -350,9 +352,9 @@ export function resolveWorkspace(
     if (target) {
       const required = environment.settings.target;
       for (const key of ["architecture", "hardware", "l4t", "jetpack", "channel"] as const) {
-        const value =
-          required?.[key] ?? (key === "architecture" ? "arm64" : key === "channel" ? "ga" : undefined);
-        if (!value) continue;
+        const raw = required?.[key] ?? (key === "architecture" ? "arm64" : undefined);
+        if (!raw) continue;
+        const value = key === "l4t" ? canonicalL4T(raw) : raw;
         if (target[key] && target[key] !== value)
           result.issues.push({
             path: selection,
@@ -378,7 +380,8 @@ export function resolveWorkspace(
       code: "empty-selection",
       message: "Enable at least one project",
     });
-  if (target) result.target = target;
+  // Apply GA only after collecting explicit channels, independent of member order.
+  if (target) result.target = { ...target, channel: target.channel ?? "ga" };
   for (const { alias, project, environment } of result.members) {
     try {
       resolveRosProvider(environment.settings, project.id!, result.members);

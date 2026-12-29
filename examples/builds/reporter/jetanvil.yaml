@@ -3,7 +3,6 @@ version: 2
 project: { id: "becb4d34-bdc3-4abc-bb58-545beabdad1f", name: reporter }
 adapters: { python: {} }
 environment: dev
-target: { hardware: jetson-orin-nano-series, jetpack: "6.2.1", l4t: "36.4.4", architecture: arm64 }
 build:
   system: python
   directory: wheels

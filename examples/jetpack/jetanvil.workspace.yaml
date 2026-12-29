@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=../../contracts/workspace/v1.schema.json
+version: 1
+workspace: {id: "a0a6ab34-40ec-42e9-8030-3b6592686235", name: jetpack-lab}
+projects:
+  runtime: {projectId: "deea8ca5-560d-448e-8699-68c0a4a833c2", path: runtime}
+  board: {projectId: "aa78ecdc-7b80-4402-bdab-fc7d1e89ea3e", path: board}
+devices:
+  edge:
+    displayName: Orin Nano 8GB
+    target: {hardware: jetson-orin-nano-series, architecture: arm64, minMemoryMiB: 8192}
+defaultProfile: development
+profiles:
+  development: {device: edge, members: {runtime: dev, board: shared}}
+  portable: {device: edge, members: {runtime: portable, board: shared}}
+  legacy: {device: edge, members: {runtime: legacy, board: shared}}
+  modern: {device: edge, members: {runtime: modern, board: modern}}
+  conflict: {device: edge, members: {runtime: dev, board: legacy-only}}

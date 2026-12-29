@@ -12,9 +12,7 @@ projects:
     path: clock
 devices:
   edge:
-    target:
-      hardware: jetson-orin-nano-series
-      minMemoryMiB: 8192
+    displayName: Ubuntu host
 profiles:
   development:
     device: edge

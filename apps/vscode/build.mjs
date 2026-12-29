@@ -1,5 +1,6 @@
 /** Build self-contained desktop bundles. Never include a workspace, device inventory or node_modules in the VSIX. */
 import { mkdir, copyFile, readFile, writeFile, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build as bundle } from "esbuild";
@@ -24,6 +25,14 @@ const example = await readFile("../../examples/yolov8-tensorrt/jetanvil.yaml", "
 // Only Registry-declared Provider files can be probed. Keep this catalog
 // next to the trusted Runner, outside of the webview resource root.
 const graph = JSON.parse(await readFile("dist/data/registry-v2-jetpack-6.2.1.json", "utf8"));
+// Core embeds these rows directly. Refuse stale or edited catalog inputs before packaging.
+const releases = await readFile("../../data/snapshots/jetpack.json");
+if (
+  createHash("sha256").update(releases).digest("hex") !==
+    "837e5287692ea6f72282d104eb9b8126d680478767034a12aeb053c22da907d4" ||
+  JSON.parse(releases.toString()).parentSnapshotId !== graph.metadata.snapshotId
+)
+  throw new Error("Check the JetPack compatibility catalog and its parent Registry.");
 const catalog = graph.providers.map(({ artifactRef, filePath }) => {
   const artifact = graph.artifacts.find((a) => a.id === artifactRef && a.format === "deb");
   if (!artifact?.files?.some((f) => f.path === filePath))

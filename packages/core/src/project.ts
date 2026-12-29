@@ -8,6 +8,7 @@ import {
   type ProjectV1,
 } from "@jetanvil/contracts";
 import type { Environment } from "./device.ts";
+import { canonicalL4T } from "./jetpack-version.ts";
 import { freeze, readonlyIndex } from "./immutable.ts";
 import type { Need, Target } from "./registry.ts";
 import { ProjectConfigError, readYaml } from "./yaml.ts";
@@ -134,7 +135,7 @@ function materialize(
   const l4t = required(t?.l4t, "/target/l4t");
   const target: Target = {
     releaseRef: `release:nvidia:jetpack:${jetpack}:${t?.channel ?? "ga"}`,
-    platformRef: `platform:nvidia:l4t:${l4t}`,
+    platformRef: `platform:nvidia:l4t:${canonicalL4T(l4t)}`,
     hardwareRef: `hw:nvidia:${hardware}`,
     architecture: t?.architecture ?? "arm64",
     mode: t?.mode ?? "native",

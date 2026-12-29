@@ -294,6 +294,21 @@ function targetRows(state: ViewState) {
               f.explorer.rows.length + (f.explorer.rows.length === 1 ? " environment" : " environments"),
               "deviceExplorer",
             ),
+            ...(f.explorer.jetpack
+              ? [
+                  item(
+                    "jetpack",
+                    "JetPack Compatibility",
+                    "versions",
+                    [f.explorer.jetpack.device?.jetpack, f.explorer.jetpack.status]
+                      .filter(Boolean)
+                      .join(" · "),
+                    "deviceExplorer",
+                    [],
+                    f.explorer.jetpack.diagnostics.join("\n") || "Check shared JetPack requirements",
+                  ),
+                ]
+              : []),
             ...(f.explorer.apt?.declarations.length
               ? [
                   item(
