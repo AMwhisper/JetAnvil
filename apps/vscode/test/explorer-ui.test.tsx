@@ -1474,6 +1474,71 @@ it("targets the active member's file controls or the shared host ports from the 
   }
 });
 
+it("provides one focus target for each sidebar request without triggering an action", () => {
+  const tools: ExplorerView = {
+    ...explorer,
+    rows: [{ ...first, dependencies: python }, second],
+    monitor,
+    jetpack: { status: "offline", candidates: [], checks: [], diagnostics: [], matrix: [] },
+    rosInstall: { distribution: "jazzy", member: "clock" },
+    apt: { declarations: [], status: "empty" },
+    userManager: { state: "available", reason: "standard", remainingSeconds: null, change: null },
+    orchestration: { order: [first.key] },
+  };
+  for (const deviceSection of [
+    "project",
+    "environment",
+    "history",
+    "service",
+    "logs",
+    "uninstall",
+    "monitor",
+    "manager",
+    "group",
+    "jetpack",
+    "packages",
+    "ros",
+  ] as const) {
+    const html = render(tools, { deviceSection, deviceSectionRequest: 5 });
+    const anchor = 'id="device-' + deviceSection + '"';
+    expect(html.split(anchor)).toHaveLength(2);
+    expect(html).not.toContain('class="notice" ' + anchor);
+    if (["packages", "jetpack", "ros"].includes(deviceSection)) expect(html).toContain("<details " + anchor);
+    else expect(html).toContain(anchor + ' tabindex="-1"');
+    if (deviceSection === "uninstall") {
+      expect(html).toContain('aria-labelledby="project-uninstall-scope" ' + anchor);
+      expect(html).toContain("Uninstall remote project…");
+    }
+  }
+});
+
+it("uses the requested section as the fallback when inspection cannot show the corresponding controls", () => {
+  for (const deviceSection of [
+    "project",
+    "monitor",
+    "manager",
+    "packages",
+    "ros",
+    "group",
+    "jetpack",
+    "environment",
+    "uninstall",
+    "history",
+    "service",
+    "logs",
+  ] as const) {
+    const html = render({ rows: [] }, { deviceSection, deviceSectionRequest: 6 });
+    expect(html).toContain('class="notice" id="device-' + deviceSection + '" tabindex="-1" role="status"');
+  }
+  const request = { deviceSection: "uninstall" as const, deviceSectionRequest: 7 };
+  const other = render({ selected: second.key }, request);
+  expect(other).toContain("Set this project as the active target first.");
+  expect(other).not.toContain("Uninstall remote project…");
+  const offline = render({}, { ...request, ssh: { connected: false } });
+  expect(offline).toContain("Connect via SSH to inspect this device section.");
+  expect(offline).not.toContain("Uninstall remote project…");
+});
+
 it("explains unavailable sidebar tools without exposing stale controls or directories", () => {
   const files = { deviceSection: "files" as const, deviceSectionRequest: 5 };
   const ports = { ...files, deviceSection: "ports" as const };

@@ -1,6 +1,6 @@
 # P2.25 · 后台服务与持久运行
 
-在 **Device → Device Explorer** 选中一个工作区成员，打开 **Background service**。适合无需终端输入、以前台进程方式持续运行的 Python 程序或预编译可执行文件。需要输入、断点或单步时，用[交互终端和调试器](processes.md)。
+从 **Projects** 标题栏打开 **Open Device Explorer**，选中一个工作区成员，打开 **Background service**。适合无需终端输入、以前台进程方式持续运行的 Python 程序或预编译可执行文件。需要输入、断点或单步时，用[交互终端和调试器](processes.md)。
 
 ## Jetson 上的用户会话
 

@@ -119,6 +119,17 @@ export async function foundationView(
   const pending = [...entry.pending, ...(catalog?.plan.issues.map((issue) => issue.message) ?? [])];
   const policy = isolationPlan(settings);
   const members = catalog?.plan.members ?? [];
+  const profiles = Object.entries(catalog?.config.profiles ?? {});
+  const bindings = new Map<string, Map<string, string[]>>();
+  for (const [profile, config] of profiles) {
+    for (const [alias, env] of Object.entries(config.members)) {
+      const byEnvironment = bindings.get(alias) ?? new Map<string, string[]>();
+      const names = byEnvironment.get(env) ?? [];
+      names.push(profile);
+      byEnvironment.set(env, names);
+      bindings.set(alias, byEnvironment);
+    }
+  }
   const dependencies =
     catalog?.dependencies ??
     analyzeDependencies([{ projectId: source.project.id, environment: name, settings }]);
@@ -126,7 +137,7 @@ export async function foundationView(
     projectId: source.project.id,
     workspace: catalog?.config.workspace.displayName ?? catalog?.config.workspace.name,
     profile: catalog?.plan.profile,
-    profiles: Object.keys(catalog?.config.profiles ?? {}),
+    profiles: profiles.map(([key]) => key),
     device: catalog?.plan.deviceId ?? catalog?.plan.device,
     alias: member?.alias,
     members: members.map((m) => ({
@@ -134,6 +145,8 @@ export async function foundationView(
       name: m.project.name,
       projectId: m.project.id,
       environment: m.environment.name,
+      environments: [...m.project.environments.keys()],
+      profilesByEnvironment: profiles.length ? Object.fromEntries(bindings.get(m.alias) ?? []) : undefined,
     })),
     adapters: Object.keys(source.adapters ?? {}),
     bindings: catalog?.plan.bindings ?? [],

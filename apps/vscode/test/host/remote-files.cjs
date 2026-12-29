@@ -175,7 +175,13 @@ module.exports = async function ({ api, command, checks, waitFor, expected, conf
   assert.equal((await invoke(start, true))?.localPort, localPort);
   const active = await roundTrip(localPort);
   const disconnected = once(active, "close");
-  assert.equal(await command("sshDisconnect"), true);
+  assert.equal(await confirm("sshDisconnect"), undefined);
+  assert.equal(ports()[0].localPort, localPort);
+  const closing = command("sshDisconnect");
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  await vscode.commands.executeCommand("workbench.action.quickOpenSelectNext");
+  await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+  assert.equal(await closing, true);
   await disconnected;
   assert.equal(ports(), undefined);
   assert.equal(explorer().files, undefined);

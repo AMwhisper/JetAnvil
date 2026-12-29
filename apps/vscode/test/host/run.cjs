@@ -1232,15 +1232,14 @@ async function test() {
     "jetanvil.inspect": "Inspect",
   };
   const titles = {
-    "jetanvil.target": "Device",
     "jetanvil.project": "Projects",
-    "jetanvil.tasks": "Project Actions",
-    "jetanvil.inspect": "Advanced",
+    "jetanvil.sessions": "Sessions",
+    "jetanvil.target": "Device",
   };
   assert.deepEqual(api.getViewTitles(), expected.counts ? titles : legacy);
   assert.deepEqual(
     Object.fromEntries(extension.packageJSON.contributes.views.jetanvil.map((v) => [v.id, v.name])),
-    titles,
+    { ...legacy, ...titles },
   );
   checks.push("English runtime sidebar titles and contribution names");
   const registered = new Set(await vscode.commands.getCommands(true));
@@ -1348,6 +1347,38 @@ async function test() {
     let view = api.getState();
     assert.equal(view.foundation.profile, "development");
     assert.equal(view.foundation.members.length, 2);
+    assert(view.foundation.members.find((m) => m.alias === "dashboard").environments.includes(release));
+    const beforeSelection = view.revision;
+    await command("selectEnvironment", view.environment);
+    await command("setActiveTarget", { target: { alias: "metrics", environment: "default" } });
+    assert.equal(api.getState().revision, beforeSelection);
+    await vscode.commands.executeCommand("jetanvil.sessions.focus", { preserveFocus: true });
+    await vscode.commands.executeCommand("jetanvil.project.focus");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(api.getState().foundation.alias, "dashboard");
+    checks.push("Native V2 views, redundant selection and forged tree argument preserved the active project");
+    // Exercise the actual TreeItem command converter and the target picker, not a synthetic node.
+    await vscode.commands.executeCommand("workbench.action.focusSideBar");
+    await vscode.commands.executeCommand("jetanvil.project.focus");
+    await vscode.commands.executeCommand("list.focusLast");
+    assert.equal(api.getState().foundation.alias, "dashboard");
+    await vscode.commands.executeCommand("list.select");
+    await waitFor(() => api.getState()?.foundation?.alias === "metrics", "activate the last Projects row");
+    const restore = command("selectTarget");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+    await restore;
+    assert.equal(api.getState()?.foundation?.alias, "dashboard");
+    const cancel = command("switchProfile", "interfaces-only");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+    await cancel;
+    assert.equal(api.getState().foundation.alias, "dashboard");
+    assert.equal(api.getState().foundation.profile, "development");
+    kept("Projects keyboard selection and canceled profile replacement");
+    checks.push(
+      "Native keyboard activation, status target picker and cancellation of excluded target replacement",
+    );
     assert.equal(view.foundation.alias, "dashboard");
     assert.equal(view.foundation.bindings[0].status, "resolved");
     assert.ok(view.foundation.dependencies.some((x) => x.status === "Isolated"));

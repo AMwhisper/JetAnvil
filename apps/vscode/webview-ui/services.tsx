@@ -216,7 +216,7 @@ export function BackgroundService({
   const action = (action: Action) => send({ type: "serviceAction", key: row.key, action });
   const [label, tone] = status ? states[status.state] : ["Not checked", "muted"];
   return (
-    <section className="explorer-service" aria-label="Background service">
+    <section className="explorer-service" aria-label="Background service" id="device-service" tabIndex={-1}>
       <div className="row">
         <div className="controls">
           <h3>Background service</h3>

@@ -1,16 +1,9 @@
 import * as vscode from "vscode";
 import type { Execution, ExecutionStatus, TaskStatus } from "@jetanvil/controller";
 import type { TaskName } from "@jetanvil/core";
-import {
-  deployedLabel,
-  gitStatusLabel,
-  processPhases,
-  scenarioLabels,
-  serviceBadge,
-  type ExplorerRow,
-  type FoundationView,
-  type ViewState,
-} from "./protocol.ts";
+import { scenarioLabels, type ViewState } from "./protocol.ts";
+import type { SessionSnapshot } from "./processes.ts";
+import { deviceTree, projectTree, sessionTree, shortcut, type SidebarNode } from "./sidebar.ts";
 
 const tasks: Record<TaskName, [string, string, string]> = {
   configure: ["Configure", "Validate YAML", "settings"],
@@ -72,66 +65,6 @@ function item(
   };
 }
 
-function runtimeStatus(row?: ExplorerRow): string | undefined {
-  if (!row) return;
-  const service = serviceBadge(row);
-  if (service) return service.label;
-  const app = row.app;
-  if (app?.status === "running")
-    return app.paused ? "Paused" : app.mode === "debug" ? "Debugging" : "Running";
-  if (app?.status === "starting" || app?.status === "stopping") return processPhases[app.status];
-  if (row.busy) return "In use";
-  if (app) return processPhases[app.status];
-  if (row.busy === false) return "Idle";
-}
-
-function memberRows(state: ViewState, f: FoundationView) {
-  const rows: vscode.TreeItem[] = [];
-  const stamp = String(state.revision);
-  // A profile can hide a live session. Only registered members can become the editing target.
-  const observed = f.explorer?.rows.filter((row) => row.member) ?? [];
-  if (f.members.length) {
-    for (const m of f.members) {
-      const row = observed.find((r) => r.projectId === m.projectId && r.environment === m.environment);
-      const active = m.alias === f.alias;
-      const status = runtimeStatus(row) ?? m.status;
-      const release = row?.releaseId && deployedLabel(row, row.releaseId);
-      rows.push(
-        item(
-          "member:" + m.alias,
-          m.name,
-          active ? "circle-filled" : "circle-outline",
-          [status, (!status || m.environment !== "default") && m.environment].filter(Boolean).join(" · "),
-          "selectMember",
-          [m.alias, stamp],
-          [active ? "Active project" : "Switch project", m.alias, m.environment, status, release, row?.error]
-            .filter(Boolean)
-            .join(" · "),
-        ),
-      );
-    }
-  } else {
-    const status = runtimeStatus(observed.find((row) => row.active));
-    for (const name of state.environments) {
-      const active = name === state.environment;
-      rows.push(
-        item(
-          "env:" + name,
-          state.environments.length === 1 ? state.project : name,
-          active ? "circle-filled" : "circle-outline",
-          active ? (status ?? (state.environments.length === 1 ? name : "Active")) : "",
-          "selectEnvironment",
-          [name],
-          state.environmentDetails?.[name],
-        ),
-      );
-    }
-  }
-  if (f.process?.type === "python" && f.process.entry)
-    rows.push(item("entry", "Open Local Entry", "go-to-file", "", "openEntry", [stamp], f.process.entry));
-  return rows;
-}
-
 function projectRows(state: ViewState) {
   const { environment, environments, issues, project, dirty } = state;
   const config = item("yaml", "jetanvil.yaml", "file-code", dirty ? "Unsaved" : "", "openYaml");
@@ -149,7 +82,6 @@ function projectRows(state: ViewState) {
       ),
     ];
   }
-  if (state.foundation) return memberRows(state, state.foundation);
   return [
     item("project", project, "project", "Workspace", "plan"),
     config,
@@ -168,160 +100,7 @@ function projectRows(state: ViewState) {
   ];
 }
 
-function requiresBuild(delivery?: FoundationView["delivery"]) {
-  const build = delivery?.build;
-  return build && build.status !== "built";
-}
-
-function verified(state: ViewState) {
-  const delivery = state.foundation?.delivery;
-  return !!(
-    state.ssh?.connected &&
-    !state.loading &&
-    !state.dirty &&
-    !requiresBuild(delivery) &&
-    !delivery?.blocked &&
-    !delivery?.error &&
-    delivery?.plan?.current &&
-    delivery.plan.previous
-  );
-}
-
-function projectActions(state: ViewState, f: FoundationView) {
-  const { delivery, process } = f;
-  if (state.loading) return [item("loading", "Checking project…", "sync~spin", "")];
-  if (!delivery) return [item("review", "Project Overview", "open-preview", "Read-only", "plan")];
-  const rows: vscode.TreeItem[] = [];
-  const { build, plan } = delivery;
-  const stamp = [String(state.revision)];
-  const connected = state.ssh?.connected;
-  const ready = verified(state);
-  if (state.dirty) rows.push(item("save", "Open jetanvil.yaml", "file-code", "Save first", "openYaml"));
-  else {
-    const needsBuild = requiresBuild(delivery);
-    if (build?.commands.length)
-      rows.push(
-        item(
-          "projectBuild",
-          "Build",
-          "tools",
-          build.system + (build.location === "target" ? " · SSH ARM64" : "") + " · " + build.status,
-          "projectBuild",
-          stamp,
-          build.error,
-        ),
-      );
-    else if (build && needsBuild)
-      rows.push(item("buildIssue", "Check Build Settings", "warning", "", "plan", [], build.error));
-    if (delivery.blocked)
-      rows.push(item("issue", "Review Deployment", "warning", "Blocked", "plan", [], delivery.blocked));
-    else if (connected && !needsBuild) {
-      rows.push(
-        item(
-          "projectPreview",
-          "Preview Changes",
-          "diff",
-          plan ? (ready ? "Up to date · " : "") + gitStatusLabel(plan.metadata, "preview") : "Required",
-          "projectPreview",
-          stamp,
-          delivery.error ??
-            (plan
-              ? "Local " + gitStatusLabel(plan.metadata, "preview") + " at last preview"
-              : "Compare the files before deploying or starting a session."),
-        ),
-      );
-      if (plan?.current && plan.linkPending && !delivery.error) {
-        rows.push(
-          item(
-            "projectDeploy",
-            "Update Project Link",
-            "link",
-            "~/JetAnvil/" + delivery.linkName,
-            "projectDeploy",
-            stamp,
-          ),
-        );
-      } else if (plan && !plan.current && !delivery.error) {
-        const detail = [
-          plan.needed.length + " to upload",
-          plan.removed.length && plan.removed.length + " to omit",
-        ]
-          .filter(Boolean)
-          .join(" · ");
-        rows.push(item("projectDeploy", "Deploy Files", "cloud-upload", detail, "projectDeploy", stamp));
-      }
-    }
-  }
-  if (!connected || !process) return rows;
-
-  // Keep controls for existing PTYs available even when a new launch needs another preview.
-  const { app, shell, debugpy, blocked, debugBlocked, nativeBlocked } = process;
-  if (app?.status === "running") {
-    const reason = app.native ? nativeBlocked : app.mode === "debug" ? debugBlocked : blocked;
-    rows.push(
-      item(
-        "focus",
-        app.native ? "Show Run and Debug" : "Show Project Terminal",
-        app.native ? "debug-alt" : "terminal",
-        app.paused ? "Paused" : "",
-        "processFocus",
-        stamp,
-      ),
-    );
-    if (ready && !reason) rows.push(item("restart", "Restart", "debug-restart", "", "processRestart", stamp));
-    rows.push(item("stop", "Stop", "debug-stop", "", "processStop", stamp));
-  } else if (ready && app?.status !== "starting" && app?.status !== "stopping") {
-    if (process.entry && !blocked) rows.push(item("start", "Start", "play", "", "processStart", stamp));
-    else
-      rows.push(item("runtimeIssue", "Review Runtime", "warning", "Start unavailable", "plan", [], blocked));
-    if (process.entry && !nativeBlocked) {
-      if (
-        debugpy?.status === "missing" ||
-        debugpy?.status === "damaged" ||
-        (debugpy?.status === "error" && debugpy.retryInstall)
-      )
-        rows.push(
-          item(
-            "install",
-            debugpy.status === "damaged" ? "Reinstall debugpy" : "Install debugpy",
-            "cloud-download",
-            "For VS Code",
-            "installDebugpy",
-            stamp,
-          ),
-        );
-      else if (debugpy?.status === "checking" || debugpy?.status === "installing")
-        rows.push(
-          item(
-            "checking",
-            "Python Debugger",
-            "sync~spin",
-            debugpy.status === "checking" ? "Checking" : "Installing",
-          ),
-        );
-      else rows.push(item("native", "Debug in VS Code", "debug-alt", "", "nativeDebug", stamp));
-    }
-  }
-  if (
-    shell?.status === "running" ||
-    (ready && !process.shellBlocked && shell?.status !== "starting" && shell?.status !== "stopping")
-  )
-    rows.push(
-      item(
-        "shell",
-        "Project Shell",
-        "terminal",
-        shell?.status === "running" ? "Show" : "",
-        "processShell",
-        stamp,
-        "Open Bash in the verified release with this project's runtime environment.",
-      ),
-    );
-  return rows;
-}
-
 function taskRows(state: ViewState) {
-  if (state.foundation) return projectActions(state, state.foundation);
   const { available, requested, preview, execution, project, environment } = state;
   const active =
     execution?.project === project &&
@@ -351,54 +130,6 @@ function taskRows(state: ViewState) {
 }
 
 function targetRows(state: ViewState) {
-  const f = state.foundation;
-  if (f) {
-    const rows: vscode.TreeItem[] = [];
-    const stamp = [String(state.revision)];
-    if (f.delivery && state.ssh)
-      rows.push(
-        state.ssh.connected
-          ? item(
-              "connection",
-              state.ssh.host ?? "SSH",
-              "remote",
-              "Connected",
-              undefined,
-              [],
-              "Use Disconnect SSH in the Device toolbar to disconnect.",
-            )
-          : item("connection", "Connect via SSH", "remote", state.ssh.host ?? "", "sshConnect"),
-      );
-    if (state.ssh?.connected)
-      rows.push(
-        item(
-          "login",
-          "Remote Terminal",
-          "terminal",
-          "SSH",
-          "remoteTerminal",
-          stamp,
-          "Open a full SSH login shell in the account's home directory. No project environment is loaded.",
-        ),
-      );
-    if (f.explorer) {
-      const count = f.explorer.rows.length;
-      rows.push(
-        item(
-          "explorer",
-          "Device Explorer",
-          "server-environment",
-          count + (count === 1 ? " environment" : " environments"),
-          "deviceExplorer",
-        ),
-      );
-      if (state.ssh?.connected) {
-        rows.push(item("remoteFiles", "Remote Files", "files", "", "remoteFiles", stamp));
-        rows.push(item("forwarding", "Port Forwarding", "plug", "", "portForwarding", stamp));
-      }
-    }
-    return rows;
-  }
   const { source, preview } = state;
   const detail =
     source.kind === "simulation"
@@ -628,122 +359,7 @@ function targetRows(state: ViewState) {
   return rows;
 }
 
-function advancedRows(state: ViewState, f: FoundationView) {
-  const { delivery, process, explorer } = f;
-  const stamp = [String(state.revision)];
-  const rows = [
-    item(
-      "overview",
-      "Project Overview",
-      "open-preview",
-      f.pending.length ? f.pending.length + " pending" : "",
-      "plan",
-      [],
-      f.pending.join("\n") || f.workspace,
-    ),
-    item("yaml", "jetanvil.yaml", "file-code", state.dirty ? "Unsaved" : "", "openYaml"),
-  ];
-  if (f.profile) rows.push(item("profile", "Workspace Profile", "layers", f.profile, "switchProfile"));
-  rows.push(
-    item(
-      "files",
-      "File Selection",
-      "files",
-      f.files ? f.files.count + " selected" : "Requires trust",
-      "configuration",
-    ),
-  );
-  if (delivery) {
-    rows.push(
-      item(
-        "directory",
-        "Deployment Directory",
-        "folder-opened",
-        delivery.mode,
-        "projectDirectory",
-        stamp,
-        delivery.directory,
-      ),
-      item(
-        "linkName",
-        "Project Link Name",
-        "link",
-        delivery.linkName ?? "",
-        "projectLinkName",
-        stamp,
-        "Choose a directory name under ~/JetAnvil/ for this project and environment.",
-      ),
-    );
-    const ros = delivery.ros;
-    if (ros)
-      rows.push(
-        item(
-          "rosWorkspace",
-          "ROS 2 Environment",
-          "symbol-namespace",
-          ros.enabled ? ros.distribution + " · Domain " + ros.domainId : "Inactive",
-          "plan",
-          [],
-          ros.issue ?? ros.blocked,
-        ),
-      );
-  }
-  rows.push(
-    item("deps", "Dependency Review", "list-tree", f.lock, "dependencies", [], f.isolation.join("\n")),
-  );
-  if (explorer?.jetpack)
-    rows.push(
-      item(
-        "jetpack",
-        "JetPack Compatibility",
-        "versions",
-        explorer.jetpack.status,
-        "deviceExplorer",
-        [],
-        explorer.jetpack.diagnostics.join("\n"),
-      ),
-    );
-  if (explorer?.apt?.declarations.length)
-    rows.push(
-      item(
-        "apt",
-        "System Packages",
-        "package",
-        explorer.apt.installBlocked ? "Read-only" : explorer.apt.status,
-        "deviceExplorer",
-        [],
-        explorer.apt.error ?? explorer.apt.installBlocked,
-      ),
-    );
-  if (f.bindings.length)
-    rows.push(item("interfaces", "Interfaces", "references", String(f.bindings.length), "dependencies"));
-  if (process && state.ssh?.connected) {
-    if (verified(state) && process.type === "python") {
-      if (!process.nativeBlocked)
-        rows.push(
-          item(
-            "debugpy",
-            "Check debugpy",
-            "inspect",
-            process.debugpy?.status ?? "",
-            "checkDebugpy",
-            stamp,
-            process.debugpy?.status === "error" ? process.debugpy.error : undefined,
-          ),
-        );
-      if (
-        !process.debugBlocked &&
-        (!process.app || !["running", "starting", "stopping"].includes(process.app.status))
-      )
-        rows.push(item("debug", "Debug with pdb", "debug-alt", "", "processDebug", stamp));
-    }
-    rows.push(item("manage", "Manage Remote Sessions", "list-tree", "", "processList"));
-  }
-  return rows;
-}
-
 function inspectRows(state: ViewState) {
-  if (state.foundation) return advancedRows(state, state.foundation);
   const { preview, loading, error, execution } = state;
   const plan = preview?.plan;
   const resolution = plan?.resolution;
@@ -776,42 +392,36 @@ export async function pickEnvironment(state: ViewState): Promise<string | undefi
   return choice?.label;
 }
 
-const sections = { target: targetRows, project: projectRows, tasks: taskRows, inspect: inspectRows };
-const headings = {
-  target: "Device",
-  project: "Projects",
-  tasks: "Project Actions",
-  inspect: "Advanced",
-};
+const legacy = { project: projectRows, target: targetRows, tasks: taskRows, inspect: inspectRows };
+const headings = { project: "Projects", sessions: "Sessions", target: "Device" };
 const legacyHeadings = {
   project: "Project and Environments",
   tasks: "Project Tasks",
   target: "Target",
   inspect: "Inspect",
 };
+type Element = SidebarNode | vscode.TreeItem;
+type Section = keyof typeof legacy | keyof typeof headings;
 
-function transferLabel(progress: NonNullable<FoundationView["delivery"]>["progress"]) {
+function treeItem(node: SidebarNode): vscode.TreeItem {
+  const { id, label, icon, description, tooltip, click, children, flags } = node;
+  const row = item(id, label, icon, description ?? "", click, click ? [node] : undefined, tooltip);
+  row.contextValue = ":" + [node.kind, ...(flags ?? [])].join(":") + ":";
+  if (children?.length)
+    row.collapsibleState =
+      node.kind === "workspace" || node.kind === "host"
+        ? vscode.TreeItemCollapsibleState.Expanded
+        : vscode.TreeItemCollapsibleState.Collapsed;
+  row.accessibilityInformation = { label: [label, description].filter(Boolean).join(", ") };
+  return row;
+}
+
+function transferLabel(progress: NonNullable<NonNullable<ViewState["foundation"]>["delivery"]>["progress"]) {
   if (!progress) return "Project deployment";
   const phase = { hash: "Hashing", upload: "Uploading", verify: "Verifying" }[progress.phase];
   return progress.total
     ? phase + " · File " + Math.floor((100 * progress.bytes) / progress.total) + "%"
     : phase;
-}
-
-// Reuse reviewed tree commands and revisions. A running session offers Show, never a one-click stop.
-function shortcut(state: ViewState, f: FoundationView) {
-  const rows = projectActions(state, f);
-  const actions = [
-    ["projectDeploy", f.delivery?.plan?.current ? "$(link) Update Link" : "$(cloud-upload) Deploy"],
-    ["start", "$(play) Start"],
-    ["focus", f.process?.app?.native ? "$(debug-alt) Show" : "$(terminal) Show"],
-    ["projectPreview", "$(diff) Preview"],
-    ["projectBuild", "$(tools) Build"],
-  ] as const;
-  for (const [id, text] of actions) {
-    const command = rows.find((row) => row.id === id)?.command;
-    if (command) return { text, command };
-  }
 }
 
 export class NativeViews {
@@ -826,67 +436,185 @@ export class NativeViews {
     vscode.StatusBarAlignment.Left,
     29,
   );
-  #state?: ViewState;
-  readonly #trees = new Map<string, vscode.TreeView<vscode.TreeItem>>();
+  readonly #progress = vscode.window.createStatusBarItem(
+    "jetanvil.operation",
+    vscode.StatusBarAlignment.Left,
+    28,
+  );
+  readonly #trees = new Map<Section, vscode.TreeView<Element>>();
+  readonly #roots = new Map<Section, Element[]>();
+  readonly #issued = new WeakSet<SidebarNode>();
+  readonly #current = new Set<SidebarNode>();
+  #revision?: number;
+  #legacy = false;
+  #lastTarget?: string;
+  #action?: vscode.Command;
+  readonly #contexts = new Map<string, boolean>();
+  private setContext(name: string, active: boolean) {
+    if (this.#contexts.get(name) === active) return;
+    this.#contexts.set(name, active);
+    void vscode.commands.executeCommand("setContext", "jetanvil." + name, active);
+  }
 
   titles() {
-    return Object.fromEntries([...this.#trees].map(([id, tree]) => [id, tree.title]));
+    return Object.fromEntries(
+      [...this.#trees]
+        .filter(([view]) => (this.#legacy ? view in legacy : view in headings))
+        .map(([view, tree]) => ["jetanvil." + view, tree.title]),
+    );
   }
 
   constructor(context: vscode.ExtensionContext) {
-    this.#status.name = "JetAnvil Environment";
+    this.#status.name = "JetAnvil Target";
     this.#shortcut.name = "JetAnvil Project Action";
-    context.subscriptions.push(this.#changed, this.#status, this.#shortcut);
-    for (const [view, rows] of Object.entries(sections)) {
-      const id = "jetanvil." + view;
-      const tree = vscode.window.createTreeView<vscode.TreeItem>(id, {
+    this.#progress.name = "JetAnvil Operation";
+    context.subscriptions.push(
+      this.#changed,
+      this.#status,
+      this.#shortcut,
+      this.#progress,
+      vscode.workspace.onDidChangeConfiguration((e) => {
+        if (e.affectsConfiguration("jetanvil.showProjectAction")) this.updateShortcut();
+      }),
+    );
+    const views = { ...legacyHeadings, ...headings };
+    for (const view of Object.keys(views) as Section[]) {
+      const tree = vscode.window.createTreeView<Element>("jetanvil." + view, {
         treeDataProvider: {
           onDidChangeTreeData: this.#changed.event,
-          getTreeItem: (row) => row,
-          getChildren: (parent) => {
-            if (parent || !this.#state) return [];
-            if (view !== "project" && this.#state.issues?.length) return [];
-            return rows(this.#state);
-          },
+          getTreeItem: (row) => ("kind" in row ? treeItem(row) : row),
+          getChildren: (parent) =>
+            !parent
+              ? (this.#roots.get(view) ?? [])
+              : "kind" in parent && this.#current.has(parent)
+                ? (parent.children ?? [])
+                : [],
         },
       });
-      // Explicitly refresh captions retained by windows opened with 0.2.7.
-      tree.title = headings[view as keyof typeof headings];
-      this.#trees.set(id, tree);
+      tree.title = views[view];
+      this.#trees.set(view, tree);
       context.subscriptions.push(tree);
     }
   }
 
-  update(state: ViewState | undefined): void {
-    this.#state = state;
-    const titles = state && !state.foundation ? legacyHeadings : headings;
-    for (const view of Object.keys(sections) as (keyof typeof sections)[]) {
-      const tree = this.#trees.get("jetanvil." + view)!;
-      if (tree.title !== titles[view]) tree.title = titles[view];
-      const description =
-        view === "tasks" && state?.foundation
-          ? state.project
-          : view === "project" && state?.foundation
-            ? (state.foundation.profile ?? (state.environments.length > 1 ? state.project : undefined))
-            : undefined;
-      if (tree.description !== description) tree.description = description;
-    }
-    this.#changed.fire();
-    const action =
-      state?.foundation && !state.discovery?.busy && !state.loading && !state.issues?.length
-        ? shortcut(state, state.foundation)
-        : undefined;
-    if (action) {
-      this.#shortcut.text = action.text;
-      this.#shortcut.command = action.command;
-      this.#shortcut.tooltip = [action.command.title, state?.project, state?.environment, state?.ssh?.host]
-        .filter(Boolean)
-        .join(" · ");
+  // VS Code passes the provider's element to context actions. Never accept a
+  // caller-created object, or redirect an obsolete click to the new selection.
+  issued(arg: unknown): arg is SidebarNode {
+    return !!arg && typeof arg === "object" && this.#issued.has(arg as SidebarNode);
+  }
+
+  resolve(arg: unknown, revision: number): SidebarNode | undefined {
+    if (this.issued(arg) && this.#revision === revision && this.#current.has(arg)) return arg;
+  }
+
+  private updateShortcut() {
+    if (
+      this.#action &&
+      vscode.workspace.getConfiguration("jetanvil").get<boolean>("showProjectAction", false)
+    ) {
+      this.#shortcut.command = this.#action;
       this.#shortcut.show();
     } else {
       this.#shortcut.command = undefined;
       this.#shortcut.hide();
     }
+  }
+
+  update(state: ViewState | undefined, sessions: SessionSnapshot[] = []): void {
+    this.#revision = state?.revision;
+    this.#roots.clear();
+    this.#current.clear();
+    this.#action = undefined;
+    const f = state?.foundation;
+    const invalid = !!state?.issues?.length;
+    this.#legacy = !!state && !f && !invalid;
+    this.setContext("legacy", this.#legacy);
+    this.setContext("hasTarget", !!f && !invalid);
+    this.setContext("hasMembers", !!f?.members.length);
+    this.setContext("hasProfiles", !!f?.profiles.length);
+    this.setContext("knownHost", !!state?.ssh?.host);
+    for (const lane of ["app", "shell"])
+      this.setContext(
+        lane === "app" ? "hasApplication" : "hasShell",
+        sessions.some((s) => s.lane === lane && ["running", "starting"].includes(s.view.status)),
+      );
+    if (!state || this.#legacy) this.#lastTarget = undefined;
+    if (state && this.#legacy) {
+      for (const view of Object.keys(legacy) as (keyof typeof legacy)[])
+        this.#roots.set(view, legacy[view](state));
+    }
+    if (state && f && !invalid) {
+      const { projects, action, active } = projectTree(state, f);
+      this.#roots.set("project", projects);
+      this.#roots.set("sessions", sessionTree(state, sessions, action.flags.includes("processRestart")));
+      this.#roots.set("target", deviceTree(state));
+      const host = state.ssh?.connected ? state.ssh.host : "Offline";
+      const target = (f.alias ?? state.project) + " · " + state.environment;
+      this.#lastTarget = target;
+      const caption = [host, target, action.status !== "Offline" && action.status]
+        .filter(Boolean)
+        .join(" / ");
+      this.#status.text = "$(target) " + caption.replaceAll("$(", "\\$(");
+      this.#status.command = "jetanvil.selectTarget";
+      const release = f.explorer?.rows.find((row) => row.key === active)?.releaseId;
+      this.#status.tooltip = [
+        "Select active target",
+        f.workspace,
+        f.profile,
+        target,
+        host,
+        f.device && "Logical target · " + f.device,
+        f.process?.app?.status === "running" && "Running · " + f.process.app.releaseId,
+        release && "Deployed · " + release,
+        action.detail,
+      ]
+        .filter(Boolean)
+        .join("\n");
+      if (action.next) {
+        const { text, title, command } = shortcut(action.next);
+        this.#shortcut.text = text;
+        this.#shortcut.tooltip = [title, host, target].join(" · ");
+        this.#action = { title, command, arguments: [String(state.revision)] };
+      }
+    } else if (state && invalid) {
+      this.#roots.set("project", [
+        {
+          kind: "error",
+          id: "issues",
+          label: "Configuration error",
+          icon: "error",
+          description: this.#lastTarget && "Last target · " + this.#lastTarget,
+          tooltip: state.issues?.[0]?.message,
+          click: "openYaml",
+        },
+      ]);
+      this.#roots.set("sessions", sessionTree(state, sessions, false));
+      this.#roots.set("target", deviceTree(state));
+    }
+    const remember = (row: SidebarNode) => {
+      this.#issued.add(row);
+      this.#current.add(row);
+      row.children?.forEach(remember);
+    };
+    for (const rows of this.#roots.values()) for (const row of rows) if ("kind" in row) remember(row);
+    const titles = this.#legacy ? legacyHeadings : headings;
+    const count = sessions.filter((s) => s.view.status !== "lost").length;
+    for (const [view, tree] of this.#trees) {
+      const title = titles[view as keyof typeof titles];
+      if (title && tree.title !== title) tree.title = title;
+      if (view === "sessions") {
+        tree.description = count ? String(count) : undefined;
+        tree.message =
+          this.#current.size && !sessions.length
+            ? "No active sessions" + (this.#lastTarget ? " · " + this.#lastTarget : "")
+            : undefined;
+      }
+    }
+    this.#changed.fire();
+    this.updateShortcut();
+    const operation = this.#legacy ? this.#status : this.#progress;
+    this.#progress.hide();
+    this.#progress.command = undefined;
     if (!state) {
       this.#status.command = undefined;
       this.#status.hide();
@@ -895,8 +623,8 @@ export class NativeViews {
     const execution = state.execution;
     if (state.discovery?.busy) {
       const progress = state.discovery.busy === "project" ? state.foundation?.delivery?.progress : undefined;
-      this.#status.command = "jetanvil.cancelProbe";
-      this.#status.text =
+      operation.command = "jetanvil.cancelProbe";
+      operation.text =
         "$(sync~spin) JetAnvil · " +
         {
           inspect: "Inspecting device",
@@ -918,30 +646,22 @@ export class NativeViews {
           image: "Preparing image",
           video: "Preparing video",
         }[state.discovery.busy];
-      this.#status.tooltip = [progress?.path, "Cancel the device operation"].filter(Boolean).join("\n");
+      operation.tooltip = [progress?.path, "Cancel the device operation"].filter(Boolean).join("\n");
+      operation.show();
+    }
+    // A busy V2 operation has its own cancellation item. Keep the selector stable.
+    if (!invalid && (f || state.discovery?.busy)) {
+      if (f) this.#status.show();
+      return;
+    }
+    if (invalid) {
+      this.#status.command = "jetanvil.openYaml";
+      this.#status.text = "$(error) JetAnvil · Configuration error";
+      this.#status.tooltip = state.issues?.[0]?.message;
     } else if (execution?.status === "running" || execution?.status === "canceling") {
       this.#status.command = "jetanvil.showLogs";
       this.#status.text = `$(sync~spin) JetAnvil · ${execution.environment} · ${executionLabel(execution)}`;
       this.#status.tooltip = "Show local rehearsal logs for " + execution.project;
-    } else if (state.issues?.length) {
-      this.#status.command = "jetanvil.openYaml";
-      this.#status.text = "$(error) JetAnvil · Configuration error";
-      this.#status.tooltip = "Open jetanvil.yaml to inspect configuration errors.";
-    } else if (state.foundation) {
-      const f = state.foundation;
-      const device = state.ssh?.connected ? state.ssh.host : undefined;
-      const status = runtimeStatus(f.explorer?.rows.find((row) => row.active));
-      const caption = [
-        device,
-        state.project,
-        state.environment !== "default" && state.environment,
-        device ? (status ?? (verified(state) ? "Verified" : undefined)) : "Offline",
-      ]
-        .filter(Boolean)
-        .join(" · ");
-      this.#status.text = (device ? "$(remote) " : "$(project) ") + caption.replaceAll("$(", "\\$(");
-      this.#status.command = f.profile ? "jetanvil.selectMember" : "jetanvil.selectEnvironment";
-      this.#status.tooltip = f.profile ? "Switch project · " + f.profile : "Switch project environment";
     } else {
       this.#status.command = "jetanvil.selectEnvironment";
       this.#status.text = `$(circuit-board) JetAnvil · ${state.environment} · ${sourceName(state)}`;

@@ -21,7 +21,7 @@ npm run --silent inspect -- --discover examples/ros2/workspace
 
 ## 检查和安装设备上的 ROS 2
 
-从 0.2.41 开始，在受信任的窗口保存 ROS 2 工程并连接 SSH 后，可展开 **Device → Device Explorer → ROS 2 · 发行版**。发行版取自当前成员的 `target.rosDistribution`，默认 `humble`。
+从 0.2.41 开始，在受信任的窗口保存 ROS 2 工程并连接 SSH 后，可点击 **Device → ROS 2** 查看对应发行版。发行版取自当前成员的 `target.rosDistribution`，默认 `humble`。
 
 1. **Check ROS 2** 离线检查设备的 `/opt/ros/<发行版>`、目录权限、`rclpy`、`geometry_msgs`、`ament_cmake` 和 `rosidl_default_generators` 的 ament 索引、当前 Python 对应的 rclpy 和 geometry_msgs 类型支持库以及 colcon 可执行文件。**Existing · Ready** 表示已有安装通过上述检查，**Managed · Ready** 表示还核对了 JetAnvil 的安装记录。**Missing** 表示目录不存在。已有目录不完整或权限不符合要求时会显示 **Blocked**，请先由管理员检查。
 2. **Preview installation** 仅为缺少 **Jazzy** 的 **Ubuntu 24.04 ARM64** 设备生成安装计划。预览和安装都需要以 **root** 身份连接 SSH。设备需有 `curl`、`gpgv`、Ubuntu 归档密钥、APT 和 `dpkg-deb`。预览会联网获取 ROS 签名密钥，在临时目录中刷新 ROS 和 Ubuntu 的软件包索引并校验签名。展开计划核对包名、精确版本、下载大小和摘要，最多 512 个包、合计 512 MiB。
@@ -33,10 +33,10 @@ npm run --silent inspect -- --discover examples/ros2/workspace
 
 示例默认在 Linux 扩展宿主机上构建，使用 Ubuntu 22.04、系统 Python 3.10 和 `/opt/ros/humble`。请在构建机上提前准备 ROS 2、colcon、CMake、编译器、ament、rosidl 生成器和 Python 打包工具。SSH 主机需要对应的 ROS 2 运行库、rclpy 和应用的外部依赖。扩展不会运行 `rosdep install`。从 0.2.31 起，可将已核实的设备包显式声明为 [APT 依赖](apt.md)，在确认后安装。
 
-1. 选择 [sensors](../../examples/ros2/workspace/jetanvil.yaml)。检查 **File preview**、**Project build** 和脚本，再点击 **Build Project**。脚本使用扩展宿主机账号的权限。构建使用选中源码的临时副本，不要求先连接 SSH。
+1. 选择 [sensors](../../examples/ros2/workspace/jetanvil.yaml)。检查 **File preview**、**Project build** 和脚本，再点击 **Projects → Build**。脚本使用扩展宿主机账号的权限。构建使用选中源码的临时副本，不要求先连接 SSH。
 2. 查看 **Build log** 和 **Build artifacts**。colcon 仅选择已检查的包目录和包名，使用 `--merge-install` 和 `--executor sequential`。安装树需要包含每个包的 ament 索引和 `share/<包名>/package.xml`。扩展会排除生成的安装入口脚本和 Python 缓存，拒绝包含构建临时目录的产物。依赖自行编写的环境钩子或固定路径的包需要单独适配。
-3. 选择 **Connect via SSH → Preview changes → Deploy Files**。检查发布目标、源码、安装树、可执行权限和 SHA-256。`sensors` 的 **Start** 从 `ros/lib/telemetry_reader/check_reading` 启动示例。预期输出含 `Decoded telemetry_interfaces.msg.Reading(value=12.5)`，随后进程退出。
-4. 选择 [dashboard](../../examples/ros2/client/jetanvil.yaml)，构建 wheel 并发布到同一台主机的独立目录。此处直接运行源码，部署不会自动安装 wheel。刷新 **Device Explorer** 并在 **ROS 2 client** 核对 `Workspace provider` 的版本。点击 **Start**，查看消息所在路径和读数。如果设备安装了 ROS 2 命令行工具，可打开 **Project Actions → Project Shell**，执行 `ros2 pkg prefix telemetry_interfaces` 核对同一条路径。
+3. 选择 **Connect via SSH → Preview Changes → Deploy Files**。检查发布目标、源码、安装树、可执行权限和 SHA-256。`sensors` 的 **Run Project** 从 `ros/lib/telemetry_reader/check_reading` 启动示例。预期输出含 `Decoded telemetry_interfaces.msg.Reading(value=12.5)`，随后进程退出。
+4. 选择 [dashboard](../../examples/ros2/client/jetanvil.yaml)，构建 wheel 并发布到同一台主机的独立目录。此处直接运行源码，部署不会自动安装 wheel。刷新 **Device Explorer** 并在 **ROS 2 client** 核对 `Workspace provider` 的版本。点击 **Run Project**，查看消息所在路径和读数。如果设备安装了 ROS 2 命令行工具，可打开 **Projects → Open Project Shell**，执行 `ros2 pkg prefix telemetry_interfaces` 核对同一条路径。
 
 **在 ARM64 设备上生成消息接口。** amd64 上的 ROS 消息生成会产生本机原生库。要直接在设备上编译，请在 `sensors` 原有的 `build` 中增加 `location: target`，保留 `system: colcon`，先连接设备再按[设备构建流程](builds.md#在-arm64-设备上构建)操作。扩展仍在本地检查包图，设备使用所选发行版和可用的私有 colcon 工具构建。产物回传并通过验证后，仍需预览和部署。`dashboard` 可使用这份已发布的 overlay。若使用 Jazzy，两个工程的 `target.rosDistribution` 都要改为 `jazzy`。架构相同也要检查 Python 和系统 ABI、外部库版本及设备权限。
 

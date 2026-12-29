@@ -107,7 +107,12 @@ export function PythonEnvironment({
   const ready = status === "ready";
   const [label, tone] = states[status];
   return (
-    <section className="explorer-environment" aria-label="Python environment">
+    <section
+      className="explorer-environment"
+      aria-label="Python environment"
+      id="device-environment"
+      tabIndex={-1}
+    >
       <div className="row">
         <div className="controls">
           <h3>Python environment</h3>

@@ -247,6 +247,8 @@ try {
     [
       ...profile,
       "--new-window",
+      // Keep the native keyboard navigation test focused even when another desktop window is active.
+      ...(!video && !projects && process.platform === "linux" ? ["--ozone-platform=headless"] : []),
       "--wait",
       "--skip-welcome",
       "--skip-release-notes",

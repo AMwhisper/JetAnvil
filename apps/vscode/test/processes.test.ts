@@ -27,6 +27,7 @@ vi.mock("vscode", () => ({
       return { show: host.show, dispose: host.dispose };
     },
     showQuickPick: host.choose,
+    showInformationMessage: vi.fn(),
   },
 }));
 
@@ -179,11 +180,115 @@ it("keeps I/O in the terminal and uses UUID plus environment even when labels ar
   expect(launched.status).toBe("running");
   expect(sessions.get(p.key, "app")!.view.status).toBe("stopped");
   expect(shell.handle.stop).not.toHaveBeenCalled();
-  host.choose.mockImplementationOnce((items) => items[0]).mockResolvedValueOnce("Stop Session");
+  host.choose.mockImplementationOnce((items) => items[0]).mockResolvedValueOnce("Close Shell");
   await sessions.manage();
   expect(shell.handle.stop).toHaveBeenCalledTimes(1);
   await sessions.close();
   expect(sessions.get(p.key, "shell")).toBeUndefined();
+});
+
+it("scopes actions to a single connection, launch and lane even when all remote IDs are reused", async () => {
+  const p = delivery();
+  const sessions = new ProjectSessions(vi.fn());
+  const first = clientFixture();
+  const second = clientFixture();
+  const shell = clientFixture();
+  const signal = new AbortController().signal;
+  const request = processRequest(p, "run");
+  await sessions.launch(first.client, p.key, "shared", request, signal);
+  await sessions.launch(shell.client, p.key, "shared", processRequest(p, "shell"), signal);
+  const [app, bash] = sessions.list();
+  expect(app).toMatchObject({ key: p.key, label: "shared", lane: "app", view: { status: "running" } });
+  expect(bash).toMatchObject({ key: p.key, lane: "shell" });
+  expect(sessions.show(app!)).toBe(true);
+  expect(sessions.show({ ...app!, key: projectId + "/release" })).toBe(false);
+  expect(await sessions.stop({ ...app!, lane: "shell" })).toBeUndefined();
+  expect((await sessions.stop(app!))?.status).toBe("stopped");
+  expect(app!.view.status).toBe("running");
+  expect(sessions.list()).toEqual([bash]);
+  expect(shell.handle.stop).not.toHaveBeenCalled();
+  await sessions.launch(second.client, p.key, "shared", request, signal);
+  const replacement = sessions.list().find((row) => row.lane === "app")!;
+  expect(app!.view).toEqual(replacement.view);
+  expect(app!.token).not.toBe(replacement.token);
+  expect(sessions.revalidate(app!)).toBe(false);
+  expect(sessions.show(app!)).toBe(false);
+  expect(await sessions.stop(app!)).toBeUndefined();
+  expect(second.handle.stop).not.toHaveBeenCalled();
+  const closing = sessions.close();
+  expect(sessions.revalidate(replacement)).toBe(false);
+  expect(sessions.list()).toEqual([]);
+  await closing;
+});
+
+it("filters the session picker by lane and rejects stale picks and stop actions", async () => {
+  const p = delivery();
+  const sessions = new ProjectSessions(vi.fn());
+  const first = clientFixture();
+  const other = clientFixture();
+  const shell = clientFixture();
+  const signal = new AbortController().signal;
+  const request = processRequest(p, "run");
+  await sessions.launch(first.client, p.key, "shared", request, signal);
+  await sessions.launch(shell.client, p.key, "shared", processRequest(p, "shell"), signal);
+  await sessions.launch(
+    other.client,
+    projectId + "/release",
+    "shared",
+    { ...request, environment: "release" },
+    signal,
+  );
+  host.choose.mockImplementationOnce((items, options) => {
+    expect(items).toHaveLength(2);
+    expect(options.title).toContain("orin-lab");
+    expect(items[0].description).toContain("App · running · PID 17");
+    expect(items[1].detail).toContain("release · Release " + request.releaseId);
+    return items[1];
+  });
+  const selected = await sessions.pick("app", "orin-lab");
+  expect(selected?.key).toBe(projectId + "/release");
+  host.choose.mockImplementationOnce(async (items) => {
+    expect(items).toHaveLength(1);
+    expect(items[0].description).toContain("Shell");
+    await sessions.stop(items[0].session);
+    return items[0];
+  });
+  expect(await sessions.pick("shell")).toBeUndefined();
+  const next = clientFixture();
+  host.choose
+    .mockImplementationOnce((items) => items[0])
+    .mockImplementationOnce(async (options) => {
+      expect(options).toEqual(["Show Terminal", "Stop Application"]);
+      first.finished.resolve({ status: "exited", exitCode: 0 });
+      await first.handle.done;
+      await sessions.launch(next.client, p.key, "shared", request, signal);
+      return "Stop Application";
+    });
+  await sessions.manage("orin-lab");
+  expect(next.handle.stop).not.toHaveBeenCalled();
+  expect(other.handle.stop).not.toHaveBeenCalled();
+  await sessions.close();
+});
+
+it("keeps a lost stop acknowledgement visible but read-only and prevents duplicate stops", async () => {
+  const p = delivery();
+  const sessions = new ProjectSessions(vi.fn());
+  const peer = clientFixture();
+  vi.mocked(peer.handle.stop).mockImplementationOnce(() => peer.finished.promise);
+  await sessions.launch(peer.client, p.key, "shared", processRequest(p, "run"), new AbortController().signal);
+  const ref = sessions.list()[0]!;
+  const pending = sessions.stop(ref);
+  expect(sessions.list()[0]?.view.status).toBe("stopping");
+  expect(await sessions.stop(ref)).toBeUndefined();
+  peer.finished.resolve({ status: "lost", error: "stop acknowledgement lost" });
+  expect((await pending)?.status).toBe("lost");
+  expect(sessions.list()[0]?.view.status).toBe("lost");
+  expect(sessions.revalidate(ref)).toBe(false);
+  expect(sessions.show(ref)).toBe(false);
+  expect(await sessions.stop(ref)).toBeUndefined();
+  expect(await sessions.pick("app")).toBeUndefined();
+  expect(peer.handle.stop).toHaveBeenCalledTimes(1);
+  await sessions.close();
 });
 
 it("cancels an unacknowledged launch when the terminal closes", async () => {

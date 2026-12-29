@@ -68,6 +68,9 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   assert.equal(state().ssh.host, "ja-loopback");
   if (kept) {
     kept("SSH connection");
+    await command("refreshDevice");
+    kept("Refresh Device");
+    assert(state().foundation.explorer.rows.every((row) => row.checkedAt));
     noPanel();
     checks.push("Open Local Entry and connect over SSH with the local Python editor in place");
   }

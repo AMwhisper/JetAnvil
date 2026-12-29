@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import type { MonitorSample, MonitorView, ViewMessage } from "../src/protocol.ts";
 import { LocalTime } from "./local-time.tsx";
 import { Chevron } from "./ui.tsx";
@@ -129,17 +129,22 @@ const states = {
 export function DeviceMonitor({
   monitor,
   send,
+  revealRequest,
 }: {
   monitor: MonitorView;
   send: (message: ViewMessage) => void;
+  revealRequest?: number;
 }) {
   const [expanded, setExpanded] = useState(true);
+  useLayoutEffect(() => {
+    if (revealRequest !== undefined) setExpanded(true);
+  }, [revealRequest]);
   const { status, samples, interval } = monitor;
   const [label, tone] = states[status];
   const active = status === "connecting" || status === "live";
   const timestamp = samples.at(-1)?.at;
   return (
-    <section className="device-monitor" aria-label="Device monitoring">
+    <section className="device-monitor" aria-label="Device monitoring" id="device-monitor" tabIndex={-1}>
       <div className="row">
         <div className="controls">
           <h3>

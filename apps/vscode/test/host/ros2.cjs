@@ -96,7 +96,7 @@ module.exports = async function testRos({
   } finally {
     for (const key of running.reverse()) {
       if (state().foundation.alias !== key) await command("selectMember", key);
-      await command("processStop");
+      await command("processStop", String(state().revision));
     }
   }
   assert.equal((await preview()).current, true, "the ROS environment must not modify the release");

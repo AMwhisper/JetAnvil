@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type {
   RemoteProcess,
@@ -14,6 +15,16 @@ import { NativeDebugger, NativeSession } from "./native-debug.ts";
 import type { DebugSources } from "./debug-protocol.ts";
 
 type Lane = "app" | "shell";
+export type SessionRef = {
+  readonly key: string;
+  readonly lane: Lane;
+  readonly token: string;
+};
+export type SessionSnapshot = SessionRef & {
+  readonly label: string;
+  readonly view: Readonly<ProcessView>;
+};
+
 const keyFor = (identity: string, lane: Lane) => identity + "/" + lane;
 const active = (view: ProcessView) => ["starting", "running", "stopping"].includes(view.status);
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -163,7 +174,10 @@ class ProjectTerminal implements vscode.Pseudoterminal {
 /** The lifetime of this table is one authenticated host connection. Names and aliases are display-only. */
 export class ProjectSessions {
   readonly debugger = new NativeDebugger();
-  private readonly sessions = new Map<string, ProjectTerminal | NativeSession>();
+  private readonly sessions = new Map<
+    string,
+    { ref: SessionRef; session: ProjectTerminal | NativeSession }
+  >();
   readonly logs: SessionLogs;
   constructor(
     private readonly update: () => void,
@@ -174,11 +188,53 @@ export class ProjectSessions {
   }
 
   keys(): string[] {
-    return [...new Set([...this.sessions.keys()].map((id) => id.slice(0, id.lastIndexOf("/"))))];
+    return [...new Set([...this.sessions.values()].map(({ ref }) => ref.key))];
   }
 
   get(key: string, lane: Lane) {
-    return this.sessions.get(keyFor(key, lane));
+    return this.sessions.get(keyFor(key, lane))?.session;
+  }
+
+  // A lost stop acknowledgement is still useful to display. It must never make
+  // a retired process actionable, even when a later launch reuses its PID.
+  list(): SessionSnapshot[] {
+    const result: SessionSnapshot[] = [];
+    for (const { ref, session } of this.sessions.values()) {
+      const { label, view } = session;
+      if (active(view) || (view.status === "lost" && view.pid))
+        result.push({ ...ref, label, view: { ...view } });
+    }
+    return result;
+  }
+
+  private resolve(ref: SessionRef) {
+    const entry = this.sessions.get(keyFor(ref.key, ref.lane));
+    if (
+      entry &&
+      entry.ref.key === ref.key &&
+      entry.ref.lane === ref.lane &&
+      entry.ref.token === ref.token &&
+      active(entry.session.view)
+    )
+      return entry.session;
+  }
+
+  revalidate(ref: SessionRef): boolean {
+    return !!this.resolve(ref);
+  }
+
+  show(ref: SessionRef): boolean {
+    const session = this.resolve(ref);
+    if (!session) return false;
+    session.focus();
+    return true;
+  }
+
+  async stop(ref: SessionRef): Promise<ProcessView | undefined> {
+    const session = this.resolve(ref);
+    if (!session || session.view.status === "stopping") return;
+    await session.stop();
+    return { ...session.view };
   }
 
   follow(key: string, sessionId: string): boolean {
@@ -229,15 +285,16 @@ export class ProjectSessions {
     native?: DebugSources,
   ) {
     if (key !== request.projectId + "/" + request.environment) throw Error("Project identity changed.");
-    const id = keyFor(key, request.mode === "shell" ? "shell" : "app");
-    const previous = this.sessions.get(id);
+    const lane = request.mode === "shell" ? "shell" : "app";
+    const id = keyFor(key, lane);
+    const previous = this.get(key, lane);
     if (previous && active(previous.view)) throw Error("A session is already active.");
     previous?.dispose();
     const notify = () => {
       // Shutdown clears the table before awaiting SSH cleanup. A lost stop acknowledgement
       // still needs to reach the user after the originating terminal has been closed.
       if (session.view.status === "lost" && session.view.pid) this.unconfirmed?.(label);
-      if (this.sessions.get(id) === session) {
+      if (this.sessions.get(id)?.session === session) {
         this.logs.lifecycle(key, session.view);
         this.update();
       }
@@ -246,42 +303,65 @@ export class ProjectSessions {
       ? new NativeSession(label, request, notify, this.debugger, native)
       : new ProjectTerminal(label, request, notify, this.logs);
     if (pythonLock) session.view.pythonLock = pythonLock;
-    this.sessions.set(id, session);
+    this.sessions.set(id, { ref: { key, lane, token: randomUUID() }, session });
     this.logs.lifecycle(key, session.view);
     this.update();
     await session.start(client, request, signal);
     return { ...session.view };
   }
 
-  async manage() {
-    const sessions = [...this.sessions.values()].filter((t) => active(t.view));
+  async pick(lane?: Lane, host?: string): Promise<SessionSnapshot | undefined> {
+    const sessions = this.list().filter(
+      (row) => (!lane || row.lane === lane) && ["running", "starting"].includes(row.view.status),
+    );
     if (!sessions.length) {
-      void vscode.window.showInformationMessage("JetAnvil · No active remote sessions.");
+      const kind = lane === "shell" ? "project shells" : lane === "app" ? "applications" : "remote sessions";
+      void vscode.window.showInformationMessage("JetAnvil · No active " + kind + ".");
       return;
     }
+    const title =
+      lane === "shell" ? "Select Shell" : lane === "app" ? "Select Application" : "Manage Remote Sessions";
     const selected = await vscode.window.showQuickPick(
-      sessions.map((session) => ({
-        label: session.label,
-        description:
-          (session.view.paused ? "paused" : session.view.status) +
-          " · " +
-          (session.view.pid ? (session.view.native ? "Adapter PID " : "PID ") + session.view.pid : "pending"),
-        detail: "Release " + session.view.releaseId,
-        session,
-      })),
-      { title: "JetAnvil · Manage Remote Sessions" },
+      sessions.map((session) => {
+        const { label, key, view } = session;
+        const kind = view.native
+          ? "Debug"
+          : view.mode === "debug"
+            ? "pdb"
+            : view.mode === "run"
+              ? "App"
+              : "Shell";
+        return {
+          label,
+          description: [
+            kind,
+            view.paused ? "paused" : view.status,
+            view.pid ? (view.native ? "Adapter PID " : "PID ") + view.pid : "pending",
+          ].join(" · "),
+          detail: key + " · Release " + view.releaseId,
+          session,
+        };
+      }),
+      {
+        title: ["JetAnvil", host, title].filter(Boolean).join(" · "),
+        matchOnDetail: true,
+      },
     );
-    if (!selected) return;
-    const show = selected.session.view.native ? "Show Run and Debug" : "Show Terminal";
-    const action = await vscode.window.showQuickPick([show, "Stop Session"], {
-      title: selected.label,
-    });
-    if (action === show) selected.session.focus();
-    if (action === "Stop Session") await selected.session.stop();
+    if (selected && this.revalidate(selected.session)) return selected.session;
+  }
+
+  async manage(host?: string) {
+    const session = await this.pick(undefined, host);
+    if (!session) return;
+    const show = session.view.native ? "Show Run and Debug" : "Show Terminal";
+    const stop = session.lane === "shell" ? "Close Shell" : "Stop Application";
+    const action = await vscode.window.showQuickPick([show, stop], { title: session.label });
+    if (action === show) this.show(session);
+    if (action === stop) await this.stop(session);
   }
 
   async close() {
-    const all = [...this.sessions.values()];
+    const all = [...this.sessions.values()].map(({ session }) => session);
     this.sessions.clear();
     this.logs.clear();
     await Promise.allSettled(all.map((session) => session.stop()));

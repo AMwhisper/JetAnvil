@@ -618,7 +618,9 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 }
 .service-alerts button > .chevron { grid-column: -2; }
 .service-alerts .muted { font-size: .94em; font-weight: 400; }
-#service-diagnostics:focus-visible { outline: 1px solid var(--vscode-focusBorder, var(--link)); }
+#service-diagnostics:focus-visible, .explorer [id^="device-"]:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, var(--link)); outline-offset: -1px;
+}
 .service-alert {
   padding: 7px 10px; border-inline-start: 2px solid currentColor;
   background: color-mix(in srgb, currentColor 6%, transparent);

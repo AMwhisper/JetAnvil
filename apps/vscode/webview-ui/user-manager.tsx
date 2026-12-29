@@ -32,7 +32,7 @@ export function UserManager({
   }, [expiresAt]);
   const remaining = expiresAt ? Math.max(0, Math.floor((expiresAt - now) / 1000)) : 0;
   return (
-    <section className="service-group" aria-label="SSH user session">
+    <section className="service-group" aria-label="SSH user session" id="device-manager" tabIndex={-1}>
       <div className="row">
         <div className="controls">
           <h3>SSH user session</h3>

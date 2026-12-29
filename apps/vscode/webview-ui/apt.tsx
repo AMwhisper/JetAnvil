@@ -42,6 +42,7 @@ export function SystemPackages({
   const additions = plan?.install.length ? plan.install : installed;
   return (
     <details
+      id="device-packages"
       className="dependency-panel system-packages"
       open={blocked || status === "missing" || status === "installing"}
     >

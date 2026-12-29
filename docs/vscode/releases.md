@@ -6,7 +6,7 @@
 
 ## 给下一次发布命名
 
-从 0.2.39 起，先在 **Projects** 选中工程，再用 **Deployment history → Set release details…** 或 **JetAnvil: Set Release Details** 填写名称与备注。两个字段可留空，分别最多 80 和 500 个字符，均为单行。清空两项可撤销草稿。取消任一步都会保留原草稿。草稿只属于本次打开的工程环境，重新加载、切换工程或断开 SSH 前请先完成发布。
+从 0.2.39 起，先在 **Projects** 选中工程，再用右键菜单的 **Release Settings → Set Release Details** 或命令面板的 **JetAnvil: Set Release Details** 填写名称与备注。两个字段可留空，分别最多 80 和 500 个字符，均为单行。清空两项可撤销草稿。取消任一步都会保留原草稿。草稿只属于本次打开的工程环境，重新加载、切换工程或断开 SSH 前请先完成发布。
 
 在 **Deploy Files** 确认列表中也能选择 **Set release details…**。修改后会重新生成预览，需要再次选择 **Deploy Files**。只有发布新版本才会消耗草稿。信息随清单保存在远端，发布后不可改写，勿填密钥或口令。名称允许重复。
 
@@ -20,7 +20,7 @@
 
 扩展在工程配置所在目录读取本机 Git HEAD。**Uncommitted changes** 表示该目录下有已暂存、未暂存或 Git 报告的未跟踪改动，范围可能超出部署文件集。预览后 HEAD 或该标志发生变化时，重新预览再确认。若项目没有提交或无法读取 Git，发布仍可继续。扩展不会上传仓库地址或 Git 状态中的文件列表。提交信息只能辅助追溯，设备校验的是实际发布文件的摘要。
 
-从 0.2.40 起，**Preview Changes** 后可在侧边栏、工程概览和 **Output → JetAnvil** 查看本次 Git 检查结果。已有提交时显示 12 位短哈希，可能附带 **Uncommitted changes**。初始仓库显示 **No commits yet**，仓库外显示 **Not tracked**。未关联 Git 的历史版本显示 **Not tracked at deployment**，包括无法追溯的旧记录。读取失败显示 **Status unavailable**。只执行 Git 提交或更新软链接不会回填旧记录。时间按显示 VS Code 界面的电脑所在时区换算，悬停可查看当地 UTC 偏移和 ISO 时间，记录和排序保持不变。
+从 0.2.40 起，**Preview Changes** 后可在工程概览和 **Output → JetAnvil** 查看本次 Git 检查结果。已有提交时显示 12 位短哈希，可能附带 **Uncommitted changes**。初始仓库显示 **No commits yet**，仓库外显示 **Not tracked**。未关联 Git 的历史版本显示 **Not tracked at deployment**，包括无法追溯的旧记录。读取失败显示 **Status unavailable**。只执行 Git 提交或更新软链接不会回填旧记录。时间按显示 VS Code 界面的电脑所在时区换算，悬停可查看当地 UTC 偏移和 ISO 时间，记录和排序保持不变。
 
 ## 比较和清理历史版本
 
@@ -62,7 +62,7 @@
 5. 选择 **Roll back deployment**，核对 SSH 主机、目录、当前和目标版本，再在 VS Code 原生确认框中确认。旧版应显示 **Current**，新版仍在历史中。刷新或断开后重连，确认 `metrics` 的版本没变。此时 `dashboard` 的本地锁仍为 23.2，部署绑定为 23.1。
 6. 示例工作区没有应用入口。对于有入口的工程，先用 **Open project** 选为当前编辑工程，按需使用 **Restart deployed** 或 **Start deployed**。也可在 [clock 与 counter 示例](../../examples/processes/jetanvil.workspace.yaml)中修改一个应用的输出后再次发布，体验源码回滚和独立重启。
 
-**启动使用本地已保存的 `runtime.type`、入口、参数、工作目录和环境变量。** 请先确认它们与旧文件兼容。扩展仅接受已发布的 Python 或可执行二进制入口。先结束调试会话，再启动已部署版本。普通 **Start**、**Restart**、**Debug** 和 Bash 仍要求预览本地文件与环境，若要保留已回滚的线上版本，避免把较新的本地副本再次发布。
+**启动使用本地已保存的 `runtime.type`、入口、参数、工作目录和环境变量。** 请先确认它们与旧文件兼容。扩展仅接受已发布的 Python 或可执行二进制入口。先结束调试会话，再启动已部署版本。侧栏的 **Run Project**、**Restart…**、调试和工程 Shell 仍要求预览本地文件与环境，若要保留已回滚的线上版本，避免把较新的本地副本再次发布。
 
 ## 版本记录与校验
 

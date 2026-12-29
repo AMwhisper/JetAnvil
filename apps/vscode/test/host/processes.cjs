@@ -588,7 +588,16 @@ module.exports = async function processes({
       assert.equal(row(other).app.status, "running");
       assert.equal(await act("back"), true);
     } else {
-      assert.equal((await command("processStop")).status, "stopped");
+      const cancel = command("processStop");
+      await new Promise((r) => setTimeout(r, 400));
+      await vscode.commands.executeCommand("workbench.action.closeQuickOpen");
+      assert.equal(await cancel, undefined);
+      assert(alive(next.pid) && alive(runs[other].pid));
+      const request = command("processStop");
+      await new Promise((r) => setTimeout(r, 400));
+      await vscode.commands.executeCommand("workbench.action.quickOpenSelectNext");
+      await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+      assert.equal((await request).status, "stopped");
       kept("Stop " + key);
     }
     assert(!alive(next.pid));
@@ -674,7 +683,35 @@ module.exports = async function processes({
   const login = vscode.window.terminals.find((term) => term.name === "SSH · ja-loopback");
   assert(login);
   assert.equal(loginEvents(), "open\ninput\n");
-  await command("sshDisconnect");
+  assert.equal(await confirm("openExample"), undefined);
+  assert.equal(await confirm("sshDisconnect"), undefined);
+  assert(api.getState().ssh.connected && alive(runs.first.pid) && alive(runs.second.pid));
+  assert(vscode.window.terminals.includes(login));
+  const manifest = join(__dirname, "../workspace", current().alias, "jetanvil.yaml");
+  const saved = readFileSync(manifest);
+  try {
+    writeFileSync(manifest, "version: [invalid");
+    await waitFor(() => api.getState()?.issues?.length, "invalid project with live sessions");
+    assert.equal(api.getState().foundation, undefined);
+    assert.equal(api.getViewTitles()["jetanvil.sessions"], "Sessions");
+    assert.equal(await command("projectDeploy"), undefined);
+    const picker = command("processStop");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await vscode.commands.executeCommand("workbench.action.closeQuickOpen");
+    assert.equal(await picker, undefined);
+    assert(alive(runs.first.pid) && alive(runs.second.pid));
+  } finally {
+    writeFileSync(manifest, saved);
+  }
+  await waitFor(() => current()?.explorer?.rows.every((r) => r.app?.status === "running"), "session recovery");
+  assert.equal(current().delivery.plan, undefined);
+  checks.push("Invalid configuration kept both sessions, disabled deployment and restored no approval");
+  const closing = command("sshDisconnect");
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  await vscode.commands.executeCommand("workbench.action.quickOpenSelectNext");
+  await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+  assert.equal(await closing, true);
+  checks.push("Workspace replacement and disconnect default to Cancel with both applications and login intact");
   await waitFor(
     () => !vscode.window.terminals.includes(login) && loginEvents() === "open\ninput\nclosed\n",
     "device login closed with the SSH connection",

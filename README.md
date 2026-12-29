@@ -87,7 +87,7 @@ npm run --silent inspect -- --discover examples/workspace/dashboard
 
 在 JSON 中查看 `bindings` 和 `dependencies`。`dashboard.metric` 的 `resolved` 表示已匹配 `metrics.metric`。两个工程对 `packaging` 的版本要求互斥，`Isolated` 表示可分别管理。上述命令只在本机检查，不创建虚拟环境、不安装依赖，也不上传文件。详见[工作区与文件筛选](docs/core/workspace.md)和[依赖锁定与隔离](docs/core/lock.md)。
 
-这两个工程用于演示接口和依赖检查，没有配置应用入口。要用 **Start** 和 **Debug with pdb**，请打开 [clock 和 counter 工作区](examples/processes/jetanvil.workspace.yaml)。也可先在本机运行 `npm run --silent inspect -- --workspace examples/processes/jetanvil.workspace.yaml`，确认两个成员各选中一个 `main.py`。
+这两个工程用于演示接口和依赖检查，没有配置应用入口。要用 **Run Project** 和 **Debug with pdb**，请打开 [clock 和 counter 工作区](examples/processes/jetanvil.workspace.yaml)。也可先在本机运行 `npm run --silent inspect -- --workspace examples/processes/jetanvil.workspace.yaml`，确认两个成员各选中一个 `main.py`。
 
 ## 普通软件工程无需模型
 
@@ -130,46 +130,47 @@ code --install-extension ./dist/jetanvil-0.2.41.vsix
 
 ### 从侧栏操作工程
 
-Project v2 的日常操作会保留 VS Code 的源码编辑器。工程概览和设备页按需打开。
+在受信任的 VS Code 窗口中执行 **JetAnvil: Open JetAnvil Workspace**，选择 [clock 和 counter 工作区](examples/processes/jetanvil.workspace.yaml)。在 **Projects** 选中 `clock`，右键选择 **Open Local Entry**，在 `main.py` 中选中几行。点 `counter` 后，状态栏的活动目标变为 `counter`，编辑器仍保留 `clock` 的文件、光标和选区。切换编辑器标签不会改变目标。
 
-在受信任的 VS Code 窗口中执行 **JetAnvil: Open JetAnvil Workspace**，选择 [clock 和 counter 工作区](examples/processes/jetanvil.workspace.yaml)。在左侧 JetAnvil 的 **Projects** 选中 `clock`，点 **Open Local Entry**，在 `main.py` 中选中几行。现在切换到 `counter`。编辑器保留 `clock` 的文件、光标和选区，**Project Actions** 标题旁显示的 `counter` 是下一次构建、部署或启动的对象。切换编辑器标签也不会改变操作对象。
+- **Projects** 选择构建、发布和启动的目标。点箭头展开多环境工程。标有 **Via Profile** 的环境需切换 Profile，确认前可核对成员变化。右键活动工程或按 **Shift+F10** 打开菜单，可查看 **Project Overview**、检查依赖和[设置部署目录](#将两个工程发布到同一台-ssh-主机)。
+- **Sessions** 按会话列出应用、调试器和工程 Shell。直接在对应行 **Show**、**Stop** 或 **Close Shell**，不必切换目标。切换 Profile 后，被排除的活跃会话标为 **Session only**，仍可查看或结束。
+- **Device** 管理 SSH、登录终端和端口转发。从 **Projects** 标题栏打开 [Device Explorer](#在-device-explorer-中管理多个工程) 查看监控、服务和发布历史。在工程菜单点 **View Details** 或选中设备页中的工程行只改变查看对象。选择 **Open project** 才会切换目标。
 
-- **Device** 管理 SSH 连接。需要查看监控、服务或部署历史时打开 [Device Explorer](#在-device-explorer-中管理多个工程)。在设备页选择工程行只切换查看对象。要更改操作对象，请点 **Open project** 或在侧栏 **Projects** 中选择。
-- **Project Actions** 按当前状态显示可用操作。先保存改动，按需 **Build**，再执行 **Preview Changes**。有差异才显示 **Deploy Files**。核验通过且配置了可运行入口后可点 **Start**。切换工程或重连后，请重新预览。构建和传输日志在 **Output → JetAnvil**，程序和 Bash 在 **Terminal** 中各有独立终端。调试命中断点时，VS Code 会定位到相应源码。
-- 需要完整工程页时，选择 **Advanced → Project Overview**，也可执行 **JetAnvil: Open Project Overview or Task Plan**。**File Selection** 和 **Dependency Review** 可直接定位到文件清单和依赖信息。这里也能打开 `jetanvil.yaml`、[选择部署目录](#将两个工程发布到同一台-ssh-主机)和切换 **Workspace Profile**。
-- 空闲时，状态栏显示设备、活动工程和运行状态。点击工程名可在使用 Profile 的工作区切换工程，其他情况下切换环境。旁边会按需显示 **Build**、**Preview**、**Deploy**、**Start** 或 **Show** 快捷操作。传输时可查看进度，点击忙碌状态可请求取消。
+保存改动后，在活动工程行按需 **Build**，再执行 **Preview Changes**。有差异时核对 **Deploy Files** 或 **Update Project Link**。核验通过后按入口类型选择 **Run Project** 或 **Debug in VS Code**。切换目标或重连后需重新预览。构建和传输日志在 **Output → JetAnvil**。
+
+点击状态栏中的目标可切换工程或环境。显示 **Configuration error** 时点击可打开 YAML。任务进度单独显示，点击可请求取消。需要下一步操作按钮时，在设置中启用 `jetanvil.showProjectAction`，默认关闭。
 
 **Open Local Entry** 从当前工程的文件清单查找 Python 的 `runtime.entry`，无需部署。二进制工程可用 VS Code 的文件浏览器打开源码。普通窗口中的源码位于本机，使用 Remote SSH 时位于扩展宿主机。JetAnvil 单独连接部署目标，详见 [SSH 设置](docs/vscode/ssh.md)。
 
 ### SSH 登录与工程短路径
 
-1. **Device → Connect via SSH** 连接成功后，点 **Remote Terminal**。它从 SSH 账号的主目录打开登录 Shell，保留账号的启动文件、环境和提示符。无需先部署或预览。切换工程时可以继续使用同一终端，输入 `exit` 可结束登录。**Disconnect SSH** 会关闭该终端。
-2. 在 **Projects** 选择成员。Project v2 默认用本机工程的文件夹名创建软链接，例如 `~/JetAnvil/Autoaim_2026` 和 `~/JetAnvil/comm_node`。非默认环境会追加环境名，例如 `Autoaim_2026-model-check`。想改名时，在 **Advanced → Project Link Name** 输入一个名称，清空即可恢复默认。设置按工程和环境保存在本地 VS Code 工作区。名称限 1–64 个 ASCII 字母、数字、点、下划线或连字符，首字符须为字母或数字。
-3. 选择 **Project Actions → Preview Changes**。首次发布或文件有变化时，确认 **Deploy Files**。旧工程已是 **Up to date** 但缺少链接、或只改了名字时，确认 **Update Project Link**。这一步保留版本号且不重传文件。预览本身不会写入。遇到名称冲突时请另选名称，JetAnvil 会保留已有文件、目录和其他链接。
+1. **Device → Connect via SSH** 连接成功后，点 **Open Remote Terminal**。它从 SSH 账号的主目录打开登录 Shell，保留账号的启动文件、环境和提示符。无需先部署或预览。切换工程时可以继续使用同一终端，输入 `exit` 可结束登录。**Disconnect SSH** 会关闭该终端。
+2. 在 **Projects** 选择成员。Project v2 默认用本机工程的文件夹名创建软链接，例如 `~/JetAnvil/Autoaim_2026` 和 `~/JetAnvil/comm_node`。非默认环境会追加环境名，例如 `Autoaim_2026-model-check`。想改名时，在 **Release Settings → Set Project Link Name** 输入一个名称，清空即可恢复默认。设置按工程和环境保存在本地 VS Code 工作区。名称限 1–64 个 ASCII 字母、数字、点、下划线或连字符，首字符须为字母或数字。
+3. 选择 **Projects → Preview Changes**。首次发布或文件有变化时，确认 **Deploy Files**。旧工程已是 **Up to date** 但缺少链接、或只改了名字时，确认 **Update Project Link**。这一步保留版本号且不重传文件。预览本身不会写入。遇到名称冲突时请另选名称，JetAnvil 会保留已有文件、目录和其他链接。
 4. 在登录终端运行 `ls -l ~/JetAnvil`，用 `cd ~/JetAnvil/comm_node` 进入当前版本。链接指向该环境的 `current`。发布或回滚后，重新执行这条 `cd` 命令即可进入切换后的版本。已经在旧目录中的 Shell 和进程会留在原版本。请在本机编辑源码再部署，直接改动发布文件会影响摘要校验。
 
-**Start** 为应用打开独立的工程终端。若需在工程环境中手动执行命令，核验后点 **Project Actions → Project Shell**。Bash 提示符保留设备、工程、环境和账号，在发布根目录显示 `.`，在子目录显示 `./src`。用 `pwd -P` 查看完整路径。两种 Shell 都拥有 SSH 账号的权限，工程环境隔离只影响运行配置和依赖。
+**Run Project** 为应用打开独立的工程终端。若需在工程环境中手动执行命令，核验后点 **Projects → Open Project Shell**。Bash 提示符保留设备、工程、环境和账号，在发布根目录显示 `.`，在子目录显示 `./src`。用 `pwd -P` 查看完整路径。两种 Shell 都拥有 SSH 账号的权限，工程环境隔离只影响运行配置和依赖。
 
 ### 在 VS Code 终端运行和调试工程
 
 1. 在受信任的 VS Code 窗口打开本仓库根目录，按 **Ctrl+Shift+P**，执行 **JetAnvil: Open JetAnvil Workspace**，选择 [examples/processes/jetanvil.workspace.yaml](examples/processes/jetanvil.workspace.yaml)。如果当前工作区根目录或 VS Code 工作区文件旁已有同名清单，扩展会优先加载它。
 2. 在 **Projects** 选择 `clock`。在 **Device → Connect via SSH** 输入 OpenSSH 别名或 `[user@]host[:port]`。先核验主机密钥，使用公钥或 SSH agent 登录。目标 Linux 主机需有 `/usr/bin/python3` 3.10+。
-3. 点击 **Project Actions → Preview Changes**，在 **Output → JetAnvil** 检查差异。首次部署时选择 **Deploy Files**，在 Quick Pick 中核对目标、目录和唯一的 **Upload** 文件 `main.py`，选择 **Deploy Files** 确认。若显示 **Up to date**，直接进入下一步。**部署会写入远端，启动和终端命令使用 SSH 账号的权限。**
-4. 在 **Project Actions** 选择 **Start** 并确认。保持连接，切换到 `counter`，分别完成预览、部署和启动。两个工程都使用 `default` 环境，无需切换 Profile。
-5. 在 `counter` 终端按 Enter 增加计数，点 **Restart** 确认计数归零。切回 `clock`，点 **Show Project Terminal** 并按 Enter，运行时长应继续增长。两个程序均可输入 `q` 退出。
+3. 点击 **Projects → Preview Changes**，在 **Output → JetAnvil** 检查差异。首次部署时选择 **Deploy Files**，在 Quick Pick 中核对目标、目录和唯一的 **Upload** 文件 `main.py`，选择 **Deploy Files** 确认。若显示 **Up to date**，直接进入下一步。**部署会写入远端，启动和终端命令使用 SSH 账号的权限。**
+4. 在活动工程行选择 **Run Project** 并确认。保持连接，切换到 `counter`，分别完成预览、部署和启动。两个工程都使用 `default` 环境，无需切换 Profile。
+5. 在 `counter` 终端按 Enter 增加计数，右键活动工程选择 **Restart…** 并确认，检查计数是否归零。在 **Sessions** 的 `clock` 行点 **Show** 并按 Enter，运行时长应继续增长。两个程序均可输入 `q` 退出。
 
-**试一次断点调试。** 切回 `counter`，先点 **Stop**，再点 **Project Actions → Preview Changes** 核验已部署版本。选择 **Advanced → Debug with pdb** 后，在 `(Pdb)` 提示符依次输入 `break 7`、`continue` 和 `p count`，应看到 `0`。再次输入 `continue`，等程序提示时按 Enter，下次断点处输入 `p count` 应看到 `1`。用 `quit` 退出调试器。详见[远程终端与进程管理](docs/vscode/processes.md)。
+**试一次断点调试。** 在 **Sessions** 的 `counter` 行点 **Stop**，再点 **Projects → Preview Changes** 核验已部署版本。选择 **More Run Options → Debug with pdb** 后，在 `(Pdb)` 提示符依次输入 `break 7`、`continue` 和 `p count`，应看到 `0`。再次输入 `continue`，等程序提示时按 Enter，下次断点处输入 `p count` 应看到 `1`。用 `quit` 退出调试器。详见[远程终端与进程管理](docs/vscode/processes.md)。
 
 ### 在编辑器里并行调试两个工程
 
 打开[双工程工作区](examples/debug/jetanvil.workspace.yaml)，选择 `development`，连接一台可信的 Linux SSH 主机。调试 C++ 需在远端系统安装 `lldb-dap` 或 `lldb-vscode` 和配套的 LLDB Server。VSIX 不含这两个调试器。示例默认使用系统 Python 和本机构建工具链。为 Orin 构建时请使用 ARM64 工具链或匹配架构的构建主机。
 
-核验 Python 工程发布后，JetAnvil 自动检查远端解释器和当前 SSH 账号的调试器缓存。缺少时在 **Project Actions** 或 **Device Explorer** 点击 **Install debugpy**，选择 PyPI 或设备上的离线 wheel。安装位置与系统 Python、项目虚拟环境和锁文件分开。同一 SSH 账号下的多个工程可共用。在 **Advanced → Check debugpy** 重新检测。**Start**、Bash 和 **Debug with pdb** 无需安装。详见[安装和离线准备](docs/vscode/debug.md)。
+核验 Python 工程发布后，JetAnvil 自动检查远端解释器和当前 SSH 账号的调试器缓存。缺少时在活动工程行或 **Device Explorer** 点击 **Install debugpy**，选择 PyPI 或设备上的离线 wheel。安装位置与系统 Python、项目虚拟环境和锁文件分开。同一 SSH 账号下的多个工程可共用。在 **More Run Options → Check Remote debugpy** 重新检测。**Run Project**、Bash 和 **Debug with pdb** 无需安装。详见[安装和离线准备](docs/vscode/debug.md)。
 
 1. 在 [probe.py](examples/debug/sensor/probe.py) 和 [probe.cpp](examples/debug/worker/src/probe.cpp) 的第 3 行各打一个断点。
-2. 在 **Projects** 选择 `sensor`，在 **Project Actions** 依次执行 **Preview Changes**、**Deploy Files**。核验后点击 **Debug in VS Code** 并确认。让 Python 暂停在断点。
-3. 切换到 `worker`，先执行 **Project Actions → Build**，再预览、部署并启动调试。两个工程都应显示 **Paused**。从 **Run and Debug → Call Stack** 选择会话，在 **Variables → Locals** 中查看 `value`。按 F10 单步，Python 的值应从 40 变为 42，C++ 从 7 变为 10。
-4. 选中一个工程点 **Stop**，另一个仍可单步或按 F5 继续。需要重新启动时使用 JetAnvil 的 **Restart**。断开 SSH 会结束该连接的交互会话。
+2. 在 **Projects** 选择 `sensor`，在工程行依次执行 **Preview Changes**、**Deploy Files**。核验后点击 **Debug in VS Code** 并确认。让 Python 暂停在断点。
+3. 切换到 `worker`，先执行 **Projects → Build**，再预览、部署并启动调试。两个工程都应显示 **Paused**。从 **Run and Debug → Call Stack** 选择会话，在 **Variables → Locals** 中查看 `value`。按 F10 单步，Python 的值应从 40 变为 42，C++ 从 7 变为 10。
+4. 在 **Sessions** 的一个调试会话上点 **Stop**，另一个仍可单步或按 F5 继续。若要重启仍在运行的会话，在对应的活动工程上选择 **Restart…**。断开 SSH 会结束该连接的交互会话。
 
 原生调试会启动已核验发布中的新进程，暂不支持附加到已有 PID 或服务。无需手写 `launch.json` 或配置调试端口。调试表达式可使用 SSH 账号权限执行代码。参见[调试器配置、源码映射和工作站验收](docs/vscode/debug.md)。
 
@@ -187,7 +188,7 @@ Project v2 的日常操作会保留 VS Code 的源码编辑器。工程概览和
 
 ### 检查 JetPack 兼容性
 
-在受信任的 VS Code 窗口运行 **JetAnvil: Open JetAnvil Workspace**，选择 [JetPack 双工程示例](examples/jetpack/jetanvil.workspace.yaml)。打开 **Device → Device Explorer → JetPack compatibility**。
+在受信任的 VS Code 窗口运行 **JetAnvil: Open JetAnvil Workspace**，选择 [JetPack 双工程示例](examples/jetpack/jetanvil.workspace.yaml)。打开 **Device Explorer → JetPack compatibility**。
 
 1. 保持离线，选 `development`。**Release matrix** 显示两个工程共同匹配 JetPack 6.2.1 GA 和 L4T 36.4.4。点击 **Try Orin sample**，比较默认版本与模拟设备上的 CUDA 12.6、TensorRT 10.3。点击 **Check workspace host** 可对照当前工作站，amd64 与该目标不兼容。
 2. 用 **JetAnvil: Switch Workspace Profile** 切到 `portable` 查看六组候选。`legacy` 选择 6.0 GA，`modern` 选择 7.2 系列。`conflict` 中两个工程对 CUDA 的要求互斥，离线也能看到 **Incompatible**。
@@ -199,7 +200,7 @@ Project v2 的日常操作会保留 VS Code 的源码编辑器。工程概览和
 
 在 **JetAnvil: Open JetAnvil Workspace** 中选择 [APT 双工程示例](examples/apt/jetanvil.workspace.yaml)。示例默认只读，可先在工作站体验冲突检测。
 
-1. 选择 `workstation`，打开 **Device → Device Explorer → System packages**。`reader` 要求 `python3 >=3.10`，`reporter` 要求 `python3 >=3.8,<<4`。同一个包只列一次，下面保留各自的版本要求。
+1. 选择 `workstation`，打开 **Device Explorer → System packages**。`reader` 要求 `python3 >=3.10`，`reporter` 要求 `python3 >=3.8,<<4`。同一个包只列一次，下面保留各自的版本要求。
 2. 切换到 `conflict` Profile。`reporter` 改为要求 `python3 <<3.10`，两个工程无法共用同一个版本。界面会显示 **Blocked**，无需连接设备。
 3. 在 Ubuntu amd64 上切回 `workstation`，在 Orin Nano 8GB 上选择 `orin`。连接 SSH，点击 **Check packages**，核对已安装版本、候选版本和 APT 模拟给出的新增清单。
 
@@ -218,25 +219,25 @@ Project v2 的日常操作会保留 VS Code 的源码编辑器。工程概览和
 
 [ROS 2 示例](examples/ros2/jetanvil.workspace.yaml)包含一个生成消息的多包工作区 `sensors` 和一个使用该消息的 Python 工程 `dashboard`。两者使用独立的发布目录。仅查看包顺序时无需安装 ROS 2，可从仓库根目录运行 `npm run --silent inspect -- --workspace examples/ros2/jetanvil.workspace.yaml`。
 
-1. 在受信任的 VS Code 窗口执行 **JetAnvil: Open JetAnvil Workspace**，选择示例的 `lab` Profile 和 [sensors](examples/ros2/workspace/jetanvil.yaml)。点击 **Advanced → ROS 2 Environment**，展开 **ROS 2 workspace → Package build order**，确认 `telemetry_interfaces` 先于 `telemetry_reader`，检查每个包的外部依赖。
-2. 两端准备好 ROS 2 Humble 和依赖。核对构建脚本，点击 **Project Actions → Build**。colcon 在 Linux 扩展宿主机合并安装各包。在工程概览中查看 **Build artifacts**，通过 **Device → Connect via SSH** 连接设备后，用 **Project Actions → Preview Changes → Deploy Files** 发布源码和 `ros/`。**Start** 会运行示例入口 `telemetry_reader/check_reading`，解码一次消息后退出。
-3. 切到 [dashboard](examples/ros2/client/jetanvil.yaml)，构建 wheel 并发布到同一主机。刷新 **Device Explorer**，在工程概览的 **ROS 2 client** 核对 `sensors` 的版本，点击 **Start** 查看接口路径和读数。打开 **Project Actions → Project Shell**，运行 `ros2 pkg prefix telemetry_interfaces`，路径应包含相同的版本 ID。示例无需启动常驻节点。
+1. 在受信任的 VS Code 窗口执行 **JetAnvil: Open JetAnvil Workspace**，选择示例的 `lab` Profile 和 [sensors](examples/ros2/workspace/jetanvil.yaml)。点击 **Project Overview**，展开 **ROS 2 workspace → Package build order**，确认 `telemetry_interfaces` 先于 `telemetry_reader`，检查每个包的外部依赖。
+2. 两端准备好 ROS 2 Humble 和依赖。核对构建脚本，点击 **Projects → Build**。colcon 在 Linux 扩展宿主机合并安装各包。在工程概览中查看 **Build artifacts**，通过 **Device → Connect via SSH** 连接设备后，用 **Projects → Preview Changes → Deploy Files** 发布源码和 `ros/`。**Run Project** 会运行示例入口 `telemetry_reader/check_reading`，解码一次消息后退出。
+3. 切到 [dashboard](examples/ros2/client/jetanvil.yaml)，构建 wheel 并发布到同一主机。刷新 **Device Explorer**，在工程概览的 **ROS 2 client** 核对 `sensors` 的版本，点击 **Run Project** 查看接口路径和读数。打开 **Projects → Open Project Shell**，运行 `ros2 pkg prefix telemetry_interfaces`，路径应包含相同的版本 ID。示例无需启动常驻节点。
 
 客户端用 `runtime.ros2.provider: sensors` 显式选择提供方。两个工程的 `runtime.ros2.domainId` 都设为 `42`。切换提供方版本后，已有进程仍使用原来的路径。Ubuntu amd64 的构建产物只用于匹配的目标机。可以直接在 Orin Nano 上构建。详见[ROS 2 工作区与运行环境](docs/vscode/ros2.md)。
 
 ### 构建并发布工程
 
-1. 在受信任的窗口运行 **JetAnvil: Open JetAnvil Workspace**，选择[双工程构建示例](examples/builds/jetanvil.workspace.yaml)。在 `development` 下选中 [reporter](examples/builds/reporter/jetanvil.yaml)，核对 **Advanced → Project Overview → Project build** 中的命令、脚本和选定文件，点击 **Project Actions → Build** 并确认。此时无需 SSH。**构建脚本拥有扩展宿主机上当前账号的权限。**
+1. 在受信任的窗口运行 **JetAnvil: Open JetAnvil Workspace**，选择[双工程构建示例](examples/builds/jetanvil.workspace.yaml)。在 `development` 下选中 [reporter](examples/builds/reporter/jetanvil.yaml)，核对 **Project Overview → Project build** 中的命令、脚本和选定文件，点击 **Projects → Build** 并确认。此时无需 SSH。**构建脚本拥有扩展宿主机上当前账号的权限。**
 2. 在 **Output → JetAnvil** 查看进度。成功后展开工程概览的 **Build artifacts** 中的文件核对 SHA-256。Python 生成 `wheels/*.whl`。选择 [native](examples/builds/native/jetanvil.yaml) 再构建一次，CMake 将生成 `artifacts/bin/status`。切到 `archive` Profile 再构建 `native`，自定义脚本会生成 `artifacts/sources.zip`。
-3. 在 **Device → Connect via SSH** 连接设备。对每个工程和环境，分别选择 **Project Actions → Preview Changes → Deploy Files**，核对清单并确认。源码与产物使用同一发布版本。改动选定输入后要重新构建。未声明 `build` 的工程继续直接预览和部署。
+3. 在 **Device → Connect via SSH** 连接设备。对每个工程和环境，分别选择 **Projects → Preview Changes → Deploy Files**，核对清单并确认。源码与产物使用同一发布版本。改动选定输入后要重新构建。未声明 `build` 的工程继续直接预览和部署。
 
 默认的 `build.location: local` 使用运行扩展的 Linux 主机。在普通 Ubuntu 窗口里是工作站，在 Remote SSH 窗口里是远程扩展宿主机。`target` 使用 JetAnvil 当前连接的 ARM64 设备。扩展会拦截已识别的 amd64 与 arm64 ELF 产物和 SSH 主机架构冲突。wheel 内容、运行库和 ABI 兼容性仍需单独验证。详见[构建配置与排错](docs/vscode/builds.md)。
 
 ### 浏览远程文件与转发端口
 
-在受信任的 Project v2 工作区连接 SSH。**Device → Remote Files** 打开当前工程和环境的文件区。**Device → Port Forwarding** 打开当前设备连接的转发设置。两处都位于 **Device Explorer**。
+在受信任的 Project v2 工作区连接 SSH。右键点击 **Projects** 中的活动工程，选择 **Inspect Project → Open Remote Files** 可查看该环境的文件。从 **Device → Forwarded Ports** 查看当前 SSH 连接的端口转发。两处都位于 **Device Explorer**。
 
-1. 部署工程后，点 **Device → Remote Files**，再点 **Refresh** 列出 **Current release** 的文件。也可在 Device Explorer 选择工程行后手动展开 **Remote files**。点击目录进入，用 **Up** 返回。选择 **Download**，指定新的本地文件名，核对路径后确认。当前发布目录只读。
+1. 部署工程后，点 **Inspect Project → Open Remote Files**，再点 **Refresh** 列出 **Current release** 的文件。也可在 Device Explorer 选择工程行后手动展开 **Remote files**。点击目录进入，用 **Up** 返回。选择 **Download**，指定新的本地文件名，核对路径后确认。当前发布目录只读。
 2. 选择 **Shared files → Upload file**。第一次成功上传时，设备会在部署目录的 `current/` 旁创建 `shared/`。这里适合放输入数据和运行结果。更新发布版本或回滚时会保留这些文件。应用需要自行读写这个目录。
 3. 若设备上的 Web 服务已监听 `127.0.0.1:8080`，展开 **Port forwarding**，将 **Local port** 填为 `18080`，**Device port** 填为 `8080`。点击 **Start forwarding** 并确认，然后在扩展宿主上打开 `http://127.0.0.1:18080/`。点 **Stop** 或断开 SSH 即可关闭转发。
 
@@ -258,7 +259,7 @@ Project v2 的日常操作会保留 VS Code 的源码编辑器。工程概览和
 在同一台主机上，先让 `clock` 监听本机端口，再启动从它读取时间的 `reader`。这两个[示例程序](examples/orchestration)只依赖 Python 标准库。
 
 1. 在已打开本仓库的受信任窗口执行 **JetAnvil: Open JetAnvil Workspace**，选择 [examples/orchestration/jetanvil.workspace.yaml](examples/orchestration/jetanvil.workspace.yaml)，连接有 systemd 用户会话的 SSH 账号。确认目标机的 `127.0.0.1:18765` 可专供示例使用。
-2. 依次打开 `clock`、`reader`，对每个工程执行 **Project Actions → Preview Changes → Deploy Files**。在 **Device Explorer → Background service** 选择 **On failure → Install service**。两者都安装后即可启动整组。
+2. 依次打开 `clock`、`reader`，对每个工程执行 **Projects → Preview Changes → Deploy Files**。在 **Device Explorer → Background service** 选择 **On failure → Install service**。两者都安装后即可启动整组。
 3. 在 **Workspace orchestration** 检查依赖顺序并确认 **Start group**。当两个服务都为 **Healthy**，选中 `reader` 并点 **View service logs** 查看时间样本。**Stop group** 会先停 `reader`，再停 `clock`。卸载也按此顺序。
 4. 在自己的工作区通过 `profiles.<profile>.services` 声明健康检查及 `dependsOn`。未声明的工程仍可独立管理。设备端按配置检查进程、本机 TCP 端口、HTTP 接口或主进程心跳。达到连续失败阈值后按安装时的策略恢复。TCP 检查只确认指定端口可连接，不能验证应用协议或端口归属。
 
@@ -278,7 +279,7 @@ Project v2 的日常操作会保留 VS Code 的源码编辑器。工程概览和
 
 想关掉 VS Code 后继续运行程序，可以先试试[心跳示例](examples/services/jetanvil.yaml)。它只使用 Python 标准库，每 30 秒记录一次 UTC 时间和 PID。
 
-1. 在已打开本仓库的受信任窗口执行 **JetAnvil: Select Project Configuration**，选择 `examples/services/jetanvil.yaml`。连接能运行 `systemctl --user` 的 SSH 主机。选择 **Project Actions → Preview Changes → Deploy Files**，确认发布 `heartbeat.py`。
+1. 在已打开本仓库的受信任窗口执行 **JetAnvil: Select Project Configuration**，选择 `examples/services/jetanvil.yaml`。连接能运行 `systemctl --user` 的 SSH 主机。选择 **Projects → Preview Changes → Deploy Files**，确认发布 `heartbeat.py`。
 2. 在 **Device Explorer → Background service** 选择 **On failure → Install service**，核对主机、工程和发布版本后确认。单独点 **Start service**，记下 PID。**View service logs** 可查看最近 100 行。服务与同一工程环境的交互式应用共用一个运行位置。
 3. **Enable autostart** 让该服务随用户管理器启动。若显示 **Start at login**，最后一次登出后服务可能停止。需要无人登录就启动时，另行确认 **Enable lingering**，确认界面为 **Start at boot · Enabled**。这项账号设置会影响该用户的全部服务，可能需要管理员授权。
 4. 断开再连接同一个 SSH 账号，选中相同工程和环境，查看 PID、重启次数和日志。部署或回滚后，**Restart service** 仍启动固定版本。切换到当前部署请用 **Stop service → Update service → Start service**。
@@ -289,11 +290,11 @@ Project v2 的日常操作会保留 VS Code 的源码编辑器。工程概览和
 
 在受信任的 VS Code 窗口中打开 [dashboard 和 metrics 工作区](examples/workspace/jetanvil.workspace.yaml)，选择 `development`。SSH 主机需要 `/usr/bin/python3`、`venv` 和系统 pip。
 
-1. 连接 SSH，打开 **Device → Device Explorer** 并选中 `dashboard`。展开 **Python environment → Dependency checks**。它要求 `packaging>=23,<24`，而 `metrics` 要求 `packaging>=24`。**Isolated** 表示可以分开安装。同一环境内的互斥版本会显示 **Conflict** 并阻止安装。
+1. 连接 SSH，打开 **Projects → Open Device Explorer** 并选中 `dashboard`。展开 **Python environment → Dependency checks**。它要求 `packaging>=23,<24`，而 `metrics` 要求 `packaging>=24`。**Isolated** 表示可以分开安装。同一环境内的互斥版本会显示 **Conflict** 并阻止安装。
 2. 默认从 SSH 账号的 `~/.jetanvil/wheels/` 读取可信的兼容 wheel，包括传递依赖。也可以选 **PyPI** 允许目标机联网。选择 **Install dependencies**，核对主机、成员、来源和版本后确认。对另一个成员重复操作。VS Code 在本工作区按 SSH 目标、配置文件路径、跳板、工程 ID 和环境分别记住来源。新组合默认离线，重连会重新检查环境。仅打开锁文件不会启用 PyPI。
-3. 两边都显示 **Ready** 后，展开 **Environment details** 对照解释器路径与实际版本。发布文件后，依次在 **Projects** 中选择并核验两个工程，分别在 **Project Actions → Project Shell** 中运行 `python -c "print(__import__('packaging').__version__)"`。
+3. 两边都显示 **Ready** 后，展开 **Environment details** 对照解释器路径与实际版本。发布文件后，依次在 **Projects** 中选择并核验两个工程，分别在 **Projects → Open Project Shell** 中运行 `python -c "print(__import__('packaging').__version__)"`。
 
-有 Python 入口的工程也可以在 **Start**、**Advanced → Debug with pdb** 或 **Restart** 时确认自动准备依赖。Python 依赖保存在工程虚拟环境内。APT 依赖单独检查和确认。参见[环境配置、离线准备与故障排查](docs/vscode/environments.md)。
+有 Python 入口的工程也可以在 **Run Project**、**More Run Options → Debug with pdb** 或 **Restart…** 时确认自动准备依赖。Python 依赖保存在工程虚拟环境内。APT 依赖单独检查和确认。参见[环境配置、离线准备与故障排查](docs/vscode/environments.md)。
 
 ### 锁定、更新和回滚 Python 环境
 
@@ -303,15 +304,15 @@ Project v2 的日常操作会保留 VS Code 的源码编辑器。工程概览和
 2. **Check for updates → Apply update** 重新解析当前允许的版本。页面会列出新增、移除、升级、降级以及版本相同但摘要改变的包。安装失败时仍使用原锁。
 3. **Previous locks → Preview rollback → Roll back** 校验并复用原目录。只要旧环境完整，移走旧 wheel 后仍可回滚。当前工作区为每个工程环境保留最近五份历史选择，只显示符合当前声明的记录。
 
-切换锁后，先在 **Projects** 选中对应工程，再执行 **Project Actions → Preview Changes**，如有差异则确认 **Deploy Files**，再启动应用或重新打开 Bash。已有进程继续使用原解释器。详见[依赖锁与回滚指南](docs/vscode/python-lock.md)。
+切换锁后，先在 **Projects** 选中对应工程，再执行 **Projects → Preview Changes**，如有差异则确认 **Deploy Files**，再启动应用或重新打开 Bash。已有进程继续使用原解释器。详见[依赖锁与回滚指南](docs/vscode/python-lock.md)。
 
 ### 查看和回滚部署版本
 
-在 **Projects** 选中要发布的工程，打开 **Device Explorer → Deployment history → Set release details…**。例如，给 Autoaim_2026 填写名称 `video-replay`，备注“已用同一段视频验证两个节点”。也可从命令面板执行 **JetAnvil: Set Release Details**，或在 **Deploy Files** 确认列表中补填。名称和备注均可留空，随下一次新部署写入设备。修改待发布信息后需重新核对预览。
+在 **Projects** 选中要发布的工程，右键选择 **Release Settings → Set Release Details**。例如，给 Autoaim_2026 填写名称 `video-replay`，备注“已用同一段视频验证两个节点”。也可从命令面板执行 **JetAnvil: Set Release Details**，或在 **Deploy Files** 确认列表中补填。名称和备注均可留空，随下一次新部署写入设备。修改待发布信息后需重新核对预览。
 
 每个设备上的工程、环境和部署目录单独计数。Autoaim_2026 和 comm_node 都可以从 `#001` 开始。回滚、只更新链接或只改备注都不生成新版本，单独删除的版本编号不会复用。旧记录沿用原 ID。能读取 Git 时，扩展自动记录本地 HEAD，并在工程目录内有未提交改动时显示 **Uncommitted changes**。展开版本可查看备注、完整提交号和 Release ID。
 
-**预览看本机，历史看发布时。** 执行 **Preview Changes** 后，侧边栏和 **Output → JetAnvil** 显示本次读取的 Git 状态。部署历史按 VS Code 界面所在电脑的本地时间显示，悬停可查看当时的 UTC 偏移和原始时间。
+**预览看本机，历史看发布时。** 执行 **Preview Changes** 后，工程概览和 **Output → JetAnvil** 显示本次读取的 Git 状态。部署历史按 VS Code 界面所在电脑的本地时间显示，悬停可查看当时的 UTC 偏移和原始时间。
 
 | 预览或历史中的 Git 信息 | 含义 |
 | --- | --- |
@@ -322,7 +323,7 @@ Project v2 的日常操作会保留 VS Code 的源码编辑器。工程概览和
 
 读取失败时显示 **Status unavailable**。单独执行 Git 提交不会改写已发布的版本。若文件和环境没变，预览可以显示新提交，设备上的 `#001` 仍保留原记录。
 
-1. 如果 Project v2 工程声明了 Python 依赖，先应用锁并确认目标机环境就绪。通过 **Project Actions → Preview Changes → Deploy Files** 发布。修改源码或锁后再发布一次。只改锁时会复用全部文件，上传量为零。
+1. 如果 Project v2 工程声明了 Python 依赖，先应用锁并确认目标机环境就绪。通过 **Projects → Preview Changes → Deploy Files** 发布。修改源码或锁后再发布一次。只改锁时会复用全部文件，上传量为零。
 2. 在 **Device Explorer** 选中工程和环境，进入 **Deployment history**。对照 **Current**（当前部署）和 **Running**（正在运行），展开版本查看完整 ID 和锁摘要。列表最多显示这个部署目录的 50 个版本。
 3. 在旧版本上选择 **Preview rollback**，核对回滚将新增、删除、修改的文件、可执行权限变化及目标依赖。点 **Compare** 打开 VS Code 只读差异视图，左侧是设备当前版本，右侧是回滚目标。支持两侧各不超过 256 KiB 的 UTF-8 文本。模型等二进制文件可查看变更列表。选择 **Roll back deployment** 并确认主机与目录后，设备会再次校验目标文件、虚拟环境和当前版本 ID，再切换 `current`。
 4. 已有进程继续运行原版本。需要切换交互式进程时，先用 **Open project** 打开对应工程，再选 **Restart deployed** 或 **Start deployed**。启动使用**本地已保存**的 Python 或二进制入口、参数和工作目录，请确认它们与旧版文件兼容。
@@ -352,27 +353,27 @@ JetAnvil 按工程 UUID 扫描所有托管环境。自定义目录依靠当前�
 
 ### 在 Device Explorer 中管理多个工程
 
-保持 `clock` 和 `counter` 运行，在左侧 **Device → Device Explorer** 打开设备页，也可以执行 **JetAnvil: Open Device Explorer**。顶部显示实际连接的 SSH 主机和架构。**Logical target** 是工作区配置中的目标名称。
+保持 `clock` 和 `counter` 运行，在 **Projects** 标题栏选择 **Open Device Explorer**，也可以执行 **JetAnvil: Open Device Explorer**。顶部显示实际连接的 SSH 主机和架构。**Logical target** 是工作区配置中的目标名称。
 
 1. 选中 `clock`，查看 **Deployed release**、文件完整性和运行中的 PID。点击 **Refresh** 会在远端重新校验发布文件。若进程仍使用旧版本，页面会提示版本差异。
 2. 在 **Project logs** 点 **Pin logs**，再选择 `counter`。日志仍来自 `clock`，**Show terminal** 和 **Stop** 则操作 `counter`。点 **Open project** 可把所选工程切换为部署和启动目标。
 3. 默认只显示部署与会话事件。对可信的普通应用，点 **Follow output** 并确认后可查看后续输出，其中可能含终端回显。Shell 内容和调试器交互不会写入工程日志。
 
-**Device** 工具栏的 **Disconnect SSH** 会结束本连接管理的交互会话。重连可查看发布版本和 systemd 服务。启动交互式应用前需执行 **Project Actions → Preview Changes**。详见[设备视图与日志指南](docs/vscode/explorer.md)。
+在 **Device** 中选择 **Disconnect SSH** 或改用其他工作区清单时，如果会结束交互会话、登录终端或端口转发，扩展会列出受影响的对象，默认选择 **Cancel**。重连可查看发布版本和 systemd 服务。启动交互式应用前需执行 **Projects → Preview Changes**。详见[设备视图与日志指南](docs/vscode/explorer.md)。
 
 ### 导入或预览自己的工程
 
 执行 **JetAnvil: Import Existing Projects**，选择一个或多个工程根目录。逐一审阅候选配置，点击 **Create File** 才会创建新文件。已有 v1 配置只预览迁移结果。
 
-要查看多环境配置，执行 **JetAnvil: Open JetAnvil Workspace**，选择 [dashboard 和 metrics 工作区](examples/workspace/jetanvil.workspace.yaml)，或打开 [Multi-root 示例](examples/workspace/metrics-lab.code-workspace)。用 **Projects** 或 **JetAnvil: Switch Workspace Project** 切换成员，在 **Advanced → Project Overview** 检查 **File preview** 和 **Interface bindings**。用 **JetAnvil: Switch Workspace Profile** 切换到 `release` 后，`dashboard` 将提示冻结模式缺少锁文件。示例工程仍有未求解的依赖，不能生成完整锁文件。
+要查看多环境配置，执行 **JetAnvil: Open JetAnvil Workspace**，选择 [dashboard 和 metrics 工作区](examples/workspace/jetanvil.workspace.yaml)，或打开 [Multi-root 示例](examples/workspace/metrics-lab.code-workspace)。用 **Projects** 或 **JetAnvil: Switch Workspace Project** 切换成员，在 **Project Overview** 检查 **File preview** 和 **Interface bindings**。从工作区行选择 **Switch Profile…** 或运行 **JetAnvil: Switch Workspace Profile**。核对环境变化并切换到 `release` 后，`dashboard` 将提示冻结模式缺少锁文件。示例工程仍有未求解的依赖，不能生成完整锁文件。
 
 ### 将两个工程发布到同一台 SSH 主机
 
-下方示例指定 Orin Nano 8GB、JetPack 6.2.1 和 L4T 36.4.4，发布时需要匹配的 SSH 主机和已核验的主机密钥。普通 Ubuntu 工作站请用[通用双工程示例](examples/processes/jetanvil.workspace.yaml)。**确认部署会实际写入所选主机。** 配置本地构建的工程请先执行 **Project Actions → Build**。声明了部署阶段 APT 依赖的工程会先检查系统包。文件发布不会自动启动程序。
+下方示例指定 Orin Nano 8GB、JetPack 6.2.1 和 L4T 36.4.4，发布时需要匹配的 SSH 主机和已核验的主机密钥。普通 Ubuntu 工作站请用[通用双工程示例](examples/processes/jetanvil.workspace.yaml)。**确认部署会实际写入所选主机。** 配置本地构建的工程请先执行 **Projects → Build**。声明了部署阶段 APT 依赖的工程会先检查系统包。文件发布不会自动启动程序。
 
 1. 在 [dashboard 和 metrics 工作区](examples/workspace/jetanvil.workspace.yaml) 选择 `development` Profile 和 `dashboard`，点击 **Device → Connect via SSH**。核对 SSH 账号、主机和发布路径。
-2. 默认 `managed` 模式使用 `~/.jetanvil/projects/<工程 UUID>/<环境>`，可用 `deployment.directory` 指定其下的相对子目录。选择 **Advanced → Deployment Directory** 或 **JetAnvil: Set Project Deployment Directory** 可在当前会话中为这个工程和环境临时指定专属目录。清空输入即可恢复 YAML 设置。
-3. 点击 **Project Actions → Preview Changes** 或执行 **JetAnvil: Preview Project Deployment**。在 **Output → JetAnvil** 查看差异。有变化时，点击 **Deploy Files** 或执行 **JetAnvil: Deploy Project Files**。Quick Pick 列出将上传的路径（**Upload**）、本次发布不再包含的路径（**Omit**）和复用数量。**Omit** 会保留旧版本中的文件。核对目标和清单后，只有选择 **Deploy Files** 才会发布。校验通过后在目标目录的 `current` 下访问文件。
+2. 默认 `managed` 模式使用 `~/.jetanvil/projects/<工程 UUID>/<环境>`，可用 `deployment.directory` 指定其下的相对子目录。选择 **Release Settings → Set Project Deployment Directory** 或 **JetAnvil: Set Project Deployment Directory** 可在当前会话中为这个工程和环境临时指定专属目录。清空输入即可恢复 YAML 设置。
+3. 点击 **Projects → Preview Changes** 或执行 **JetAnvil: Preview Project Deployment**。在 **Output → JetAnvil** 查看差异。有变化时，点击 **Deploy Files** 或执行 **JetAnvil: Deploy Project Files**。Quick Pick 列出将上传的路径（**Upload**）、本次发布不再包含的路径（**Omit**）和复用数量。**Omit** 会保留旧版本中的文件。核对目标和清单后，只有选择 **Deploy Files** 才会发布。校验通过后在目标目录的 `current` 下访问文件。
 4. 保持连接，切换到 `metrics`，使用另一个专属目录，单独预览并确认。再次预览 `dashboard`，文件未变时应显示 **Up to date**。更新其中一个工程不会切换另一个工程的版本。
 
 要将自定义目录写入 v2 配置，可在单环境根节点或指定的环境下添加以下字段。`direct` 模式要求填写专属目录，可用相对于 SSH 用户主目录的路径或绝对路径。不同工程或环境请使用不同目录。
@@ -395,10 +396,10 @@ runtime:
   entry: main.py
 ```
 
-- **Start** 使用发布后的相对路径启动应用。预编译程序使用 `type: binary`，文件需具备执行权限。Python 入口可按声明准备虚拟环境。请提前安装原生库和 ROS 2 外部依赖。ROS 2 节点可使用 `type: ros2` 和 `package/executable` 入口。
-- **Project Actions → Project Shell** 在已核验的发布目录打开独立 Bash，无需配置 `runtime.entry`。每个工程和环境可同时拥有一个 Shell 和一个运行或调试中的应用。
-- **Restart** 保持原运行或调试模式，使用当前已核验的版本。发布新文件不会重启旧进程。切换成员或重连后，先用 **Project Actions → Preview Changes** 核验版本，再启动或重启。
-- **Advanced → Manage Remote Sessions** 可跨工程查看 PID 和发布版本，选择 **Show Terminal**、**Show Run and Debug** 或 **Stop Session**。切换成员会保留会话，关闭终端会结束对应会话。**Disconnect SSH** 会结束该连接管理的交互会话，后台服务由 systemd 管理。
+- **Run Project** 使用发布后的相对路径启动应用。预编译程序使用 `type: binary`，文件需具备执行权限。Python 入口可按声明准备虚拟环境。请提前安装原生库和 ROS 2 外部依赖。ROS 2 节点可使用 `type: ros2` 和 `package/executable` 入口。
+- **Projects → Open Project Shell** 在已核验的发布目录打开独立 Bash，无需配置 `runtime.entry`。每个工程和环境可同时拥有一个 Shell 和一个运行或调试中的应用。
+- **Restart…** 保持原运行或调试模式，使用当前已核验的版本。发布新文件不会重启旧进程。切换成员或重连后，先用 **Projects → Preview Changes** 核验版本，再启动或重启。
+- **Sessions** 和 **JetAnvil: Manage Remote Sessions** 均可跨工程查看 PID 和发布版本。在对应行选择 **Show**、**Stop** 或 **Close Shell**。切换成员会保留会话，关闭终端会结束对应会话。**Disconnect SSH** 会结束该连接管理的交互会话，后台服务由 systemd 管理。
 
 ### 在工作站体验实时流
 

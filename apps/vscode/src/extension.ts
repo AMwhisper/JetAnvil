@@ -94,6 +94,8 @@ import type {
   ViewMessage,
   ViewState,
 } from "./protocol.ts";
+import { pickProfile, retainedProfileAlias, reviewProfile, selectTarget } from "./target-selection.ts";
+import type { SidebarNode } from "./sidebar.ts";
 import { NativeViews, pickEnvironment } from "./views.ts";
 
 const { workspace, window, commands } = vscode;
@@ -165,6 +167,7 @@ class Workspace {
   private probeError?: string;
   private pendingProbe?: Promise<unknown>;
   private readonly remote: RemoteSession;
+  private readonly login = new LoginTerminal();
   private readonly remoteFiles = new RemoteFiles();
   private forwardingBusy = false;
   private forwardingError?: string;
@@ -236,7 +239,7 @@ class Workspace {
         }
         const state = this.current;
         if (state?.foundation?.explorer && state.tab === "device" && state.revision === this.revision)
-          this.publish(state, false);
+          this.publish(state, !visible && !!state.foundation.explorer.output);
       },
     );
     this.client = new PreviewClient(context.asAbsolutePath("dist"));
@@ -247,7 +250,7 @@ class Workspace {
         if (!this.stopped) void this.safe(() => this.resetConnection());
       },
       () => this.updateAccess(),
-      new LoginTerminal(),
+      this.login,
     );
     this.lastHost =
       rememberedEndpoint(context.workspaceState.get("sshHost")) ??
@@ -301,6 +304,12 @@ class Workspace {
             ![
               "cancelProbe",
               "processList",
+              "showSession",
+              "stopSession",
+              "closeSessionShell",
+              "processStop",
+              "processCloseShell",
+              "selectTarget",
               "remoteTerminal",
               "stopStream",
               "showLogs",
@@ -312,6 +321,11 @@ class Workspace {
             ].includes(id)
           )
             return;
+          if (this.views.issued(arg)) {
+            const node = this.views.resolve(arg, this.revision);
+            if (!node) return;
+            return this.safe(() => this.sidebarAction(id, node, handler));
+          }
           return this.safe(() => handler(arg, stamp));
         }),
       );
@@ -322,6 +336,31 @@ class Workspace {
       register(id, (stamp) => {
         if (stamp === undefined || stamp === String(this.revision)) return handler();
       });
+    // These actions only accept an element issued by the current tree provider.
+    for (const id of [
+      "setActiveTarget",
+      "showSession",
+      "stopSession",
+      "closeSessionShell",
+      "viewDetails",
+      "openResource",
+      "openWorkspaceYaml",
+      "viewHistory",
+      "viewEnvironment",
+      "viewLogs",
+      "viewGroup",
+      "viewUninstall",
+      "followSession",
+      "unfollowSession",
+    ])
+      register(id, () => undefined);
+    register("selectTarget", () => this.pickTarget());
+    scoped("updateProjectLink", () =>
+      this.delivery?.pending?.current && this.delivery.pending.linkPending
+        ? this.publishFiles(true)
+        : undefined,
+    );
+    scoped("viewService", () => this.delivery && this.inspectMember(this.delivery.key, "service"));
     register("importProject", async () => {
       if (this.controller.activeId) return;
       const result = await this.wizard.run();
@@ -377,6 +416,18 @@ class Workspace {
       if (intent?.type === "explorer") return this.explorerAction(intent);
     });
     register("refreshDeviceExplorer", () => this.explorerAction({ type: "explorer", action: "refresh" }));
+    register("refreshDevice", () => {
+      if (
+        workspace.isTrusted &&
+        !this.stopped &&
+        !this.confirming &&
+        !this.controller.activeId &&
+        this.delivery &&
+        this.current?.revision === this.revision &&
+        !this.current.loading
+      )
+        return this.refreshExplorer();
+    });
     scoped("projectDirectory", () => this.chooseDirectory());
     scoped("projectLinkName", () => this.chooseLinkName());
     scoped("releaseDetails", () => this.chooseReleaseDetails());
@@ -388,13 +439,22 @@ class Workspace {
           return id === "projectBuild" ? this.buildProject() : this.publishFiles(false);
       });
     scoped("projectDeploy", () => this.publishFiles(true));
-    for (const action of ["start", "debug", "restart", "stop", "focus", "shell", "closeShell"] as const)
+    for (const [id, lane] of [
+      ["processStop", "app"],
+      ["processCloseShell", "shell"],
+    ] as const)
+      register(id, (stamp) => {
+        if (stamp === undefined) return this.stopSession(lane);
+        if (stamp === String(this.revision))
+          return this.projectAction(lane === "app" ? "stop" : "closeShell");
+      });
+    for (const action of ["start", "debug", "restart", "focus", "shell"] as const)
       scoped("process" + action[0]!.toUpperCase() + action.slice(1), () => this.projectAction(action));
     for (const action of ["checkDebugpy", "installDebugpy"] as const)
       scoped(action, () => this.projectAction(action));
     scoped("nativeDebug", () => this.projectAction("native"));
     register("processList", () => {
-      if (workspace.isTrusted && this.remote.connected) return this.sessions.manage();
+      if (workspace.isTrusted && this.remote.connected) return this.sessions.manage(this.remote.label);
     });
     register("workspaceStatus", () => this.workspaceAction(false));
     register("workspacePrepare", () => this.workspaceAction(true));
@@ -436,6 +496,178 @@ class Workspace {
       register(tab, () => this.show(tab));
     register("preview", (arg) => this.preview(isTask(arg) ? [arg] : isSelection(arg) ? [...arg] : undefined));
     for (const task of taskNames) register(task, () => this.preview([task]));
+  }
+
+  private async sidebarAction(
+    id: string,
+    node: SidebarNode,
+    handler: (arg?: unknown, stamp?: unknown) => unknown,
+  ) {
+    const { session, target, flags } = node;
+    if (session) {
+      if (!workspace.isTrusted || !this.remote.connected || !this.sessions.revalidate(session)) {
+        if (id === "refreshDevice") return handler();
+        return;
+      }
+      if (id === "showSession") return this.sessions.show(session);
+      if (id === "stopSession" || id === "closeSessionShell") {
+        if ((id === "stopSession") !== (session.lane === "app")) return;
+        return this.sessions.stop(session);
+      }
+      if (id === "processRestart" && session.key === this.delivery?.key && flags?.includes(id))
+        return this.projectAction("restart");
+      if (id === "viewDetails" && flags?.includes("inspect"))
+        return this.inspectMember(session.key, "project");
+      if (id === "viewLogs" && flags?.includes("logs")) return this.inspectMember(session.key, "logs");
+      if (id === "unfollowSession" && flags?.includes("unfollow"))
+        return this.explorerAction({ type: "explorer", action: "unfollow", key: session.key });
+      if (id === "followSession" && flags?.includes("follow")) {
+        if ((await this.inspectMember(session.key, "logs")) && this.sessions.revalidate(session))
+          return this.explorerAction({ type: "explorer", action: "follow", key: session.key });
+      }
+      return;
+    }
+    if (id === "setActiveTarget" && target) {
+      if (this.current?.loading || this.confirming || flags?.includes("profile")) return;
+      if (target.alias) return this.chooseMember(target.alias, target.environment);
+      if (target.key === this.current?.foundation?.projectId + "/" + target.environment)
+        return this.select(target.environment);
+      return;
+    }
+    if (id === "openWorkspaceYaml" && node.kind === "workspace" && this.selection && workspace.isTrusted) {
+      const doc = await workspace.openTextDocument(vscode.Uri.file(this.selection.path));
+      if (this.views.resolve(node, this.revision) && workspace.isTrusted)
+        await window.showTextDocument(doc, { preview: false });
+      return;
+    }
+    if (id === "openResource" && node.section === "service" && this.delivery)
+      return this.inspectMember(this.delivery.key, "service");
+    if (id === "openResource" && node.section)
+      return this.explorerAction({ type: "explorer", action: "open" }, node.section);
+    if (id === "viewGroup" && node.kind === "workspace")
+      return this.explorerAction({ type: "explorer", action: "open" }, "group");
+    if (id === "viewDetails" && target && flags?.includes("inspect"))
+      return this.inspectMember(target.key, "project");
+    if (id === "openYaml" && target && flags?.includes("inactive") && target.alias) {
+      const selection = this.selection;
+      if (!selection || !workspace.isTrusted) return;
+      const catalog = await loadCatalog(selection, this.approvedRoots);
+      const member = catalog.plan.members.find((m) => m.alias === target.alias);
+      if (
+        !member ||
+        member.project.id + "/" + member.environment.name !== target.key ||
+        !this.views.resolve(node, this.revision) ||
+        selection !== this.selection
+      )
+        return;
+      const file = vscode.Uri.file(join(catalog.roots.get(member.alias)!, "jetanvil.yaml"));
+      const doc = await workspace.openTextDocument(file);
+      if (this.views.resolve(node, this.revision) && workspace.isTrusted)
+        await window.showTextDocument(doc, { preview: false });
+      return;
+    }
+    if (target && node.kind === "project") {
+      const sections = {
+        remoteFiles: "files",
+        viewHistory: "history",
+        viewService: "service",
+        viewEnvironment: "environment",
+        viewLogs: "logs",
+        viewUninstall: "uninstall",
+      } as const;
+      if (Object.hasOwn(sections, id)) {
+        if (id === "viewUninstall" && target.key !== this.delivery?.key) return;
+        return this.inspectMember(target.key, sections[id as keyof typeof sections]);
+      }
+      if (
+        !flags?.includes("active") ||
+        target.key !== this.current?.foundation?.projectId + "/" + this.current?.environment
+      )
+        return;
+      if (
+        !flags.includes(id) &&
+        !flags.includes("next-" + id) &&
+        ![
+          "plan",
+          "configuration",
+          "dependencies",
+          "openYaml",
+          "releaseDetails",
+          "projectDirectory",
+          "projectLinkName",
+        ].includes(id)
+      )
+        return;
+    }
+    return handler();
+  }
+
+  private inspectMember(key: string, section: ViewState["deviceSection"]) {
+    const explorer = this.current?.foundation?.explorer;
+    if (!explorer?.rows.some((r) => r.member && r.key === key)) return;
+    if (section === "logs" && explorer.pinned && explorer.logKey !== key) {
+      void window.showInformationMessage(
+        "JetAnvil · Unpin logs in Device Explorer before switching the log source.",
+      );
+      return;
+    }
+    return this.explorerAction({ type: "explorer", action: "select", key }, section);
+  }
+
+  private async stopSession(lane: "app" | "shell") {
+    const client = this.remote.client;
+    if (!workspace.isTrusted || !client || this.stopped) return;
+    const entries = this.sessions
+      .list()
+      .filter((s) => s.lane === lane && ["running", "starting"].includes(s.view.status));
+    const active = this.delivery?.key;
+    const inspecting =
+      this.current?.tab === "device" ? this.current.foundation?.explorer?.selected : undefined;
+    const ref =
+      entries.length === 1 && entries[0]!.key === active && (!inspecting || inspecting === active)
+        ? entries[0]
+        : await this.sessions.pick(lane, this.remote.label);
+    if (ref && client === this.remote.client && workspace.isTrusted && !this.stopped)
+      return this.sessions.stop(ref);
+  }
+
+  private async pickTarget() {
+    const state = this.current;
+    const f = state?.foundation;
+    if (!state || !f || state.loading || this.confirming || state.revision !== this.revision) return;
+    if (this.probe) {
+      void window.showInformationMessage(
+        "JetAnvil · Wait for the current operation before switching targets.",
+      );
+      return;
+    }
+    if (!f.members.length) return this.select();
+    const choices = f.members.flatMap((member) =>
+      (f.profile ? [member.environment] : (member.environments ?? [member.environment])).map(
+        (environment) => ({
+          label: member.alias,
+          environment,
+          description: environment,
+          detail: [
+            member.name,
+            member.status,
+            member.alias === f.alias && environment === state.environment && "Active target",
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        }),
+      ),
+    );
+    const choice = await window.showQuickPick(choices, {
+      title: "JetAnvil · Select Active Target",
+      matchOnDescription: true,
+      matchOnDetail: true,
+      placeHolder: [f.workspace, f.profile, state.ssh?.connected ? state.ssh.host : "Offline"]
+        .filter(Boolean)
+        .join(" · "),
+    });
+    if (choice && this.revision === state.revision && !this.probe && !this.stopped)
+      return this.chooseMember(choice.label, choice.environment);
   }
 
   snapshot() {
@@ -507,13 +739,33 @@ class Workspace {
     return textFile(vscode.Uri.joinPath(this.context.extensionUri, "dist/data/jetanvil.yaml"), configLimit);
   }
 
-  private async openGroup(selection: Selection) {
-    if (this.probe || this.controller.activeId || !workspace.isTrusted) return;
+  private async openGroup(selection: Selection, review = false) {
+    if (this.probe || this.controller.activeId || !workspace.isTrusted || this.confirming) return;
     const stamp = this.revision;
+    const before = this.current?.foundation;
     const catalog = await loadCatalog(selection, this.approvedRoots);
-    if (stamp !== this.revision) return;
-    const selected =
-      catalog.plan.members.find((m) => m.alias === selection.alias) ?? catalog.plan.members[0]!;
+    if (stamp !== this.revision || this.stopped) return;
+    let alias = selection.alias;
+    if (before && selection.path === this.selection?.path && alias) {
+      if (catalog.plan.profile !== before.profile) {
+        if (review || !retainedProfileAlias(before, catalog)) {
+          alias = await reviewProfile(before, catalog, this.remote.label);
+          if (!alias || stamp !== this.revision || this.probe || this.stopped || !workspace.isTrusted) return;
+        }
+      } else {
+        const old = before.members.find((m) => m.alias === alias);
+        const next = catalog.plan.members.find((m) => m.alias === alias);
+        if (
+          !old ||
+          !next ||
+          old.projectId !== next.project.id ||
+          next.environment.name !== (selection.environments?.get(next.project.id!) ?? old.environment)
+        )
+          throw Error("Workspace membership changed. Reload the configuration before switching.");
+      }
+    }
+    const selected = alias ? catalog.plan.members.find((m) => m.alias === alias) : catalog.plan.members[0];
+    if (!selected) throw Error("This project is no longer in the workspace. Select a target again.");
     const root = catalog.roots.get(selected.alias)!;
     return this.load(
       vscode.Uri.file(join(root, "jetanvil.yaml")),
@@ -523,29 +775,37 @@ class Workspace {
     );
   }
 
-  private async switchProfile(name?: string) {
+  private async switchProfile(name?: string, review = name === undefined) {
     const previous = this.selection;
     const view = this.current?.foundation;
-    if (!previous || !view?.profiles.length) return;
-    const profile =
-      name ?? (await window.showQuickPick(view.profiles, { title: "JetAnvil · Switch Workspace Profile" }));
+    const stamp = this.revision;
+    if (!previous || !view?.profiles.length || this.confirming || this.current?.loading) return;
+    const profile = name ?? (await pickProfile(view));
     if (
       !profile ||
+      stamp !== this.revision ||
       previous !== this.selection ||
       profile === previous.profile ||
       !view.profiles.includes(profile)
     )
       return;
-    return this.openGroup({ ...previous, profile });
+    return this.openGroup({ ...previous, profile }, review);
   }
 
-  private async chooseMember(name?: string) {
+  private async chooseMember(name?: string, environment?: string) {
     const previous = this.selection;
-    const choices = this.current?.foundation?.members.map((x) => x.alias);
-    if (!previous || !choices) return;
-    const alias = name ?? (await window.showQuickPick(choices, { title: "JetAnvil · Switch Project" }));
-    if (!alias || previous !== this.selection || alias === previous.alias || !choices.includes(alias)) return;
-    return this.openGroup({ ...previous, alias });
+    const f = this.current?.foundation;
+    const stamp = this.revision;
+    if (!previous || !f || this.current?.loading || this.confirming) return;
+    const alias =
+      name ??
+      (await window.showQuickPick(
+        f.members.map((m) => m.alias),
+        { title: "JetAnvil · Switch Project" },
+      ));
+    if (!alias || previous !== this.selection || stamp !== this.revision) return;
+    const next = selectTarget(previous, f, alias, environment);
+    if (next) return this.openGroup(next);
   }
 
   async discover() {
@@ -567,6 +827,8 @@ class Workspace {
       files.find((uri) => same(this.uri, uri)) ?? files.find((uri) => uri.toString() === last) ?? files[0];
     if (file && same(this.uri, file)) return;
     if (file) return this.load(file);
+    // Losing a standalone manifest must not silently terminate a live SSH session.
+    if (this.uri && this.remote.connected) return this.refresh();
     this.invalidate();
     this.explorer.reset();
     this.environments.reset();
@@ -596,12 +858,16 @@ class Workspace {
   }
 
   private async load(file: vscode.Uri, showLegacyPlan = false, selection?: Selection, catalog?: Catalog) {
-    if (this.controller.activeId) return;
+    if (this.controller.activeId || this.probe || this.confirming || this.stopped) return;
     const demo = same(file, example);
-    this.invalidate();
     // Members of one workspace can share the authenticated session, never the approved file plan.
     const sameGroup = selection && selection.path === this.selection?.path;
-    if (this.uri && !sameGroup && (!same(this.uri, file) || selection?.path !== this.selection?.path)) {
+    const replacing =
+      this.uri && !sameGroup && (!same(this.uri, file) || selection?.path !== this.selection?.path);
+    if (replacing && this.remote.connected && !(await this.confirmClose("Replace workspace"))) return;
+    this.invalidate();
+    if (replacing) {
+      this.views.update(undefined);
       void this.builds.clear();
       this.explorer.reset();
       this.environments.reset();
@@ -815,7 +1081,7 @@ class Workspace {
       );
     }
     this.setControls(!!this.controller.activeId || !!this.probe, canExecute);
-    if (updateTree) this.views.update(this.current);
+    if (updateTree) this.views.update(this.current, this.sessions.list());
     this.panel.update(this.current);
   }
 
@@ -1016,8 +1282,57 @@ class Workspace {
     return structuredClone(this.candidates);
   }
 
+  private connectionEffects() {
+    return [
+      ...this.sessions
+        .list()
+        .map((s) => s.label + " · " + (s.view.status === "lost" ? "termination unconfirmed" : s.view.status)),
+      ...(this.login.active ? ["SSH login terminal"] : []),
+      ...(this.remote.forwards?.ports.map((p) => "Forward " + p.localPort + " → " + p.remotePort) ?? []),
+    ];
+  }
+
+  private async confirmClose(reason: string) {
+    const client = this.remote.client;
+    const revision = this.revision;
+    const affected = this.connectionEffects();
+    if (!affected.length) return true;
+    this.confirming = true;
+    try {
+      const accept = {
+        label: reason,
+        detail: "User services remain managed by systemd. Temporary user sessions may expire.",
+      };
+      const choice = await window.showQuickPick<vscode.QuickPickItem>(
+        [
+          { label: "Cancel", detail: "Keep this connection and all sessions." },
+          accept,
+          { label: "Affected sessions and port forwards", kind: vscode.QuickPickItemKind.Separator },
+          ...affected.map((label) => ({ label, alwaysShow: true })),
+        ],
+        {
+          title: "JetAnvil · " + reason + " · " + this.remote.label,
+          placeHolder: "Review the connections that will close",
+        },
+      );
+      return (
+        choice === accept &&
+        !this.stopped &&
+        !this.probe &&
+        !this.controller.activeId &&
+        client === this.remote.client &&
+        revision === this.revision &&
+        isDeepStrictEqual(affected, this.connectionEffects())
+      );
+    } finally {
+      this.confirming = false;
+    }
+  }
+
   private async disconnect() {
-    if (this.probe || this.controller.activeId || !this.remote.connected) return;
+    if (this.probe || this.confirming || this.controller.activeId || !this.remote.connected || this.stopped)
+      return;
+    if (!(await this.confirmClose("Disconnect SSH"))) return;
     const closed = Promise.allSettled([this.sessions.close(), this.remote.close()]);
     await this.resetConnection();
     await closed;
@@ -2737,8 +3052,11 @@ class Workspace {
 
   private updateAccess() {
     const state = this.current;
-    if (state?.tab === "device" && state.revision === this.revision && !state.loading && !this.stopped)
-      this.publish(state, false);
+    if (state && state.revision === this.revision && !state.loading && !this.stopped)
+      this.publish(
+        state,
+        state.foundation?.explorer?.forwarding?.ports.length !== this.remote.forwards?.ports.length,
+      );
   }
 
   /** A native command may supply a file URI, never a Webview message. Both
@@ -2918,9 +3236,10 @@ class Workspace {
         const refresh = this.refreshExplorer();
         const stamp = this.revision;
         await refresh;
-        if (section && this.revision === stamp && this.current?.tab === "device")
-          this.publish({ ...this.current, deviceSection: section, deviceSectionRequest: revision }, false);
+        if (this.revision !== stamp) return;
       }
+      if (section && this.current?.tab === "device")
+        this.publish({ ...this.current, deviceSection: section, deviceSectionRequest: revision }, false);
       return true;
     }
     if (state.tab !== "device") return;
@@ -3263,7 +3582,7 @@ class Workspace {
             throw Error("Could not verify debugpy. The original debugger is still running.");
           if (status && status.status !== "ready") {
             void window.showWarningMessage(
-              "JetAnvil · Select Install debugpy in Project Actions before debugging.",
+              "JetAnvil · Select Install debugpy on the active Projects row before debugging.",
             );
             return;
           }
@@ -4154,6 +4473,8 @@ class Workspace {
         const env =
           chosen?.environment.name ??
           (last && project.environments.has(last) ? last : project.defaultEnvironment);
+        if (selection && catalog && selection.profile !== catalog.plan.profile)
+          this.selection = { ...selection, profile: catalog.plan.profile };
         const foundation = await foundationView(file, project, env, catalog);
         if (revision !== this.revision) return;
         if (workspace.isTrusted && file.scheme === "file") {
@@ -4286,12 +4607,22 @@ class Workspace {
   }
 
   private async select(name?: string) {
-    if (this.controller.activeId) return;
+    if (this.controller.activeId || this.probe || this.confirming || this.stopped) return;
     const state = this.current;
     if (!state || !this.uri) return this.discoverIfNeeded();
+    if (state.foundation && name === state.environment) return;
     if (state.foundation?.profile) return this.switchProfile().then(() => undefined);
     const selected = name ?? (await pickEnvironment(state));
-    if (!selected || state.revision !== this.revision) return;
+    if (
+      !selected ||
+      this.probe ||
+      this.confirming ||
+      this.stopped ||
+      this.controller.activeId ||
+      state.revision !== this.revision ||
+      (state.foundation && selected === state.environment)
+    )
+      return;
     if (!state.environments.includes(selected)) throw new Error("Unknown environment " + selected);
     if (this.selection && state.foundation) {
       const environments = new Map(this.selection.environments).set(state.foundation.projectId, selected);
@@ -4402,7 +4733,7 @@ class Workspace {
     if (m.type === "explorer") return this.explorerAction(m);
     if (m.type === "process") return this.projectAction(m.action);
     if (m.type === "member") return this.chooseMember(m.name);
-    if (m.type === "profile") return this.switchProfile(m.name);
+    if (m.type === "profile") return this.switchProfile(m.name, true);
     if (
       this.current.foundation &&
       ![

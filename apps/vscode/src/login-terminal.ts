@@ -6,6 +6,10 @@ export class LoginTerminal {
   private terminal?: vscode.Terminal;
   private listener?: vscode.Disposable;
 
+  get active() {
+    return !!this.terminal;
+  }
+
   open(settings: SSHProfile, host: string) {
     if (!vscode.workspace.isTrusted) return;
     if (!this.terminal) {

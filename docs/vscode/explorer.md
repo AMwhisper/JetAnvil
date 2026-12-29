@@ -5,10 +5,10 @@
 ## 用两个工程体验
 
 1. 在受信任的 VS Code 桌面窗口打开本仓库，执行 **JetAnvil: Open JetAnvil Workspace**，选择 [clock 与 counter 工作区](../../examples/processes/jetanvil.workspace.yaml)。按[远程终端指南](processes.md)将两个程序部署到同一台 Linux SSH 主机并启动。
-2. 从侧栏 **Device → Device Explorer** 或命令 **JetAnvil: Open Device Explorer** 打开设备页。顶部显示实际连接的主机、探测到的架构、运行中的应用数和 Shell 数。**Logical target** 来自 Workspace 配置。在 Ubuntu 上用回环 SSH 测试时，主机架构可能显示 `amd64`，配置目标仍可指向 Orin。
+2. 从 **Projects** 标题栏的 **Open Device Explorer** 或命令 **JetAnvil: Open Device Explorer** 打开设备页。顶部显示实际连接的主机、探测到的架构、运行中的应用数和 Shell 数。**Logical target** 来自 Workspace 配置。在 Ubuntu 上用回环 SSH 测试时，主机架构可能显示 `amd64`，配置目标仍可指向 Orin。
 3. 选择 `clock`，展开 **Project and release IDs** 核对完整标识符。点 **Pin logs** 后切到 `counter`。**Pinned to** 仍指向 `clock`。点击 **Show terminal** 会切到 `counter` 的应用终端。按 Enter 增加计数，点击 **Stop** 只会停止 `counter` 的应用。检查 `clock` 的 PID 和运行时长。
-4. 点击 **Open project** 将所选成员设为部署和启动目标。先用 **Preview changes** 检查本地文件和当前发布，再选择 **Start**、**Debug with pdb** 或 [Debug in VS Code](debug.md)。**Back to project** 返回带 **Editing** 标记的工程。只在设备页选择另一行会保留原来的编辑目标。
-5. 执行 **JetAnvil: Refresh Device Explorer** 或点 **Refresh** 重新核验远端。发布新版本后，如果应用或 Shell 仍在旧版本目录中运行，对应会话下方会出现提示。需要新版本时，在工程页核对版本后手动 **Restart**，或关闭并重新打开 Shell。
+4. 点击 **Open project** 将所选成员设为部署和启动目标。先用 **Preview changes** 检查本地文件和当前发布，再选择 **Start**、**Debug with pdb** 或 [Debug in VS Code](debug.md)。**Back to project** 返回带 **Target** 标记的工程。只在设备页选择另一行会保留活动目标。
+5. 在 **Device** 标题栏选 **Refresh Device** 可保留当前源码编辑器并重新核验远端。如需查看完整结果，可执行 **JetAnvil: Refresh Device Explorer**。发布新版本后，如果应用或 Shell 仍在旧版本目录中运行，对应会话下方会出现提示。需要新版本时，在工程页核对版本后手动 **Restart**，或关闭并重新打开 Shell。
 
 ## 文件与端口
 

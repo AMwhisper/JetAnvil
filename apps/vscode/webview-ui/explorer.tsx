@@ -81,7 +81,7 @@ function ProjectList({
           <strong>{projectName(row)}</strong>
           <span className="muted">
             {row.environment}
-            {row.active ? " · Editing" : !row.member && " · Session only"}
+            {row.active ? " · Target" : !row.member && " · Session only"}
             {connected &&
               active(row.app) &&
               row.member &&
@@ -193,7 +193,7 @@ function Deployment({
   const waiting = state.dirty || !state.foundation?.delivery?.plan?.current || row.integrity !== "verified";
   const directory = row.directory && (row.directory.startsWith("/") ? "" : "~/") + row.directory;
   return (
-    <section className="explorer-deployment" aria-label="Selected project">
+    <section className="explorer-deployment" aria-label="Selected project" id="device-project" tabIndex={-1}>
       <div className="row">
         <div className="controls">
           <h2>{projectName(row)}</h2>
@@ -204,7 +204,11 @@ function Deployment({
           <button
             className="secondary"
             disabled={disabled}
-            title="Review files, deploy, start or debug this project"
+            title={
+              row.active
+                ? "Open the active project overview"
+                : "Set this project and environment as the active target"
+            }
             onClick={() => send({ type: "explorer", action: "project", key: row.key })}
           >
             Open project
@@ -346,7 +350,13 @@ function Deployment({
       {connected && row.app && <Session row={row} session={row.app} disabled={disabled} send={send} />}
       {connected && row.shell && <Session row={row} session={row.shell} disabled={disabled} send={send} />}
       {connected && row.active && row.member && directory && (
-        <div className="row project-uninstall">
+        <div
+          className="row project-uninstall"
+          role="group"
+          aria-labelledby="project-uninstall-scope"
+          id="device-uninstall"
+          tabIndex={-1}
+        >
           <span id="project-uninstall-scope" className="muted">
             Review all environments and project data on this device. Local files stay in place.
           </span>
@@ -411,7 +421,7 @@ function Logs({
   const canFollow = source.app?.status === "running" && source.app.mode === "run";
   const following = canFollow && !!output;
   return (
-    <section className="explorer-logs" aria-label="Project logs">
+    <section className="explorer-logs" aria-label="Project logs" id="device-logs" tabIndex={-1}>
       <div className="row">
         <h3 className="controls">
           <svg aria-hidden="true" viewBox="0 0 16 16">
@@ -479,14 +489,41 @@ function sectionHint(
   section: ViewState["deviceSection"],
   connected: boolean,
   selected: ExplorerRow | undefined,
-  forwarding: ExplorerView["forwarding"],
+  explorer: ExplorerView,
 ) {
   if (!section) return;
+  if (section === "project") return selected ? undefined : "Select a project to inspect.";
+  if (section === "jetpack")
+    return explorer.jetpack ? undefined : "No JetPack compatibility report for this target.";
+  if (section === "packages")
+    return explorer.apt ? undefined : "No system packages declared for this target.";
+  if (section === "environment")
+    return selected?.dependencies ? undefined : "No Python environment for the selected project.";
   if (!connected)
     return section === "files"
       ? "Connect via SSH to browse remote files."
-      : "Connect via SSH to use port forwarding.";
-  if (section === "ports") return forwarding ? undefined : "Reconnect via SSH to enable port forwarding.";
+      : section === "ports"
+        ? "Connect via SSH to use port forwarding."
+        : "Connect via SSH to inspect this device section.";
+  if (section === "ports")
+    return explorer.forwarding ? undefined : "Reconnect via SSH to enable port forwarding.";
+  if (section === "monitor")
+    return explorer.monitor ? undefined : "Refresh Device Explorer to check monitoring.";
+  if (section === "manager")
+    return explorer.userManager ? undefined : "Refresh Device Explorer to check the SSH user session.";
+  if (section === "group")
+    return explorer.orchestration ? undefined : "Select a workspace profile with a service group.";
+  if (section === "ros") return explorer.rosInstall ? undefined : "No ROS 2 installation for this target.";
+  if (section === "logs")
+    return explorer.rows.some((row) => row.key === explorer.logKey)
+      ? undefined
+      : "Select a project to view logs.";
+  if (section !== "files") {
+    if (!selected?.member) return "Select a workspace project to inspect its deployment.";
+    if (!selected.directory) return "Set a deployment directory for this project.";
+    if (section === "uninstall" && !selected.active) return "Set this project as the active target first.";
+    return;
+  }
   if (!selected?.member) return "Select a workspace project to browse remote files.";
   if (!selected.directory) return "Set a deployment directory for this project to browse remote files.";
   if (!selected.releaseId)
@@ -515,14 +552,16 @@ export function DeviceExplorer({
   ).length;
   const shells = explorer.rows.filter((row) => row.shell?.status === "running").length;
   const error = ssh?.error ?? explorer.error ?? discovery?.error ?? state.error;
-  const hint = sectionHint(deviceSection, connected, selected, explorer.forwarding);
+  const hint = sectionHint(deviceSection, connected, selected, explorer);
   useLayoutEffect(() => {
     if (!deviceSection) return;
     const section = document.getElementById("device-" + deviceSection);
-    if (section instanceof HTMLDetailsElement) section.open = true;
-    const target = section?.querySelector("summary") ?? section;
+    // Reveal the panel itself, not its first nested disclosure or a destructive action.
+    const disclosure = section instanceof HTMLDetailsElement;
+    if (disclosure) section.open = true;
+    const target = disclosure ? section.querySelector("summary") : section;
     target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: "center" });
+    target?.scrollIntoView({ block: disclosure ? "center" : "start" });
     // Use the sidebar request, not the view revision. Refreshes should leave focus alone.
   }, [deviceSection, deviceSectionRequest]);
   return (
@@ -653,7 +692,12 @@ export function DeviceExplorer({
         </div>
         {connected && <ServiceAlerts explorer={explorer} disabled={disabled} send={send} />}
         {connected && explorer.monitor && (
-          <DeviceMonitor key={ssh.host} monitor={explorer.monitor} send={send} />
+          <DeviceMonitor
+            key={ssh.host}
+            monitor={explorer.monitor}
+            send={send}
+            revealRequest={deviceSection === "monitor" ? deviceSectionRequest : undefined}
+          />
         )}
         {explorer.jetpack && (
           <JetPackCompatibility

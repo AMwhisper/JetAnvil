@@ -31,6 +31,7 @@ export function RosInstallation({
           : "Not checked");
   return (
     <details
+      id="device-ros"
       className="dependency-panel system-packages"
       open={!!error || !!digest || busy || result?.status === "missing"}
     >

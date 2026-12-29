@@ -257,7 +257,7 @@ export function ServiceGroup({
     )[busy];
   const blocked = disabled || dirty || !!busy || incomplete || !order.length;
   return (
-    <section className="service-group" aria-label="Workspace orchestration">
+    <section className="service-group" aria-label="Workspace orchestration" id="device-group" tabIndex={-1}>
       <div className="row">
         <div className="controls">
           <h3>Workspace orchestration</h3>

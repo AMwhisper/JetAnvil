@@ -7,15 +7,17 @@ JetAnvil 0.2.19 在 VS Code 的原生终端中运行 Project v2 已发布的应�
 先安装 [VSIX](../../README.md)，打开仓库根目录并信任窗口。准备一台已核验主机密钥、支持密钥或 SSH agent 登录的 Linux 主机。Ubuntu 工作站可充当目标，示例只需要 Python 标准库。SSH 端需提供 `/usr/bin/python3` 3.10+、交互式伪终端、可用的 `/proc/self/fd` 和 `/proc/self/task/<pid>/children`、子进程收养功能和目录锁。远程 Shell 另需 `/bin/bash`。参见 [SSH 连接](ssh.md)和[文件发布](projects.md)。
 
 1. 在当前窗口执行 **JetAnvil: Open JetAnvil Workspace**，选择 [examples/processes/jetanvil.workspace.yaml](../../examples/processes/jetanvil.workspace.yaml)。如果已打开带其他工作区清单的根目录，命令会优先加载那个清单。
-2. 选择 `clock`，点 **Connect via SSH**，填写已配置的主机别名或 `[user@]host[:port]`。在 **Project Actions** 选择 **Preview Changes**，确认仅包含 `main.py`。首次发布选择 **Deploy Files** 并确认。
-3. 在 **Project Actions** 点击 **Start**。复核主机、发布目录、入口和版本号，确认后在终端按 Enter 刷新 UTC 时间和运行时长。
-4. 保持连接，选中 `counter` 并重复发布和启动。侧栏应显示两个 **Running**。在第二个终端按 Enter 计数，输入 `r` 可归零。两边都可以用 `q` 正常退出。
-5. 点 **Restart** 并确认。观察 `counter` 会话 ID 变化、计数归零。切回 `clock`，点 **Show Project Terminal** 并按 Enter，运行时长应继续增长。可用 **JetAnvil: Manage Remote Sessions** 查看所有仍活跃的应用、调试器和 Shell，即使当前 Profile 未列出它们。
-6. 切回 `counter`，**Stop** 仅停止它的应用。在重新选择成员、切换环境或重连后，先用 **Preview changes** 确认 **Up to date**。选择 **Advanced → Debug with pdb** 可进入下方调试流程。
+2. 选择 `clock`，点 **Connect via SSH**，填写已配置的主机别名或 `[user@]host[:port]`。在 **Projects** 的活动工程行选择 **Preview Changes**，确认仅包含 `main.py`。首次发布选择 **Deploy Files** 并确认。
+3. 在 `clock` 行点击 **Run Project**。复核主机、发布目录、入口和版本号，确认后在终端按 Enter 刷新 UTC 时间和运行时长。
+4. 保持连接，选中 `counter` 并重复发布和启动。**Sessions** 应同时显示两个运行中的应用。在第二个终端按 Enter 计数，输入 `r` 可归零。两边都可以用 `q` 正常退出。
+5. 右键活动工程，选择 **Restart…** 并确认。观察 `counter` 会话 ID 变化、计数归零。在 **Sessions** 的 `clock` 行点 **Show** 并按 Enter，运行时长应继续增长。可用 **JetAnvil: Manage Remote Sessions** 查看所有仍活跃的应用、调试器和 Shell，即使当前 Profile 未列出它们。
+6. 在 **Sessions** 的 `counter` 行点 **Stop**，仅停止它的应用。更换成员、切换环境或重连后，先用 **Preview Changes** 确认 **Up to date**。右键点击 **Projects** 中的 `counter`，选择 **More Run Options → Debug with pdb** 可进入下方调试流程。
 
-**Device → Remote Terminal** 打开设备账号的完整 SSH 登录会话。只要已连接，即使尚无任何发布也可以用。主机、端口、配置文件、跳板和主机密钥检查沿用当前连接。扩展不注入工程的 Python 或 ROS 2 环境。输入 `exit` 或关闭该终端即可退出，断开 SSH 也会关闭它。登录后可用 `cd ~/JetAnvil/clock` 进入[工程短路径](projects.md#工程短路径)。
+**Sessions** 中的操作只作用于所选会话，活动工程保持不变。若从命令面板执行 **Stop Project** 或 **Close Project Shell**，有多个同类会话或唯一会话属于其他目标时，需先选择会话。切换 Profile 后，原项目或环境可能标为 **Session only**。这时仍可查看和结束原会话。要重新启动，请先切回包含该成员的 Profile，选中相应环境并重新核验发布。
 
-**Project Actions → Project Shell** 在所选发布版本的文件根目录打开独立 Bash，无需 `runtime.entry`。它加载工程环境，跳过用户的 Bash 启动脚本。再次点击 **Project Shell** 聚焦已有会话，**Close shell** 结束它。手动修改的环境变量不会自动传给应用。两种终端都有该 SSH 账号的文件访问权限。
+**Device → Open Remote Terminal** 打开设备账号的完整 SSH 登录会话。只要已连接，即使尚无任何发布也可以用。主机、端口、配置文件、跳板和主机密钥检查沿用当前连接。扩展不注入工程的 Python 或 ROS 2 环境。输入 `exit` 或关闭该终端即可退出，断开 SSH 也会关闭它。登录后可用 `cd ~/JetAnvil/clock` 进入[工程短路径](projects.md#工程短路径)。
+
+**Projects → Open Project Shell** 在所选发布版本的文件根目录打开独立 Bash，无需 `runtime.entry`。它加载工程环境，跳过用户的 Bash 启动脚本。在 **Sessions** 的 Shell 行点 **Show** 聚焦已有会话，点 **Close Shell** 结束它。手动修改的环境变量不会自动传给应用。两种终端都有该 SSH 账号的文件访问权限。
 
 从 0.2.36 起，新开的 Bash 在第一行显示 SSH 主机、工程、环境、用户名和当前路径，第二行保留权限标记和输入空间。例子中的 `orin-lab` 是已选择的主机别名，`clock` 是工程名，`default` 是环境。运行 `cd /tmp` 后能看到路径更新。
 
@@ -74,7 +76,8 @@ debug:
 - 启动和重启都需确认。扩展重新读取配置、匹配工程成员、检查冻结锁、重新扫描源文件并和活动版本比较。Runner 复核清单、文件摘要、权限和目录后启动。若重启前的复核失败，旧进程保留。旧进程停止后若新入口启动失败，需排查后手动重试。
 - 回滚后若本地源码或锁已不同，请用 **Deployment history → Restart deployed** 运行已恢复的远端版本。该操作使用本地保存的入口、参数、工作目录和环境变量。详见[部署版本与联合回滚](releases.md)。
 - 发布新版本只切换 `current`。已启动的进程仍使用原来的入口和工作目录，界面会提示版本不同。应用若自行访问 `current` 会读到新版本。请把运行日志和缓存写到发布目录之外，否则下一次校验可能要求重新发布。
-- **Stop** 和关闭终端都只结束对应会话。Runner 会回收它启动的子进程，包括后台任务。正常退出时终端保留输出和退出码，可按 Enter 关闭。**Disconnect**、关闭工作区或扩展退出会结束关联会话。意外断网后，清理由远端检测到断开时触发。若显示 **Connection lost** 或无法确认结束，请在主机上检查进程状态，再手动重连和启动。
+- **Stop** 和关闭终端都只结束对应会话。Runner 会回收它启动的子进程，包括后台任务。正常退出时终端保留输出和退出码，可按 Enter 关闭。**Disconnect SSH**、关闭工作区或扩展退出会结束关联会话。意外断网后，清理由远端检测到断开时触发。若 **Sessions** 显示 **Unknown** 或终端提示 **Connection lost**，请在主机上检查进程状态，再手动重连和启动。
+- 在 **Sessions** 右键运行中的普通应用，选择 **Follow Output…**，确认后才会显示后续输出。若其他工程已固定日志，请先取消固定。可用 **Stop Following** 停止跟随，应用会继续运行。
 - Webview 只发送操作意图。设备登录终端由 OpenSSH 直接连接目标账号。工程终端默认只在 VS Code 原生终端和 Runner 之间传输内容。从 P2.20 起，在 [Device Explorer](explorer.md) 中确认 **Follow output** 后，普通应用的新输出也会显示在 Webview 中，可能包含终端回显。Shell 和调试器内容仍只在原生终端显示。**Output → JetAnvil** 记录操作状态和错误。受限模式不能启动远程会话。
 
 ## Ubuntu 回环验收

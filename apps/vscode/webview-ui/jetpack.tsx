@@ -115,7 +115,11 @@ export function JetPackCompatibility({
           ? "SSH device"
           : "Offline profile";
   return (
-    <details className="dependency-panel jp-panel" open={status !== "compatible" || via !== "ssh"}>
+    <details
+      id="device-jetpack"
+      className="dependency-panel jp-panel"
+      open={status !== "compatible" || via !== "ssh"}
+    >
       <summary>
         <Chevron />
         <strong>JetPack compatibility</strong>

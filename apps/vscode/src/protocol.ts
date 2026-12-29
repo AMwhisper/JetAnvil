@@ -400,7 +400,7 @@ export const serviceStates = {
   failed: ["Failed", "failed"],
 } as const;
 
-// Keep the native Target tree and the Device Explorer list in sync.
+// Keep the native Projects tree and Device Explorer in sync.
 export function serviceBadge(row: ExplorerRow) {
   const status = row.service?.status;
   if (!row.member || !status?.revision || (row.busy && !serviceRunning(status))) return;
@@ -630,7 +630,16 @@ export type FoundationView = {
   profiles: string[];
   device?: string;
   alias?: string;
-  members: { alias: string; name: string; environment: string; projectId?: string; status?: string }[];
+  members: {
+    alias: string;
+    name: string;
+    environment: string;
+    environments?: string[];
+    /** Profile bindings are informative. Only the workspace resolver may apply one. */
+    profilesByEnvironment?: Record<string, string[]>;
+    projectId?: string;
+    status?: string;
+  }[];
   adapters: string[];
   bindings: { consumer: string; provider?: string; status: string; candidates: string[] }[];
   pending: string[];
@@ -647,7 +656,21 @@ export type FoundationView = {
 };
 export type ViewState = {
   foundation?: FoundationView;
-  deviceSection?: "files" | "ports";
+  deviceSection?:
+    | "files"
+    | "ports"
+    | "monitor"
+    | "jetpack"
+    | "packages"
+    | "ros"
+    | "manager"
+    | "group"
+    | "service"
+    | "history"
+    | "environment"
+    | "logs"
+    | "project"
+    | "uninstall";
   /** A sidebar request stays stable across monitor, file and service updates. */
   deviceSectionRequest?: number;
   revision: number;

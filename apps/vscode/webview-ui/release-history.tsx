@@ -322,7 +322,7 @@ export function ReleaseHistory({
   }
 
   return (
-    <section className="release-history" aria-label="Deployment history">
+    <section className="release-history" aria-label="Deployment history" id="device-history" tabIndex={-1}>
       <div className="row">
         <h3>
           Deployment history{releases.length > 0 && <span className="muted"> · {releases.length}</span>}
@@ -331,7 +331,7 @@ export function ReleaseHistory({
           {row.active && (
             <button
               className="secondary"
-              title="Set a name and notes for the next deployment. Preview changes in Project Actions."
+              title="Set a name and notes for the next deployment. Preview changes in Projects."
               disabled={unavailable || dirty || !!preview || row.busy}
               onClick={() => send({ type: "releaseAction", action: "details", key })}
             >

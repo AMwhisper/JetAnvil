@@ -3,10 +3,16 @@ import type * as vscode from "vscode";
 import { expect, it, vi } from "vitest";
 import { lifecycleGraph, parseProject, planLifecycle } from "@jetanvil/core";
 import { scenarioLabels, type ViewState } from "../src/protocol.ts";
+import type { SidebarNode } from "../src/sidebar.ts";
+import type { SessionSnapshot } from "../src/processes.ts";
 import { NativeViews, pickEnvironment } from "../src/views.ts";
 
 const host = vi.hoisted(() => ({
-  status: { text: "", command: "", hide: vi.fn(), show: vi.fn(), dispose: vi.fn() },
+  enabled: false,
+  config: vi.fn(),
+  execute: vi.fn(),
+  progress: { text: "", command: "", tooltip: "", hide: vi.fn(), show: vi.fn(), dispose: vi.fn() },
+  status: { tooltip: "", text: "", command: "", hide: vi.fn(), show: vi.fn(), dispose: vi.fn() },
   shortcut: {
     text: "",
     command: undefined as vscode.Command | undefined,
@@ -25,8 +31,16 @@ vi.mock("vscode", () => ({
     dispose() {}
   },
   StatusBarAlignment: { Left: 1 },
+  commands: { executeCommand: host.execute },
+  workspace: { getConfiguration: () => ({ get: () => host.enabled }), onDidChangeConfiguration: host.config },
+  TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
   window: {
-    createStatusBarItem: (id: string) => (id === "jetanvil.projectAction" ? host.shortcut : host.status),
+    createStatusBarItem: (id: string) =>
+      id === "jetanvil.projectAction"
+        ? host.shortcut
+        : id === "jetanvil.operation"
+          ? host.progress
+          : host.status,
     createTreeView: (id: string, options: { treeDataProvider: unknown }) => {
       host.register(id, options.treeDataProvider);
       return { title: "Legacy title", dispose() {} };
@@ -56,20 +70,42 @@ function state(environment = project.defaultEnvironment): ViewState {
   };
 }
 
+const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+
+type Menu = { command?: string; submenu?: string; when: string; group: string };
+
+// Exercise the contributed when clauses against real context values, including flag order.
+function menu(view: string, row: vscode.TreeItem, inline = true): string[] {
+  const entries: Menu[] = manifest.contributes.menus["view/item/context"];
+  return entries
+    .filter(
+      (e) =>
+        e.group.startsWith("inline") === inline &&
+        e.when.startsWith("view == jetanvil." + view + " && ") &&
+        new RegExp(e.when.split("/")[1]!).test(row.contextValue ?? ""),
+    )
+    .map((e) => (e.command ?? e.submenu!).replace("jetanvil.", ""));
+}
+
 function setup() {
-  host.register.mockClear();
+  vi.clearAllMocks();
+  host.enabled = false;
   const views = new NativeViews({ subscriptions: [] } as unknown as vscode.ExtensionContext);
   const providers = new Map(host.register.mock.calls.map(([id, provider]) => [id, provider]));
-  const rows = (id: string): vscode.TreeItem[] => providers.get("jetanvil." + id).getChildren();
-  return { views, rows };
+  const provider = (id: string) => providers.get("jetanvil." + id);
+  const nodes = (id: string, parent?: SidebarNode): SidebarNode[] => provider(id).getChildren(parent);
+  const rows = (id: string, parent?: SidebarNode): vscode.TreeItem[] =>
+    nodes(id, parent).map(provider(id).getTreeItem);
+  const projects = () => rows("project", nodes("project")[0]);
+  return { views, rows, nodes, projects };
 }
 
 it("registers the English code-first sidebar in order and keeps v1 rehearsal titles", () => {
   const { views } = setup();
-  const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  const sections: { id: string; name: string; visibility?: string }[] = manifest.contributes.views.jetanvil;
-  expect(sections.map((s) => s.name)).toEqual(["Device", "Projects", "Project Actions", "Advanced"]);
-  expect(sections.at(-1)?.visibility).toBe("collapsed");
+  const sections: { id: string; name: string; when?: string }[] = manifest.contributes.views.jetanvil.filter(
+    (s: { when?: string }) => s.when !== "jetanvil.legacy",
+  );
+  expect(sections.map((s) => s.name)).toEqual(["Projects", "Sessions", "Device"]);
   expect(views.titles()).toEqual(Object.fromEntries(sections.map((s) => [s.id, s.name])));
   views.update(state());
   expect(views.titles()).toEqual({
@@ -171,7 +207,6 @@ it("shows task progress and links the status bar to logs only during execution",
 });
 
 it("registers English rehearsal commands with mutually exclusive action states", () => {
-  const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   expect(JSON.stringify(manifest.contributes)).not.toMatch(/\p{Script=Han}/u);
   const enabled = new Map(
     manifest.contributes.commands.map((c: { command: string; enablement?: string }) => [
@@ -184,94 +219,6 @@ it("registers English rehearsal commands with mutually exclusive action states",
   expect(enabled.has("jetanvil.showLogs")).toBe(true);
   expect(enabled.get("jetanvil.selectEnvironment")).toBe("!jetanvil.busy");
   expect(enabled.get("jetanvil.preview")).toBe("!jetanvil.busy");
-});
-
-it("shows each workspace project once with its own live status and release tooltip", () => {
-  const { views, rows } = setup();
-  const current = state();
-  const projectId = "b98ed1a1-ab56-4293-993d-a2efe5717fb9";
-  const key = projectId + "/dev";
-  current.foundation = {
-    projectId,
-    profiles: ["replay"],
-    profile: "replay",
-    alias: "clock",
-    members: [
-      { alias: "clock", name: "Clock", environment: "dev", projectId },
-      { alias: "other", name: "Other", environment: "default", projectId: "other" },
-    ],
-    adapters: [],
-    bindings: [],
-    pending: [],
-    dependencies: [],
-    isolation: [],
-    lock: "Absent",
-    device: "edge",
-    explorer: {
-      selected: key,
-      logKey: key,
-      pinned: false,
-      events: [],
-      rows: [
-        {
-          key,
-          projectId,
-          name: "Clock",
-          environment: "dev",
-          member: true,
-          active: true,
-          app: { mode: "debug", status: "running", releaseId: "a".repeat(64) },
-          releaseId: "b".repeat(64),
-          integrity: "verified",
-        },
-      ],
-    },
-  };
-  views.update(current);
-  const [entry] = rows("target");
-  const [project, other] = rows("project");
-  expect(entry).toMatchObject({ label: "Device Explorer", description: "1 environment" });
-  expect(rows("target")).toHaveLength(1);
-  expect(project).toMatchObject({
-    label: "Clock",
-    description: "Debugging · dev",
-    tooltip: expect.stringContaining("bbbbbbbbbbbb"),
-    command: {
-      command: "jetanvil.selectMember",
-      arguments: ["clock", String(current.revision)],
-    },
-  });
-  expect(other?.command?.arguments).toEqual(["other", String(current.revision)]);
-  expect(other?.description).toBe("default");
-  const row = current.foundation.explorer!.rows[0]!;
-  delete row.app;
-  row.busy = false;
-  row.service = {
-    status: {
-      projectId,
-      environment: row.environment,
-      directory: "apps/clock",
-      unit: "jetanvil-" + projectId + "-dev.service",
-      available: true,
-      linger: false,
-      revision: "c".repeat(64),
-      releaseId: row.releaseId!,
-      lockDigest: null,
-      state: "active",
-      enabled: true,
-      restart: "on-failure",
-      pid: 120,
-      restarts: 1,
-      startedAt: 12345678,
-    },
-  };
-  views.update(current);
-  expect(rows("project")[0]?.description).toBe("Service running · dev");
-  views.update({ ...current, discovery: { busy: "explorer", allowed: true, devices: [] } });
-  expect(host.status.text).toContain("Checking project releases");
-  expect(host.status.command).toBe("jetanvil.cancelProbe");
-  views.update({ ...current, foundation: { ...current.foundation, explorer: undefined } });
-  expect(rows("target").some((item) => item.command?.command === "jetanvil.deviceExplorer")).toBe(false);
 });
 
 function workspaceState() {
@@ -303,58 +250,179 @@ function workspaceState() {
     },
   };
   const f = current.foundation!;
+  f.explorer!.selected = "b/default";
+  f.explorer!.rows = f.members.map(({ alias, name, projectId, environment }) => ({
+    alias,
+    name,
+    projectId: projectId!,
+    environment,
+    key: projectId + "/" + environment,
+    active: projectId === "a",
+    member: true,
+    directory: "projects/" + projectId,
+  }));
   return { current, f, delivery: f.delivery!, process: f.process! };
 }
 
 const confirmed = { current: true, previous: "d".repeat(64), needed: [], removed: [], files: [] };
 
-it("keeps local file navigation explicit and device tools separate from project actions", () => {
-  const { views, rows } = setup();
-  const { current, process } = workspaceState();
+it("keeps the active target independent of the project inspected in Device Explorer", () => {
+  const { views, nodes, rows, projects } = setup();
+  const { current, f } = workspaceState();
+  f.explorer!.rows[1]!.releaseId = confirmed.previous;
   views.update(current);
-  expect(rows("target").map((r) => r.label)).toEqual([
-    "super-test",
-    "Remote Terminal",
-    "Device Explorer",
-    "Remote Files",
-    "Port Forwarding",
-  ]);
-  expect(rows("target")[0]).toMatchObject({ description: "Connected", command: undefined });
-  expect(
-    rows("target")
-      .slice(3)
-      .map((r) => r.command?.arguments),
-  ).toEqual([["1"], ["1"]]);
-  expect(rows("project").map((r) => r.id)).toEqual(["member:autoaim", "member:comm", "entry"]);
-  expect(rows("project")[1]?.description).toBe("Running");
-  expect(rows("project")[2]?.command).toMatchObject({ command: "jetanvil.openEntry", arguments: ["1"] });
-  expect(rows("inspect").map((r) => r.label)).toEqual([
-    "Project Overview",
-    "jetanvil.yaml",
-    "Workspace Profile",
-    "File Selection",
-    "Deployment Directory",
-    "Project Link Name",
-    "Dependency Review",
-    "Manage Remote Sessions",
-  ]);
-  expect(rows("inspect").find((r) => r.id === "files")?.command?.command).toBe("jetanvil.configuration");
-  expect(host.status.command).toBe("jetanvil.selectMember");
-  expect(host.status.text).toContain("super-test · autoaim-replay");
-  process.type = "binary";
-  views.update({ ...current, ssh: { connected: false } });
-  expect(rows("project").some((r) => r.id === "entry")).toBe(false);
-  expect(rows("target").map((r) => r.label)).toEqual(["Connect via SSH", "Device Explorer"]);
-  expect(host.status.text).toContain("Offline");
-  expect(host.shortcut.command).toBeUndefined();
+  expect(rows("project")).toMatchObject([{ label: f.workspace, description: "replay", collapsibleState: 2 }]);
+  expect(menu("project", rows("project")[0]!)).toEqual(["switchProfile"]);
+  const [active, other] = projects();
+  expect(projects().map((p) => p.label)).toEqual(["autoaim", "comm"]);
+  expect(active!.description).toContain("default · Target");
+  expect(menu("project", active!)).toEqual(["projectPreview"]);
+  expect(menu("project", active!, false)).toEqual(
+    expect.arrayContaining(["openEntry", "openYaml", "viewUninstall"]),
+  );
+  expect(other!.description).toContain("Running");
+  expect(other!.tooltip).toContain("dddddddddddd");
+  expect(menu("project", other!)).toEqual(["viewDetails"]);
+  expect(menu("project", other!, false)).toContain("setActiveTarget");
+  expect(menu("project", other!, false)).toContain("openYaml");
+  expect(menu("project", other!, false)).not.toContain("viewUninstall");
+  const member = nodes("project", nodes("project")[0])[1]!;
+  expect(other!.command?.command).toBe("jetanvil.setActiveTarget");
+  expect(other!.command?.arguments?.[0]).toBe(member);
+  expect(member.target).toEqual({ key: "b/default", alias: "comm", environment: "default" });
+  expect(host.status.text).toContain("super-test / autoaim · default");
+  expect(host.execute).toHaveBeenCalledWith("setContext", "jetanvil.hasProfiles", true);
+  expect(rows("tasks")).toEqual([]);
+  expect(rows("inspect")).toEqual([]);
 });
 
-it("shares build, preview, deploy and launch gates between the tree and next-action shortcut", () => {
-  const { views, rows } = setup();
+it("routes profile-locked environments through the profile picker only", () => {
+  const { views, nodes, rows } = setup();
+  const { current, f } = workspaceState();
+  const member = f.members[1]!;
+  member.environments = ["default", "release"];
+  member.profilesByEnvironment = { release: ["production"] };
+  f.profiles.push("production");
+  views.update(current);
+  const environments = () => rows("project", nodes("project", nodes("project")[0])[1]);
+  expect(environments()[0]?.description).toBe("Selected");
+  expect(menu("project", environments()[0]!, false)).toContain("viewDetails");
+  const locked = environments()[1]!;
+  expect(locked.command?.command).toBe("jetanvil.switchProfile");
+  expect(locked.tooltip).toContain("production");
+  expect(menu("project", locked, false)).toEqual(["switchProfile"]);
+  delete f.profile;
+  views.update(current);
+  expect(environments()[1]!.command).toMatchObject({
+    command: "jetanvil.setActiveTarget",
+    arguments: [{ target: { key: "b/release", alias: "comm", environment: "release" } }],
+  });
+});
+
+it("exposes standalone environments without workspace or profile actions", () => {
+  const { views, nodes, rows } = setup();
+  const { current, f } = workspaceState();
+  delete f.profile;
+  delete f.workspace;
+  delete f.alias;
+  f.profiles = [];
+  f.members = [];
+  current.ssh = { connected: false };
+  current.environments = ["default", "release"];
+  views.update(current);
+  expect(rows("project")).toMatchObject([{ label: current.project, collapsibleState: 1 }]);
+  const environments = rows("project", nodes("project")[0]);
+  expect(environments.map((r) => r.label)).toEqual(current.environments);
+  expect(environments[0]?.description).toBe("Active");
+  expect(environments[1]?.command).toMatchObject({
+    command: "jetanvil.setActiveTarget",
+    arguments: [{ target: { key: "a/release" } }],
+  });
+  expect(menu("project", rows("project")[0]!, false)).toContain("openEntry");
+  expect(menu("project", rows("project")[0]!, false)).not.toContain("switchProfile");
+  expect(host.status.command).toBe("jetanvil.selectTarget");
+  expect(host.status.text).toContain("Offline / autoaim-replay · default");
+  expect(host.execute).toHaveBeenCalledWith("setContext", "jetanvil.hasMembers", false);
+});
+
+it("keeps host actions and resources separate from the verified project shell", () => {
+  const { views, rows, nodes, projects } = setup();
+  const { current, f, delivery } = workspaceState();
+  f.device = "jetson-orin";
+  delivery.plan = confirmed;
+  views.update(current);
+  const device = rows("target")[0]!;
+  expect(device.label).toBe("super-test");
+  expect(device.description).toContain("Logical target · jetson-orin");
+  expect(menu("target", device)).toEqual(["remoteTerminal"]);
+  expect(menu("project", projects()[0]!, false)).toContain("processShell");
+  const resources = nodes("target", nodes("target")[0]);
+  expect(resources.map((n) => n.section)).toEqual(expect.arrayContaining(["monitor", "manager", "service"]));
+  expect(
+    rows("target", nodes("target")[0]).every((r) => r.command?.command === "jetanvil.openResource"),
+  ).toBe(true);
+  views.update({ ...current, ssh: { connected: false, host: "super-test" } });
+  expect(menu("target", rows("target")[0]!, false)).toContain("sshReconnect");
+  expect(nodes("target", nodes("target")[0])).toEqual([]);
+  expect(menu("project", projects()[0]!, false)).not.toContain("processShell");
+});
+
+it("rejects forged and obsolete tree elements even after a same-revision refresh", () => {
+  const { views, nodes } = setup();
+  const { current } = workspaceState();
+  views.update(current);
+  const workspace = nodes("project")[0]!;
+  const old = nodes("project", workspace)[0]!;
+  expect(views.resolve(old, current.revision)).toBe(old);
+  expect(views.resolve(old, current.revision + 1)).toBeUndefined();
+  expect(views.issued({ ...old })).toBe(false);
+  expect(views.resolve({ ...old }, current.revision)).toBeUndefined();
+  views.update(current);
+  expect(views.issued(old)).toBe(true);
+  expect(views.resolve(old, current.revision)).toBeUndefined();
+  expect(nodes("project", workspace)).toEqual([]);
+});
+
+it("keeps target selection stable and cancellation separate from the optional action shortcut", () => {
+  const { views, projects } = setup();
+  const { current, delivery } = workspaceState();
+  views.update(current);
+  expect(host.shortcut.command).toBeUndefined();
+  host.enabled = true;
+  host.config.mock.calls[0]![0]({
+    affectsConfiguration: (key: string) => key === "jetanvil.showProjectAction",
+  });
+  expect(host.shortcut.command).toMatchObject({ command: "jetanvil.projectPreview", arguments: ["1"] });
+  delivery.progress = { phase: "upload", path: "model.onnx", bytes: 64, total: 256 };
+  views.update({ ...current, discovery: { allowed: true, devices: [], busy: "project" } });
+  expect(host.status.command).toBe("jetanvil.selectTarget");
+  expect(host.progress.command).toBe("jetanvil.cancelProbe");
+  expect(host.progress.text).toContain("Uploading · File 25%");
+  expect(host.progress.tooltip).toContain("model.onnx");
+  expect(host.progress.show).toHaveBeenCalled();
+  expect(host.shortcut.command).toBeUndefined();
+  expect(menu("project", projects()[0]!)).toEqual([]);
+  views.update(current);
+  expect(host.progress.command).toBeUndefined();
+  expect(host.shortcut.command?.command).toBe("jetanvil.projectPreview");
+  views.update(undefined);
+  expect(host.shortcut.command).toBeUndefined();
+  expect(host.status.hide).toHaveBeenCalled();
+});
+
+it("shares build, preview, deploy, link, run and debug gates with the optional shortcut", () => {
+  const { views, projects } = setup();
   const { current, delivery, process } = workspaceState();
-  const actions = () => {
+  host.enabled = true;
+  const expectActions = (...commands: string[]) => {
     views.update(current);
-    return rows("tasks").map((r) => r.id);
+    const row = projects()[0]!;
+    expect(menu("project", row)).toEqual(commands);
+    expect(host.shortcut.command).toMatchObject({
+      command: "jetanvil." + commands[0],
+      arguments: [String(current.revision)],
+    });
+    return row;
   };
   delivery.build = {
     status: "ready",
@@ -366,131 +434,246 @@ it("shares build, preview, deploy and launch gates between the tree and next-act
     commands: [["python3", "-m", "compileall"]],
     log: [],
   };
-  expect(actions()).toEqual(["projectBuild"]);
-  expect(host.shortcut.command).toMatchObject({ command: "jetanvil.projectBuild", arguments: ["1"] });
+  expectActions("projectBuild");
   delivery.build.status = "built";
-  expect(actions()).toEqual(["projectBuild", "projectPreview"]);
-  expect(rows("tasks")[1]?.description).toBe("Required");
-  expect(host.shortcut.command).toMatchObject({ command: "jetanvil.projectPreview", arguments: ["1"] });
+  expectActions("projectPreview");
   current.revision++;
   delivery.plan = { ...confirmed, current: false, needed: [0], removed: ["old.py"] };
-  expect(actions()).toEqual(["projectBuild", "projectPreview", "projectDeploy"]);
-  expect(rows("tasks")[2]?.description).toBe("1 to upload · 1 to omit");
-  expect(host.shortcut.command).toMatchObject({ command: "jetanvil.projectDeploy", arguments: ["2"] });
-  delivery.progress = { phase: "upload", path: "model.onnx", bytes: 64, total: 256 };
-  views.update({ ...current, discovery: { allowed: true, devices: [], busy: "project" } });
-  expect(host.status.text).toContain("Uploading · File 25%");
-  expect(host.status.command).toBe("jetanvil.cancelProbe");
-  expect(host.shortcut.command).toBeUndefined();
+  expect(expectActions("projectDeploy").tooltip).toContain("1 to upload · 1 to omit");
   current.revision++;
-  delivery.plan = confirmed;
-  process.debugpy = { status: "missing", provider: null };
-  expect(actions()).toEqual(["projectBuild", "projectPreview", "start", "install", "shell"]);
-  expect(host.shortcut.command).toMatchObject({ command: "jetanvil.processStart", arguments: ["3"] });
-  expect(rows("tasks").find((r) => r.id === "install")?.command?.command).toBe("jetanvil.installDebugpy");
-  expect(rows("inspect").map((r) => r.label)).toContain("Debug with pdb");
-  process.debugpy = { status: "ready", provider: "private" };
-  expect(actions()).toEqual(["projectBuild", "projectPreview", "start", "native", "shell"]);
-  expect(rows("tasks").every((r) => r.command?.arguments?.[0] === "3")).toBe(true);
-  current.dirty = true;
-  expect(actions()).toEqual(["save"]);
-  expect(host.shortcut.command).toBeUndefined();
-});
-
-it("keeps live process controls after invalidation without allowing restart or new shells", () => {
-  const { views, rows } = setup();
-  const { current, delivery, process } = workspaceState();
-  delivery.plan = confirmed;
-  process.app = {
-    status: "running",
-    mode: "debug",
-    native: "python",
-    paused: true,
-    releaseId: confirmed.previous,
-  };
-  views.update(current);
-  expect(rows("tasks").map((r) => r.id)).toEqual(["projectPreview", "focus", "restart", "stop", "shell"]);
-  expect(host.shortcut.command?.command).toBe("jetanvil.processFocus");
-  delete delivery.plan;
-  views.update(current);
-  expect(rows("tasks").map((r) => r.id)).toEqual(["projectPreview", "focus", "stop"]);
-  process.shell = { status: "running", mode: "shell", releaseId: confirmed.previous };
-  views.update(current);
-  expect(rows("tasks").map((r) => r.id)).toEqual(["projectPreview", "focus", "stop", "shell"]);
-  views.update(undefined);
-  expect(host.shortcut.command).toBeUndefined();
-  expect(host.shortcut.hide).toHaveBeenCalled();
-});
-
-it("never exposes a launch on an offline, blocked, stale or loading project", () => {
-  const { views, rows } = setup();
-  const { current, delivery, process } = workspaceState();
-  delivery.plan = confirmed;
-  const actions = () => rows("tasks").map((r) => r.id);
-  views.update({ ...current, ssh: { connected: false } });
-  expect(actions()).toEqual([]);
-  views.update({ ...current, loading: true });
-  expect(host.shortcut.command).toBeUndefined();
-  expect(actions()).toEqual(["loading"]);
-  delivery.blocked = "Frozen lock mismatch";
-  views.update(current);
-  expect(actions()).toEqual(["issue"]);
-  delete delivery.blocked;
-  delivery.error = "Remote release changed";
-  views.update(current);
-  expect(actions()).toEqual(["projectPreview"]);
-  delete delivery.error;
-  process.blocked = process.nativeBlocked = process.debugBlocked = "Service is running";
-  views.update(current);
-  expect(actions()).toEqual(["projectPreview", "runtimeIssue", "shell"]);
-  expect(rows("inspect").some((r) => r.id === "debug")).toBe(false);
-});
-
-it("preserves standalone environment selection and exposes only the local Python entry offline", () => {
-  const { views, rows } = setup();
-  const { current, f } = workspaceState();
-  delete f.profile;
-  delete f.workspace;
-  delete f.alias;
-  f.profiles = [];
-  f.members = [];
-  current.ssh = { connected: false };
-  current.environments = ["default", "release"];
-  views.update(current);
-  expect(host.status.command).toBe("jetanvil.selectEnvironment");
-  expect(rows("project").map((r) => r.label)).toEqual(["default", "release", "Open Local Entry"]);
-  expect(rows("project")[1]?.command).toMatchObject({
-    command: "jetanvil.selectEnvironment",
-    arguments: ["release"],
-  });
-  expect(rows("inspect").some((r) => r.id === "profile")).toBe(false);
-  views.update({
-    ...current,
-    foundation: { ...f, delivery: undefined, process: undefined, explorer: undefined },
-  });
-  expect(rows("project").some((r) => r.id === "entry")).toBe(false);
-  expect(rows("target")).toEqual([]);
-  expect(rows("tasks").map((r) => r.command?.command)).toEqual(["jetanvil.plan"]);
-});
-
-it("separates SSH login, a pending link update and the verified project shell", () => {
-  const { views, rows } = setup();
-  const { current, delivery } = workspaceState();
-  views.update(current);
-  expect(rows("target")[1]?.command).toMatchObject({ command: "jetanvil.remoteTerminal", arguments: ["1"] });
   delivery.linkName = "Autoaim_2026";
   delivery.plan = { ...confirmed, linkPending: true };
+  expect(expectActions("updateProjectLink").tooltip).toContain(delivery.linkName);
+  delivery.plan.linkUpdated = true;
+  process.debugpy = { status: "missing", provider: null };
+  const row = expectActions("processStart", "installDebugpy");
+  expect(menu("project", row, false)).toContain("runOptions");
+  process.debugpy = { status: "installing" };
+  expectActions("processStart");
+  process.debugpy = { status: "ready", provider: "private" };
+  expectActions("processStart", "nativeDebug");
+});
+
+it("requires SSH for target builds and permits local builds offline", () => {
+  const { views, projects } = setup();
+  const { current, delivery } = workspaceState();
+  current.ssh = { connected: false };
+  delivery.build = {
+    status: "ready",
+    system: "python",
+    location: "target",
+    host: "super-test",
+    source: ".",
+    directory: "build",
+    commands: [["python3", "-m", "compileall"]],
+    log: [],
+  };
   views.update(current);
-  expect(rows("tasks").find((r) => r.id === "projectDeploy")).toMatchObject({
-    label: "Update Project Link",
-    description: "~/JetAnvil/Autoaim_2026",
-    command: { command: "jetanvil.projectDeploy" },
+  expect(menu("project", projects()[0]!)).toEqual(["sshConnect"]);
+  expect(menu("project", projects()[0]!, false)).not.toContain("projectBuild");
+  delivery.build.location = "local";
+  views.update(current);
+  expect(menu("project", projects()[0]!)).toEqual(["projectBuild"]);
+});
+
+it("hides launch and shell actions when configuration or delivery is unsafe", () => {
+  const { views, projects } = setup();
+  const { current, delivery } = workspaceState();
+  host.enabled = true;
+  delivery.plan = confirmed;
+  function check(expected?: string) {
+    views.update(current);
+    const row = projects()[0]!;
+    expect(menu("project", row)).toEqual(expected ? [expected] : []);
+    expect(host.shortcut.command?.command).toBe(expected && "jetanvil." + expected);
+    for (const action of ["processStart", "nativeDebug", "processShell", "projectDeploy"])
+      expect(menu("project", row, false)).not.toContain(action);
+  }
+  current.loading = true;
+  check();
+  current.loading = false;
+  current.dirty = true;
+  check();
+  current.dirty = false;
+  delivery.blocked = "Frozen lock mismatch";
+  check();
+  delete delivery.blocked;
+  delivery.error = "Remote release changed";
+  check("projectPreview");
+  delete delivery.error;
+  delivery.plan = { ...confirmed, previous: null };
+  check("projectPreview");
+  current.discovery = { allowed: false, devices: [] };
+  check();
+});
+
+function session(key = "a/default", lane: SessionSnapshot["lane"] = "app"): SessionSnapshot {
+  return {
+    key,
+    lane,
+    token: key + "-" + lane,
+    label: key + " " + lane,
+    view: {
+      status: "running",
+      mode: lane === "shell" ? "shell" : "run",
+      releaseId: confirmed.previous,
+      pid: 105,
+    },
+  };
+}
+
+it("binds mixed versions and cross-environment controls to the original session", () => {
+  const { views, rows, nodes, projects } = setup();
+  const { current, f, process, delivery } = workspaceState();
+  delivery.plan = confirmed;
+  const app = session();
+  process.app = { ...app.view, mode: "debug", native: "python", paused: true };
+  const shell = session("a/release", "shell");
+  const row = f.explorer!.rows[0]!;
+  row.app = process.app;
+  row.releaseId = "e".repeat(64);
+  f.explorer!.rows.push({
+    ...row,
+    key: shell.key,
+    environment: "release",
+    member: false,
+    active: false,
+    app: undefined,
+    shell: shell.view,
   });
-  expect(rows("tasks").find((r) => r.id === "shell")).toMatchObject({
-    label: "Project Shell",
-    command: { command: "jetanvil.processShell" },
+  views.update(current, [{ ...app, view: process.app }, shell]);
+  const [debug, other] = rows("sessions");
+  expect(debug!.description).toContain("Paused · dddddddddddd · Deployed eeeeeeeeeeee");
+  expect(debug!.description).toContain("Adapter PID 105");
+  expect(projects()[0]?.description).toContain("Paused · dddddddddddd · Deployed eeeeeeeeeeee");
+  expect(menu("project", projects()[0]!)).toEqual(["processFocus"]);
+  expect(menu("sessions", debug!)).toEqual(["showSession", "stopSession"]);
+  expect(menu("sessions", debug!, false)).toContain("processRestart");
+  expect(other!.label).toContain("release · Shell");
+  expect(other!.description).toContain("Session only");
+  expect(menu("sessions", other!)).toEqual(["showSession", "closeSessionShell"]);
+  expect(menu("sessions", other!, false)).not.toContain("processRestart");
+  expect(nodes("sessions")[1]!.session).toEqual({ key: shell.key, lane: "shell", token: shell.token });
+  expect(host.execute).toHaveBeenCalledWith("setContext", "jetanvil.hasShell", true);
+  delete delivery.plan;
+  views.update(current, [app, shell]);
+  expect(menu("sessions", rows("sessions")[0]!, false)).not.toContain("processRestart");
+  expect(menu("sessions", rows("sessions")[0]!)).toContain("stopSession");
+});
+
+it("keeps live controls and the last target visible when configuration breaks", () => {
+  const { views, rows } = setup();
+  const { current } = workspaceState();
+  const app = session();
+  views.update(current, [app]);
+  views.update(
+    {
+      ...current,
+      foundation: undefined,
+      issues: [{ code: "schema", path: "/version", message: "Invalid version" }],
+    },
+    [app],
+  );
+  expect(rows("project")[0]).toMatchObject({
+    label: "Configuration error",
+    description: "Last target · autoaim · default",
+    command: { command: "jetanvil.openYaml" },
   });
-  expect(rows("tasks").some((r) => r.label === "Start")).toBe(true);
-  expect(rows("inspect").find((r) => r.id === "linkName")?.command?.command).toBe("jetanvil.projectLinkName");
-  expect(host.shortcut.text).toContain("Update Link");
+  expect(host.status.command).toBe("jetanvil.openYaml");
+  expect(menu("sessions", rows("sessions")[0]!)).toEqual(["showSession", "stopSession"]);
+  expect(menu("sessions", rows("sessions")[0]!, false)).not.toContain("processRestart");
+  expect(host.execute).toHaveBeenCalledWith("setContext", "jetanvil.hasTarget", false);
+});
+
+it("offers refresh instead of stop or restart for unconfirmed session termination", () => {
+  const { views, rows, projects } = setup();
+  const { current, process, delivery } = workspaceState();
+  delivery.plan = confirmed;
+  const app = session();
+  process.app = { ...app.view, status: "lost" };
+  views.update(current, [{ ...app, view: process.app }]);
+  const lost = rows("sessions")[0]!;
+  expect(lost.command).toBeUndefined();
+  expect(lost.description).toContain("Unknown");
+  expect(lost.tooltip).toContain("Termination unconfirmed");
+  expect(menu("sessions", lost)).toEqual([]);
+  expect(menu("sessions", lost, false)).toEqual(["refreshDevice"]);
+  expect(menu("project", projects()[0]!)).toEqual([]);
+  expect(host.execute).toHaveBeenCalledWith("setContext", "jetanvil.hasApplication", false);
+});
+
+it("keeps log actions on the matching ordinary application and honors pinned logs", () => {
+  const { views, rows } = setup();
+  const { current, f } = workspaceState();
+  const app = session();
+  const running = { ...app, view: { ...app.view, sessionId: "own" } };
+  const explorer = f.explorer!;
+  function actions(s: SessionSnapshot) {
+    views.update(current, [s]);
+    return menu("sessions", rows("sessions")[0]!, false);
+  }
+  expect(actions(running)).toEqual(expect.arrayContaining(["viewLogs", "followSession"]));
+  explorer.output = [];
+  expect(actions(running)).toContain("unfollowSession");
+  explorer.pinned = true;
+  explorer.logKey = "b/default";
+  expect(actions(running)).not.toContain("viewLogs");
+  expect(actions(running)).not.toContain("followSession");
+  explorer.pinned = false;
+  expect(actions({ ...running, view: { ...running.view, mode: "debug" } })).not.toContain("followSession");
+  expect(actions(session("a/default", "shell"))).not.toContain("viewLogs");
+});
+
+it("allows retry after a failed launch without a PID and blocks a service conflict", () => {
+  const { views, projects } = setup();
+  const { current, f, delivery, process } = workspaceState();
+  delivery.plan = confirmed;
+  process.app = { ...session().view, status: "lost", pid: undefined, error: "Failed to start" };
+  const row = f.explorer!.rows[0]!;
+  row.app = process.app;
+  views.update(current);
+  expect(menu("project", projects()[0]!)).toContain("processStart");
+  expect(projects()[0]?.tooltip).toContain("Failed to start");
+  delete row.app;
+  delete process.app;
+  row.service = {
+    status: {
+      projectId: "a",
+      environment: "default",
+      directory: "projects/a",
+      unit: "jetanvil-a-default.service",
+      available: true,
+      linger: false,
+      revision: "c".repeat(64),
+      releaseId: confirmed.previous,
+      lockDigest: null,
+      state: "active",
+      enabled: true,
+      restart: "on-failure",
+      pid: 120,
+      restarts: 1,
+      startedAt: 12345678,
+    },
+  };
+  views.update(current);
+  expect(menu("project", projects()[0]!)).toEqual(["viewService"]);
+  expect(menu("project", projects()[0]!, false)).not.toContain("processStart");
+  expect(projects()[0]?.description).toContain("Service running");
+});
+
+it("keeps menu contributions resolvable and the palette scoped to the workflow", () => {
+  const { commands, menus, submenus, configuration } = manifest.contributes;
+  const ids = new Set(commands.map((c: Menu) => c.command));
+  const groups = new Set(submenus.map((s: { id: string }) => s.id));
+  expect(ids.size).toBe(commands.length);
+  expect(configuration.properties["jetanvil.showProjectAction"].default).toBe(false);
+  for (const menu of Object.values(menus) as Menu[][])
+    for (const item of menu) {
+      if (item.command) expect(ids.has(item.command), item.command).toBe(true);
+      else expect(groups.has(item.submenu), item.submenu).toBe(true);
+    }
+  const palette = new Map(menus.commandPalette.map((m: Menu) => [m.command, m.when]));
+  expect(palette.get("jetanvil.run")).toBe("jetanvil.legacy");
+  expect(palette.get("jetanvil.processStart")).toContain("jetanvil.projectV2");
+  expect(palette.get("jetanvil.stopSession")).toBe("false");
 });
