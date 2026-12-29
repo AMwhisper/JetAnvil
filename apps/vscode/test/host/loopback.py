@@ -402,6 +402,7 @@ def main():
     parser.add_argument("--builds", action="store_true", help="run trusted Python and CMake builds in project copies")
     parser.add_argument("--remote-files", action="store_true", help="test file transfers and loopback forwarding")
     parser.add_argument("--diagnostics", action="store_true", help="exercise application health and alerts")
+    parser.add_argument("--workspace-rollback", action="store_true", help="restore two orchestrated releases together")
     parser.add_argument("--orchestration", action="store_true", help="exercise service health and dependency recovery")
     parser.add_argument("--services", action="store_true", help="test two temporary systemd user units with --projects")
     args = parser.parse_args()
@@ -422,6 +423,8 @@ def main():
         parser.error("--remote-files requires --projects and cannot use process or service tests")
     if args.diagnostics and not args.orchestration:
         parser.error("--diagnostics requires --orchestration")
+    if args.workspace_rollback and (not args.orchestration or args.diagnostics):
+        parser.error("--workspace-rollback requires --orchestration and cannot use --diagnostics")
     if args.orchestration and not args.services:
         parser.error("--orchestration requires --services")
     if args.services and (args.projects is None or args.processes):
@@ -475,6 +478,7 @@ Host ja-loopback ja-untrusted
         env.pop("JETANVIL_SERVICE_TEST", None)
         env.pop("JETANVIL_GROUP_PORT", None)
         env.pop("JETANVIL_DIAGNOSTIC_TEST", None)
+        env.pop("JETANVIL_WORKSPACE_ROLLBACK_TEST", None)
         env.pop("JETANVIL_FILE_ECHO", None)
         env.pop("JETANVIL_BUILD_TEST", None)
         env.pop("JETANVIL_APT_TEST", None)
@@ -499,6 +503,8 @@ Host ja-loopback ja-untrusted
             env["JETANVIL_BUILD_TEST"] = "ros2" if args.ros2 else "1"
         if args.diagnostics:
             env["JETANVIL_DIAGNOSTIC_TEST"] = "1"
+        if args.workspace_rollback:
+            env["JETANVIL_WORKSPACE_ROLLBACK_TEST"] = "1"
         if args.processes or args.services:
             sys.path.insert(0, str(ROOT / "tests/integration"))
             from fixture_wheel import wheel

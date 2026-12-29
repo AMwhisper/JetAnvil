@@ -605,6 +605,7 @@ class Workspace {
       ssh.engine = this.engines.view(state, ssh);
       ssh.deployment = this.engines.deployment.view(state, ssh);
     }
+    this.explorer.group?.checkpoint.bind(this.remote.checkpointScope, this.context.workspaceState);
     const observed =
       state.foundation && this.delivery && workspace.isTrusted
         ? this.explorer.view(ssh.connected, this.candidates.find((d) => d.id === "local")?.architecture)
@@ -653,6 +654,7 @@ class Workspace {
       if (serviceBusy && foundation.process) {
         foundation.process.blocked = conflict;
         foundation.process.debugBlocked = conflict;
+        foundation.process.nativeBlocked = conflict;
       }
       if (row?.history) {
         const runtime = this.delivery.settings.runtime;
@@ -864,6 +866,10 @@ class Workspace {
       return;
     if (!state) return this.discoverIfNeeded();
     if (state.loading || !state.environment || this.revision !== state.revision) return;
+    // Never let workspace settings redirect an SSH connection or choose a local config.
+    const sshSettings = workspace.getConfiguration("jetanvil.ssh");
+    const config = sshSettings.inspect<string>("configFile")?.globalValue;
+    const jumpHosts = sshSettings.inspect("jumpHosts")?.globalValue;
     const input =
       reuse && this.lastHost
         ? this.lastHost
@@ -875,7 +881,7 @@ class Workspace {
             ignoreFocusOut: true,
             validateInput: (value) => {
               try {
-                profile(value);
+                profile(value, config, jumpHosts);
                 return undefined;
               } catch (error) {
                 return message(error);
@@ -883,9 +889,7 @@ class Workspace {
             },
           });
     if (!input || this.revision !== state.revision || !workspace.isTrusted) return;
-    // Workspace settings are never allowed to select an SSH config or endpoint.
-    const config = workspace.getConfiguration("jetanvil.ssh").inspect<string>("configFile")?.globalValue;
-    const settings = profile(input, config);
+    const settings = profile(input, config, jumpHosts);
     this.remote.error = undefined;
     this.forwardingError = undefined;
     this.candidates = [];
@@ -1579,6 +1583,136 @@ class Workspace {
     );
   }
 
+  private async workspaceRelease(
+    action: Exclude<OrchestrationMessage["action"], "start" | "stop">,
+    group: ServiceGroup,
+    rows: ExplorerRow[],
+    ready: () => boolean,
+    live: () => boolean,
+  ) {
+    const client = this.remote.client;
+    const host = this.remote.label;
+    const { progress, checkpoint, steps } = group;
+    if (!client || !host || !steps.length || progress.busy) return;
+    const selection = action === "check" ? undefined : checkpoint.prepare(rows, action);
+    if (action !== "check" && !selection) return;
+    if (action === "checkpoint" || action === "rollback") {
+      const restore = action === "rollback";
+      const option = {
+        label: restore ? "Roll back workspace" : "Save healthy checkpoint",
+        description: host + " · " + (this.current?.foundation?.profile ?? "Workspace"),
+        detail: steps
+          .map(({ alias }, i) => {
+            const pin = selection![i]!;
+            return (
+              alias +
+              " · " +
+              (restore ? pin.expectedCurrent.slice(0, 12) + " → " : "") +
+              pin.releaseId.slice(0, 12)
+            );
+          })
+          .join("  /  "),
+      };
+      this.confirming = true;
+      try {
+        const answer = await window.showQuickPick([option, { label: "Cancel" }], {
+          title: "JetAnvil · Workspace orchestration",
+          placeHolder: restore
+            ? "Interrupt all listed services, restore their releases and Python locks, then start and check every member?"
+            : "Save this healthy set in this VS Code workspace? This replaces the previous checkpoint for this profile and host.",
+        });
+        if (answer !== option) return;
+      } finally {
+        this.confirming = false;
+      }
+    }
+    if (!ready()) return;
+    const reply = await this.deviceOperation(
+      "service",
+      async (signal) => {
+        const guard = () => {
+          signal.throwIfAborted();
+          if (!live() || this.probe?.abort.signal !== signal)
+            throw Error("Workspace or SSH connection changed. Refresh Device Explorer.");
+        };
+        const update = () => this.publish(this.current!, false);
+        const event = (text: string) => {
+          for (const { key } of steps) this.sessions.logs.event(key, text);
+        };
+        progress.busy = action;
+        progress.message = progress.error = undefined;
+        let dispatched = false;
+        try {
+          if (action !== "check") checkpoint.discard();
+          update();
+          await this.checkSavedGroup(group);
+          guard();
+          if (action === "check")
+            return await group.check((key) => this.explorer.service(key), client, signal, guard, update);
+          const members = selection!;
+          if (action !== "checkpoint") await this.requireTarget(signal);
+          for (const [index, step] of steps.entries()) {
+            const entry = this.environments.get(step.key);
+            const row = rows.find((r) => r.key === step.key);
+            if (!entry || !row) throw Error("Refresh the workspace before managing releases.");
+            await this.validateEnvironment(entry, signal, row, members[index]!.lockDigest ?? undefined);
+            guard();
+          }
+          await this.checkSavedGroup(group);
+          guard();
+          if (action === "rollback") {
+            this.delivery?.clear();
+            this.remoteFiles.clear();
+            this.explorer.clearServiceLogs();
+            dispatched = true;
+            await client.rollbackWorkspace(members, signal);
+            guard();
+            progress.message = "Restored all workspace releases. All services passed their health checks.";
+            event("Workspace rollback · Healthy");
+          } else {
+            const pins = await client.verifyWorkspace(members, signal);
+            guard();
+            if (action === "checkpoint") {
+              await checkpoint.save(pins);
+              guard();
+              progress.message = "Saved a healthy workspace checkpoint.";
+              event("Workspace checkpoint saved");
+            } else {
+              checkpoint.approve(members);
+            }
+          }
+          return { action, completed: steps.map(({ alias }) => alias) };
+        } catch (error) {
+          checkpoint.discard();
+          progress.error = signal.aborted
+            ? "Operation interrupted. Check all service and release versions before retrying."
+            : message(error);
+          this.output.appendLine("Workspace · " + progress.error);
+          if (dispatched) event("Workspace rollback · " + progress.error);
+        } finally {
+          // A lost reply can follow a successful switch. Never replay a write
+          // or reuse the per-project launch and rollback approvals from before it.
+          if (dispatched && this.explorer.group === group) {
+            for (const { key } of steps) {
+              this.explorer.invalidate(key, "Workspace versions require verification");
+              this.explorer.service(key)?.invalidate();
+            }
+            if (live() && !signal.aborted) {
+              try {
+                await this.explorer.inspect(client, signal);
+              } catch {
+                progress.error = (progress.error ?? "") + " Refresh to verify all deployed versions.";
+              }
+            }
+          }
+          progress.busy = progress.current = undefined;
+        }
+      },
+      false,
+    );
+    return reply?.result;
+  }
+
   private async groupAction({ action }: OrchestrationMessage) {
     const state = this.current;
     const view = state?.foundation?.explorer;
@@ -1602,6 +1736,8 @@ class Workspace {
     if (!ready()) return;
     if (this.pendingServices) await this.pendingServices;
     if (!ready()) return;
+    if (action !== "start" && action !== "stop")
+      return this.workspaceRelease(action, group, view.rows, ready, live);
     const members = group.prepare(action, view.rows, (key) => this.explorer.service(key));
     if (!members) return;
     const option = {
@@ -1622,7 +1758,7 @@ class Workspace {
     this.confirming = true;
     try {
       const answer = await window.showQuickPick([option, { label: "Cancel" }], {
-        title: "JetAnvil · Service orchestration",
+        title: "JetAnvil · Workspace orchestration",
         placeHolder:
           action === "start"
             ? "Start pinned releases in order? Healthy services stay running. A failed check stops further starts."
@@ -1654,6 +1790,7 @@ class Workspace {
           group.progress.error = message(error);
           return;
         }
+        group.checkpoint.discard();
         return group.run(
           action,
           members,

@@ -10,16 +10,25 @@ import {
 } from "@jetanvil/controller";
 import type { ViewState } from "./protocol.ts";
 
-export function profile(text: string, configFile?: string): SSHProfile {
+export function profile(text: string, configFile?: string, jumpHosts?: unknown): SSHProfile {
   const parts = text.trim().split(":");
   const host = parts[0]!;
   if (parts.length > 2 || (parts.length === 2 && !/^[0-9]{1,5}$/.test(parts[1]!)))
     throw new Error("Enter an OpenSSH alias or [user@]host[:port].");
-  return validateSSHProfile({
+  const target = validateSSHProfile({
     host,
     ...(parts.length === 2 ? { port: Number(parts[1]) } : {}),
     ...(configFile ? { configFile } : {}),
   });
+  const key = endpoint(target);
+  if (jumpHosts === undefined) return target;
+  if (!jumpHosts || typeof jumpHosts !== "object" || Array.isArray(jumpHosts))
+    throw Error("Check jetanvil.ssh.jumpHosts in User Settings.");
+  if (!Object.hasOwn(jumpHosts, key)) return target;
+  const jumpHost = (jumpHosts as Record<string, unknown>)[key];
+  if (typeof jumpHost !== "string" || jumpHost === key)
+    throw Error("Select a different jump host in User Settings.");
+  return validateSSHProfile({ ...target, jumpHost });
 }
 export function endpoint(p: SSHProfile) {
   return p.host + (p.port ? ":" + p.port : "");
@@ -62,6 +71,10 @@ export class RemoteSession {
   private connection?: SSHConnection;
   forwards?: PortForwards;
   private host?: string;
+  private scope?: string;
+  get checkpointScope() {
+    return this.connected ? this.scope : undefined;
+  }
   private remote?: RemoteWorkspace;
   error?: string;
 
@@ -85,6 +98,7 @@ export class RemoteSession {
     await this.close();
     signal.throwIfAborted();
     this.host = endpoint(settings);
+    this.scope = digest(JSON.stringify([this.host, settings.configFile ?? "", settings.jumpHost ?? ""]));
     const client = new SSHConnection(join(this.dist, "runner"), settings, (reason) => {
       if (this.connection !== client) return;
       this.connection = undefined;

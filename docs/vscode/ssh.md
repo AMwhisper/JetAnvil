@@ -35,7 +35,7 @@ Host orin-lab
     IdentitiesOnly yes
 ```
 
-第一次连接前，先通过设备控制台或管理员提供的可信渠道核对主机指纹，再将已验证的主机密钥登记到 OpenSSH 的 known_hosts。未知或变更的密钥会阻止连接。JetAnvil 使用公钥或 SSH agent，带口令的密钥请先在宿主侧解锁。主连接只支持直接连接，禁用密码交互、代理跳转、配置文件中的自动端口转发和 agent 转发。0.2.28 起，可以在设备页单独确认[本机 TCP 端口转发](remote-files.md#转发本机-tcp-端口)。配置项语义见 [OpenSSH 客户端手册](https://man.openbsd.org/ssh_config)。
+第一次连接前，先通过设备控制台或管理员提供的可信渠道核对主机指纹，再将已验证的主机密钥登记到 OpenSSH 的 known_hosts。未知或变更的密钥会阻止连接。JetAnvil 使用公钥或 SSH agent，带口令的密钥请先在宿主侧解锁。目标连接默认直连，禁用密码交互、配置文件中的自动端口转发和 agent 转发。0.2.34 起支持在用户设置中显式选择单个 SSH 跳板。0.2.28 起，可以在设备页单独确认[本机 TCP 端口转发](remote-files.md#转发本机-tcp-端口)。配置项语义见 [OpenSSH 客户端手册](https://man.openbsd.org/ssh_config)。
 
 可选的 **User Settings** 只在扩展宿主上读取。留空时使用常规 OpenSSH 配置。请只指定自己信任的配置文件。
 
@@ -47,6 +47,40 @@ Host orin-lab
 ```
 
 `defaultHost` 提供初始值。扩展将上一次成功连接的别名或地址保存在当前 VS Code 工作区状态中，供手动重连。不会将密钥、口令或 SSH 配置写到项目中。项目的 `jetanvil.yaml` 和工作区设置不能指定 SSH 目标、配置文件或启动命令。
+
+### 通过跳板机连接
+
+从 0.2.34 起，连接框仍只填目标地址或别名。下面假设已经核验跳板和最终设备各自的主机密钥。将两个别名放在扩展宿主的可信 OpenSSH 配置里，按需替换上面的直连示例。跳板是单独的 SSH 连接，请为它单独配置认证和严格的主机校验。
+
+```sshconfig
+Host lab-gateway
+    HostName gateway.example.com
+    User relay
+    BatchMode yes
+    StrictHostKeyChecking yes
+    ForwardAgent no
+
+Host orin-lab
+    HostName 192.0.2.10
+    User jetson
+    HostKeyAlias lab-device
+    UserKnownHostsFile ~/.ssh/lab_known_hosts
+    StrictHostKeyChecking yes
+```
+
+这里假定提供方通过可信渠道给出了按 `lab-device` 登记的设备公钥。如果按真实主机名使用默认 known_hosts，请省略 `HostKeyAlias` 和 `UserKnownHostsFile`。在 **Preferences: Open User Settings (JSON)** 中加入以下设置，再用 **Connect via SSH** 输入 `orin-lab`。
+
+```json
+{
+  "jetanvil.ssh.jumpHosts": {
+    "orin-lab": "lab-gateway"
+  }
+}
+```
+
+- 键须匹配连接目标。输入 `jetson@orin-lab:2222` 时，键也要包含账号与端口。值支持单个别名、主机名或 `user@host`。跳板若使用特殊端口，在其 `Host` 段设置 `Port`。
+- 扩展只读用户级映射。仅在 OpenSSH 配置中写 `ProxyJump` 不会启用跳板。不要粘贴整条 Shell 命令、参数、私钥或密码。指定 `jetanvil.ssh.configFile` 时，跳板模式要求绝对路径仅含英文字母、数字、下划线、点、斜线、加号或减号。
+- 更改后手动重连。设备探测、独立 Runner 通道和端口转发沿用该连接的路由。连接成功后仍需分别核对架构、项目兼容性和[用户服务可用性](workspace-rollback.md#设备条件)。
 
 ## 从设备探测到工作区
 

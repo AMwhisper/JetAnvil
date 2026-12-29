@@ -459,3 +459,20 @@ it("binds deployment to the actual application, engine and static input shape", 
   expect(deployment.view(state, ssh)?.hint).toMatch(/640/);
   expect(deployment.view(state, ssh)?.actions).toEqual([]);
 });
+
+it("matches a trusted jump host only to the exact normalized target", () => {
+  const routes = { "edge:2222": "lab@gateway" };
+  expect(profile(" edge:02222 ", undefined, routes)).toEqual({
+    host: "edge",
+    port: 2222,
+    jumpHost: "lab@gateway",
+  });
+  expect(profile("edge", undefined, routes)).toEqual({ host: "edge" });
+  expect(profile("other@edge:2222", undefined, routes)).toEqual({ host: "other@edge", port: 2222 });
+  expect(profile("edge", undefined, Object.create({ edge: "gateway" }))).toEqual({ host: "edge" });
+  for (const value of ["edge", "--arg", "jump:22", "x,y", false, "", "none"])
+    expect(() => profile("edge", undefined, { edge: value })).toThrow();
+  expect(parseMessage({ type: "sshReconnect", revision: 7, jumpHost: "other" }, 7)).toEqual({
+    type: "sshReconnect",
+  });
+});

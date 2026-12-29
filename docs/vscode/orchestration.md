@@ -2,12 +2,14 @@
 
 两个程序能分别启动，并不代表上游已经能处理下游请求。在 [Workspace v1](../../contracts/workspace/v1.schema.json) 的 Profile 下声明 `services`，可以让下游等上游通过检查后再启动。编排针对同一 SSH 主机、同一用户管理器里的已安装服务。未配置 `services` 时，继续使用[独立后台服务](services.md)。
 
+0.2.34 起，**Workspace orchestration** 还支持手动刷新整组健康状态、[保存健康检查点并联合回滚](workspace-rollback.md)。
+
 ## 用两个小程序验证顺序
 
 [示例工作区](../../examples/orchestration/jetanvil.workspace.yaml)包含两个只依赖 Python 标准库的工程。[clock](../../examples/orchestration/clock/clock.py) 在设备本机的 TCP 端口提供 UTC 时间。[reader](../../examples/orchestration/reader/reader.py) 每 10 秒读取一次并写入自己的日志。
 
 1. [安装 VSIX](../../README.md#在-vs-code-里离线试用)，在受信任的 VS Code 窗口打开本仓库，执行 **JetAnvil: Open JetAnvil Workspace** 并选择上述清单。用 **Connect via SSH** 连接 Linux 主机，检查账号能使用 `systemctl --user`。目标机的 `127.0.0.1:18765` 应空闲。如果端口已占用，同步修改两个工程的 `runtime.args` 和工作区中 `clock.health.port`。
-2. 在 **Device Explorer → Service orchestration** 查看顺序。选中 `clock`，用 **Open project** 切换到该工程。执行 **Preview changes → Deploy Files**。回到设备页，在 **Background service** 选 **On failure**，确认 **Install service**，让它保持 **Stopped**。
+2. 在 **Device Explorer → Workspace orchestration** 查看顺序。选中 `clock`，用 **Open project** 切换到该工程。执行 **Preview changes → Deploy Files**。回到设备页，在 **Background service** 选 **On failure**，确认 **Install service**，让它保持 **Stopped**。
 3. 对 `reader` 重复发布和安装。上游必须已经安装且与工作区声明一致。首次安装两个服务均不会自动开启自启动。
 4. 点 **Start group**，核对主机、Profile、成员环境、版本和顺序。等到两个服务都为 **Healthy**，点 `reader` 并确认 **View service logs**，应看到 `Clock sample` 及时间。**Refresh logs** 重新读取设备端保存的最近输出。
 5. 点 **Stop group**。先停 `reader` 再停 `clock`。只想停止一个程序时优先停止下游。停止上游可能中断其他已安装的使用者。卸载时也先移除 `reader`，再移除 `clock`，已启用自启动的成员需先禁用。
@@ -75,7 +77,7 @@ profiles:
 
 1. 先停止受影响的服务。依赖关系变更前按原顺序执行 **Stop group** 最简单。保存工作区和工程配置。若已不匹配且组操作被禁用，请按设备端原有依赖顺序逐个停止下游，再停止上游。
 2. 如需换版本，先[发布或回滚](releases.md)。使用长期保存的部署目录，清空临时 **Change directory** 覆盖。先安装或更新上游，再更新下游。使用 **Update service** 确认新策略与当前部署，**Restart service** 复用原有安装。
-3. 若要删除上游或取消其健康检查，先移除或更新引用它的下游。即使切换了 Profile，也需要处理其他已安装的引用。确认 **Service orchestration** 中不再显示 **Update required** 后再启动。
+3. 若要删除上游或取消其健康检查，先移除或更新引用它的下游。即使切换了 Profile，也需要处理其他已安装的引用。确认 **Workspace orchestration** 中不再显示 **Update required** 后再启动。
 4. 依赖关系变更不会自动修改自启动、账号 lingering 或机器上的系统软件包。若服务反复失败，请检查 **View service logs**、主机端口、部署完整性、依赖安装记录和用户管理器状态。
 
 ## Ubuntu 安装版验收

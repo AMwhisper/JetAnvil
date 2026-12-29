@@ -4,7 +4,16 @@ const assert = require("node:assert/strict");
 const { existsSync, readFileSync, writeFileSync, unlinkSync } = require("node:fs");
 const { join } = require("node:path");
 
-module.exports = async function orchestration({ api, command, checks, waitFor, expected, confirm, preview }) {
+module.exports = async function orchestration({
+  api,
+  command,
+  checks,
+  waitFor,
+  expected,
+  confirm,
+  preview,
+  upstream: paths,
+}) {
   const home = expected.loopbackHome;
   const events = join(home, "service-events");
   const timeline = () => (existsSync(events) ? readFileSync(events, "utf8").trim().split("\n") : []);
@@ -110,6 +119,28 @@ module.exports = async function orchestration({ api, command, checks, waitFor, e
   checks.push(
     "Group started in dependency order, verified loopback TCP readiness before starting the consumer, rejected invalid and stale actions",
   );
+  if (expected.workspaceRollback)
+    return require("./workspace-rollback.cjs")({
+      home,
+      paths,
+      state,
+      row,
+      status,
+      explorer,
+      timeline,
+      msg,
+      group,
+      order,
+      open,
+      select,
+      control,
+      execute,
+      preview,
+      confirm,
+      command,
+      checks,
+      waitFor,
+    });
 
   const stale = group("stop");
   await command("sshDisconnect");

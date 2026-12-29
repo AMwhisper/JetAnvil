@@ -94,6 +94,7 @@ export class DeviceExplorer {
   reset() {
     this.leave();
     if (this.group) {
+      this.group.checkpoint.reset();
       this.group.progress.error = this.group.progress.message = undefined;
     }
     this.error = undefined;
@@ -114,6 +115,7 @@ export class DeviceExplorer {
   }
 
   leave() {
+    this.group?.checkpoint.discard();
     this.clearServiceLogs();
     this.pin = undefined;
     this.sessions.logs.unfollow();
@@ -134,6 +136,7 @@ export class DeviceExplorer {
 
   /** Publish new observations only if the entire read still belongs to this connection. */
   async inspect(client: SSHConnection, signal: AbortSignal) {
+    this.group?.checkpoint.discard();
     this.error = undefined;
     const scope = this.projects;
     const results = new Map<Project, Observation>();
@@ -307,13 +310,13 @@ export class DeviceExplorer {
     }
   }
 
-  invalidate(key: string) {
+  invalidate(key: string, reason = "Deployment interrupted or rejected · Refresh to verify") {
     const project = this.projects.get(key);
     if (project) {
       project.observed = undefined;
       project.history = undefined;
     }
-    this.sessions.logs.event(key, "Deployment interrupted or rejected · Refresh to verify");
+    this.sessions.logs.event(key, reason);
   }
 
   view(connected: boolean, architecture?: string): ExplorerView {

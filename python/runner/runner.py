@@ -71,6 +71,9 @@ SERVICE_INSTALL = "service.install"
 SERVICE_CONTROL = "service.control"
 SERVICE_LOGS = "service.logs"
 SERVICE_METHODS = (SERVICE_STATUS, SERVICE_INSTALL, SERVICE_CONTROL, SERVICE_LOGS)
+WORKSPACE_VERIFY = "workspace.verify"
+WORKSPACE_ROLLBACK = "workspace.rollback"
+WORKSPACE_METHODS = (WORKSPACE_VERIFY, WORKSPACE_ROLLBACK)
 FILES_LIST = "files.list"
 FILES_BEGIN = "files.begin"
 FILES_CHUNK = "files.chunk"
@@ -106,7 +109,7 @@ if BUNDLE is not None:
     METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS, *ENGINE_METHODS, *DEPLOY_METHODS, DEPLOY_FRAME,
                     *VIDEO_METHODS, *PROJECT_METHODS, *PROCESS_METHODS, *DEBUG_METHODS, PROJECT_INSPECT, DEVICE_SAMPLE,
                     ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE, *RELEASE_METHODS, *SERVICE_METHODS, *FILES_METHODS,
-                    APT_INSPECT, APT_INSTALL))
+                    APT_INSPECT, APT_INSTALL, *WORKSPACE_METHODS))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -4333,6 +4336,9 @@ class ServiceError(Exception):
         -32031: "Cannot enable lingering for this SSH account. Contact the administrator.",
         -32032: "Service dependency is unavailable, invalid or cyclic. Verify the installed services and refresh.",
         -32033: "Remove dependent services before removing this service or its health checks.",
+        -32058: "Workspace verification failed. Check service revisions, dependencies, releases and Python locks.",
+        -32059: "Workspace rollback failed. Previous deployments and running services were restored.",
+        -32060: "Workspace recovery could not be confirmed. Inspect all services and releases.",
     }
 
     def __init__(self, code):
@@ -5303,7 +5309,7 @@ class UserService:
                     service_command("daemon-reload")
             raise
 
-    def require_no_dependents(self):
+    def require_no_dependents(self, members=()):
         """Protect installed consumers outside the current workspace, even when stopped."""
         deadline = time.monotonic() + 20
         unit = self.unit.encode("ascii")
@@ -5314,7 +5320,8 @@ class UserService:
                 if time.monotonic() >= deadline:
                     raise ServiceError(-32032)
                 match = SERVICE_NAME.fullmatch(entry.name)
-                if not match or entry.name == self.unit or not entry.is_file(follow_symlinks=False):
+                if (not match or entry.name == self.unit or entry.name in members
+                        or not entry.is_file(follow_symlinks=False)):
                     continue
                 try:
                     raw = workspace_file(self.units, entry.name, 4096)
@@ -5333,6 +5340,34 @@ class UserService:
                 if service_name(request) == entry.name and self.target in targets:
                     raise ServiceError(-32033)
 
+    def stage(self, install, digest):
+        """Retain the previous receipt until the caller confirms publication and health."""
+        source = globals()["__jetanvil_source__"].encode()
+        extra = {"configHome": str(self.root.parents[1])} if "orchestration" in install else {}
+        data = canonical({"nonce": secrets.token_hex(16), "request": install, "lockDigest": digest,
+                          "launcher": hashlib.sha256(source).hexdigest(), **extra})
+        revision = hashlib.sha256(data).hexdigest()
+        raw = service_unit(self.path / (revision + ".py"), revision, install["restart"], install.get("orchestration"))
+        try:
+            atomic_write(self.folder, revision + ".py", source)
+            atomic_write(self.folder, revision + ".json", data)
+        except BaseException:
+            self.discard(revision)
+            raise
+        return revision, raw
+
+    def lock_graph(self):
+        # Serialize only graph edits. Concurrent A -> B and B -> A updates
+        # must not both validate against their respective old revisions.
+        base = directory(self.stack, self.home[1], ".jetanvil", False)
+        graph = directory(self.stack, base, "services", False) if base is not None else None
+        if graph is None:
+            raise ServiceError(-32027)
+        try:
+            fcntl.flock(graph, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ServiceError(-32028) from exc
+
     def update(self, status, install=None):
         if status["state"] not in ("absent", "inactive", "failed") or (install is None and status["enabled"]):
             raise ServiceError(-32028)
@@ -5340,28 +5375,11 @@ class UserService:
         before = self.raw
         try:
             if install is not None:
-                source = globals()["__jetanvil_source__"].encode()
                 # Keep the release and application slot reserved through publication.
                 *_, digest = service_plan(self.stack, install, install=True)
                 lock_process(self.stack, install)
-                extra = {"configHome": str(self.root.parents[1])} if "orchestration" in install else {}
-                data = canonical({"nonce": secrets.token_hex(16), "request": install, "lockDigest": digest,
-                                  "launcher": hashlib.sha256(source).hexdigest(), **extra})
-                revision = hashlib.sha256(data).hexdigest()
-                atomic_write(self.folder, revision + ".py", source)
-                atomic_write(self.folder, revision + ".json", data)
-                raw = service_unit(self.path / (revision + ".py"), revision, install["restart"],
-                                   install.get("orchestration"))
-            # Serialize only graph edits. Concurrent A -> B and B -> A updates
-            # must not both validate against their respective old revisions.
-            base = directory(self.stack, self.home[1], ".jetanvil", False)
-            graph = directory(self.stack, base, "services", False) if base is not None else None
-            if graph is None:
-                raise ServiceError(-32027)
-            try:
-                fcntl.flock(graph, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise ServiceError(-32028) from exc
+                revision, raw = self.stage(install, digest)
+            self.lock_graph()
             if install and "orchestration" in install:
                 validate_service_graph(install)
             elif "orchestration" in status:
@@ -5427,7 +5445,7 @@ class UserService:
                 raise ServiceError(-32029) from error
             raise
 
-    def control(self, status, action):
+    def control(self, status, action, *, prechecked=False):
         state = status["state"]
         if action == "remove":
             return self.update(status)
@@ -5447,7 +5465,7 @@ class UserService:
                        "restart": ("active",)}
             if state not in allowed[action] or (action == "start" and process_busy(self.stack, self.target)):
                 raise ServiceError(-32028)
-            if action in ("start", "restart"):
+            if action in ("start", "restart") and not prechecked:
                 with ExitStack() as pins:
                     *_, digest = service_plan(pins, self.data["request"])
                     if digest != self.data["lockDigest"]:
@@ -5487,6 +5505,238 @@ def service_request(method, params):
         raise
     except (OSError, ValueError, RuntimeError, RecursionError) as exc:
         raise ServiceError(-32027) from exc
+
+
+def workspace_members(method, params):
+    """No unit names, argv, environment, paths to receipts or restart policy from a checkpoint."""
+    if (not isinstance(params, dict) or params.keys() != {"members"} or not isinstance(params["members"], list)
+            or not 1 <= len(params["members"]) <= 32):
+        raise ValueError
+    members = params["members"]
+    restore = method == WORKSPACE_ROLLBACK or any(isinstance(m, dict) and "definition" in m for m in members)
+    digests = {"expected", "expectedCurrent", "releaseId"}
+    if restore:
+        digests.add("definition")
+    keys = PROJECT_TARGET | digests | {"state", "lockDigest"}
+    targets = {}
+    directories = set()
+    for member in members:
+        if (not isinstance(member, dict) or member.keys() != keys
+                or member["state"] not in ("active", "inactive", "failed")
+                or (not restore and (member["state"] != "active" or member["releaseId"] != member["expectedCurrent"]))
+                or any(not isinstance(member[k], str) or not SHA256.fullmatch(member[k])
+                       for k in digests | ({"lockDigest"} if member["lockDigest"] is not None else set()))):
+            raise ValueError
+        project_target(member)
+        try:
+            project_destination(member)
+        except ProjectDestinationError as exc:
+            raise ValueError from exc
+        unit = service_name(member)
+        if unit in targets or member["directory"] in directories:
+            raise ValueError
+        targets[unit] = member
+        directories.add(member["directory"])
+    return targets
+
+
+def service_ready(status):
+    return status["state"] == "active" and status["health"]["state"] == "healthy"
+
+
+class WorkspaceService(UserService):
+    """A verified service with two independent preimages: the deployed and the installed release."""
+
+    def __init__(self, stack, member):
+        super().__init__(stack, member, False)
+        self.before = self.inspect()
+        if (self.before["revision"] != member["expected"] or self.before["state"] != member["state"]
+                or "orchestration" not in self.before):
+            raise ServiceError(-32058)
+        self.saved_raw = self.next_raw = self.raw
+        self.next_revision = member["expected"]
+        self.current = member["expectedCurrent"]
+        self.project, self.releases = project_root(stack, member, False)
+        if current_project(self.project) != self.current:
+            raise ServiceError(-32058)
+        self.request = self.data["request"]
+        definition = {k: v for k, v in self.request.items() if k not in ("expected", "releaseId")}
+        digest = hashlib.sha256(canonical(definition)).hexdigest()
+        if member.get("definition", digest) != digest:
+            raise ServiceError(-32058)
+        self.proposed = {**self.request, "expected": member["expected"], "releaseId": member["releaseId"]}
+        self.checkpoint = {**self.target, "releaseId": member["releaseId"],
+                           "definition": digest, "lockDigest": member["lockDigest"]}
+        self.capture = "definition" not in member
+
+    def verify(self, earlier, targets):
+        policy = self.before["orchestration"]
+        if any(earlier.get(service_name(d)) != d for d in policy["dependsOn"]):
+            raise ServiceError(-32058)
+        self.require_no_dependents(targets)
+        provider = self.request.get("ros2", {}).get("provider")
+        if provider and service_name(provider) in targets:
+            peer = targets[service_name(provider)]
+            if any(provider[k] != peer[k] for k in PROJECT_TARGET | {"releaseId"}):
+                raise ServiceError(-32058)
+        # Check old units too: compensation must be able to launch what it stops.
+        with ExitStack() as pins:
+            *_, digest = service_plan(pins, self.request)
+            if digest != self.before["lockDigest"]:
+                raise ServiceError(-32058)
+        target = self.checkpoint["releaseId"]
+        if target != self.before["releaseId"]:
+            with ExitStack() as pins:
+                *_, digest = service_plan(pins, self.proposed)
+        if digest != self.checkpoint["lockDigest"]:
+            raise ServiceError(-32058)
+        if self.current not in (target, self.before["releaseId"]):
+            project_versions(PROJECT_VERIFY, {**self.target, "expectedCurrent": self.current, "releaseId": self.current})
+
+    def check(self, *, original=False):
+        status = self.inspect()
+        if (status["revision"] not in (self.before["revision"], self.next_revision)
+                or status["enabled"] != self.before["enabled"]):
+            raise ServiceError(-32058)
+        if original:
+            self.recheck_current(self.current)
+            if (status["revision"] != self.before["revision"] or status["state"] != self.before["state"]
+                    or (status["state"] != "active" and process_busy(self.stack, self.target))
+                    or (self.capture and (status["releaseId"] != self.current or not service_ready(status)))):
+                raise ServiceError(-32058)
+        return status
+
+    def recheck_current(self, expected):
+        with ExitStack() as pins:
+            recheck_project(pins, self.target, self.project, self.releases, expected)
+
+    def prepare(self):
+        if self.before["releaseId"] != self.checkpoint["releaseId"]:
+            self.next_revision, self.next_raw = self.stage(self.proposed, self.checkpoint["lockDigest"])
+
+    def stop(self):
+        status = self.check()
+        if status["state"] != "inactive" and self.control(status, "stop")["state"] != "inactive":
+            raise ServiceError(-32029)
+
+    def switch(self, restore):
+        status = self.check()
+        if status["state"] != "inactive":
+            raise ServiceError(-32028)
+        target = self.checkpoint["releaseId"]
+        raw = self.saved_raw if restore else self.next_raw
+        current = current_project(self.project)
+        if current != self.current and (not restore or current != target):
+            raise ProjectBusy
+        self.recheck_current(current)
+        release = self.current if restore else target
+        if current != release:
+            switch_project(self.project, release, current)
+            os.fsync(self.project)
+        if self.raw != raw:
+            self.publish(raw)
+
+    def confirm(self, restore, *, start=False):
+        status = self.check()
+        self.recheck_current(self.current if restore else self.checkpoint["releaseId"])
+        if status["revision"] != (self.before["revision"] if restore else self.next_revision):
+            raise ServiceError(-32027)
+        if restore and self.before["state"] != "active":
+            if status["state"] not in ("inactive", "failed"):
+                raise ServiceError(-32029)
+            return
+        if start and status["state"] in ("inactive", "failed"):
+            # Both pins passed service_plan already. Avoid polling SSH stdio for
+            # cancellation mid-transaction. The systemd launcher independently
+            # re-verifies the selected release and environment before notifying.
+            status = self.control(status, "start", prechecked=True)
+        if not service_ready(status):
+            raise ServiceError(-32029)
+
+
+def workspace_locks(group, mode):
+    # Exclusive locks cover the entire cutover. Launchers need shared locks to
+    # rehash their pinned releases, so retain a shared lease through readiness.
+    for service in group:
+        fcntl.flock(service.project, mode | fcntl.LOCK_NB)
+
+
+def workspace_switch(group, restore):
+    with ExitStack() as processes:
+        for service in group:
+            lock_process(processes, service.target)
+        for service in group:
+            service.switch(restore)
+
+
+def workspace_start(group, restore):
+    workspace_locks(group, fcntl.LOCK_SH)
+    for service in group:
+        service.confirm(restore, start=True)
+    # Recheck every upstream after the last consumer reported readiness.
+    for service in group:
+        service.confirm(restore)
+
+
+def workspace_rollback(group):
+    # Do not abandon a half-applied group on an SSH hangup. The individual
+    # systemd actions have deadlines. A lost reply must be reconciled by reading.
+    with ExitStack() as signals:
+        for sig in (signal.SIGHUP, signal.SIGTERM):
+            signals.callback(signal.signal, sig, signal.signal(sig, signal.SIG_IGN))
+        changed = False
+        try:
+            for service in group:
+                service.prepare()
+            for service in reversed(group):
+                service.stop()
+            changed = True
+            workspace_switch(group, False)
+            workspace_start(group, False)
+        except Exception as cause:
+            try:
+                if changed:
+                    workspace_locks(group, fcntl.LOCK_EX)
+                    for service in reversed(group):
+                        service.stop()
+                    workspace_switch(group, True)
+                workspace_start(group, True)
+            except Exception as recovery:
+                # Keep both receipts on disk when either may still be in use.
+                raise ServiceError(-32060) from recovery
+            for service in group:
+                if service.next_revision != service.before["revision"]:
+                    with suppress(OSError):
+                        service.discard(service.next_revision)
+            raise ServiceError(-32059) from cause
+        for service in group:
+            if service.next_revision != service.before["revision"]:
+                with suppress(OSError):
+                    service.discard(service.before["revision"])
+
+
+def workspace_request(method, params):
+    targets = workspace_members(method, params)
+    with ExitStack() as stack:
+        try:
+            group = [WorkspaceService(stack, m) for m in targets.values()]
+            group[0].lock_graph()
+            earlier = {}
+            for service in group:
+                service.verify(earlier, targets)
+                earlier[service.unit] = service.target
+            if method == WORKSPACE_ROLLBACK:
+                if all(s.current == s.before["releaseId"] == s.checkpoint["releaseId"] for s in group):
+                    raise ServiceError(-32058)
+                workspace_locks(group, fcntl.LOCK_EX)
+            for service in group:
+                service.check(original=True)
+        except (ServiceError, PythonEnvironmentError, RosRuntimeError, ProjectDestinationError, ProjectBusy,
+                ReleaseUnavailable, OSError, ValueError, RuntimeError, RecursionError) as exc:
+            raise ServiceError(-32058) from exc
+        if method == WORKSPACE_ROLLBACK:
+            workspace_rollback(group)
+        return {"members": [s.checkpoint for s in group]}
 
 
 class Session:
@@ -5686,7 +5936,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.33",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.34",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
@@ -5727,11 +5977,12 @@ class Session:
                 return self.error(rid, -32034, RemoteFileError.messages[-32034])
         if isinstance(self.transfer, RemoteFiles):
             return self.error(rid, -32015, "Finish the current file transfer first.")
-        if method in SERVICE_METHODS:
+        if method in SERVICE_METHODS or method in WORKSPACE_METHODS:
             if self.transfer is not None or self.job is not None or self.frame is not None:
                 return packet(rid, code=-32028, message="Another operation is active.")
             try:
-                return packet(rid, result=service_request(method, params))
+                handler = workspace_request if method in WORKSPACE_METHODS else service_request
+                return packet(rid, result=handler(method, params))
             except (ServiceError, PythonEnvironmentError, RosRuntimeError) as error:
                 return packet(rid, code=error.code, message=str(error))
             except (ValueError, RecursionError):

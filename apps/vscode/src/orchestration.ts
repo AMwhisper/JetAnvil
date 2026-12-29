@@ -4,10 +4,11 @@ import { destination } from "@jetanvil/discovery/deployment";
 import type { Catalog } from "./foundation.ts";
 import type { ExplorerRow, OrchestrationMessage, OrchestrationView } from "./protocol.ts";
 import { serviceRunning } from "./protocol.ts";
+import { WorkspaceCheckpoint } from "./workspace-checkpoint.ts";
 import type { BackgroundService } from "./service.ts";
 
-type Action = OrchestrationMessage["action"];
-type Step = {
+type Action = Extract<OrchestrationMessage["action"], "start" | "stop">;
+export type ServiceStep = {
   key: string;
   alias: string;
   target: ProjectTarget;
@@ -23,8 +24,8 @@ const describe = (error: unknown) => (error instanceof Error ? error.message : S
 export function serviceGroup(catalog?: Catalog, overrides: ReadonlyMap<string, string> = new Map()) {
   if (!catalog?.plan.services) return;
   const { plan, config, roots } = catalog;
-  const steps: Step[] = [];
-  const scope = [config.workspace.id, plan.profile ?? ""];
+  const steps: ServiceStep[] = [];
+  const scope = [config.workspace.id, plan.profile ?? "", plan.deviceId ?? plan.device ?? ""];
   let issue: string | undefined;
   try {
     const targets = new Map<string, ProjectTarget>();
@@ -80,15 +81,18 @@ export function decorateInstalled(rows: ExplorerRow[]) {
   }
 }
 
-type Member = Step & { service: BackgroundService; revision: string | null };
+type Member = ServiceStep & { service: BackgroundService; revision: string | null };
 type Control = Pick<SSHConnection, "controlService" | "serviceStatus">;
 export class ServiceGroup {
+  readonly checkpoint: WorkspaceCheckpoint;
   readonly progress: Pick<OrchestrationView, "busy" | "current" | "error" | "message"> = {};
   constructor(
-    readonly steps: Step[],
+    readonly steps: ServiceStep[],
     private readonly scope: string[],
     private readonly issue?: string,
-  ) {}
+  ) {
+    this.checkpoint = new WorkspaceCheckpoint(steps, scope);
+  }
 
   matches(saved?: ServiceGroup) {
     return (
@@ -131,7 +135,10 @@ export class ServiceGroup {
         }
       }
       if (!status?.available || view.busy || status.state === "deactivating") {
-        startBlocked ??= "Wait for a service status from " + alias + ".";
+        startBlocked ??=
+          status?.available === false
+            ? "This SSH account has no available systemd user manager."
+            : "Wait for a service status from " + alias + ".";
         stopBlocked ??= "Check " + alias + " before stopping the group.";
         continue;
       }
@@ -154,7 +161,35 @@ export class ServiceGroup {
     }
     if (!needsStart) startBlocked ??= "All services are healthy.";
     if (!needsStop) stopBlocked ??= "No services to stop.";
-    return { order, startBlocked, stopBlocked, ...this.progress };
+    return { order, startBlocked, stopBlocked, ...this.checkpoint.view(rows), ...this.progress };
+  }
+
+  /** Read every installed supervisor again, including when an upstream check fails. */
+  async check(
+    lookup: (key: string) => BackgroundService | undefined,
+    client: Control,
+    signal: AbortSignal,
+    guard: () => void,
+    update: () => void,
+  ) {
+    const issues: string[] = [];
+    for (const step of this.steps) {
+      guard();
+      this.progress.current = step.key;
+      update();
+      const service = lookup(step.key);
+      await service?.read(client, signal);
+      guard();
+      const status = service?.view.status;
+      if (!status?.revision || !isDeepStrictEqual(status.orchestration, step.plan))
+        issues.push(step.alias + " (check installation)");
+      else if (!healthy(status))
+        issues.push(step.alias + " (" + (status.health?.state ?? status.state) + ")");
+    }
+    this.progress.message = issues.length
+      ? "Not ready · " + issues.join(", ")
+      : "All " + this.steps.length + " services passed their health checks.";
+    return { action: "check", healthy: !issues.length };
   }
 
   /** Snapshot all revisions before prompting. Never widen a group from Webview inputs. */

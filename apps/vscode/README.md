@@ -2,7 +2,9 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-Version 0.2.33 lets you debug deployed Python and C++ projects side by side in VS Code. Set breakpoints in your local sources and inspect variables, step through code and switch sessions in **Run and Debug**. Use **Device Explorer** to check which release is paused and stop a single session.
+Version 0.2.34 adds coordinated workspace rollback. In **Device Explorer → Workspace orchestration**, start services in dependency order, check their health and save a set of working releases. A rollback restores the set together with its pinned Python environments.
+
+You can debug deployed Python and C++ projects side by side in VS Code. Set breakpoints in your local sources and inspect variables, step through code and switch sessions in **Run and Debug**. Use **Device Explorer** to check which release is paused and stop a single session.
 
 Project v2 includes JetPack compatibility checks. Device Explorer compares all active workspace members across 19 JetPack and L4T combinations. Compare the release defaults with installed packages before publishing. Shared APT plans still require separate approval.
 
@@ -151,7 +153,7 @@ Run `npm run vscode:remote-files` after building the VSIX to exercise two deploy
 
 ## Diagnose application health
 
-Open `examples/diagnostics/jetanvil.workspace.yaml` and connect over SSH to a Linux account with systemd user services. Deploy and install `clock` first, then `reader`. Use **On failure** for both. Confirm **Device Explorer → Service orchestration → Start group**. On an existing installation, stop the group and use **Update service** to adopt a new policy or launcher.
+Open `examples/diagnostics/jetanvil.workspace.yaml` and connect over SSH to a Linux account with systemd user services. Deploy and install `clock` first, then `reader`. Use **On failure** for both. Confirm **Device Explorer → Workspace orchestration → Start group**. On an existing installation, stop the group and use **Update service** to adopt a new policy or launcher.
 
 - `clock` uses `health: { type: http, port: 18766 }`. The device sends a loopback GET to `/health` and requires HTTP 200 with `{"status":"ok"}`. Override `path`, `jsonField` and `expected` to match a different top-level string. Allow one second for the complete response and keep the JSON body within 16 KiB. Use a dedicated port and a read-only endpoint. Redirects, custom headers and proxy settings are unsupported.
 - `reader` uses `health: { type: heartbeat, maxAgeSeconds: 5 }`. Its main process writes the two bytes `ok` to the inherited `JETANVIL_HEARTBEAT_FD` only after reading and parsing a clock sample. The channel is a private, nonblocking Linux datagram socket. Do not set this variable in the runtime or send heartbeats from a child.
@@ -167,12 +169,25 @@ For an automated Ubuntu test, build the VSIX and run `npm run vscode:diagnostics
 In the source checkout, open `examples/orchestration/jetanvil.workspace.yaml` with **JetAnvil: Open JetAnvil Workspace**. The `development` profile uses two Python programs. Choose a host where loopback port 18765 is available.
 
 1. Deploy `clock`, then choose **Device Explorer → Background service → Install service** with **On failure**. Repeat for `reader`. Install providers before their consumers. Keep each service stopped until ready to start the pair.
-2. Review **Service orchestration → Start group**. The group skips healthy units. After `clock` accepts TCP connections on `127.0.0.1:18765`, `reader` starts. Select a row for its pinned release, supervisor PID, latest health check, failure count and service logs. **Stop group** stops consumers first. Remove them in the same order.
+2. Review **Workspace orchestration → Start group**. The group skips healthy units. After `clock` accepts TCP connections on `127.0.0.1:18765`, `reader` starts. Select a row for its pinned release, supervisor PID, latest health check, failure count and service logs. **Stop group** stops consumers first. Remove them in the same order.
 3. Add a `services` map under a workspace profile to use your own members. Each key is a selected member alias. Use `dependsOn` for a list of provider aliases. A service with `{}` uses process liveness. For TCP use `health: { type: tcp, port: 18765 }`. Use a dedicated port. TCP only checks that the loopback port accepts connections. Neither check verifies application-level correctness.
 4. The device checks health even without VS Code. Defaults are `intervalSeconds: 2`, `timeoutSeconds: 20` for startup and `retries: 3` consecutive failures after readiness. A sustained failure ends the application. **On failure** requests a bounded systemd restart. A consumer that loses its upstream service stops and must see healthy dependencies before it can run again. **Never** requires a manual start after failure.
 5. A group action requires VS Code and SSH. On interruption, reconnect and check each state before continuing. Earlier successful starts stay in place. Use **Stop service → Update service** for changed checks or dependencies. Enable autostart separately for each required service.
 
 To exercise this workflow on Ubuntu, build the VSIX and run `npm run vscode:orchestration` from the checkout. The test temporarily installs two user units, closes a test listener during SSH disconnection, verifies recovery and removes both units.
+
+## Roll back a workspace
+
+Use the service group above on one SSH host with a working systemd user manager. Run `systemctl --user status` as the SSH account to check access. A running system manager alone is insufficient.
+
+1. Choose **Check health** in **Device Explorer → Workspace orchestration**. Wait for all members to be **Healthy** and confirm each service runs the deployed release. Choose **Save checkpoint** and confirm the list. The extension saves one checkpoint in this VS Code workspace for the host, profile and service group. **Replace checkpoint** overwrites it.
+2. Deploy your changes. Stop the group and update the installed services to use the new releases. Keep the old releases and their locked Python environments on the device. The checkpoint stores identifiers, not copies of files.
+3. Choose **Preview rollback**. Compare **Deployed**, **Service**, **Checkpoint** and **Python lock** for every member. The device verifies both sets of releases, the saved service definitions and the dependency graph before stopping anything. A change of session or observed versions requires a new preview.
+4. Allow for downtime. Confirm **Roll back workspace** to stop consumers first, restore deployment links and service pins, then start **all** checkpoint members, including stopped services. Each provider must pass its health check before its consumers start.
+
+If the switch fails, the Runner tries to restore the previous releases and the previous running set. Check the reported outcome and service logs. After SSH loss, reconnect and check all versions and health before trying again. The switch is sequential and cannot guarantee recovery from a power failure. Local sources, `jetanvil.lock`, system packages and application data stay unchanged.
+
+For the Ubuntu extension test run `npm run vscode:workspace-rollback` in the source checkout after packaging the VSIX.
 
 ## Run a project as a background service
 
@@ -244,7 +259,7 @@ The following sections cover the v1 example workflow.
 ## Connect to a remote device
 
 1. Open a trusted workspace and choose **JetAnvil: Open YOLOv8 Example**. Select **Target → Connect via SSH** and enter a known OpenSSH alias or `[user@]host[:port]`. The Linux extension host needs `/usr/bin/ssh`. The target needs a Linux account with `/usr/bin/python3` 3.10 or later. The bundled Runner runs in memory during the session.
-2. Use a public key or an agent and a previously verified host key. Verify the fingerprint through a trusted channel before adding a new host to known_hosts. JetAnvil does not accept unknown keys, prompt for passwords, forward the agent or open tunnels. Use a direct connection. Optional **User** settings are `jetanvil.ssh.defaultHost` and `jetanvil.ssh.configFile` (absolute path to a trusted configuration). JetAnvil remembers the last successful endpoint in workspace state. Reconnect is manual.
+2. Use a public key or an agent and a previously verified host key. Verify the fingerprint through a trusted channel before adding a new host to known_hosts. JetAnvil rejects unknown target keys and disables password prompts, agent forwarding and automatic port forwards on the target connection. Connections are direct by default. To use a single SSH gateway, set `"jetanvil.ssh.jumpHosts": { "orin-lab": "lab-gateway" }` in VS Code User Settings and connect to `orin-lab`. Match the exact destination, including an explicit username or port. Configure both aliases in your trusted SSH config, with independent host key checks and non-interactive authentication for the gateway. Optional **User** settings are `jetanvil.ssh.defaultHost` and `jetanvil.ssh.configFile` (absolute path to a trusted configuration). JetAnvil remembers the last successful endpoint in workspace state. Reconnect is manual.
 3. In **Device**, inspect **SSH host** for actual measurements or **Orin Nano 8GB sample** for **Simulated over SSH**. The sample starts with 39 release packages installed. Development needs 6 more. Release needs 0 more. Switch environments under **Environment match**, then select **Inspect dependencies**.
 4. **Check status** compares the configuration digest without uploading the configuration. **Prepare workspace** or **Update workspace** writes the effective configuration, including model path, and a manifest under `~/.jetanvil/workspaces/<project-key>/<environment>/` on the selected SSH host. This is a real write even with the sample. Preparing a workspace uploads no project files. Artifact sync is a separate action. Review the selected host, environment and configuration first.
 5. **Disconnect** ends the session. **Reconnect** and inspect again to check both workspaces. If a write is interrupted, check its status before retrying. A **Ready** workspace confirms configuration integrity only. Deployment and inference require separate actions. The v1 workflow does not install packages.

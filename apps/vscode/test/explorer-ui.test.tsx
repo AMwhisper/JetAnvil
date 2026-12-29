@@ -1039,7 +1039,7 @@ it("renders startup order independently of project order and explains readiness 
   ])
     expect(list).toContain(label);
   for (const label of [
-    "Service orchestration",
+    "Workspace orchestration",
     "1 of 2 ready",
     "Stop runs in reverse order",
     'class="primary">Start group',
@@ -1151,7 +1151,7 @@ it("does not leak orchestration from an offline, untrusted or unconfigured works
     groupView({}, {}, { discovery: { allowed: false, devices: [] } }),
     serviceView(installed),
   ])
-    expect(page).not.toMatch(/Service orchestration|Start group|Health check|Supervisor PID|8812/);
+    expect(page).not.toMatch(/Workspace orchestration|Start group|Health check|Supervisor PID|8812/);
 });
 
 const httpPlan: NonNullable<ServiceView["plan"]> = {
@@ -1462,4 +1462,40 @@ it("scopes native launches to the active member and shows paused peers independe
   for (const text of ["C++ · VS Code debugger", "Paused", "Show Run and Debug", "Adapter PID 246"])
     expect(other).toContain(text);
   expect(other).not.toContain("Debug in VS Code");
+});
+
+it("compares deployed, pinned and checkpoint versions before exposing the joint rollback action", () => {
+  const checkpoint = {
+    createdAt: Date.parse("2026-05-03T05:04:00Z"),
+    members: [
+      { key: first.key, releaseId: "e".repeat(64), lockDigest: null },
+      { key: second.key, releaseId: "f".repeat(64), lockDigest: "9".repeat(64) },
+    ],
+  };
+  const empty = groupView({ checkpointBlocked: "Wait for Counter." });
+  expect(empty).toContain("Check health");
+  expect(empty).toContain('disabled="">Save checkpoint');
+  expect(empty).not.toContain("Preview rollback");
+  const saved = groupView({ checkpoint });
+  for (const text of [
+    "Workspace orchestration",
+    "Replace checkpoint",
+    "Preview rollback",
+    "Workspace release comparison",
+    "2026-05-03",
+    "eeeeeeeeee",
+    "ffffffffff",
+    "99999999",
+  ])
+    expect(saved).toContain(text);
+  expect(saved).not.toContain("Roll back workspace");
+  const preview = groupView({ checkpoint, preview: true });
+  expect(preview).toContain("Roll back workspace");
+  expect(preview).toContain("Local files stay unchanged.");
+  expect(groupView({ checkpoint, preview: true, busy: "rollback" })).toContain(
+    'disabled="">Roll back workspace',
+  );
+  expect(groupView({ checkpoint, rollbackBlocked: "Service version changed." })).toContain(
+    'disabled="">Preview rollback',
+  );
 });

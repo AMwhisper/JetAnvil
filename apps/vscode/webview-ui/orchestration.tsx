@@ -103,6 +103,130 @@ function readiness(service?: ServiceView) {
   return serviceStates[status.state];
 }
 
+function WorkspaceReleases({
+  explorer,
+  blocked,
+  send,
+}: {
+  explorer: ExplorerView;
+  blocked: boolean;
+  send: (message: ViewMessage) => void;
+}) {
+  const { checkpoint, checkpointBlocked, rollbackBlocked, preview } = explorer.orchestration!;
+  const saved = checkpoint && new Date(checkpoint.createdAt).toISOString();
+  return (
+    <div className="workspace-releases">
+      <div className="row">
+        <div className="controls">
+          <strong>Workspace checkpoint</strong>
+          {saved && (
+            <time className="muted" dateTime={saved}>
+              {saved.slice(0, 10)} · {saved.slice(11, 19)} UTC
+            </time>
+          )}
+        </div>
+        <div className="controls">
+          <button
+            className="secondary"
+            disabled={blocked || !!checkpointBlocked || preview}
+            onClick={() => send({ type: "orchestrationAction", action: "checkpoint" })}
+          >
+            {saved ? "Replace checkpoint" : "Save checkpoint"}
+          </button>
+          {checkpoint && (
+            <button
+              className="secondary"
+              disabled={blocked || !!rollbackBlocked}
+              onClick={() => send({ type: "orchestrationAction", action: "previewRollback" })}
+            >
+              {preview ? "Recheck versions" : "Preview rollback"}
+            </button>
+          )}
+        </div>
+      </div>
+      {!checkpoint && (
+        <span className="muted">
+          {checkpointBlocked ?? "Save the healthy releases and Python locks for this profile and SSH host."}
+        </span>
+      )}
+      {checkpoint && (
+        <>
+          <div className="workspace-versions">
+            <table aria-label="Workspace release comparison">
+              <thead>
+                <tr>
+                  <th>Project</th>
+                  <th>Deployed</th>
+                  <th>Service</th>
+                  <th>Checkpoint</th>
+                  <th>Python lock</th>
+                </tr>
+              </thead>
+              <tbody>
+                {checkpoint.members.map((pin) => {
+                  const row = explorer.rows.find((r) => r.key === pin.key);
+                  if (!row) return null;
+                  const status = row.service?.status;
+                  const changed = pin.releaseId !== row.releaseId || pin.releaseId !== status?.releaseId;
+                  return (
+                    <tr key={pin.key}>
+                      <th scope="row">{row.alias ?? row.name}</th>
+                      <td>
+                        <code title={row.releaseId}>{row.releaseId?.slice(0, 10) ?? "—"}</code>
+                      </td>
+                      <td>
+                        <code title={status?.releaseId ?? undefined}>
+                          {status?.releaseId?.slice(0, 10) ?? "—"}
+                        </code>
+                      </td>
+                      <td className={changed ? "planned" : "muted"}>
+                        <code title={pin.releaseId}>{pin.releaseId.slice(0, 10)}</code>
+                      </td>
+                      <td>
+                        {status?.revision && status.lockDigest !== pin.lockDigest && (
+                          <>
+                            <code title={status.lockDigest ?? undefined}>
+                              {status.lockDigest?.slice(0, 8) ?? "None"}
+                            </code>{" "}
+                            →{" "}
+                          </>
+                        )}
+                        <code title={pin.lockDigest ?? undefined}>
+                          {pin.lockDigest?.slice(0, 8) ?? "None"}
+                        </code>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {preview ? (
+            <div className="row">
+              <span className="warning">
+                Checkpoint verified. All listed services will stop in reverse order, then start from the
+                checkpoint in dependency order. Local files stay unchanged.
+              </span>
+              <button
+                className="stop"
+                disabled={blocked || !!rollbackBlocked}
+                onClick={() => send({ type: "orchestrationAction", action: "rollback" })}
+              >
+                Roll back workspace
+              </button>
+            </div>
+          ) : (
+            <span className="muted">
+              {rollbackBlocked ??
+                "Preview checks retained files, Python environments and service settings without stopping services."}
+            </span>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function ServiceGroup({
   explorer,
   disabled,
@@ -126,13 +250,24 @@ export function ServiceGroup({
       row.service.status.health?.state === "healthy",
   ).length;
   const step = current ? order.indexOf(current) : -1;
-  const pending = busy === "stop" ? "Stopping" : "Starting";
+  const pending =
+    busy &&
+    (
+      {
+        start: "Starting",
+        stop: "Stopping",
+        check: "Checking health for",
+        checkpoint: "Saving checkpoint for",
+        previewRollback: "Verifying rollback for",
+        rollback: "Restoring releases and checking health for",
+      } as const
+    )[busy];
   const blocked = disabled || dirty || !!busy || incomplete || !order.length;
   return (
-    <section className="service-group" aria-label="Service orchestration">
+    <section className="service-group" aria-label="Workspace orchestration">
       <div className="row">
         <div className="controls">
-          <h3>Service orchestration</h3>
+          <h3>Workspace orchestration</h3>
           {order.length > 0 && (
             <span className={ready === order.length ? "succeeded" : "muted"}>
               {ready} of {order.length} ready
@@ -146,6 +281,13 @@ export function ServiceGroup({
             onClick={() => send({ type: "orchestrationAction", action: "start" })}
           >
             Start group
+          </button>
+          <button
+            className="secondary"
+            disabled={blocked}
+            onClick={() => send({ type: "orchestrationAction", action: "check" })}
+          >
+            Check health
           </button>
           <button
             className="stop"
@@ -187,6 +329,7 @@ export function ServiceGroup({
           );
         })}
       </ol>
+      {order.length > 0 && <WorkspaceReleases explorer={explorer} blocked={blocked} send={send} />}
       {incomplete && <div className="warning">Refresh Device Explorer to check missing services.</div>}
       {dirty && <div className="warning">Save the project configuration before managing the group.</div>}
       {busy ? (

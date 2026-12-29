@@ -2,8 +2,8 @@
   "name": "jetanvil",
   "license": "MIT",
   "displayName": "JetAnvil",
-  "description": "Build, deploy and debug Python and C++ on Jetson over SSH. Check JetPack compatibility and manage projects in Device Explorer.",
-  "version": "0.2.33",
+  "description": "Build, deploy and debug Python and C++ on Jetson over SSH. Start services together, check health and roll back workspace releases in Device Explorer.",
+  "version": "0.2.34",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -683,6 +683,13 @@
           "scope": "machine",
           "default": true,
           "description": "Watch known supervised services while connected over SSH and notify on faults and recovery. Turn off to check only while Device Explorer is visible and keep alerts in the panel."
+        },
+        "jetanvil.ssh.jumpHosts": {
+          "type": "object",
+          "scope": "machine",
+          "default": {},
+          "additionalProperties": { "type": "string" },
+          "description": "Map an exact SSH destination (alias or [user@]host[:port]) to one trusted jump host (alias or user@host). Use a trusted OpenSSH config for keys and ports. Only user settings are read."
         },
         "jetanvil.ssh.configFile": {
           "type": "string",

@@ -2,6 +2,7 @@ import { validateRemotePath } from "@jetanvil/controller";
 import { taskNames, type TaskName } from "@jetanvil/core";
 import {
   processActions,
+  orchestrationActions,
   explorerActions,
   scenarioLabels,
   type Scenario,
@@ -77,8 +78,8 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
       break;
     }
     case "orchestrationAction": {
-      const { action } = raw as Record<string, unknown>;
-      if (action === "start" || action === "stop") return { type, action };
+      const action = orchestrationActions.find((key) => key === (raw as Record<string, unknown>).action);
+      if (action) return { type, action };
       break;
     }
     case "serviceAction": {

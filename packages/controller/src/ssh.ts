@@ -45,6 +45,13 @@ import {
   type VerifiedRelease,
 } from "./releases.ts";
 import {
+  recoveryMethods,
+  recoveryRequest,
+  recoveryResult,
+  type RecoveryMethod,
+  type WorkspaceMember,
+} from "./workspace-recovery.ts";
+import {
   debugMethods,
   processMethods,
   startRemoteProcess,
@@ -97,7 +104,7 @@ import {
 } from "./jobs.ts";
 import { streamVideo, type VideoFrame, type VideoRequest } from "./video.ts";
 
-export type SSHProfile = { host: string; port?: number; configFile?: string };
+export type SSHProfile = { host: string; port?: number; configFile?: string; jumpHost?: string };
 export type WorkspaceParams = { projectKey: string; environment: string; sha256: string; config?: string };
 export type RemoteWorkspace = {
   path: string;
@@ -111,6 +118,7 @@ type WorkspaceMethod = "workspace.status" | "workspace.prepare";
 type EnvironmentMethod = "environment.inspect" | "environment.install" | "environment.resolve";
 type Method =
   | WorkspaceMethod
+  | RecoveryMethod
   | EnvironmentMethod
   | AptMethod
   | ProjectMethod
@@ -190,6 +198,11 @@ const rpcReasons: Record<number, string> = {
   [-32055]: "debugpy is unavailable. Install debugpy in the selected Python environment.",
   [-32056]: "LLVM debugger unavailable. Install lldb-dap or lldb-vscode on the SSH host.",
   [-32057]: "The debug adapter could not start or its channel was interrupted.",
+  [-32058]:
+    "Workspace preflight failed. No changes were made. Check service definitions, releases and Python locks.",
+  [-32059]: "Workspace rollback failed. The previous deployments and service states were restored.",
+  [-32060]:
+    "Workspace recovery is unconfirmed. Inspect each release and service before taking further action.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
@@ -197,12 +210,17 @@ const label = (v: unknown): v is string =>
   typeof v === "string" && !!v.trim() && v.length <= 512 && !/[\x00-\x1f\x7f]/.test(v);
 const digest = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
 
+const sshHost = (host: unknown): host is string =>
+  label(host) && /^(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(host);
+
 export function validateSSHProfile(input: unknown): SSHProfile {
-  if (!object(input) || Object.keys(input).some((k) => !["host", "port", "configFile"].includes(k)))
+  if (
+    !object(input) ||
+    Object.keys(input).some((k) => !["host", "port", "configFile", "jumpHost"].includes(k))
+  )
     throw new Error("Invalid SSH profile.");
-  const { host, port, configFile } = input;
-  if (!label(host) || !/^(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(host))
-    throw new Error("Use a simple SSH alias, hostname, IPv4 address or user@host.");
+  const { host, port, configFile, jumpHost } = input;
+  if (!sshHost(host)) throw new Error("Use a simple SSH alias, hostname, IPv4 address or user@host.");
   if (port !== undefined && (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535))
     throw new Error("SSH port must be between 1 and 65535.");
   if (
@@ -210,14 +228,25 @@ export function validateSSHProfile(input: unknown): SSHProfile {
     (typeof configFile !== "string" || !isAbsolute(configFile) || /[\x00-\x1f\x7f]/.test(configFile))
   )
     throw new Error("Use an absolute path to a trusted OpenSSH config file.");
+  if (jumpHost !== undefined) {
+    if (!sshHost(jumpHost) || /(?:^|@)none$/i.test(jumpHost))
+      throw new Error(
+        "Use a single SSH jump host alias, hostname, IPv4 address or user@host without a port.",
+      );
+    // OpenSSH interpolates -F into its implicit proxy shell command for -J.
+    // Direct connections pass the path as an argv element and can still use spaces.
+    if (configFile !== undefined && !/^[a-zA-Z0-9_./+-]+$/.test(configFile))
+      throw new Error("Jump hosts require an SSH config path without spaces or shell metacharacters.");
+  }
   return {
     host,
+    ...(jumpHost === undefined ? {} : { jumpHost }),
     ...(port === undefined ? {} : { port }),
     ...(configFile === undefined ? {} : { configFile }),
   };
 }
 
-export const sshOptions = [
+const sshOptions = [
   "BatchMode=yes",
   "PreferredAuthentications=publickey",
   "PasswordAuthentication=no",
@@ -247,6 +276,19 @@ export const sshOptions = [
   "LogLevel=ERROR",
 ];
 
+/** Runner and forwarded streams must use the same validated, explicitly selected route. */
+export function sshDestination(profile: SSHProfile) {
+  return [
+    // OpenSSH refuses -J after ProxyCommand. Keep the default block for implicit config proxies.
+    ...(profile.jumpHost ? ["-J", profile.jumpHost] : []),
+    ...sshOptions.flatMap((option) => ["-o", option]),
+    ...(profile.configFile ? ["-F", profile.configFile] : []),
+    ...(profile.port ? ["-p", String(profile.port)] : []),
+    "--",
+    profile.host,
+  ];
+}
+
 function frame(value: unknown) {
   const line = JSON.stringify(value) + "\n";
   if (Buffer.byteLength(line) > outgoingLimit) throw new Error("SSH Runner request exceeds 512 KiB.");
@@ -270,15 +312,7 @@ function launch(directory: string, profile: SSHProfile) {
   // OpenSSH sends one fixed command to the remote login shell. User values,
   // project contents and RPC parameters never appear in that command.
   const command = "/usr/bin/python3 -I -B -S -u -c '" + source.replaceAll("'", "'\"'\"'") + "'";
-  const args = [
-    "-T",
-    ...sshOptions.flatMap((option) => ["-o", option]),
-    ...(profile.configFile ? ["-F", profile.configFile] : []),
-    ...(profile.port ? ["-p", String(profile.port)] : []),
-    "--",
-    profile.host,
-    command,
-  ];
+  const args = ["-T", ...sshDestination(profile), command];
   const { HOME, SSH_AUTH_SOCK } = process.env;
   const child = spawn("/usr/bin/ssh", args, {
     cwd: directory,
@@ -328,6 +362,7 @@ function handshake(value: unknown) {
     projects: projectMethods.every((method) => methods.includes(method)),
     files: remoteFileMethods.every((method) => methods.includes(method)),
     services: serviceMethods.every((method) => methods.includes(method)),
+    recovery: recoveryMethods.every((method) => methods.includes(method)),
     releases: releaseMethods.every((method) => methods.includes(method)),
     inspection: methods.includes("project.inspect"),
     monitoring: methods.includes("device.sample"),
@@ -424,6 +459,8 @@ function interruptedWrite(method: Method | undefined, job: JobKind | "project" |
   if (method === "environment.install")
     return "Remote Python environment state is unknown. Inspect it before retrying.";
   if (method === "apt.install") return "Remote APT state is unknown. Inspect the host before retrying.";
+  if (method === "workspace.rollback")
+    return "Workspace rollback state is unknown. Inspect all releases and services before retrying.";
   if (method === "project.rollback")
     return "Active release is unknown. Refresh deployment history before retrying.";
   if (job && (job !== "project" || method === "project.commit"))
@@ -459,6 +496,7 @@ export class SSHConnection {
   #files = false;
   #releases = false;
   #services = false;
+  #recovery = false;
   #inspection = false;
   #monitoring = false;
   #environments = false;
@@ -503,6 +541,7 @@ export class SSHConnection {
     this.#projects = capabilities.projects;
     this.#files = capabilities.files;
     this.#services = capabilities.services;
+    this.#recovery = capabilities.recovery;
     this.#releases = capabilities.projects && capabilities.releases;
     this.#inspection = capabilities.inspection;
     this.#monitoring = capabilities.monitoring;
@@ -775,6 +814,35 @@ export class SSHConnection {
       await channel.connect(lifetime);
       channel.#requireServices();
       return await channel.#request(method, request, decode, lifetime);
+    } finally {
+      await dispose();
+    }
+  }
+
+  verifyWorkspace(members: WorkspaceMember[], signal?: AbortSignal) {
+    return this.#workspaceRecovery("workspace.verify", members, signal);
+  }
+
+  rollbackWorkspace(members: WorkspaceMember[], signal?: AbortSignal) {
+    return this.#workspaceRecovery("workspace.rollback", members, signal);
+  }
+
+  #requireRecovery() {
+    if (!this.connected) throw new Error("Connect to the SSH host first.");
+    if (!this.#recovery) throw new Error("SSH Runner lacks workspace checkpoint support.");
+  }
+
+  async #workspaceRecovery(method: RecoveryMethod, members: WorkspaceMember[], signal?: AbortSignal) {
+    if (signal?.aborted) throw canceled();
+    this.#requireRecovery();
+    const request = recoveryRequest(method, members);
+    // The transaction spans several services. Serialize it per SSH connection and
+    // leave terminals and monitoring on their existing, independent channels.
+    const { channel, lifetime, dispose } = this.#session("workspace-recovery", signal);
+    try {
+      await channel.connect(lifetime);
+      channel.#requireRecovery();
+      return await channel.#request(method, request, (value) => recoveryResult(request, value), lifetime);
     } finally {
       await dispose();
     }
@@ -1120,8 +1188,9 @@ export class SSHConnection {
     return new Promise((resolve, reject) => {
       const abort = () => {
         if (this.#active === entry) {
-          // Once dispatched, draining the reply is safer than interrupting dpkg.
-          if (method === "apt.install") return;
+          // The Runner owns these transactions, including recovery after a failed start.
+          // Once dispatched, drain the reply even when the caller cancels.
+          if (method === "apt.install" || method === "workspace.rollback") return;
           // Dropping the parent would stop unrelated PTYs. Drain one reply so
           // transferProject can abort staging with its token, or confirm a commit
           // that was already sent. Keep the normal timeout and response checks.
@@ -1157,9 +1226,9 @@ export class SSHConnection {
   #pump() {
     if (this.#active || this.#error || !this.#queue.length) return;
     const entry = (this.#active = this.#queue.shift()!);
-    // The Runner owns the package transaction. Do not cut its SSH channel on a
-    // client deadline while maintainer scripts or triggers may still be running.
-    if (entry.method === "apt.install") {
+    // Cutting the channel during dpkg or a multi-service rollback could interrupt
+    // package triggers or recovery of the previous service revisions.
+    if (entry.method === "apt.install" || entry.method === "workspace.rollback") {
       this.#child!.stdin.write(entry.line);
       return;
     }
@@ -1176,6 +1245,7 @@ export class SSHConnection {
               "project.status",
               "project.inspect",
               ...releaseMethods,
+              "workspace.verify",
               "service.install",
               "service.control",
               "project.begin",

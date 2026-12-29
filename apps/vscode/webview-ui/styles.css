@@ -636,6 +636,20 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
   display: grid; gap: 5px; grid-template-columns: minmax(0, 1fr);
   padding: 10px var(--inset); border-bottom: 1px solid var(--line);
 }
+.workspace-releases {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px;
+  padding-block: 9px 3px; border-top: 1px solid var(--line);
+}
+.workspace-releases .muted, .workspace-releases .warning { font-size: .94em; }
+.workspace-releases .warning { flex: 1 1 22em; }
+.workspace-versions { overflow-x: auto; }
+.workspace-versions table { width: 100%; border-collapse: collapse; text-align: start; }
+.workspace-versions th, .workspace-versions td {
+  text-align: start; white-space: nowrap; padding: 4px 9px; border-bottom: 1px solid var(--line);
+}
+.workspace-versions thead th { font-weight: 500; font-size: .94em; color: var(--muted); }
+.workspace-versions tbody th { font-weight: 600; }
+.workspace-versions tbody tr:hover { background: var(--hover); }
 .service-group .row > :first-child { font-size: 1em; gap: 5px 14px; }
 .service-group > .muted, .service-check .muted { font-size: .94em; }
 .service-group ol {

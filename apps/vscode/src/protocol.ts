@@ -364,13 +364,32 @@ export type ServiceMessage =
       key: string;
       action: ServiceControl["action"] | "refresh" | "logs" | "clearLogs";
     };
-export type OrchestrationMessage = { type: "orchestrationAction"; action: "start" | "stop" };
+export const orchestrationActions = [
+  "start",
+  "stop",
+  "check",
+  "checkpoint",
+  "previewRollback",
+  "rollback",
+] as const;
+export type OrchestrationMessage = {
+  type: "orchestrationAction";
+  action: (typeof orchestrationActions)[number];
+};
+export type CheckpointView = {
+  createdAt: number;
+  members: { key: string; releaseId: string; lockDigest: string | null }[];
+};
 export type OrchestrationView = {
   order: string[];
   busy?: OrchestrationMessage["action"];
   current?: string;
   startBlocked?: string;
   stopBlocked?: string;
+  checkpoint?: CheckpointView;
+  checkpointBlocked?: string;
+  rollbackBlocked?: string;
+  preview?: boolean;
   error?: string;
   message?: string;
 };

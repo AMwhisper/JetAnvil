@@ -1,9 +1,13 @@
 import { stub, setup, prelude, session, profile } from "./ssh-peer.ts";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { getEventListeners } from "node:events";
 import {
   linkSync,
   mkdirSync,
+  mkdtempSync,
+  rmSync,
   symlinkSync,
   truncateSync,
   existsSync,
@@ -11,6 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import {
@@ -64,6 +69,76 @@ it("accepts only one profile with a single OpenSSH destination and a trusted abs
   ])
     expect(() => validateSSHProfile(bad)).toThrow();
   expect(() => new SSHConnection("relative", profile)).toThrow(/absolute/);
+});
+
+it("restricts a jump to one trusted destination and an OpenSSH proxy-safe config path", () => {
+  const host = "robot@edge";
+  for (const jumpHost of ["relay", "operator@control-box", "192.0.2.8", "user@relay.example"]) {
+    const route = { host, jumpHost, configFile: "/home/operator/.ssh/router_1+2" };
+    expect(validateSSHProfile(route)).toEqual(route);
+  }
+  for (const jumpHost of [
+    null,
+    0,
+    "",
+    "none",
+    "NONE",
+    "user@none",
+    "a,b",
+    "a:22",
+    "a b",
+    "-F",
+    "user@-F",
+    "user@@relay",
+    "host\n",
+    "host\0",
+    "a;command",
+    "ssh://relay",
+    "%h",
+    "a|b",
+  ])
+    expect(() => validateSSHProfile({ host, jumpHost })).toThrow(/jump host/);
+  for (const configFile of ["/trusted config", "/ssh/a;b", "/ssh/$PATH", "/ssh/%h", "/ssh/'a'", "/ssh/a|b"]) {
+    expect(validateSSHProfile({ host, configFile })).toEqual({ host, configFile });
+    expect(() => validateSSHProfile({ host, configFile, jumpHost: "relay" })).toThrow(/config path/);
+  }
+});
+
+it("uses the explicit jump for control and dedicated channels while suppressing configuration-only jumps", async () => {
+  const { dir } = setup();
+  const temp = mkdtempSync(join(tmpdir(), "jetanvil-ssh-"));
+  const configFile = join(temp, "config");
+  const direct = { host: "robot@edge", port: 2222, configFile };
+  const routed = { ...direct, jumpHost: "gate@relay" };
+  const a = new SSHConnection(dir, direct);
+  const b = new SSHConnection(dir, routed);
+  try {
+    writeFileSync(configFile, "Host edge\n  HostName 192.0.2.123\n  ProxyJump implicit\n");
+    await a.connect();
+    await b.connect();
+    await b.openMonitor();
+    expect(stub).toHaveBeenCalledTimes(3);
+    for (const [index, [, args]] of stub.mock.calls.entries()) {
+      // Evaluate only our generated argv and temporary config. -G prints and exits without connecting.
+      const { stdout: config } = await promisify(execFile)("/usr/bin/ssh", ["-G", ...args.slice(0, -1)], {
+        encoding: "utf8",
+      });
+      expect(config).toMatch(/^hostname 192\.0\.2\.123$/m);
+      expect(config).toMatch(/^port 2222$/m);
+      expect(config).not.toMatch(/^proxycommand /m);
+      if (index === 0) {
+        expect(args).not.toContain("-J");
+        expect(config).not.toMatch(/^proxyjump /m);
+      } else {
+        expect(args.slice(0, 3)).toEqual(["-T", "-J", routed.jumpHost]);
+        expect(args.indexOf("ProxyCommand=none")).toBeGreaterThan(2);
+        expect(config).toMatch(/^proxyjump gate@relay$/m);
+      }
+    }
+  } finally {
+    await Promise.all([a.close(), b.close()]);
+    rmSync(temp, { recursive: true, force: true });
+  }
 });
 
 it("starts one direct, strictly verified OpenSSH channel for discovery, inspection and workspace verification", async () => {

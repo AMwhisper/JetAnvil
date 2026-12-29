@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createServer, type Server, type Socket } from "node:net";
-import { sshOptions, validateSSHProfile, type SSHProfile } from "./ssh.ts";
+import { sshDestination, validateSSHProfile, type SSHProfile } from "./ssh.ts";
 
 const loopback = "127.0.0.1";
 const maxListeners = 8;
@@ -91,16 +91,7 @@ export class PortForwards {
     const { HOME, SSH_AUTH_SOCK } = process.env;
     const child = spawn(
       "/usr/bin/ssh",
-      [
-        "-T",
-        "-W",
-        loopback + ":" + port.remotePort,
-        ...sshOptions.flatMap((option) => ["-o", option]),
-        ...(profile.configFile ? ["-F", profile.configFile] : []),
-        ...(profile.port ? ["-p", String(profile.port)] : []),
-        "--",
-        profile.host,
-      ],
+      ["-T", "-W", loopback + ":" + port.remotePort, ...sshDestination(profile)],
       {
         shell: false,
         cwd: "/",

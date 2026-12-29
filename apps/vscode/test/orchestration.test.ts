@@ -207,3 +207,119 @@ it("updates the check time without expiring controls until a real health transit
   change(upstream, { health: { state: "degraded", checkedAt: 600, failures: 1 } });
   expect(await service.read({ serviceStatus }, abort.signal)).toBe(true);
 });
+
+function checkpointFixture() {
+  const f = fixture();
+  const store = new Map<string, unknown>();
+  const memory = {
+    get: (key: string) => store.get(key),
+    update: async (key: string, value: unknown) => {
+      store.set(key, structuredClone(value));
+    },
+  } as Pick<import("vscode").Memento, "get" | "update">;
+  const { checkpoint } = f.group;
+  checkpoint.bind("host-a", memory);
+  for (const step of f.group.steps) f.services.get(step.key)!.view.status = f.update(step.key, true);
+  const rows = () =>
+    f.rows().map((r) => ({ ...r, integrity: "verified" as const, releaseId: r.service!.status!.releaseId! }));
+  const pins = f.group.steps.map((s, i) => ({
+    ...s.target,
+    releaseId: "c".repeat(64),
+    lockDigest: null,
+    definition: (i ? "1" : "2").repeat(64),
+  }));
+  return { ...f, rows, checkpoint, memory, pins, store };
+}
+
+it("saves only a complete healthy set and scopes saved pins to host, profile and membership", async () => {
+  const { checkpoint, rows, pins, memory, store } = checkpointFixture();
+  expect(checkpoint.prepare(rows(), "checkpoint")).toHaveLength(2);
+  expect(checkpoint.prepare(rows().slice(1), "checkpoint")).toBeUndefined();
+  for (const patch of [{ releaseId: "e".repeat(64) }, { busy: true }, { integrity: "changed" }])
+    expect(
+      checkpoint.prepare([{ ...rows()[0]!, ...patch } as ExplorerRow, rows()[1]!], "checkpoint"),
+    ).toBeUndefined();
+  await checkpoint.save(pins);
+  expect(checkpoint.view(rows()).checkpoint?.members).toHaveLength(2);
+  expect(checkpoint.prepare(rows(), "previewRollback")).toBeUndefined();
+  checkpoint.bind("host-b", memory);
+  expect(checkpoint.view(rows()).checkpoint).toBeUndefined();
+  const other = serviceGroup({ ...catalog, plan: { ...catalog.plan, profile: "other" } })!.checkpoint;
+  other.bind("host-a", memory);
+  expect(other.view(rows()).checkpoint).toBeUndefined();
+  const reload = serviceGroup(catalog)!.checkpoint;
+  reload.bind("host-a", memory);
+  expect(reload.view(rows()).checkpoint?.members[0]?.releaseId).toBe(pins[0]!.releaseId);
+  // Corrupt local state cannot redirect a service to an arbitrary directory.
+  store.set([...store.keys()][0]!, {
+    createdAt: Date.now(),
+    members: pins.map((p) => ({ ...p, directory: "other" })),
+  });
+  reload.reset();
+  reload.bind("host-a", memory);
+  expect(reload.view(rows()).checkpoint).toBeUndefined();
+});
+
+it("binds the preview to exact service revisions, active states, release links and the connection", async () => {
+  const { checkpoint, pins, rows, memory } = checkpointFixture();
+  await checkpoint.save(pins);
+  const next = rows().map((row) => ({ ...row, releaseId: "d".repeat(64) }));
+  const selected = checkpoint.prepare(next, "previewRollback")!;
+  expect(selected[0]).toMatchObject({
+    expectedCurrent: "d".repeat(64),
+    releaseId: "c".repeat(64),
+    definition: pins[0]!.definition,
+  });
+  expect(checkpoint.prepare(next, "rollback")).toBeUndefined();
+  checkpoint.approve(selected);
+  expect(checkpoint.prepare(next, "rollback")).toEqual(selected);
+  expect(JSON.stringify(checkpoint.view(next))).not.toContain(pins[0]!.definition);
+  for (const patch of [{ revision: "b".repeat(64) }, { state: "inactive" as const }]) {
+    checkpoint.approve(selected);
+    const changed = next.map((row) => ({
+      ...row,
+      service: { ...row.service, status: { ...row.service!.status!, ...patch } },
+    }));
+    expect(checkpoint.view(changed).preview).toBe(false);
+    expect(checkpoint.prepare(next, "rollback")).toBeUndefined();
+  }
+  checkpoint.approve(selected);
+  expect(checkpoint.prepare(rows(), "rollback")).toBeUndefined();
+  checkpoint.reset();
+  checkpoint.bind("host-a", memory);
+  expect(checkpoint.prepare(next, "rollback")).toBeUndefined();
+});
+
+it("reports health for the whole group without starting a stopped member", async () => {
+  const { group, services, controlService, serviceStatus, update, downstream, abort } = checkpointFixture();
+  const check = () =>
+    group.check(
+      (key) => services.get(key),
+      { serviceStatus, controlService },
+      abort.signal,
+      vi.fn(),
+      vi.fn(),
+    );
+  expect(await check()).toEqual({ action: "check", healthy: true });
+  update(downstream, false);
+  expect(await check()).toEqual({ action: "check", healthy: false });
+  expect(group.progress.message).toMatch(/reader.*stopped/);
+  expect(controlService).not.toHaveBeenCalled();
+  expect(serviceStatus).toHaveBeenCalledTimes(4);
+});
+
+it.each(["check", "checkpoint", "previewRollback", "rollback"])(
+  "accepts only the scoped %s intent",
+  (action) => {
+    const raw = {
+      type: "orchestrationAction",
+      action,
+      revision: 8,
+      members: ["untrusted"],
+      releaseId: "f".repeat(64),
+      approved: true,
+    };
+    expect(parseMessage(raw, 8)).toEqual({ type: "orchestrationAction", action });
+    expect(parseMessage(raw, 9)).toBeUndefined();
+  },
+);

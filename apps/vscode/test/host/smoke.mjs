@@ -72,6 +72,7 @@ async function prepareSmoke() {
   const builds = ros2 || process.env.JETANVIL_BUILD_TEST === "1";
   const echoPort = Number(process.env.JETANVIL_FILE_ECHO) || undefined;
   const diagnostics = process.env.JETANVIL_DIAGNOSTIC_TEST === "1";
+  const workspaceRollback = process.env.JETANVIL_WORKSPACE_ROLLBACK_TEST === "1";
   const groupPort = services && Number(process.env.JETANVIL_GROUP_PORT);
   const processes = !!process.env.JETANVIL_PROCESS_TEST;
   if (projects) {
@@ -107,6 +108,11 @@ async function prepareSmoke() {
       copyFileSync(new URL("./remote-files.cjs", import.meta.url), dir("driver/remote-files.cjs"));
     if (diagnostics)
       copyFileSync(new URL("./diagnostics.cjs", import.meta.url), dir("driver/diagnostics.cjs"));
+    if (workspaceRollback)
+      copyFileSync(
+        new URL("./workspace-rollback.cjs", import.meta.url),
+        dir("driver/workspace-rollback.cjs"),
+      );
     if (groupPort)
       copyFileSync(new URL("./orchestration.cjs", import.meta.url), dir("driver/orchestration.cjs"));
     if (services) copyFileSync(new URL("./services.cjs", import.meta.url), dir("driver/services.cjs"));
@@ -148,6 +154,7 @@ async function prepareSmoke() {
     services: !!services,
     echoPort,
     diagnostics,
+    workspaceRollback,
     groupPort,
     processes,
     ssh: !!sshConfig,

@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { expect, it, vi, beforeEach } from "vitest";
@@ -74,6 +76,26 @@ it("owns only loopback listeners and independent stdio channels with the authent
   expect(server.listening).toBe(false);
   expect(manager.ports).toEqual([]);
   await expect(manager.start(9090, 8080)).rejects.toThrow(/closed/);
+});
+
+it("uses the same explicit jump and forwarding policy for each stdio channel", async () => {
+  const manager = new PortForwards({ ...profile, jumpHost: "operator@relay", configFile: "/dev/null" });
+  await manager.start(9090, 8080);
+  try {
+    const server = listen.mock.results[0]!.value as Server;
+    server.emit("connection", client());
+    const [, args, options] = spawn.mock.calls[0]!;
+    expect(args.slice(0, 5)).toEqual(["-T", "-W", "127.0.0.1:8080", "-J", "operator@relay"]);
+    expect(args.indexOf("ProxyCommand=none")).toBeGreaterThan(4);
+    expect(options.shell).toBe(false);
+    const { stdout: config } = await promisify(execFile)("/usr/bin/ssh", ["-G", ...args], {
+      encoding: "utf8",
+    });
+    expect(config).toMatch(/^proxyjump operator@relay$/m);
+    expect(config).toMatch(/^clearallforwardings yes$/m);
+  } finally {
+    await manager.close();
+  }
 });
 
 it("rejects malformed values, duplicate listeners and requests beyond the per-device limits", async () => {

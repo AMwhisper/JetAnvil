@@ -16,7 +16,7 @@
 
 ## 管理服务与版本
 
-从 0.2.26 起，选用配置了 `services` 的工作区 Profile 后，**Service orchestration** 显示启动顺序和健康状态。点成员可查看实际安装的检查策略与日志。**Start group** 等待上游通过检查，**Stop group** 逆序停止。参见[服务编排与健康检查](orchestration.md)。
+从 0.2.26 起，选用配置了 `services` 的工作区 Profile 后，**Workspace orchestration** 显示启动顺序和健康状态。点成员可查看实际安装的检查策略与日志。**Start group** 等待上游通过检查，**Stop group** 逆序停止。从 0.2.34 起，**Check health** 重新读取所有服务状态，**Save checkpoint** 保存一组健康版本，**Preview rollback** 对照当前部署、服务版本和检查点。参见[服务编排与健康检查](orchestration.md)与[工作区联合回滚](workspace-rollback.md)。
 
 从 0.2.27 起，**Service alerts** 汇总当前设备各成员的异常，点击告警可定位到对应工程。**Acknowledge alert** 标记当前告警已读。展开 **Health timeline** 可查看最近 16 条状态或原因变化。参见[应用健康检查与故障诊断](diagnostics.md)。
 

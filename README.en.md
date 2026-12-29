@@ -4,14 +4,15 @@
 
 **JetAnvil is an open-source remote development platform for NVIDIA Jetson.** From VS Code on an Ubuntu workstation, inspect device dependencies, build projects, deploy changed files over SSH and debug Python and C++ side by side. Run projects in separate terminals or as systemd user services. Python scripts and prebuilt programs can run without an AI model.
 
-**Current release · VS Code extension 0.2.33 · Roadmap P2.31 Native Remote Debugging**
+**Current release · VS Code extension 0.2.34 · Roadmap P2.32 Workspace Orchestration**
 
-[Offline installation](#try-the-vs-code-extension-offline) · [Native debugging](#debug-two-projects-in-the-editor) · [Check JetPack compatibility](#check-jetpack-compatibility) · [APT](#manage-shared-apt-packages) · [ROS 2](#build-and-share-ros-2-interfaces) · [Builds](#build-and-deploy-projects) · [Files and ports](#browse-remote-files-and-forward-ports) · [Application diagnostics](#diagnose-application-faults) · [Service orchestration](#orchestrate-services-and-check-health) · [Background services](#run-a-background-service) · [Deployment history](#restore-a-deployment) · [Python locks](#lock-update-and-roll-back-python-environments) · [Python environments](#isolate-python-dependencies) · [Device monitoring](#monitor-device-load-and-power) · [Device Explorer](#manage-projects-in-device-explorer) · [General software projects](#plan-a-project-without-an-ai-model) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
+[Offline installation](#try-the-vs-code-extension-offline) · [Workspace rollback](#roll-back-a-workspace) · [Native debugging](#debug-two-projects-in-the-editor) · [Check JetPack compatibility](#check-jetpack-compatibility) · [APT](#manage-shared-apt-packages) · [ROS 2](#build-and-share-ros-2-interfaces) · [Builds](#build-and-deploy-projects) · [Files and ports](#browse-remote-files-and-forward-ports) · [Application diagnostics](#diagnose-application-faults) · [Service orchestration](#orchestrate-services-and-check-health) · [Background services](#run-a-background-service) · [Deployment history](#restore-a-deployment) · [Python locks](#lock-update-and-roll-back-python-environments) · [Python environments](#isolate-python-dependencies) · [Device monitoring](#monitor-device-load-and-power) · [Device Explorer](#manage-projects-in-device-explorer) · [General software projects](#plan-a-project-without-an-ai-model) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
 
 ## Choose an example
 
 | Goal | Start here | Requirements |
 | --- | --- | --- |
+| Restore two dependent services together | [Save and restore a healthy set](#roll-back-a-workspace) | One SSH host with systemd user services and retained releases and environments |
 | Find a JetPack release for two projects | [Check JetPack compatibility](#check-jetpack-compatibility) | Try the Orin Nano 8GB sample offline on a workstation |
 | Check shared system packages and version conflicts | [Manage shared APT packages](#manage-shared-apt-packages) | Offline for constraints, Debian or Ubuntu over SSH for installed versions |
 | Use the same ROS 2 message in two projects | [Build and share ROS 2 interfaces](#build-and-share-ros-2-interfaces) | Compatible ROS 2 Humble installations on both hosts, plus colcon, ament, rosidl, CMake and Python packaging tools on the extension host |
@@ -30,7 +31,7 @@
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in 0.2.33 |
+| Goal | Available in 0.2.34 |
 | --- | --- |
 | Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
 | Check a workspace | Select project environments by profile and verify UUIDs, interface bindings, target constraints and file selections |
@@ -42,6 +43,7 @@ For a new project, define the files, destination and entry point in `jetanvil.ya
 | Manage projects on one device | Compare deployed and running releases in **Device Explorer**, inspect PIDs and logs, and switch between application, debugger and Bash terminals |
 | Monitor a device | Track CPU and GPU usage, memory, temperature, CPU and GPU clocks and power across the last 60 samples, even when no application or inference task is running |
 | Manage files and ports | Browse a release and its shared folder, verify transfers with SHA-256 and forward local TCP ports over SSH |
+| Orchestrate a workspace | Start services in dependency order, check group health and restore a set of releases and pinned Python environments together |
 | Diagnose application faults | Validate an HTTP response or track progress from the main process. Inspect failure causes, acknowledge alerts and review recovery events after reconnecting |
 | Orchestrate services | Declare dependencies and checks per profile. Start in readiness order, stop in reverse, and track health and automatic recovery on the device |
 | Manage background services | Pin a deployment and Python lock per project and environment, configure autostart and crash recovery, reconnect to inspect persistent logs or control individual services |
@@ -111,8 +113,8 @@ Projects that declare only capabilities support configuration checks and depende
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. To build from source, use Node.js 24 or 26 and run `npm ci` and `npm run vsix` from the repository root. Git does not include the generated `dist/` directory. If you already have the VSIX, use **Extensions → … → Install from VSIX…** or verify and install it from the command line.
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.33.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.33.vsix
+(cd dist && sha256sum -c jetanvil-0.2.34.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.34.vsix
 ```
 
 ### Run and debug projects in VS Code terminals
@@ -201,10 +203,20 @@ Start `clock` on a local port, then launch `reader` when the clock is ready. The
 
 1. In a trusted window with this checkout open, run **JetAnvil: Open JetAnvil Workspace** and select [examples/orchestration/jetanvil.workspace.yaml](examples/orchestration/jetanvil.workspace.yaml). Connect to an SSH account with a systemd user session. Reserve `127.0.0.1:18765` on the target for this example.
 2. Open `clock` first, then `reader`. For each project, choose **Preview changes → Deploy Files**, then **Device Explorer → Background service → On failure → Install service**. Leave both stopped until both are installed.
-3. Review the order under **Service orchestration** and confirm **Start group**. When both services are **Healthy**, select `reader` and open **View service logs** to see clock samples. **Stop group** stops `reader` before `clock`. Remove the services in the same order.
+3. Review the order under **Workspace orchestration** and confirm **Start group**. When both services are **Healthy**, select `reader` and open **View service logs** to see clock samples. **Stop group** stops `reader` before `clock`. Remove the services in the same order.
 4. Declare health checks and `dependsOn` under `profiles.<profile>.services` in your workspace. Unlisted projects stay independent. The device checks the process, loopback TCP port, local HTTP endpoint or main-process heartbeat as configured. Consecutive failures trigger the installed recovery policy. A TCP check only confirms that the port accepts connections. It cannot identify the listener or validate the application protocol.
 
 Checks run with the installed services. See [background services](#run-a-background-service) for the conditions for continued operation after SSH disconnects. After editing a check or dependency, stop the service and confirm **Update service** to apply the new policy. See [orchestration and troubleshooting](docs/vscode/orchestration.md).
+
+### Roll back a workspace
+
+Continue with `clock` and `reader` above. If both new releases start but use incompatible protocols, you can return to a pair you have tested together.
+
+1. Choose **Device Explorer → Workspace orchestration → Check health**. Confirm that both services are **Healthy** and each runs its deployed release. Test an application request, then choose **Save checkpoint** and confirm the list.
+2. Keep the old releases and their Python environments on the device. Stop the group, deploy each new release, choose **Update service** for each and select **Start group**. Keep the original checkpoint until you have tested the new pair.
+3. To restore the pair, select **Preview rollback**. Compare **Deployed**, **Service**, **Checkpoint** and **Python lock**. Allow for downtime before confirming **Roll back workspace**. The device stops consumers first, switches releases and starts all members in dependency order, including previously stopped services. Each must pass its health check.
+
+Each VS Code workspace keeps one checkpoint per SSH destination, profile and service group. If the switch fails, the Runner attempts to restore the previous releases and running set. After a disconnect, reconnect and check the outcome before retrying. Local sources, `jetanvil.lock`, databases, shared files and APT packages are outside the rollback. See [recovery details](docs/vscode/workspace-rollback.md) and [single-hop SSH settings](docs/vscode/ssh.md#通过跳板机连接).
 
 ### Run a background service
 
@@ -362,7 +374,7 @@ Select **Change input → Release packages installed** and choose **Run + Verify
 
 ## Roadmap
 
-The table uses roadmap IDs. Install by extension version. Earlier milestones [0.2.26](docs/vscode/orchestration.md) and [0.2.27](docs/vscode/diagnostics.md) delivered service ordering and application health checks. These capabilities remain available and cover part of the work planned for P2.32.
+The table uses roadmap IDs. Install by extension version. Earlier milestones [0.2.26](docs/vscode/orchestration.md) and [0.2.27](docs/vscode/diagnostics.md) delivered service ordering and application health checks. P2.32 adds group health checks, checkpoints and coordinated rollback.
 
 | ID | Milestone | Scope | Status |
 | --- | --- | --- | --- |
@@ -373,8 +385,8 @@ The table uses roadmap IDs. Install by extension version. Earlier milestones [0.
 | P2.29 | Native Dependency Management | APT, system dependencies and conflict protection | 0.2.31 |
 | P2.30 | Registry Expansion | Match devices and shared dependencies across JetPack releases | 0.2.32 |
 | P2.31 | Native Remote Debugging | Native Python and C++ debugging in VS Code | 0.2.33 |
-| P2.32 | Workspace Orchestration | Coordinated startup, health checks and multi-project rollback | Next, partially implemented |
-| P2.33 | Remote Desktop & Application Access | Remote desktops and graphical application access | Planned |
+| P2.32 | Workspace Orchestration | Coordinated startup, health checks and multi-project rollback | 0.2.34 |
+| P2.33 | Remote Desktop & Application Access | Remote desktops and graphical application access | Next |
 | P2.34 | Container Deployment | Docker, Compose and container isolation | Planned |
 | P2.35 | Universal AI Runtime | Model formats and inference backend adapters | Planned |
 | P2.36 | Stability & Release Preparation | Reliability, resource cleanup, setup wizard and release preparation | Planned |
@@ -500,6 +512,7 @@ Use an Ubuntu graphical session with desktop VS Code, the OpenSSH client and `py
 
 | Command | What it checks |
 | --- | --- |
+| `npm run vscode:workspace-rollback` | Exercise health checkpoints, reconnects, drift detection, recovery from a failed start and coordinated release and Python rollback with two temporary systemd user services |
 | `npm run vscode:debug` | Build a C++ probe, hit Python and C++ breakpoints together, step, inspect locals, restart and stop independently and verify adapter cleanup |
 | `npm run vscode:registry` | Check Ubuntu host rejection, simulated 6.0 GA and 6.2.1, conflicting or missing dependencies, a target change after preview and two deployments |
 | `npm run vscode:apt` | Use a [private APT root](docs/vscode/apt.md#工作站验收) to check shared constraints, read-only policy, stale approvals, indirect packages and automatic preparation before deployment. Requires `dpkg-dev` and an unprivileged account |
@@ -514,7 +527,7 @@ Use an Ubuntu graphical session with desktop VS Code, the OpenSSH client and `py
 | `npm run vscode:projects` | Managed and custom directories, incremental publishing, digest verification and reconnects |
 | `npm run vscode:ssh-smoke` | SSH host key checks, device discovery, simulated v1 builds and inference, and workspace regression tests |
 
-Append `-- /path/to/project-a /path/to/project-b` to any of the first ten commands to use temporary copies of two trusted projects. **`vscode:ros2` runs Python packaging code from the first project and colcon build scripts from the second workspace.** It then starts temporary diagnostic programs. **`vscode:builds` executes the first project’s Python packaging code and the second project’s CMake rules.** Use a package at the first root and a single CMake package at the second root or under `src/`. See [test requirements](docs/vscode/builds.md#工作站验收). The diagnostics and orchestration tests run [two diagnostic processes](apps/vscode/test/host/orchestration-probe.py). The service test runs a [service probe](apps/vscode/test/host/service-probe.py). The process test runs a [diagnostic script](apps/vscode/test/host/probe.py). It compiles the original Python files to check syntax without importing or running the applications. Test actual entry points and peripherals separately on the intended host.
+Append `-- /path/to/project-a /path/to/project-b` to any command in the table except `vscode:ssh-smoke` to use temporary copies of two trusted projects. **`vscode:ros2` runs Python packaging code from the first project and colcon build scripts from the second workspace.** It then starts temporary diagnostic programs. **`vscode:builds` executes the first project’s Python packaging code and the second project’s CMake rules.** Use a package at the first root and a single CMake package at the second root or under `src/`. See [test requirements](docs/vscode/builds.md#工作站验收). The diagnostics and orchestration tests run [two diagnostic processes](apps/vscode/test/host/orchestration-probe.py). The service test runs a [service probe](apps/vscode/test/host/service-probe.py). The process test runs a [diagnostic script](apps/vscode/test/host/probe.py). It compiles the original Python files to check syntax without importing or running the applications. Test actual entry points and peripherals separately on the intended host.
 
 ## Documentation
 
@@ -546,6 +559,7 @@ Start with the [VS Code user guide](apps/vscode/README.md) in English. Most desi
 | [P2.19 remote terminals and processes](docs/vscode/processes.md) | Project terminals, start, stop, manual restart, Python debugging and multi-project loopback tests |
 | [P2.20 Device Explorer](docs/vscode/explorer.md) | Manage projects on one host, check integrity and running releases, pin logs and switch terminals |
 | [P2.23 dependency locking and rollback](docs/vscode/python-lock.md) | Wheel hashes, frozen policy, update previews, verified rollback and troubleshooting |
+| [0.2.34 workspace orchestration](docs/vscode/workspace-rollback.md) · [Two-service example](examples/orchestration/jetanvil.workspace.yaml) | Health checkpoints, version comparison, coordinated rollback and failure recovery |
 | [0.2.33 native debugging](docs/vscode/debug.md) · [Two-project example](examples/debug/jetanvil.workspace.yaml) | SSH adapter sessions, source mapping and troubleshooting |
 | [0.2.32 JetPack compatibility](docs/vscode/jetpack.md) · [Registry sources](docs/registry/compatibility.md) | Device matching, shared SDK constraints and offline reproduction |
 | [0.2.31 native dependencies](docs/vscode/apt.md) | APT constraints, simulation, installation, conflict protection and isolated tests |

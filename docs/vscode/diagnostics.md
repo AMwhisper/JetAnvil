@@ -12,7 +12,7 @@
 | [reader](../../examples/diagnostics/reader/reader.py) | 等待 `clock` 就绪，每次读取并解析时间后间隔约 1 秒再试 | 仅在读取成功时发送心跳。最近一次有效心跳允许距今 5 秒 |
 
 1. 在受信任的 VS Code 窗口打开本仓库，执行 **JetAnvil: Open JetAnvil Workspace**，选择 `examples/diagnostics/jetanvil.workspace.yaml`。通过 **Connect via SSH** 连接目标。端口 18766 应由样例独占。若要更换，同步修改两个工程的 `runtime.args` 和工作区的 `clock.health.port`。
-2. 在 **Device Explorer → Service orchestration** 选择 `clock`，用 **Open project** 切换工程。确认 **Preview changes** 只选中 `clock.py`，核对设备和目录，执行 **Deploy Files**。回到设备页，在 **Background service** 选择 **On failure** 并确认 **Install service**，暂时保持停止。
+2. 在 **Device Explorer → Workspace orchestration** 选择 `clock`，用 **Open project** 切换工程。确认 **Preview changes** 只选中 `clock.py`，核对设备和目录，执行 **Deploy Files**。回到设备页，在 **Background service** 选择 **On failure** 并确认 **Install service**，暂时保持停止。
 3. 对 `reader` 重复发布和安装，核对入口为 `reader.py`，检查类型为 **Heartbeat**。使用 **Start group**，等待两个成员都为 **Healthy**。在 `reader` 中用 **View service logs** 确认出现 `Clock sample`。示例只在首次成功、恢复和约每分钟记录一次时间。
 4. 记录两个服务各自的 **Supervisor PID** 和 **Restarts**。完成以下实验后，先清理自己创建的故障标记，再用 **Stop group** 停止。若要卸载，先移除 `reader`，再移除 `clock`。本实验不需要启用自启动或修改账号的 lingering。
 

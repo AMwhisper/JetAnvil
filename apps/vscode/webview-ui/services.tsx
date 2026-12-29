@@ -252,7 +252,9 @@ export function BackgroundService({
       {message && <div role="status">{message}</div>}
       {status && !status.available && (
         <div className="muted">
-          The systemd user manager is unavailable. Check the SSH account's login session.
+          The systemd user manager is unavailable. Run <code>systemctl --user show</code> as the SSH account.
+          If the user bus is missing, check the login session with the host administrator. File deployment and
+          interactive terminals can still be used independently.
         </div>
       )}
       {mismatch && (
