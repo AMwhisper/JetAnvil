@@ -15,6 +15,15 @@ JetAnvil 0.2.18 可以把一组经过选择和校验的文件发布到一台 SSH
 5. 点 **Deploy Files** 并在 VS Code 的确认列表中复核实际主机、目录和数量。选 **Cancel** 可放弃，选 **Deploy Files** 才写入。上传期间可取消。收到 **Files deployed** 后再次预览，应显示 **Up to date**。在命令面板也可以执行 **JetAnvil: Preview Project Deployment** 和 **JetAnvil: Deploy Project Files**。
 6. 保持当前 SSH 连接，切换到 `metrics`。使用另一个专属目录重复上述操作。重新选中 `dashboard` 后需要重新预览。两个工程各自选择何时发布，接口关联不触发联动发布。
 
+## 工程短路径
+
+从 0.2.38 起，Project v2 的发布同时在 SSH 账号的 `~/JetAnvil/` 中创建软链接，指向该部署目录下的 `current`。发布、单工程回滚和工作区联合回滚共用这个指针。Runner 仍按发布 ID 校验文件，应用和工程 Shell 保持启动时的版本。
+
+- 默认名称取本机工程目录名。名称不适用时尝试工程名，再使用带简短工程 ID 的名称。非默认环境会追加环境名。打开 **Advanced → Project Link Name** 可更改该工作区中当前工程和环境的偏好。名称限 1–64 个 ASCII 字母、数字、点、下划线或连字符，须以字母或数字开头。清空后恢复默认。
+- 在 **Project Actions → Preview Changes** 核对计划。首次发布用 **Deploy Files**。仅需改名、修复或为旧版本补链时，选择 **Update Project Link**，保留现有发布版本且不上传文件。只改偏好或预览不会写入设备。改名仅清理同一部署中由 JetAnvil 创建且身份未变的旧链接。
+- 同一账号下名称需唯一。已有同名文件、目录或其他软链接时，请另选名称。请为 `~/JetAnvil` 保留由当前账号拥有的真实目录，不允许组或其他用户写入。**Deployment Directory** 改变版本存储根目录，原目录的链接仍然保留。新目录需使用空闲名称。
+- 打开 **Device → Remote Terminal**，运行 `ls -l ~/JetAnvil` 查看链接。部署或回滚后重新执行 `cd ~/JetAnvil/工程名` 进入当前版本。请在工作站编辑并发布源码，直接改写链接里的文件会影响版本校验。
+
 ## 目录和文件选择
 
 | 使用方式 | 配置或操作 | 当前文件树 |

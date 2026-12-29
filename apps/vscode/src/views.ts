@@ -225,7 +225,18 @@ function projectActions(state: ViewState, f: FoundationView) {
           delivery.error ?? "Compare the files before deploying or starting a session.",
         ),
       );
-      if (plan && !plan.current && !delivery.error) {
+      if (plan?.current && plan.linkPending && !delivery.error) {
+        rows.push(
+          item(
+            "projectDeploy",
+            "Update Project Link",
+            "link",
+            "~/JetAnvil/" + delivery.linkName,
+            "projectDeploy",
+            stamp,
+          ),
+        );
+      } else if (plan && !plan.current && !delivery.error) {
         const detail = [
           plan.needed.length + " to upload",
           plan.removed.length && plan.removed.length + " to omit",
@@ -293,11 +304,12 @@ function projectActions(state: ViewState, f: FoundationView) {
     rows.push(
       item(
         "shell",
-        "Remote Terminal",
+        "Project Shell",
         "terminal",
         shell?.status === "running" ? "Show" : "",
         "processShell",
         stamp,
+        "Open Bash in the verified release with this project's runtime environment.",
       ),
     );
   return rows;
@@ -352,6 +364,18 @@ function targetRows(state: ViewState) {
             )
           : item("connection", "Connect via SSH", "remote", state.ssh.host ?? "", "sshConnect"),
       );
+    if (state.ssh?.connected)
+      rows.push(
+        item(
+          "login",
+          "Remote Terminal",
+          "terminal",
+          "SSH",
+          "remoteTerminal",
+          stamp,
+          "Open a full SSH login shell in the account's home directory. No project environment is loaded.",
+        ),
+      );
     if (f.explorer) {
       const count = f.explorer.rows.length;
       rows.push(
@@ -395,6 +419,9 @@ function targetRows(state: ViewState) {
   if (state.discovery?.allowed) {
     if (state.ssh?.connected) {
       rows.push(item("ssh", "Disconnect SSH", "debug-disconnect", state.ssh.host ?? "", "sshDisconnect"));
+      rows.push(
+        item("login", "Remote Terminal", "terminal", "SSH", "remoteTerminal", [String(state.revision)]),
+      );
       if (state.ssh.workspace)
         rows.push(
           item(
@@ -632,6 +659,15 @@ function advancedRows(state: ViewState, f: FoundationView) {
         stamp,
         delivery.directory,
       ),
+      item(
+        "linkName",
+        "Project Link Name",
+        "link",
+        delivery.linkName ?? "",
+        "projectLinkName",
+        stamp,
+        "Choose a directory name under ~/JetAnvil/ for this project and environment.",
+      ),
     );
     const ros = delivery.ros;
     if (ros)
@@ -761,7 +797,7 @@ function transferLabel(progress: NonNullable<FoundationView["delivery"]>["progre
 function shortcut(state: ViewState, f: FoundationView) {
   const rows = projectActions(state, f);
   const actions = [
-    ["projectDeploy", "$(cloud-upload) Deploy"],
+    ["projectDeploy", f.delivery?.plan?.current ? "$(link) Update Link" : "$(cloud-upload) Deploy"],
     ["start", "$(play) Start"],
     ["focus", f.process?.app?.native ? "$(debug-alt) Show" : "$(terminal) Show"],
     ["projectPreview", "$(diff) Preview"],

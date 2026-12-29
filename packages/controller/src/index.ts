@@ -6,6 +6,7 @@ export { localRehearsal } from "./rehearsal.ts";
 export { RunnerClient, type DeviceCandidate } from "./runner.ts";
 export {
   SSHConnection,
+  sshDestination,
   validateSSHProfile,
   type SSHProfile,
   type WorkspaceParams,

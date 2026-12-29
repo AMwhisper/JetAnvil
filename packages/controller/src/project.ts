@@ -40,13 +40,15 @@ type Status = {
   needed: number[];
   removed: string[];
   untracked?: true;
+  /** A link can need publication even when the existing release is current. */
+  linkPending?: true;
 };
-export type ProjectPlan = ProjectTarget &
-  Status & {
-    files: ProjectFile[];
-    binding?: DeploymentBinding;
-    uploaded?: number[];
-  };
+type ProjectSelection = ProjectTarget & {
+  files: ProjectFile[];
+  binding?: DeploymentBinding;
+  linkName?: string;
+};
+export type ProjectPlan = ProjectSelection & Status & { uploaded?: number[] };
 
 export const projectMethods = [
   "project.status",
@@ -65,6 +67,7 @@ export type ProjectOperation = {
   onProgress?: Progress;
   approved?: ProjectPlan;
   binding?: DeploymentBinding;
+  linkName?: string;
 };
 export type ProjectRequest = <T>(
   method: ProjectMethod,
@@ -198,17 +201,28 @@ export function checkFilePaths(paths: string[]) {
 
 function status(
   method: "project.status" | "project.begin" | "project.commit",
-  target: ProjectTarget,
-  files: ProjectFile[],
+  selection: ProjectSelection,
   value: unknown,
 ): Status & { token?: string } {
   const invalid = () => new Error("Unexpected SSH Runner project manifest response.");
-  if (!fields(value, ["directory", "current", "previous", "needed", "removed", "untracked", "token"]))
-    throw invalid();
-  const { directory, current, previous, needed, removed, untracked, token } = value;
-  const starts = method === "project.begin" && !current;
   if (
-    directory !== target.directory ||
+    !fields(value, [
+      "directory",
+      "current",
+      "previous",
+      "needed",
+      "removed",
+      "untracked",
+      "linkPending",
+      "token",
+    ])
+  )
+    throw invalid();
+  const { files, linkName } = selection;
+  const { directory, current, previous, needed, removed, untracked, linkPending, token } = value;
+  const starts = method === "project.begin" && (!current || linkPending === true);
+  if (
+    directory !== selection.directory ||
     typeof current !== "boolean" ||
     (previous !== null && !digest(previous)) ||
     !Array.isArray(needed) ||
@@ -218,6 +232,7 @@ function status(
     (current && (previous === null || needed.length || removed.length)) ||
     (previous === null && (needed.length !== files.length || removed.length)) ||
     ("untracked" in value && (untracked !== true || current || previous === null)) ||
+    ("linkPending" in value && (linkPending !== true || !linkName || method === "project.commit")) ||
     (method === "project.commit" && !current) ||
     (starts ? !id(token) : "token" in value)
   )
@@ -238,6 +253,7 @@ function status(
     needed,
     removed,
     ...(untracked === true ? { untracked } : {}),
+    ...(linkPending === true ? { linkPending } : {}),
     ...(starts && id(token) ? { token } : {}),
   };
 }
@@ -248,10 +264,15 @@ export async function transferProject(
   rpc: ProjectRequest,
   operation: ProjectOperation,
 ): Promise<ProjectPlan> {
-  const { root, signal, onProgress, approved, binding } = operation;
+  const { root, signal, onProgress, approved, binding, linkName } = operation;
   signal.throwIfAborted();
   verifyProjectRoot(root);
   const target = destination(operation.target);
+  if (
+    linkName !== undefined &&
+    (typeof linkName !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(linkName))
+  )
+    throw new Error("Invalid project link name. Choose a single directory name under ~/JetAnvil.");
   const sources = selectProjectSources(operation.sources);
   const saved = approved && previews.get(approved);
   if (approved) {
@@ -261,6 +282,7 @@ export async function transferProject(
       saved.client !== client ||
       !isDeepStrictEqual(saved.snapshot, approved) ||
       !isDeepStrictEqual(saved.snapshot.binding, binding) ||
+      saved.snapshot.linkName !== linkName ||
       !isDeepStrictEqual(saved.sources, sources) ||
       !isDeepStrictEqual(destination(saved.snapshot), target)
     )
@@ -281,7 +303,7 @@ export async function transferProject(
   }
   if (saved && !isDeepStrictEqual(files, saved.snapshot.files))
     throw new Error("Local project files changed. Preview again before deploying.");
-  const request = { ...target, files, ...(binding && { binding }) };
+  const request = { ...target, files, ...(binding && { binding }), ...(linkName && { linkName }) };
   if (Buffer.byteLength(JSON.stringify(request)) > maxManifestBytes)
     throw new Error("Project manifest exceeds 480 KiB. Select fewer files.");
   const verify = (done: boolean) => {
@@ -291,12 +313,7 @@ export async function transferProject(
   verify(false);
   await checkInputs(root, inputs, signal);
   if (!saved) {
-    const result = await rpc(
-      "project.status",
-      request,
-      (v) => status("project.status", target, files, v),
-      signal,
-    );
+    const result = await rpc("project.status", request, (v) => status("project.status", request, v), signal);
     verify(true);
     await checkInputs(root, inputs, signal);
     signal.throwIfAborted();
@@ -308,14 +325,21 @@ export async function transferProject(
   const { token, ...begin } = await rpc(
     "project.begin",
     request,
-    (v) => status("project.begin", target, files, v),
+    (v) => status("project.begin", request, v),
     signal,
   );
   const uploaded: number[] = [];
   try {
-    const { current, previous, needed, removed, untracked } = saved.snapshot;
+    const { current, previous, needed, removed, untracked, linkPending } = saved.snapshot;
     if (
-      !isDeepStrictEqual(begin, { current, previous, needed, removed, ...(untracked ? { untracked } : {}) })
+      !isDeepStrictEqual(begin, {
+        current,
+        previous,
+        needed,
+        removed,
+        ...(untracked && { untracked }),
+        ...(linkPending && { linkPending }),
+      })
     )
       throw new Error("Remote project changed. Preview the deployment again.");
     if (!token) {
@@ -359,8 +383,12 @@ export async function transferProject(
       "project.commit",
       { token },
       (v) => {
-        const active = status("project.commit", target, files, v);
-        if (active.previous === previous) throw new Error("SSH Runner returned the old project release.");
+        const active = status("project.commit", request, v);
+        // Link-only publication must not create a release or move the current pointer.
+        if (current && active.previous !== previous)
+          throw new Error("SSH Runner changed the project release during a link update.");
+        if (!current && active.previous === previous)
+          throw new Error("SSH Runner returned the old project release.");
         return active;
       },
       signal,
@@ -394,8 +422,17 @@ export class ProjectTransport {
     signal: AbortSignal,
     onProgress?: Progress,
     binding?: DeploymentBinding,
+    linkName?: string,
   ) {
-    return this.#client.transferProject({ root: this.#root, target, sources, signal, onProgress, binding });
+    return this.#client.transferProject({
+      root: this.#root,
+      target,
+      sources,
+      signal,
+      onProgress,
+      binding,
+      linkName,
+    });
   }
   sync(
     target: ProjectTarget,
@@ -404,6 +441,7 @@ export class ProjectTransport {
     signal: AbortSignal,
     onProgress?: Progress,
     binding?: DeploymentBinding,
+    linkName?: string,
   ) {
     if (!plan) return Promise.reject(new Error("Preview this project before deploying."));
     return this.#client.transferProject({
@@ -414,6 +452,7 @@ export class ProjectTransport {
       signal,
       onProgress,
       binding,
+      linkName,
     });
   }
 }

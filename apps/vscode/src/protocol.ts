@@ -198,6 +198,7 @@ export type RosView = {
 };
 
 export type ProjectDeliveryView = {
+  linkName?: string;
   ros?: RosView;
   build?: ProjectBuildView;
   directory: string;
@@ -207,6 +208,8 @@ export type ProjectDeliveryView = {
   error?: string;
   progress?: { phase: "hash" | "upload" | "verify"; path: string; bytes: number; total: number };
   plan?: {
+    linkPending?: true;
+    linkUpdated?: true;
     version?: { kind: "source" | "unlocked" | "locked"; lockDigest?: string; packages?: number };
     current: boolean;
     files: { path: string; size: number; sha256: string; executable: boolean }[];
@@ -652,7 +655,7 @@ export type ViewMessage =
   | { type: "sshReconnect" }
   | { type: "sshDisconnect" }
   | { type: "process"; action: ProcessAction }
-  | { type: "projectDirectory" | "projectBuild" | "projectPreview" | "projectDeploy" }
+  | { type: "projectDirectory" | "projectLinkName" | "projectBuild" | "projectPreview" | "projectDeploy" }
   | { type: "workspaceStatus" }
   | { type: "workspacePrepare" }
   | { type: "artifactSelect"; role: ArtifactRole }

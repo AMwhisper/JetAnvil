@@ -314,6 +314,7 @@ it("keeps local file navigation explicit and device tools separate from project 
   views.update(current);
   expect(rows("target").map((r) => r.label)).toEqual([
     "super-test",
+    "Remote Terminal",
     "Device Explorer",
     "Remote Files",
     "Port Forwarding",
@@ -321,7 +322,7 @@ it("keeps local file navigation explicit and device tools separate from project 
   expect(rows("target")[0]).toMatchObject({ description: "Connected", command: undefined });
   expect(
     rows("target")
-      .slice(2)
+      .slice(3)
       .map((r) => r.command?.arguments),
   ).toEqual([["1"], ["1"]]);
   expect(rows("project").map((r) => r.id)).toEqual(["member:autoaim", "member:comm", "entry"]);
@@ -333,6 +334,7 @@ it("keeps local file navigation explicit and device tools separate from project 
     "Workspace Profile",
     "File Selection",
     "Deployment Directory",
+    "Project Link Name",
     "Dependency Review",
     "Manage Remote Sessions",
   ]);
@@ -469,4 +471,26 @@ it("preserves standalone environment selection and exposes only the local Python
   expect(rows("project").some((r) => r.id === "entry")).toBe(false);
   expect(rows("target")).toEqual([]);
   expect(rows("tasks").map((r) => r.command?.command)).toEqual(["jetanvil.plan"]);
+});
+
+it("separates SSH login, a pending link update and the verified project shell", () => {
+  const { views, rows } = setup();
+  const { current, delivery } = workspaceState();
+  views.update(current);
+  expect(rows("target")[1]?.command).toMatchObject({ command: "jetanvil.remoteTerminal", arguments: ["1"] });
+  delivery.linkName = "Autoaim_2026";
+  delivery.plan = { ...confirmed, linkPending: true };
+  views.update(current);
+  expect(rows("tasks").find((r) => r.id === "projectDeploy")).toMatchObject({
+    label: "Update Project Link",
+    description: "~/JetAnvil/Autoaim_2026",
+    command: { command: "jetanvil.projectDeploy" },
+  });
+  expect(rows("tasks").find((r) => r.id === "shell")).toMatchObject({
+    label: "Project Shell",
+    command: { command: "jetanvil.processShell" },
+  });
+  expect(rows("tasks").some((r) => r.label === "Start")).toBe(true);
+  expect(rows("inspect").find((r) => r.id === "linkName")?.command?.command).toBe("jetanvil.projectLinkName");
+  expect(host.shortcut.text).toContain("Update Link");
 });

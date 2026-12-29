@@ -13,7 +13,9 @@ JetAnvil 0.2.19 在 VS Code 的原生终端中运行 Project v2 已发布的应�
 5. 点 **Restart** 并确认。观察 `counter` 会话 ID 变化、计数归零。切回 `clock`，点 **Show Project Terminal** 并按 Enter，运行时长应继续增长。可用 **JetAnvil: Manage Remote Sessions** 查看所有仍活跃的应用、调试器和 Shell，即使当前 Profile 未列出它们。
 6. 切回 `counter`，**Stop** 仅停止它的应用。在重新选择成员、切换环境或重连后，先用 **Preview changes** 确认 **Up to date**。选择 **Advanced → Debug with pdb** 可进入下方调试流程。
 
-**Project Actions → Remote Terminal** 在所选发布版本的文件根目录打开 Bash，无需 `runtime.entry`。它不加载用户的 Bash 启动脚本。可以用 `pwd -P` 检查实际发布目录。再次点击 **Remote Terminal** 聚焦已有 Shell，**Close shell** 结束它。Shell 和应用使用不同的终端，Shell 内的环境变量不会自动传给应用。Shell 具有该 SSH 账号的文件访问权限，发布目录不是安全沙箱。
+**Device → Remote Terminal** 打开设备账号的完整 SSH 登录会话。只要已连接，即使尚无任何发布也可以用。主机、端口、配置文件、跳板和主机密钥检查沿用当前连接。扩展不注入工程的 Python 或 ROS 2 环境。输入 `exit` 或关闭该终端即可退出，断开 SSH 也会关闭它。登录后可用 `cd ~/JetAnvil/clock` 进入[工程短路径](projects.md#工程短路径)。
+
+**Project Actions → Project Shell** 在所选发布版本的文件根目录打开独立 Bash，无需 `runtime.entry`。它加载工程环境，跳过用户的 Bash 启动脚本。再次点击 **Project Shell** 聚焦已有会话，**Close shell** 结束它。手动修改的环境变量不会自动传给应用。两种终端都有该 SSH 账号的文件访问权限。
 
 从 0.2.36 起，新开的 Bash 在第一行显示 SSH 主机、工程、环境、用户名和当前路径，第二行保留权限标记和输入空间。例子中的 `orin-lab` 是已选择的主机别名，`clock` 是工程名，`default` 是环境。运行 `cd /tmp` 后能看到路径更新。
 
@@ -22,7 +24,7 @@ JetAnvil 0.2.19 在 VS Code 的原生终端中运行 Project v2 已发布的应�
 $
 ```
 
-提示符只作用于交互 Shell。扩展不读取或修改设备上的 Bash 启动文件。显示的是当前真实工作目录，因此进入发布目录时会包含完整发布 ID。重新发布后，已有终端仍指向原来的版本。
+从 0.2.38 起，工程 Shell 在版本根目录显示 `.`，子目录显示 `./src`，离开后显示实际路径。用 `pwd -P` 可以确认完整的物理路径。重新发布或回滚后，已有工程终端仍指向原版本，关闭后重新核验再打开即可切换。
 
 ## Python 断点
 
@@ -67,13 +69,13 @@ debug:
 
 ## 发布与进程的关系
 
-同一 SSH 账号下，应用锁按工程 UUID 和环境区分。正常运行和调试共用一个位置，修改别名或部署目录不能绕过锁。每个终端都有独立的 SSH 连接和远端 PTY。启动后，终端标题显示工程、环境、模式和主机。展开 **Release** 可查看完整发布与会话 ID。PID 用于识别进程，停止操作只接受本会话的标识。
+同一 SSH 账号下，应用锁按工程 UUID 和环境区分。正常运行和调试共用一个位置，修改别名或部署目录不能绕过锁。每个终端都有独立的 SSH 连接和远端 PTY。工程终端标题显示工程、环境、模式和主机。设备登录终端标题为 `SSH · 主机`，不占用应用或工程 Shell 的位置。展开 **Release** 可查看完整发布与会话 ID。PID 用于识别进程，停止操作只接受本会话的标识。
 
 - 启动和重启都需确认。扩展重新读取配置、匹配工程成员、检查冻结锁、重新扫描源文件并和活动版本比较。Runner 复核清单、文件摘要、权限和目录后启动。若重启前的复核失败，旧进程保留。旧进程停止后若新入口启动失败，需排查后手动重试。
 - 回滚后若本地源码或锁已不同，请用 **Deployment history → Restart deployed** 运行已恢复的远端版本。该操作使用本地保存的入口、参数、工作目录和环境变量。详见[部署版本与联合回滚](releases.md)。
 - 发布新版本只切换 `current`。已启动的进程仍使用原来的入口和工作目录，界面会提示版本不同。应用若自行访问 `current` 会读到新版本。请把运行日志和缓存写到发布目录之外，否则下一次校验可能要求重新发布。
 - **Stop** 和关闭终端都只结束对应会话。Runner 会回收它启动的子进程，包括后台任务。正常退出时终端保留输出和退出码，可按 Enter 关闭。**Disconnect**、关闭工作区或扩展退出会结束关联会话。意外断网后，清理由远端检测到断开时触发。若显示 **Connection lost** 或无法确认结束，请在主机上检查进程状态，再手动重连和启动。
-- Webview 只发送操作意图。默认情况下，终端内容只在 VS Code 原生终端和 Runner 之间传输。从 P2.20 起，在 [Device Explorer](explorer.md) 中确认 **Follow output** 后，普通应用的新输出也会显示在 Webview 中，可能包含终端回显。Shell 和调试器内容仍只在原生终端显示。**Output → JetAnvil** 记录操作状态和错误。受限模式不能启动远程会话。
+- Webview 只发送操作意图。设备登录终端由 OpenSSH 直接连接目标账号。工程终端默认只在 VS Code 原生终端和 Runner 之间传输内容。从 P2.20 起，在 [Device Explorer](explorer.md) 中确认 **Follow output** 后，普通应用的新输出也会显示在 Webview 中，可能包含终端回显。Shell 和调试器内容仍只在原生终端显示。**Output → JetAnvil** 记录操作状态和错误。受限模式不能启动远程会话。
 
 ## Ubuntu 回环验收
 
@@ -91,4 +93,4 @@ npm run vscode:processes
 npm run vscode:processes -- /path/to/project-a /path/to/project-b
 ```
 
-测试使用独立 VS Code 配置安装 VSIX，在临时目录中复制选中的文件，为两个工程各添加一份 [诊断入口](../../apps/vscode/test/host/probe.py)。测试在副本中用本地测试 wheel 替换 Python 依赖声明，验证互斥版本的独立安装和使用。诊断入口检查部署的 Python 源文件能否编译，不导入原工程模块。诊断程序不依赖原工程的设备、依赖包或启动设置。测试通过本机回环 SSH 验证托管及自定义目录、双进程并行、交互终端、过期操作拒绝、重启、停止、断点、单步和断连回收。测试结束后清理临时配置与副本。此项使用工作站架构，验收结果不代表 Jetson 硬件或原工程功能已验证。
+测试使用独立 VS Code 配置安装 VSIX，在临时目录中复制选中的文件，为两个工程各添加一份 [诊断入口](../../apps/vscode/test/host/probe.py)。测试在副本中用本地测试 wheel 替换 Python 依赖声明，验证互斥版本的独立安装和使用。诊断入口检查部署的 Python 源文件能否编译，不导入原工程模块。诊断程序不依赖原工程的设备、依赖包或启动设置。测试通过本机回环 SSH 验证托管及自定义目录、双进程并行、交互终端、过期操作拒绝、重启、停止、断点、单步和断连回收。测试还会在首次发布前用 OpenSSH 请求 PTY 和登录 Shell。测试服务器只对固定的输入返回回执。工程 Shell 用真实 Bash 验证虚拟环境和短提示符。测试结束后清理临时配置与副本。此项使用工作站架构，验收结果不代表 Jetson 硬件或原工程功能已验证。

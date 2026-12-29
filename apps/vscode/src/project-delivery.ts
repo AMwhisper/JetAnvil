@@ -1,4 +1,5 @@
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import type { InputBoxOptions, Memento } from "vscode";
 import {
   ProjectTransport,
   type ProjectPlan,
@@ -23,12 +24,28 @@ export function directoryError(value: string) {
   }
 }
 
+export function linkNameError(value: string) {
+  if (value && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value))
+    return "Use 1–64 ASCII letters, digits, dots, underscores or hyphens. Start with a letter or digit.";
+}
+
+// Send only the folder name, never its parents. Additional environments get distinct names.
+export function defaultLinkName(root: string, project: ProjectDocument, environment: string) {
+  const base =
+    [basename(root), project.name].find((value) => value && !linkNameError(value)) ??
+    "project-" + project.id!.slice(0, 8);
+  if (environment === project.defaultEnvironment) return base;
+  const suffix = "-" + environment;
+  return suffix.length < 64 ? base.slice(0, 64 - suffix.length) + suffix : environment;
+}
+
 export function deliverySummary(plan: ProjectPlan, host: string) {
   const bytes = plan.needed.reduce((total, index) => total + plan.files[index]!.size, 0);
   const root = (plan.directory.startsWith("/") ? "" : "~/") + plan.directory;
   return {
     description: host + " · " + root + "/current",
     detail: [
+      ...(plan.linkName ? ["~/JetAnvil/" + plan.linkName] : []),
       plan.needed.length + " uploads (" + bytes + " bytes)",
       plan.files.length - plan.needed.length + " reused",
       plan.removed.length + " omitted from this release",
@@ -52,6 +69,15 @@ export function deliverySummary(plan: ProjectPlan, host: string) {
 /** Descriptive Quick Pick rows cannot grant approval. Keep omissions visible even for lock-only releases. */
 export function deliveryReview(plan: ProjectPlan) {
   return [
+    ...(plan.linkPending
+      ? [
+          {
+            label: "Update project link",
+            description: "~/JetAnvil/" + plan.linkName,
+            detail: "Follows the current release. Replaces the previous managed link for this deployment.",
+          },
+        ]
+      : []),
     ...(plan.untracked
       ? [{ label: "Untracked files", description: "Remain in the previous release only" }]
       : []),
@@ -78,6 +104,8 @@ export class ProjectDelivery {
   readonly settings;
   readonly root: string;
   readonly key: string;
+  private readonly defaultLinkName: string;
+  private readonly linkKey: string;
   constructor(
     private readonly file: string,
     private readonly yaml: string,
@@ -87,13 +115,21 @@ export class ProjectDelivery {
     lock: string,
     builds = new WorkspaceBuilds(),
     readonly ros?: ProjectRos,
+    private readonly preferences?: Memento,
   ) {
     this.key = project.id + "/" + environment;
     this.root = dirname(file);
+    this.linkKey = "projectLinkName:" + this.key;
+    const linkOverride = preferences?.get(this.linkKey);
+    this.defaultLinkName = defaultLinkName(this.root, project, environment);
     this.settings = project.environments.get(environment)!.settings;
     this.build = builds.select(this.root, this.key, yaml, this.settings, ros?.view);
     this.view = {
       directory: "",
+      linkName:
+        typeof linkOverride === "string" && linkOverride && !linkNameError(linkOverride)
+          ? linkOverride
+          : this.defaultLinkName,
       mode: "direct",
       override: !!override,
       build: this.build?.view,
@@ -110,6 +146,30 @@ export class ProjectDelivery {
     }
   }
 
+  /** A prompt only records the local preference. A fresh preview must authorize the remote write. */
+  async chooseLinkName(
+    prompt: (options: InputBoxOptions) => Thenable<string | undefined>,
+    stillActive: () => boolean,
+  ) {
+    if (!this.preferences) return false;
+    const value = await prompt({
+      title: "JetAnvil · Project Link Name · " + this.project.name + " · " + this.environment,
+      prompt:
+        "Name under ~/JetAnvil/. Leave empty to restore " +
+        this.defaultLinkName +
+        ". Preview and confirm to apply on the device.",
+      value: this.view.linkName,
+      placeHolder: this.defaultLinkName,
+      validateInput: linkNameError,
+    });
+    if (value === undefined || linkNameError(value) || !stillActive()) return false;
+    const name = value && value !== this.defaultLinkName ? value : undefined;
+    if (name === this.preferences.get(this.linkKey)) return false;
+    this.clear();
+    await this.preferences.update(this.linkKey, name);
+    return true;
+  }
+
   lockStatus() {
     const lock = this.python?.versions?.activeDocument;
     if (!lock) return "Not created";
@@ -124,7 +184,7 @@ export class ProjectDelivery {
   }
 
   get pending() {
-    return this.approved && !this.approved.current ? this.approved : undefined;
+    return this.approved && (!this.approved.current || this.approved.linkPending) ? this.approved : undefined;
   }
 
   get release() {
@@ -258,8 +318,8 @@ export class ProjectDelivery {
     const binding = await this.deploymentBinding();
     const transport = new ProjectTransport(client, root);
     const plan = write
-      ? await transport.sync(target, sources, approved!, signal, progress, binding)
-      : await transport.preview(target, sources, signal, progress, binding);
+      ? await transport.sync(target, sources, approved!, signal, progress, binding, this.view.linkName)
+      : await transport.preview(target, sources, signal, progress, binding, this.view.linkName);
     signal.throwIfAborted();
     if (!write) this.approved = plan;
     if (plan.current) this.verified = plan;
@@ -273,6 +333,7 @@ export class ProjectDelivery {
           }
         : { kind: binding.kind };
     this.view.plan = { ...structuredClone(display), version };
+    if (write && approved?.current && approved.linkPending) this.view.plan.linkUpdated = true;
     if (write) this.view.plan.removed = approved!.removed;
     delete this.view.progress;
     return plan;

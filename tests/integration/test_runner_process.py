@@ -140,8 +140,9 @@ def test_shell_prompt_shows_device_project_and_live_path_without_reading_profile
     with session(tmp_path) as call:
         start = call(START, dict(request, shellPrompt=prompt))
         _, output = read(call, start, marker)
-        release = f"~/{request['directory']}/releases/{request['releaseId']}/files"
-        assert label in output and release.encode() in output
+        assert label in output and b":.\r" in output and request["releaseId"].encode() not in output
+        _, output = read(call, start, marker, b"cd src\n")
+        assert label in output and b":./src\r" in output
         _, output = read(call, start, marker, b"cd /tmp\n")
         assert label in output and b":/tmp" in output
         assert not (tmp_path / "profile-ran").exists()
@@ -157,9 +158,9 @@ def test_shell_prompt_rejects_invalid_labels_and_never_evaluates_project_names(t
             call(START, dict(request, shellPrompt=invalid), -32018)
         danger = r"测试 $(touch trap) \n \[ `touch trap`"
         start = call(START, dict(request, shellPrompt={**prompt, "project": danger}))
-        _, output = read(call, start, b"/files")
+        _, output = read(call, start, b":.\r")
         assert "[super-test | 测试 __touch trap_".encode() in output
-        assert b"$(touch path-trap)" in output
+        assert b"$(touch path-trap)" not in output
         assert not list(tmp_path.rglob("trap"))
         assert not list(tmp_path.rglob("path-trap"))
         stop(call, start)

@@ -264,6 +264,17 @@ function ProjectDelivery({
             Change directory
           </button>
         </div>
+        {delivery.linkName && (
+          <div className="row project-route">
+            <div>
+              <span className="muted">Project link{plan?.linkPending && " · Pending"} </span>
+              <code>~/JetAnvil/{delivery.linkName}</code>
+            </div>
+            <button className="link" disabled={!!busy} onClick={() => send({ type: "projectLinkName" })}>
+              Change link name
+            </button>
+          </div>
+        )}
         {plan && <Changes plan={plan} />}
         <div className="artifact-actions">
           {error && (
@@ -310,7 +321,12 @@ function ProjectDelivery({
                   <div role="status">
                     {plan?.current ? (
                       <span className="status succeeded">
-                        {plan.uploaded ? "Files deployed" : "Up to date"} · {plan.files.length} verified
+                        {plan.linkUpdated
+                          ? "Project link updated"
+                          : plan.uploaded
+                            ? "Files deployed"
+                            : "Up to date"}{" "}
+                        · {plan.files.length} verified
                       </span>
                     ) : plan ? (
                       <strong>
@@ -347,9 +363,9 @@ function ProjectDelivery({
                     >
                       Preview changes
                     </button>
-                    {plan && !plan.current && (
+                    {plan && (!plan.current || plan.linkPending) && (
                       <button className="primary" onClick={() => send({ type: "projectDeploy" })}>
-                        Deploy Files
+                        {plan.current ? "Update Project Link" : "Deploy Files"}
                       </button>
                     )}
                   </div>

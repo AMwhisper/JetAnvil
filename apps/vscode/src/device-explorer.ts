@@ -284,7 +284,7 @@ export class DeviceExplorer {
     this.sessions.logs.event(key, "Restored deployment " + result.current.slice(0, 12));
   }
 
-  record(plan: ProjectPlan, write: boolean) {
+  record(plan: ProjectPlan, write: boolean | "link") {
     const key = plan.projectId + "/" + plan.environment;
     const project = this.projects.get(key);
     if (!project || project.directory !== plan.directory) return;
@@ -300,7 +300,11 @@ export class DeviceExplorer {
       };
       this.sessions.logs.event(
         key,
-        (write ? "Deployed " : "Verified ") +
+        (write === "link"
+          ? "Updated ~/JetAnvil/" + plan.linkName + " · "
+          : write
+            ? "Deployed "
+            : "Verified ") +
           plan.previous.slice(0, 12) +
           " · " +
           count(plan.files.length, "file"),

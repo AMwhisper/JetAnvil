@@ -1,8 +1,9 @@
 """Run the installed VSIX against an isolated, key-only loopback SSH server.
 
-The server accepts one fixed command and one byte-for-byte expected program,
-never a shell, a generic command or arbitrary scripts. The remote files test
-also permits one direct-tcpip destination owned by its temporary echo server.
+The server executes one fixed command and one byte-for-byte expected program.
+The process test answers PTY + shell requests with a fixed sentinel only,
+never launching a host shell. The remote files test also permits one
+direct-tcpip destination owned by its temporary echo server.
 Only the test harness needs python3-paramiko. No system sshd changes.
 """
 import argparse
@@ -73,7 +74,10 @@ class Echo(socketserver.StreamRequestHandler):
 
 
 class RestrictedServer(paramiko.ServerInterface):
-    def __init__(self, client_key, command, echo):
+    def __init__(self, client_key, command, echo, allow_login):
+        self.allow_login = allow_login
+        self.pty = False
+        self.login = False
         self.echo = echo
         self.direct = False
         self.key = client_key
@@ -100,10 +104,39 @@ class RestrictedServer(paramiko.ServerInterface):
         return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
     def check_channel_exec_request(self, channel, command):
-        if command != self.command:
+        if self.pty or command != self.command:
             return False
         self.started.set()
         return True
+
+    def check_channel_pty_request(self, channel, term, width, height, pixelwidth, pixelheight, modes):
+        self.pty = self.allow_login and not self.started.is_set()
+        return self.pty
+
+    def check_channel_shell_request(self, channel):
+        if not self.pty or self.started.is_set():
+            return False
+        self.login = True
+        self.started.set()
+        return True
+
+
+def check_login(chan, marker):
+    # Confirm that VS Code can send input over the OpenSSH PTY. Never execute or log it.
+    with chan, marker.open("a", encoding="ascii") as record, suppress(OSError, EOFError):
+        print("open", file=record, flush=True)
+        try:
+            data = b""
+            while len(data) < 1024 and (chunk := chan.recv(1024)):
+                data += chunk
+                if b"JetAnvil-login-check" in data:
+                    print("input", file=record, flush=True)
+                    chan.sendall(b"Login PTY ready\r\n")
+                    while chan.recv(1024):
+                        pass
+                    return
+        finally:
+            print("closed", file=record, flush=True)
 
 
 def registry_observation(root, result):
@@ -139,7 +172,8 @@ def registry_observation(root, result):
     return (json.dumps(response) + "\n").encode()
 
 
-def serve(connection, host_key, client_key, remote, resources, trace, services, echo, registry, private_apt):
+def serve(connection, host_key, client_key, remote, resources, trace, services, echo, registry, private_apt,
+          allow_login=False):
     bootstrap, command, expected, *isolated = resources
     def video_event(*fields):
         # The driver checks independent byte counts and hashes. Keep RGB data,
@@ -149,7 +183,7 @@ def serve(connection, host_key, client_key, remote, resources, trace, services, 
 
     with paramiko.Transport(connection) as transport:
         transport.add_server_key(host_key)
-        server = RestrictedServer(client_key, command, echo)
+        server = RestrictedServer(client_key, command, echo, allow_login)
         try:
             transport.start_server(server=server)
         except (EOFError, OSError, paramiko.SSHException):
@@ -171,6 +205,8 @@ def serve(connection, host_key, client_key, remote, resources, trace, services, 
             return
         if not chan or not server.started.wait(5):
             return
+        if server.login:
+            return check_login(chan, remote.parent / "login-wire")
         with chan, chan.makefile("rb") as stream:
             # Canceling a background status probe can close SSH mid-handshake.
             # Only complete frames are eligible for the exact bundle comparison.
@@ -295,7 +331,9 @@ def run_driver(listener, host, client, remote, resources, env, video, echo=None)
             worker = threading.Thread(target=serve, args=(conn, host, client, remote, resources, not video,
                                                                  "JETANVIL_SERVICE_TEST" in env, echo,
                                                                  "JETANVIL_REGISTRY_TEST" in env,
-                                                                 env.get("JETANVIL_APT_TEST") == "private"),
+                                                                 env.get("JETANVIL_APT_TEST") == "private",
+                                                                 "JETANVIL_PROCESS_TEST" in env and
+                                                                 "JETANVIL_SERVICE_TEST" not in env),
                                       daemon=True)
             workers = [(sock, thread) for sock, thread in workers if thread.is_alive()]
             workers.append((conn, worker))

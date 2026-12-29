@@ -6,7 +6,13 @@ import { parseProjectV2 } from "@jetanvil/core";
 import type { SSHConnection } from "@jetanvil/controller";
 import { parseMessage } from "../src/bridge.ts";
 import { WorkspaceBuilds } from "../src/project-build.ts";
-import { directoryError, deliveryReview, ProjectDelivery } from "../src/project-delivery.ts";
+import {
+  defaultLinkName,
+  directoryError,
+  deliveryReview,
+  linkNameError,
+  ProjectDelivery,
+} from "../src/project-delivery.ts";
 
 const metadata = { id: "3466e4df-0dca-42cb-8e54-cbbc56efa5b7", name: "metrics" };
 const yaml = JSON.stringify({ version: 2, project: metadata, environment: "dev" });
@@ -63,7 +69,13 @@ it("checks directory overrides in the host and never accepts paths or approvals 
   expect(directoryError("deploy/metrics")).toBeUndefined();
   expect(directoryError("/etc/metrics")).toBeTruthy();
   expect(directoryError("a/../b")).toBeTruthy();
-  for (const type of ["projectDirectory", "projectBuild", "projectPreview", "projectDeploy"]) {
+  for (const type of [
+    "projectDirectory",
+    "projectLinkName",
+    "projectBuild",
+    "projectPreview",
+    "projectDeploy",
+  ]) {
     const request = { type, revision: 2, confirmed: true, directory: "/some/path", files: [".env"] };
     expect(parseMessage(request, 1)).toBeUndefined();
     expect(parseMessage(request, 2)).toEqual({ type });
@@ -201,4 +213,81 @@ it("keeps target builds readable and explicitly previews sources only", async ()
   await expect(delivery.runBuild(signal, vi.fn())).rejects.toThrow(/supported build system/);
   await delivery.transfer(client, false, signal, vi.fn());
   expect(call.mock.calls[0]![0].root).toBe(root);
+});
+
+it("scopes project links to a safe folder and distinct environment names", () => {
+  expect(defaultLinkName("/path/to/Autoaim_2026", project, "dev")).toBe("Autoaim_2026");
+  expect(defaultLinkName("/other/comm_node", project, "release")).toBe("comm_node-release");
+  expect(defaultLinkName("/path/not a component", project, "dev")).toBe("metrics");
+  expect(linkNameError(defaultLinkName("a".repeat(64), project, "x".repeat(64)))).toBeUndefined();
+  for (const name of ["", "Autoaim_2026", "comm_node", "Test-2.local", "x".repeat(64)])
+    expect(linkNameError(name)).toBeUndefined();
+  for (const name of ["../test", ".", ".ssh", "a/b", "/tmp", "x".repeat(65), " x ", "a$b", "a\nb"])
+    expect(linkNameError(name)).toBeTruthy();
+});
+
+it("stores only confirmed link names per project and environment, rejecting stale input and restoring defaults", async () => {
+  const preferences = new Map<string, unknown>();
+  const state = {
+    keys: () => [...preferences.keys()],
+    get: (key: string) => preferences.get(key),
+    update: async (key: string, value: string | undefined) => {
+      if (value) preferences.set(key, value);
+      else preferences.delete(key);
+    },
+  } as import("vscode").Memento;
+  const multi = parseProjectV2(
+    JSON.stringify({
+      version: 2,
+      project: metadata,
+      environments: { dev: {}, release: {} },
+      defaultEnvironment: "dev",
+    }),
+  );
+  const open = (env = "dev") =>
+    new ProjectDelivery(
+      "/tmp/comm_node/jetanvil.yaml",
+      yaml,
+      multi,
+      env,
+      undefined,
+      "Not created",
+      undefined,
+      undefined,
+      state,
+    );
+  for (const value of [undefined, "../other", ".hidden"]) {
+    expect(
+      await open().chooseLinkName(
+        async () => value,
+        () => true,
+      ),
+    ).toBe(false);
+  }
+  expect(
+    await open().chooseLinkName(
+      async () => "ignored",
+      () => false,
+    ),
+  ).toBe(false);
+  expect(preferences.size).toBe(0);
+  expect(
+    await open().chooseLinkName(
+      async (input) => {
+        expect(input.value).toBe("comm_node");
+        expect(input.validateInput?.("../root")).toBeTruthy();
+        return "robot-v2";
+      },
+      () => true,
+    ),
+  ).toBe(true);
+  expect(open().view.linkName).toBe("robot-v2");
+  expect(open("release").view.linkName).toBe("comm_node-release");
+  expect(
+    await open().chooseLinkName(
+      async () => "",
+      () => true,
+    ),
+  ).toBe(true);
+  expect(open().view.linkName).toBe("comm_node");
 });

@@ -14,13 +14,15 @@ from test_runner import runner
 from test_runner_artifacts import session
 from test_runner_environment import INSTALL, REQUEST, RESOLVE, SPEC
 from test_runner_orchestration import POLICY, UPSTREAM, install
-from test_runner_releases import TARGET, locked, publish
+from test_runner_project import COMMIT, plan, upload
+from test_runner_releases import SOURCE, TARGET, locked
 from test_runner_services import CONTROL, manager, rejected
 from test_runner_workspace import rpc
 
 VERIFY = "workspace.verify"
 ROLLBACK = "workspace.rollback"
 ORDER = [UPSTREAM, TARGET]
+LINKS = ["comm_node", "Autoaim_2026"]
 UNITS = list(map(runner.service_name, ORDER))
 
 
@@ -71,7 +73,10 @@ class Workspace:
         return [self.manager.request(**target) for target in ORDER]
 
     def current(self):
-        return [(self.manager.home / target["directory"] / "current").readlink().parent.name for target in ORDER]
+        active = [self.manager.home / target["directory"] / "current" for target in ORDER]
+        for name, current in zip(LINKS, active):
+            assert (self.manager.home / "JetAnvil" / name).samefile(current)
+        return [current.readlink().parent.name for current in active]
 
     def select(self, checkpoint=None):
         members = []
@@ -87,8 +92,9 @@ class Workspace:
         with session(self.manager.home) as call:
             for i, target in enumerate(ORDER):
                 data = {"app.py": f"version = {version}\n".encode()}
-                params = {"binding": binding} if i and binding else {}
-                release = publish(call, data, project=target["projectId"], **params)
+                request = {**plan(data, project=target["projectId"]), "linkName": LINKS[i],
+                           "binding": binding if i and binding else SOURCE}
+                release = call(COMMIT, upload(call, request, data, [0]))["previous"]
                 if update:
                     previous = self.manager.request(**target)["revision"]
                     policy = POLICY if not i else {**POLICY, "dependsOn": [UPSTREAM]}

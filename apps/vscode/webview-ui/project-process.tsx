@@ -11,7 +11,7 @@ import { Chevron } from "./ui.tsx";
 import { buildBlocker } from "./project-build.tsx";
 
 export function sessionTitle(session: ProcessView) {
-  if (session.mode === "shell") return "Remote shell";
+  if (session.mode === "shell") return "Project shell";
   if (session.native) return (session.native === "python" ? "Python" : "C++") + " · VS Code debugger";
   return session.mode === "debug" ? "Python debugger" : "Application";
 }
@@ -214,7 +214,7 @@ export function ProjectProcesses({
         )}
         <div className="row project-route">
           <div>
-            <strong>Remote shell</strong>
+            <strong>Project shell</strong>
             {connected || shell?.status === "lost" ? (
               <Session session={shell} release={release} />
             ) : (
@@ -228,7 +228,7 @@ export function ProjectProcesses({
                 disabled={busy || (hasShell ? shell?.status !== "running" : !!waiting || !!shellBlocked)}
                 onClick={() => request("shell")}
               >
-                {hasShell ? "Show remote terminal" : "Open remote terminal"}
+                {hasShell ? "Show project shell" : "Open project shell"}
               </button>
               {hasShell && (
                 <button

@@ -26,7 +26,7 @@ npm run --silent inspect -- --discover examples/ros2/workspace
 1. 选择 [sensors](../../examples/ros2/workspace/jetanvil.yaml)。检查 **File preview**、**Project build** 和脚本，再点击 **Build Project**。脚本使用扩展宿主机账号的权限。构建使用选中源码的临时副本，不要求先连接 SSH。
 2. 查看 **Build log** 和 **Build artifacts**。colcon 仅选择已检查的包目录和包名，使用 `--merge-install` 和 `--executor sequential`。安装树需要包含每个包的 ament 索引和 `share/<包名>/package.xml`。扩展会排除生成的安装入口脚本和 Python 缓存，拒绝包含构建临时目录的产物。依赖自行编写的环境钩子或固定路径的包需要单独适配。
 3. 选择 **Connect via SSH → Preview changes → Deploy Files**。检查发布目标、源码、安装树、可执行权限和 SHA-256。`sensors` 的 **Start** 从 `ros/lib/telemetry_reader/check_reading` 启动示例。预期输出含 `Decoded telemetry_interfaces.msg.Reading(value=12.5)`，随后进程退出。
-4. 选择 [dashboard](../../examples/ros2/client/jetanvil.yaml)，构建 wheel 并发布到同一台主机的独立目录。此处直接运行源码，部署不会自动安装 wheel。刷新 **Device Explorer** 并在 **ROS 2 client** 核对 `Workspace provider` 的版本。点击 **Start**，查看消息所在路径和读数。打开 **Open remote terminal**，执行 `ros2 pkg prefix telemetry_interfaces` 核对同一条路径。
+4. 选择 [dashboard](../../examples/ros2/client/jetanvil.yaml)，构建 wheel 并发布到同一台主机的独立目录。此处直接运行源码，部署不会自动安装 wheel。刷新 **Device Explorer** 并在 **ROS 2 client** 核对 `Workspace provider` 的版本。点击 **Start**，查看消息所在路径和读数。打开 **Project Actions → Project Shell**，执行 `ros2 pkg prefix telemetry_interfaces` 核对同一条路径。
 
 构建架构取决于运行扩展的主机。amd64 上的 ROS 消息生成会产生原生库。给 Orin Nano 8GB 发布时，建议用 Remote SSH 在具有匹配 ROS、Python 和系统 ABI 的 ARM64 主机上运行扩展。检测到 amd64 与 arm64 的 ELF 不匹配时会阻止部署。架构相同也要检查外部库版本和设备权限。`build.location: target` 仍仅发布源码。
 

@@ -832,6 +832,8 @@ class Transfer:
 PROJECT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 PROJECT_ENV = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 PROJECT_OWNER = ".jetanvil-project.json"
+PROJECT_LINK = ".jetanvil-link.json"
+PROJECT_LINK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 PROJECT_TARGET = {"projectId", "environment", "directory"}
 MAX_PROJECT_MANIFEST = 480 * 1024
 HISTORY_LIMIT = 50
@@ -840,6 +842,10 @@ PROJECT_SYSTEM = frozenset("bin boot dev etc lib lib32 lib64 libx32 proc root ru
 
 class ProjectDestinationError(Exception):
     """Refuse unsafe roots, invalid ownership and arbitrary current links."""
+
+
+class ProjectLinkError(Exception):
+    """The requested home-directory shortcut is unsafe or belongs to someone else."""
 
 
 class ProjectBusy(Exception):
@@ -939,7 +945,10 @@ def project_params(method, params):
     if not isinstance(params, dict):
         raise ValueError
     if method in (PROJECT_STATUS, PROJECT_BEGIN):
-        if params.keys() - {"binding"} != PROJECT_TARGET | {"files"}:
+        if params.keys() - {"binding", "linkName"} != PROJECT_TARGET | {"files"}:
+            raise ValueError
+        if "linkName" in params and (not isinstance(params["linkName"], str)
+                                     or not PROJECT_LINK_NAME.fullmatch(params["linkName"])):
             raise ValueError
         project_target(params)
         project_files(params["files"])
@@ -974,9 +983,8 @@ def project_destination(params):
     return parts, absolute
 
 
-def project_root(stack, params, create, *, recheck=False, exclusive=False):
+def project_folder(stack, parts, absolute, create, *, recheck=False, exclusive=False):
     """Pin every ancestor, refusing links, writable shared parents and nested deployments."""
-    parts, absolute = project_destination(params)
     home = os.environ.get("HOME", "")
     if not home.startswith("/") or home == "/" or os.path.normpath(home) != home:
         raise ProjectDestinationError
@@ -993,7 +1001,7 @@ def project_root(stack, params, create, *, recheck=False, exclusive=False):
             if i < len(prefix):
                 raise ProjectDestinationError
             if not create:
-                return None, None
+                return None
             # An independent project can create a shared ancestor at the same time.
             # Reopen and validate the winner exactly as for a pre-existing directory.
             with suppress(FileExistsError):
@@ -1011,7 +1019,7 @@ def project_root(stack, params, create, *, recheck=False, exclusive=False):
             # Shared ancestor locks let independent projects publish concurrently
             # but stop one transaction from claiming a parent of another.
             try:
-                writer = last and (create or exclusive)
+                writer = last and exclusive
                 fcntl.flock(fd, (fcntl.LOCK_EX if writer else fcntl.LOCK_SH) | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise ProjectBusy
@@ -1022,7 +1030,14 @@ def project_root(stack, params, create, *, recheck=False, exclusive=False):
             except FileNotFoundError:
                 continue
             raise ProjectDestinationError
+    return parent
 
+
+def project_root(stack, params, create, *, recheck=False, exclusive=False):
+    parts, absolute = project_destination(params)
+    parent = project_folder(stack, parts, absolute, create, recheck=recheck, exclusive=create or exclusive)
+    if parent is None:
+        return None, None
     identity = canonical({"version": 1, "projectId": params["projectId"], "environment": params["environment"]})
     owner = workspace_file(parent, PROJECT_OWNER, 512)
     if owner is None:
@@ -1576,11 +1591,131 @@ class RemoteFiles:
         return {**self.target, "size": self.size, "sha256": digest}
 
 
+class ProjectLink:
+    """A stable, user-facing alias. Only 'current' changes on publish and rollback."""
+
+    def __init__(self, params, name):
+        self.name = name
+        root = Path(os.environ.get("HOME", "")) / params["directory"]
+        alias = Path(os.environ.get("HOME", "")) / "JetAnvil" / name
+        if root == alias or root in alias.parents or alias in root.parents:
+            raise ProjectLinkError
+        self.target = str(root / "current")
+
+    def inspect(self, stack, root, create=False):
+        """A pre-existing link, even to this exact path, must have a matching private receipt."""
+        try:
+            folder = project_folder(stack, ["JetAnvil"], False, create)
+            if folder is not None:
+                try:
+                    os.stat(PROJECT_OWNER, dir_fd=folder, follow_symlinks=False)
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise ProjectLinkError
+            saved = workspace_file(root, PROJECT_LINK, 512) if root is not None else None
+            previous = None
+            if saved is not None:
+                record = decode(saved.decode())
+                if (not isinstance(record, dict) or record.keys() != {"name", "identity"}
+                        or not isinstance(record["name"], str) or not PROJECT_LINK_NAME.fullmatch(record["name"])
+                        or not isinstance(record["identity"], list) or len(record["identity"]) != 3
+                        or not all(type(n) is int for n in record["identity"])):
+                    raise ProjectLinkError
+                previous = record["name"]
+            observed = self.receipt(folder, self.name) if folder is not None else None
+            if observed is not None and observed != saved:
+                raise ProjectLinkError
+            if not create:
+                self.folder, self.saved, self.previous = folder, saved, previous
+                self.pending = observed is None
+            elif (self.saved != saved or self.pending != (observed is None)
+                  or (self.folder is not None and not os.path.sameopenfile(self.folder, folder))):
+                raise ProjectBusy
+            return folder
+        except (ProjectDestinationError, OSError, ValueError, RecursionError) as exc:
+            raise ProjectLinkError from exc
+
+    def receipt(self, folder, name):
+        try:
+            info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+        if (not stat.S_ISLNK(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1
+                or os.readlink(name, dir_fd=folder) != self.target):
+            raise ProjectLinkError
+        return canonical({"name": name, "identity": project_identity(info)})
+
+    def retire(self, folder, name, expected):
+        # Leave any user replacement alone, including a newly created symlink
+        # with the same target. Never unlink the public name after checking it:
+        # another writer could have replaced it between the check and unlink.
+        import ctypes
+
+        def move(source, destination):
+            rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+            if rename is None:
+                raise OSError(errno.ENOSYS, "Atomic link retirement is unavailable.")
+            if rename(folder, source.encode(), folder, destination.encode(), 1):  # RENAME_NOREPLACE
+                error = ctypes.get_errno()
+                raise OSError(error, os.strerror(error))
+
+        with suppress(ProjectLinkError, FileNotFoundError), ExitStack() as stack:
+            pinned = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=folder)
+            stack.callback(os.close, pinned)
+            if not expected or self.receipt(folder, name) != expected:
+                return
+            pending = ".retiring-" + secrets.token_hex(16)
+            move(name, pending)
+            if os.path.samestat(os.fstat(pinned), os.stat(pending, dir_fd=folder, follow_symlinks=False)):
+                os.unlink(pending, dir_fd=folder)
+            else:
+                move(pending, name)
+            os.fsync(folder)
+
+    @contextmanager
+    def publish(self, stack, root):
+        folder = self.inspect(stack, root, create=True)
+        if not self.pending:
+            yield
+            return
+        # symlinkat fails atomically on any occupied name. Keep the old link
+        # until the single 'current' publication point has succeeded.
+        try:
+            os.symlink(self.target, self.name, dir_fd=folder)
+        except OSError as exc:
+            raise ProjectLinkError from exc
+        receipt = self.receipt(folder, self.name)
+        if receipt is None:
+            raise ProjectBusy
+        try:
+            os.fsync(folder)
+            atomic_write(root, PROJECT_LINK, receipt)
+            linked = project_folder(stack, ["JetAnvil"], False, False, recheck=True)
+            if (linked is None or not os.path.sameopenfile(folder, linked)
+                    or self.receipt(linked, self.name) != receipt):
+                raise ProjectBusy
+            yield
+        except BaseException:
+            self.retire(folder, self.name, receipt)
+            if workspace_file(root, PROJECT_LINK, 512) == receipt:
+                if self.saved is None:
+                    os.unlink(PROJECT_LINK, dir_fd=root)
+                else:
+                    atomic_write(root, PROJECT_LINK, self.saved)
+            raise
+        if self.previous and self.previous != self.name:
+            self.retire(folder, self.previous, self.saved)
+
+
 class ProjectTransfer:
     """Build a separate tree per release and publish it with one relative pointer switch."""
 
     def __init__(self, params):
-        self.params = params
+        # Local link preferences do not change the release identity or the
+        # on-disk manifest used by old clients and service launchers.
+        self.params = {key: value for key, value in params.items() if key != "linkName"}
+        self.link = ProjectLink(params, params["linkName"]) if "linkName" in params else None
         self.files = params["files"]
         self.token = secrets.token_hex(16)
         self.stack = ExitStack()
@@ -1603,6 +1738,8 @@ class ProjectTransfer:
             if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
                 raise
             raise ProjectDestinationError from exc
+        if self.link:
+            self.link.inspect(self.stack, self.root)
         needed, identities = [], {}
         for index, item in enumerate(self.files):
             path = item["path"]
@@ -1623,9 +1760,17 @@ class ProjectTransfer:
                   "needed": needed, "removed": removed, "previous": self.previous}
         if self.untracked:
             result["untracked"] = True
-        if begin and not current:
+        if self.link and self.link.pending:
+            result["linkPending"] = True
+        if begin and (not current or result.get("linkPending")):
+            self.link_only = current
             self.needed = set(needed)
             self.remaining = deque(i for i in needed if self.files[i]["size"])
+            result["token"] = self.token
+            if current:
+                self.release_id = self.previous
+                self.target = self.source
+                return result
             self.manifest = canonical({"version": 1, **self.params, "nonce": secrets.token_hex(16),
                                        "createdAt": time.time_ns() // 1_000_000})
             self.release_id = hashlib.sha256(self.manifest).hexdigest()
@@ -1633,7 +1778,6 @@ class ProjectTransfer:
             self.release = directory(self.stack, self.releases, self.release_id, False)
             self.stack.callback(self.discard)
             self.target = directory(self.stack, self.release, "files", True)
-            result["token"] = self.token
         return result
 
     def discard(self):
@@ -1679,6 +1823,44 @@ class ProjectTransfer:
     def commit(self):
         if self.remaining:
             raise ValueError
+        if not self.link_only:
+            self.finish_draft()
+        identities = {item["path"]: project_content(self.target, item) for item in self.files}
+        if None in identities.values():
+            raise ValueError
+        require_release_environment(self.params)
+        if not self.link_only:
+            atomic_write(self.release, MANIFEST, self.manifest)
+            os.fsync(self.target)
+            os.fsync(self.releases)
+        # Reopen the destination before publishing to detect parent swaps,
+        # changed ownership, a replaced draft or an out-of-band pointer edit.
+        with ExitStack() as stack:
+            if self.link:
+                stack.enter_context(self.link.publish(stack, self.root))
+            releases = recheck_project(stack, self.params, self.root, self.releases, self.previous)
+            if self.link_only:
+                _, target = project_release(stack, releases, self.release_id, self.params)
+            else:
+                release = directory(stack, releases, self.release_id, False)
+                if (release is None or not os.path.sameopenfile(release, self.release)
+                        or workspace_file(release, MANIFEST, MAX_RESPONSE) != self.manifest):
+                    raise ProjectBusy
+                target = directory(stack, release, "files", False)
+            if target is None or not os.path.sameopenfile(target, self.target):
+                raise ProjectBusy
+            if self.previous and not self.untracked and not project_tree(self.source, self.previous_entries):
+                raise ProjectBusy
+            if not project_tree(target, self.files, identities):
+                raise ProjectBusy
+            if not self.link_only:
+                switch_project(self.root, self.release_id, self.previous)
+            self.published = True
+        os.fsync(self.root)
+        return {"directory": self.params["directory"], "needed": [], "removed": [],
+                "current": True, "previous": self.release_id}
+
+    def finish_draft(self):
         for index, item in enumerate(self.files):
             if index in self.needed and item["size"]:
                 continue
@@ -1686,35 +1868,6 @@ class ProjectTransfer:
                 if index not in self.needed and not project_content(self.source, item, stream):
                     raise ProjectBusy
                 self.finish_file(stream, item)
-        identities = {}
-        for item in self.files:
-            identity = project_content(self.target, item)
-            if identity is None:
-                raise ValueError
-            identities[item["path"]] = identity
-        require_release_environment(self.params)
-        atomic_write(self.release, MANIFEST, self.manifest)
-        os.fsync(self.target)
-        os.fsync(self.releases)
-        # Reopen the destination before publishing to detect parent swaps,
-        # changed ownership, a replaced draft or an out-of-band pointer edit.
-        with ExitStack() as stack:
-            releases = recheck_project(stack, self.params, self.root, self.releases, self.previous)
-            release = directory(stack, releases, self.release_id, False)
-            target = directory(stack, release, "files", False) if release is not None else None
-            if (target is None or not os.path.sameopenfile(release, self.release)
-                    or not os.path.sameopenfile(target, self.target)
-                    or workspace_file(release, MANIFEST, MAX_RESPONSE) != self.manifest):
-                raise ProjectBusy
-            if self.previous and not self.untracked and not project_tree(self.source, self.previous_entries):
-                raise ProjectBusy
-            if not project_tree(target, self.files, identities):
-                raise ProjectBusy
-        switch_project(self.root, self.release_id, self.previous)
-        self.published = True
-        os.fsync(self.root)
-        return {"directory": self.params["directory"], "needed": [], "removed": [],
-                "current": True, "previous": self.release_id}
 
 
 TRTEXEC = "/usr/src/tensorrt/bin/trtexec"
@@ -4326,7 +4479,12 @@ def process_environment(params, command, ros):
         name = re.sub(r"[^\w .+@-]", "_", prompt["project"].strip())
         if len(name) > 64:
             name = name[:63] + "…"
-        env["PS1"] = f"[{device} | {name} · {params['environment']}] " + r"\u:\w\n\$ "
+        # The physical release stays pinned across deployments. Pass the prefix
+        # as data, never as shell syntax, and show paths relative to that root.
+        env["JETANVIL_RELEASE_ROOT"] = str(Path(env["HOME"]) / params["directory"] /
+                                           "releases" / params["releaseId"] / "files")
+        env["PS1"] = (f"[{device} | {name} · {params['environment']}] "
+                      + r'\u:${PWD/#"$JETANVIL_RELEASE_ROOT"/.}\n\$ ')
     if ros:
         if "PATH" in ros:
             ros["PATH"] += os.pathsep + env["PATH"]
@@ -6474,7 +6632,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.36",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.38",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
@@ -6672,6 +6830,8 @@ class Session:
                 return self.error(rid, error.code, str(error))
             except ProjectDestinationError:
                 return self.error(rid, -32013, "Unsafe project destination or conflicting project identity.")
+            except ProjectLinkError:
+                return self.error(rid, -32065, "Unsafe or occupied project link under ~/JetAnvil. Choose another name.")
             except ProjectBusy:
                 return self.error(rid, -32015, "The destination is busy or has changed. Preview again.")
             except (OSError, ValueError, RecursionError):

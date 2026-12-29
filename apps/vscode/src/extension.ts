@@ -53,6 +53,7 @@ import { PreviewClient } from "./client.ts";
 import { inspectProjectRos } from "./ros-workspace.ts";
 import { WorkspaceBuilds } from "./project-build.ts";
 import { ProjectDelivery, directoryError, deliveryReview, deliverySummary } from "./project-delivery.ts";
+import { LoginTerminal } from "./login-terminal.ts";
 import { example, findProjects, markIssue, pickProject, pickSource, same, textFile } from "./files.ts";
 import { executionHint, initialView, Inputs } from "./model.ts";
 import { ProjectSessions } from "./processes.ts";
@@ -226,6 +227,7 @@ class Workspace {
         if (!this.stopped) void this.safe(() => this.resetConnection());
       },
       () => this.updateAccess(),
+      new LoginTerminal(),
     );
     this.lastHost =
       rememberedEndpoint(context.workspaceState.get("sshHost")) ??
@@ -279,6 +281,7 @@ class Workspace {
             ![
               "cancelProbe",
               "processList",
+              "remoteTerminal",
               "stopStream",
               "showLogs",
               "device",
@@ -327,6 +330,9 @@ class Workspace {
     register("sshConnect", () => this.connect(false));
     register("sshReconnect", () => this.connect(true));
     register("sshDisconnect", () => this.disconnect());
+    scoped("remoteTerminal", () => {
+      if (workspace.isTrusted && this.remote.connected) this.remote.openTerminal();
+    });
     scoped("remoteFiles", () => this.explorerAction({ type: "explorer", action: "open" }, "files"));
     scoped("portForwarding", () => this.explorerAction({ type: "explorer", action: "open" }, "ports"));
     register("deviceExplorer", (arg) => {
@@ -350,6 +356,7 @@ class Workspace {
     });
     register("refreshDeviceExplorer", () => this.explorerAction({ type: "explorer", action: "refresh" }));
     scoped("projectDirectory", () => this.chooseDirectory());
+    scoped("projectLinkName", () => this.chooseLinkName());
     // Legacy callers may supply options here. Ignore all caller-provided paths,
     // commands and approvals; use only the active project's build and file plan.
     for (const id of ["projectBuild", "projectPreview"])
@@ -972,6 +979,15 @@ class Workspace {
     await this.resetConnection();
     await closed;
     return true;
+  }
+
+  private async chooseLinkName() {
+    const delivery = this.delivery;
+    if (!workspace.isTrusted || !delivery || this.probe || this.stopped || this.confirming) return;
+    const current = () =>
+      delivery === this.delivery && !this.probe && !this.stopped && !this.confirming && workspace.isTrusted;
+    if ((await delivery.chooseLinkName((options) => window.showInputBox(options), current)) && current())
+      return this.refresh();
   }
 
   private async chooseDirectory() {
@@ -2692,7 +2708,7 @@ class Workspace {
       : restart
         ? "Restart Project"
         : shell
-          ? "Open Remote Terminal"
+          ? "Open Project Shell"
           : mode === "debug"
             ? "Debug with pdb"
             : "Start Project";
@@ -2922,16 +2938,28 @@ class Workspace {
     }
     const selection = this.selection;
     const plan = delivery.pending;
+    const linkOnly = !!(plan?.current && plan.linkPending);
     const tag = [state.project, state.environment, host].join(" · ");
     if (write) {
       if (!plan) return;
       this.confirming = true;
       try {
-        const option = { label: "Deploy Files", ...deliverySummary(plan, host) };
+        const option = {
+          label: linkOnly ? "Update Project Link" : "Deploy Files",
+          ...deliverySummary(plan, host),
+        };
         const answer = await window.showQuickPick([option, { label: "Cancel" }, ...deliveryReview(plan)], {
-          title: "JetAnvil · Publish " + state.project + " · " + state.environment + "?",
+          title:
+            "JetAnvil · " +
+            (linkOnly ? "Update link for " : "Publish ") +
+            state.project +
+            " · " +
+            state.environment +
+            "?",
           matchOnDescription: true,
-          placeHolder: "Switch the active release on this SSH host. Existing processes are left running.",
+          placeHolder: linkOnly
+            ? "Only the link will change. The current release and running processes stay in place."
+            : "Switch the active release on this SSH host. Existing processes are left running.",
         });
         if (answer !== option) return;
       } finally {
@@ -2950,10 +2978,17 @@ class Workspace {
       return;
     this.debugpy.clear();
     this.output.show(true);
-    this.output.appendLine(tag + (write ? " · Deploying files" : " · Checking local and remote files"));
+    this.output.appendLine(
+      tag +
+        (write
+          ? linkOnly
+            ? " · Updating project link"
+            : " · Deploying files"
+          : " · Checking local and remote files"),
+    );
     const reply = await this.deviceOperation("project", async (signal) => {
       await this.checkMember(delivery, selection);
-      if (write) await this.prepareTarget(delivery.key, "deploy", signal);
+      if (write && !linkOnly) await this.prepareTarget(delivery.key, "deploy", signal);
       signal.throwIfAborted();
       let last = 0,
         lastTree = 0;
@@ -2974,19 +3009,31 @@ class Workspace {
       );
       if (client !== this.remote.client || delivery !== this.delivery)
         throw Error("SSH session changed. Preview changes again.");
-      this.explorer.record(result, write);
-      if (!write && !result.current) {
+      this.explorer.record(result, write && linkOnly ? "link" : write);
+      if (!write && (!result.current || result.linkPending)) {
         for (const row of deliveryReview(result))
           this.output.appendLine("  " + row.label + " · " + row.description);
       }
       this.output.appendLine(
         [
           tag,
-          write ? "Published" : result.current ? "Up to date" : "Preview",
+          write
+            ? linkOnly
+              ? "Project link updated"
+              : "Published"
+            : result.current
+              ? "Up to date"
+              : "Preview",
+          ...(result.current && !result.linkPending ? ["~/JetAnvil/" + result.linkName] : []),
           result.directory + "/current",
           result.files.length + " files",
-          ...(!write && !result.current
-            ? [deliverySummary(result, host).detail, "Select Deploy Files to review and confirm."]
+          ...(!write && (!result.current || result.linkPending)
+            ? [
+                deliverySummary(result, host).detail,
+                result.current
+                  ? "Select Update Project Link to review and confirm."
+                  : "Select Deploy Files to review and confirm.",
+              ]
             : [(result.uploaded ?? result.needed).length + " uploads"]),
         ].join(" · "),
       );
@@ -3620,6 +3667,7 @@ class Workspace {
             foundation.lock,
             this.builds,
             ros,
+            this.context.workspaceState,
           );
           foundation.delivery = this.delivery.view;
           this.explorer.configure(project, env, catalog, this.directories);
@@ -3853,6 +3901,7 @@ class Workspace {
         "refresh",
         "openYaml",
         "projectDirectory",
+        "projectLinkName",
         "projectBuild",
         "projectPreview",
         "projectDeploy",
@@ -3867,6 +3916,8 @@ class Workspace {
     switch (m.type) {
       case "projectDirectory":
         return this.chooseDirectory();
+      case "projectLinkName":
+        return this.chooseLinkName();
       case "projectBuild":
         return this.buildProject();
       case "projectPreview":

@@ -9,6 +9,7 @@ import {
   type WorkspaceParams,
 } from "@jetanvil/controller";
 import type { ViewState } from "./protocol.ts";
+import type { LoginTerminal } from "./login-terminal.ts";
 
 export function profile(text: string, configFile?: string, jumpHosts?: unknown): SSHProfile {
   const parts = text.trim().split(":");
@@ -69,6 +70,7 @@ export function workspaceParams(uri: string, state: ViewState, write: boolean): 
 
 export class RemoteSession {
   private connection?: SSHConnection;
+  private settings?: SSHProfile;
   forwards?: PortForwards;
   private host?: string;
   private scope?: string;
@@ -82,6 +84,7 @@ export class RemoteSession {
     private readonly dist: string,
     private readonly lost: () => void,
     private readonly portsChanged?: () => void,
+    private readonly login?: Pick<LoginTerminal, "open" | "close">,
   ) {}
 
   get client() {
@@ -94,7 +97,12 @@ export class RemoteSession {
     return !!this.client;
   }
 
-  async connect(settings: SSHProfile, signal: AbortSignal) {
+  openTerminal() {
+    if (this.connected && this.settings && this.host) this.login?.open(this.settings, this.host);
+  }
+
+  async connect(input: SSHProfile, signal: AbortSignal) {
+    const settings = validateSSHProfile(input);
     await this.close();
     signal.throwIfAborted();
     this.host = endpoint(settings);
@@ -103,6 +111,8 @@ export class RemoteSession {
       if (this.connection !== client) return;
       this.connection = undefined;
       this.host = undefined;
+      this.settings = undefined;
+      this.login?.close();
       this.remote = undefined;
       void this.forwards?.close();
       this.forwards = undefined;
@@ -117,6 +127,7 @@ export class RemoteSession {
       if (this.connection !== client || !client.connected)
         throw new Error("Connection closed during discovery.");
       this.forwards = new PortForwards(settings, this.portsChanged);
+      this.settings = settings;
       return this.labels(devices);
     } catch (error) {
       if (this.connection === client) await this.close();
@@ -132,6 +143,8 @@ export class RemoteSession {
     const connection = this.connection;
     this.connection = undefined;
     this.host = undefined;
+    this.settings = undefined;
+    this.login?.close();
     this.remote = undefined;
     this.error = undefined;
     const forwards = this.forwards;

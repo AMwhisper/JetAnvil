@@ -56,6 +56,7 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
     case "projectPreview":
     case "projectDeploy":
     case "projectDirectory":
+    case "projectLinkName":
     case "workspaceStatus":
     case "workspacePrepare":
     case "artifactPreview":

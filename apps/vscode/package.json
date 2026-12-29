@@ -3,7 +3,7 @@
   "license": "MIT",
   "displayName": "JetAnvil",
   "description": "Edit local sources, build, deploy and debug Python and C++ on Jetson over SSH. Manage services, health and rollback in Device Explorer.",
-  "version": "0.2.37",
+  "version": "0.2.38",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -458,6 +458,20 @@
       },
       {
         "category": "JetAnvil",
+        "command": "jetanvil.remoteTerminal",
+        "title": "Open Remote Terminal",
+        "icon": "$(terminal)",
+        "enablement": "isWorkspaceTrusted && jetanvil.sshConnected"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.projectLinkName",
+        "title": "Set Project Link Name",
+        "icon": "$(link)",
+        "enablement": "!jetanvil.busy && isWorkspaceTrusted && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
         "command": "jetanvil.projectDirectory",
         "title": "Set Project Deployment Directory",
         "icon": "$(folder-opened)",
@@ -541,14 +555,14 @@
       {
         "category": "JetAnvil",
         "command": "jetanvil.processShell",
-        "title": "Open Remote Terminal",
+        "title": "Open Project Shell",
         "icon": "$(terminal-bash)",
         "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
       },
       {
         "category": "JetAnvil",
         "command": "jetanvil.processCloseShell",
-        "title": "Close Remote Terminal",
+        "title": "Close Project Shell",
         "icon": "$(close)",
         "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
       },

@@ -319,6 +319,13 @@ module.exports = async function processes({
   );
   // Ask Bash to render its prompt after cd, without exposing PTY output to the Webview.
   const prompt = join(home, "shell-prompt");
+  shell.term.sendText('printf "%s" "${PS1@P}" > "$HOME/shell-root"');
+  const rootPrompt = join(home, "shell-root");
+  await waitFor(
+    () => existsSync(rootPrompt) && /:\.\r?\n/.test(readFileSync(rootPrompt, "utf8")),
+    "short project prompt",
+  );
+  assert(!readFileSync(rootPrompt, "utf8").includes("/releases/"));
   shell.term.sendText('cd /tmp && printf "%s" "${PS1@P}" > "$HOME/shell-prompt"');
   await waitFor(
     () => existsSync(prompt) && readFileSync(prompt, "utf8").includes(":/tmp"),
@@ -572,7 +579,7 @@ module.exports = async function processes({
     runs[key] = await launch("processStart", "run");
     await phase(key, runs[key].pid, "ready");
   }
-  checks.push("Local source, cursor and selection retained across Start, Remote Terminal, Restart and Stop");
+  checks.push("Local source, cursor and selection retained across Start, Project Shell, Restart and Stop");
   // Publish a new release without changing the process that owns the old one.
   const updated = join(__dirname, "../workspace/second/ja-probe/check.py");
   writeFileSync(updated, readFileSync(updated, "utf8") + "\n# new release\n");
@@ -595,6 +602,8 @@ module.exports = async function processes({
     assert.equal(await releaseAction("verify", id), true, history().error);
     assert.equal(await confirm("deviceExplorer", releaseIntent("rollback", id)), true, history().error);
     assert.equal(history().current, id);
+    assert.equal(realpathSync(join(home, "JetAnvil/first")), realpathSync(upstream.first));
+    assert(realpathSync(join(home, "JetAnvil/first")).endsWith("/releases/" + id + "/files"));
     assert.equal(row("first").app.releaseId, oldRelease);
     assert.equal(current().alias, "second");
     assert.equal(current().delivery.plan.previous, replacement.previous);
@@ -628,13 +637,25 @@ module.exports = async function processes({
   const visibleAgain = await samples(2);
   assert.equal(visibleAgain[0].cpuPercent, null);
   assert(alive(runs.first.pid) && alive(runs.second.pid));
+  const loginEvents = () => readFileSync(join(dirname(home), "login-wire"), "utf8");
+  const login = vscode.window.terminals.find((term) => term.name === "SSH · ja-loopback");
+  assert(login);
+  assert.equal(loginEvents(), "open\ninput\n");
   await command("sshDisconnect");
+  await waitFor(
+    () => !vscode.window.terminals.includes(login) && loginEvents() === "open\ninput\nclosed\n",
+    "device login closed with the SSH connection",
+  );
   assert.equal(monitoring(), undefined);
   await waitFor(() => !alive(runs.first.pid) && !alive(runs.second.pid), "both PTYs closed on disconnect");
   assert(!api.getState().ssh.connected);
   assert.equal(explorer().events.length, 0);
   assert(explorer().rows.every((r) => !r.app && !r.shell && !r.releaseId));
   await command("sshReconnect");
+  assert(!vscode.window.terminals.some((term) => term.name === "SSH · ja-loopback"));
+  checks.push(
+    "One login survived project switches and isolated launches, closed on disconnect and stayed closed",
+  );
   assert.equal(row("first").releaseId, runs.first.releaseId);
   assert.equal(row("second").releaseId, replacement.previous);
   assert.equal(versions("first").current.digest, initialLock);

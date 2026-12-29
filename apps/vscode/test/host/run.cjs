@@ -1082,6 +1082,8 @@ async function inspectSSH(api) {
       "projectDeploy",
       "projectPreview",
       "projectDirectory",
+      "projectLinkName",
+      "remoteTerminal",
       "processStart",
       "processStop",
       "processDebug",

@@ -221,6 +221,8 @@ const rpcReasons: Record<number, string> = {
     "Could not download or verify debugpy from PyPI. Check the SSH host network or use an offline wheel.",
   [-32064]:
     "Could not store, verify or load private debugpy. Check the SSH home directory and Python interpreter.",
+  [-32065]:
+    "Project link unavailable. Check ~/JetAnvil permissions or choose another name in Advanced → Project Link Name. Existing files are never overwritten.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);

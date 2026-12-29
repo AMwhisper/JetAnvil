@@ -62,6 +62,25 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
     noPanel();
     checks.push("Open Local Entry and connect over SSH with the local Python editor in place");
   }
+  if (expected.processes && !expected.services) {
+    const marker = join(dirname(home), "login-wire");
+    const login = () => vscode.window.terminals.find((term) => term.name === "SSH · ja-loopback");
+    assert.equal(view().plan, undefined);
+    await command("remoteTerminal");
+    const term = await waitFor(login, "native SSH terminal before deployment");
+    await waitFor(() => existsSync(marker) && readFileSync(marker, "utf8") === "open\n", "SSH login PTY");
+    assert.equal(term.creationOptions.shellPath, "/usr/bin/ssh");
+    assert.deepEqual(term.creationOptions.shellArgs.slice(-2), ["--", "ja-loopback"]);
+    assert(term.creationOptions.isTransient);
+    term.sendText("JetAnvil-login-check");
+    await waitFor(() => readFileSync(marker, "utf8") === "open\ninput\n", "SSH terminal input");
+    await command("remoteTerminal");
+    await waitFor(() => vscode.window.activeTerminal === term, "reuse the device terminal");
+    assert.equal(view().plan, undefined);
+    kept("Open SSH login terminal");
+    noPanel();
+    checks.push("Device login before preview · native OpenSSH PTY, no remote command, input and reuse");
+  }
   if (!expected.processes) {
     // Exercise the imported declarations before any file transfer. Never fetch the user's packages.
     await command("deviceExplorer");
@@ -112,6 +131,7 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   const upstream = {};
   const verify = (key, plan) => {
     const active = upstream[key];
+    assert.equal(readlinkSync(join(home, "JetAnvil", plan.linkName)), active);
     assert.match(readlinkSync(active), /^releases\/[a-f0-9]{64}\/files$/);
     for (const item of plan.files) {
       const file = join(active, item.path);
@@ -188,6 +208,8 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
         ? join(home, ".jetanvil", "projects", plan.projectId, plan.environment)
         : join(home, "custom projects", "second");
     upstream[key] = join(folder, "current");
+    assert.equal(plan.linkName, key);
+    assert(plan.linkPending && !existsSync(join(home, "JetAnvil", key)));
     assert.equal(existsSync(folder), false, "preview must be read-only");
     published[key] = await deploy(key, plan);
     kept?.("Deploy " + key);
@@ -273,6 +295,17 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   const previous = readlinkSync(upstream.first);
   const second = readlinkSync(upstream.second);
   await select("first");
+  // A verified pre-link release needs only a new pointer, never another file upload.
+  const link = join(home, "JetAnvil/first");
+  unlinkSync(link);
+  const repair = await preview();
+  assert(repair.linkPending && repair.current && !repair.needed.length);
+  assert(!existsSync(link));
+  const repaired = await deploy("first", repair);
+  assert.equal(repaired.previous, published.first.previous);
+  assert.equal(readlinkSync(link), upstream.first);
+  assert.equal(readlinkSync(upstream.first), previous);
+  checks.push("Missing project link restored without creating a release or uploading files");
   const sample = published.first.files.toSorted((a, b) => a.size - b.size)[0].path;
   const local = join(workspace, "first", sample);
   writeFileSync(local, "one");
@@ -300,6 +333,7 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   await command("sshDisconnect");
   assert(!view().plan);
   await command("sshReconnect");
+  assert.equal(view().linkName, "first");
   await select("second");
   assert.equal((await preview()).current, true);
   checks.push(

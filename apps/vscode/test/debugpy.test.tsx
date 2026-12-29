@@ -85,7 +85,7 @@ it("keeps Start, pdb and Bash independent of the native adapter", () => {
   expect(html).toContain(">Install debugpy</button>");
   expect(html).toContain('disabled="">Debug in VS Code</button>');
   expect(html).toContain('class="primary start">');
-  for (const action of ["Debug with pdb", "Open remote terminal"])
+  for (const action of ["Debug with pdb", "Open project shell"])
     expect(html).toContain('class="secondary">' + action + "</button>");
   expect(render({ status: "damaged", provider: null })).toContain("Reinstall debugpy");
   expect(render({ status: "ready", provider: "private" })).toContain(

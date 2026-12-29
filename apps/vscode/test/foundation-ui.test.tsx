@@ -454,7 +454,7 @@ function processPage(
 it("requires a fresh build before using a stale deployment plan for a new process", () => {
   const page = processPage({}, {}, { ...deployed, build });
   expect(page).toContain('class="primary start" disabled=""');
-  expect(page).toContain('disabled="">Open remote terminal');
+  expect(page).toContain('disabled="">Open project shell');
   const live = processPage({ app: running }, {}, { ...deployed, build });
   expect(live).toContain('disabled="">Restart');
   expect(live).toContain('class="stop">Stop');
@@ -478,16 +478,16 @@ it("distinguishes workspace member status, shell and application identities, and
   expect(html).toContain(shell.sessionId);
   expect(html).toContain(running.releaseId);
   expect(html.match(/using an earlier release/g)).toHaveLength(1);
-  for (const label of ["Show terminal", "Restart", "Stop", "Show remote terminal", "Close shell"])
+  for (const label of ["Show terminal", "Restart", "Stop", "Show project shell", "Close shell"])
     expect(html).toContain(">" + label + "</button>");
-  expect(html).not.toMatch(/>Start<|>Debug<|>Open remote terminal</);
+  expect(html).not.toMatch(/>Start<|>Debug<|>Open project shell</);
 });
 
 it("keeps remote launch, Python debugging and shell permissions independent", () => {
   const ready = processPage({});
   expect(ready).toMatch(/class="primary start"><svg[^]*?Start<\/button>/);
   expect(ready).toContain('class="secondary">Debug with pdb</button>');
-  expect(ready).toContain('class="secondary">Open remote terminal</button>');
+  expect(ready).toContain('class="secondary">Open project shell</button>');
   const missing = processPage({
     entry: undefined,
     blocked: "Set runtime.entry",
@@ -496,7 +496,7 @@ it("keeps remote launch, Python debugging and shell permissions independent", ()
   expect(missing.match(/Set runtime.entry/g)).toHaveLength(1);
   expect(missing).toContain('class="primary start" disabled=""');
   expect(missing).toContain('disabled="">Debug with pdb</button>');
-  expect(missing).toContain('class="secondary">Open remote terminal</button>');
+  expect(missing).toContain('class="secondary">Open project shell</button>');
   const native = processPage({
     type: "binary",
     debugBlocked: "Python only",
@@ -504,7 +504,7 @@ it("keeps remote launch, Python debugging and shell permissions independent", ()
   });
   expect(native).toContain('class="primary start"><svg');
   expect(native).toContain('disabled="">Debug with pdb</button>');
-  expect(native).toContain('disabled="">Open remote terminal</button>');
+  expect(native).toContain('disabled="">Open project shell</button>');
 });
 
 it("requires a fresh release for a new launch but retains the controls for active sessions", () => {
@@ -516,7 +516,7 @@ it("requires a fresh release for a new launch but retains the controls for activ
     processPage({ app: running }, { dirty: true }),
   ]) {
     expect(html).toContain('disabled="">Restart</button>');
-    expect(html).toContain('disabled="">Open remote terminal</button>');
+    expect(html).toContain('disabled="">Open project shell</button>');
     expect(html).toContain('class="secondary">Show terminal</button>');
     expect(html).toContain('class="stop">Stop</button>');
   }
@@ -530,7 +530,7 @@ it("handles exits, startup, SSH loss and busy controls without posting a termina
     { app: running, shell: { ...running, mode: "shell" } },
     { discovery: { ...discovery, busy: "project" } },
   );
-  for (const label of ["Show terminal", "Restart", "Stop", "Show remote terminal", "Close shell"])
+  for (const label of ["Show terminal", "Restart", "Stop", "Show project shell", "Close shell"])
     expect(busy).toContain('disabled="">' + label + "</button>");
   const starting = processPage({ app: { ...running, status: "starting" } });
   expect(starting).toContain("Starting");
@@ -545,9 +545,9 @@ it("handles exits, startup, SSH loss and busy controls without posting a termina
     { ssh: { ...ssh, connected: false } },
   );
   expect(lost).toContain("Connection lost");
-  expect(lost).not.toMatch(/PID 4312|>Debug<|>Start<|>Restart<|>Stop<|>Open remote terminal</);
+  expect(lost).not.toMatch(/PID 4312|>Debug<|>Start<|>Restart<|>Stop<|>Open project shell</);
   const restricted = processPage({ app: running }, { discovery: { ...discovery, allowed: false } });
-  expect(restricted).not.toMatch(/member-process|Remote processes|PID 4312|Remote shell|>Start<|>Stop</);
+  expect(restricted).not.toMatch(/member-process|Remote processes|PID 4312|Project shell|>Start<|>Stop</);
 });
 
 it("provides progress and cancellation while rechecking a process request", () => {
@@ -615,4 +615,16 @@ it("separates VS Code debugging and terminal debugging", () => {
   for (const text of ["Paused", "C++ · VS Code debugger", "Adapter PID", "Show Run and Debug", "Call Stack"])
     expect(debug).toContain(text);
   expect(debug).not.toContain("(Pdb)");
+});
+
+it("offers link-only updates on previously verified deployments", () => {
+  const current = { ...plan, current: true, needed: [], removed: [] };
+  const link = deployPage({ linkName: "comm_node", plan: { ...current, linkPending: true } });
+  expect(link).toContain("~/JetAnvil/comm_node");
+  expect(link).toContain("Change link name");
+  expect(link).toContain("Update Project Link");
+  expect(link).not.toContain("Deploy Files");
+  expect(deployPage({ plan: { ...current, linkUpdated: true, uploaded: [] } })).toContain(
+    "Project link updated",
+  );
 });

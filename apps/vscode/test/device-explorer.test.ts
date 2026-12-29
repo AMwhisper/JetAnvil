@@ -224,6 +224,8 @@ it("keeps the running release and terminal separate from a new deployment and di
     shell: { pid: 23 },
   });
   expect(view().events.at(-1)).toContain("Deployed aaaaaaaaaaaa");
+  explorer.record({ ...plan, linkName: "counter" }, "link");
+  expect(view().events.at(-1)).toContain("Updated ~/JetAnvil/counter · aaaaaaaaaaaa");
   row().app!.pid = 999;
   expect(row().app!.pid).toBe(19);
   expect(row(other).releaseId).toBeUndefined();

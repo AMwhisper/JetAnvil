@@ -5,6 +5,7 @@ import {
   linkSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -105,6 +106,7 @@ it.each([
   request + 'send({**base,"previous":None},2)',
   request + 'send({**base,"untracked":False},2)',
   request + 'send({**base,"untracked":1},2)',
+  request + 'send({**base,"linkPending":True},2)',
   request + 'send({**base,"previous":None,"needed":[0,1,2],"removed":[],"untracked":True},2)',
   request + 'send({**base,"current":True,"needed":[],"removed":[],"untracked":True},2)',
   request + 'send({**base,"needed":[0,0]},2)',
@@ -131,6 +133,34 @@ send({**base,"needed":[],"removed":[],"current":True},6)
     .preview(target, sources, signal)
     .then((plan) => transport.sync(target, sources, plan, signal));
   await expect(run).rejects.toThrow();
+  expect(connection.connected).toBe(false);
+});
+
+it.each([
+  'send({**pending,"linkPending":False},2)',
+  "send(pending,2); read(); send(pending,3)",
+  "commit(); send(pending,4)",
+  'commit(); send({**base,"previous":"e"*64},4)',
+])("rejects malformed link-only transactions and unexpected release switches %#", async (script) => {
+  const { transport, connection } = await fixture(
+    session +
+      String.raw`
+assert request["method"] == "project.status" and request["params"]["linkName"] == "demo"
+base={"directory":request["params"]["directory"],"current":True,"previous":"b"*64,"needed":[],"removed":[]}
+pending={**base,"linkPending":True}
+def commit():
+    send(pending,2)
+    assert read()["params"] == request["params"]
+    send({**pending,"token":"a"*32},3)
+    assert read()["params"] == {"token":"a"*32}
+` +
+      script +
+      "\nsys.stdin.read()",
+  );
+  const run = transport
+    .preview(target, sources, signal, undefined, undefined, "demo")
+    .then((plan) => transport.sync(target, sources, plan, signal, undefined, undefined, "demo"));
+  await expect(run).rejects.toThrow(/manifest response|release during a link update/);
   expect(connection.connected).toBe(false);
 });
 
@@ -174,6 +204,11 @@ sys.stdin.read()
     await expect(transport.preview({ ...target, directory }, sources, signal)).rejects.toThrow();
   }
   await expect(transport.preview({ ...target, projectId: "invalid" }, sources, signal)).rejects.toThrow();
+  for (const name of ["", ".", "..", ".ssh", "-test", "../x", "a/b", "~/x", "a\nb", "a".repeat(65)]) {
+    await expect(transport.preview(target, sources, signal, undefined, undefined, name)).rejects.toThrow(
+      /project link name/,
+    );
+  }
   await expect(transport.preview(target, [], signal)).rejects.toThrow();
   await expect(transport.preview(target, [sources[0]!, sources[0]!], signal)).rejects.toThrow(/Duplicate/);
   await expect(
@@ -242,6 +277,84 @@ it("deploys a real Runner tree, changes only one file, removes old paths and iso
   expect(existsSync(join(current, "lib/__init__.py"))).toBe(false);
   expect(readFileSync(join(dir, other.directory, "current/a.cfg"), "utf8")).toBe("abc");
   expect(existsSync(join(dir, other.directory, "current/lib/__init__.py"))).toBe(true);
+});
+
+it("keeps the friendly path on the active release across deployment and rollback", async () => {
+  const { transport, dir, root, connection } = await fixture();
+  const name = "Autoaim_2026";
+  const link = join(dir, "JetAnvil", name);
+  const current = join(dir, target.directory, "current");
+  const binding = { kind: "source" } as const;
+  const preview = () => transport.preview(target, sources, signal, undefined, binding, name);
+  const first = await preview();
+  expect(first).toMatchObject({ current: false, linkPending: true, linkName: name });
+  expect(existsSync(join(dir, "JetAnvil"))).toBe(false);
+  const initial = await transport.sync(target, sources, first, signal, undefined, binding, name);
+  expect(initial).not.toHaveProperty("linkPending");
+  expect(readlinkSync(link)).toBe(current);
+  expect(readFileSync(join(link, "a.cfg"), "utf8")).toBe("abc");
+
+  writeFileSync(join(root, "data"), "xyz");
+  const next = await preview();
+  expect(next).not.toHaveProperty("linkPending");
+  const update = await transport.sync(target, sources, next, signal, undefined, binding, name);
+  expect(update.uploaded).toEqual([0]);
+  expect(readFileSync(join(link, "a.cfg"), "utf8")).toBe("xyz");
+  await connection.rollbackRelease({
+    ...target,
+    releaseId: initial.previous!,
+    expectedCurrent: update.previous!,
+  });
+  expect(readlinkSync(link)).toBe(current);
+  expect(readFileSync(join(link, "a.cfg"), "utf8")).toBe("abc");
+  expect((await connection.projectHistory(target)).releases).toHaveLength(2);
+});
+
+it("adds and renames links on an existing custom deployment without changing its release", async () => {
+  const { transport, dir, connection } = await fixture();
+  const direct = { ...target, directory: "work/my project" };
+  const first = await transport.preview(direct, sources, signal);
+  const deployed = await transport.sync(direct, sources, first, signal);
+  const preview = (name: string) => transport.preview(direct, sources, signal, undefined, undefined, name);
+  const old = join(dir, "JetAnvil", "comm_node");
+  const custom = join(dir, "JetAnvil", "comm.v2-dev");
+  const add = await preview("comm_node");
+  expect(add).toMatchObject({ current: true, needed: [], linkPending: true });
+  expect(existsSync(old)).toBe(false);
+  for (const changed of ["not-approved", undefined]) {
+    await expect(transport.sync(direct, sources, add, signal, undefined, undefined, changed)).rejects.toThrow(
+      /Preview/,
+    );
+  }
+  const linked = await transport.sync(direct, sources, add, signal, undefined, undefined, "comm_node");
+  expect(linked).toMatchObject({ current: true, previous: deployed.previous, uploaded: [] });
+  expect(await preview("comm_node")).not.toHaveProperty("linkPending");
+  const rename = await preview("comm.v2-dev");
+  expect(rename).toMatchObject({ current: true, linkPending: true });
+  expect(readlinkSync(old)).toBe(join(dir, direct.directory, "current"));
+  expect(existsSync(custom)).toBe(false);
+  const renamed = await transport.sync(direct, sources, rename, signal, undefined, undefined, "comm.v2-dev");
+  expect(renamed).toMatchObject({ previous: deployed.previous, uploaded: [] });
+  expect(existsSync(old)).toBe(false);
+  expect(readlinkSync(custom)).toBe(join(dir, direct.directory, "current"));
+  expect((await connection.projectHistory(direct)).releases).toHaveLength(1);
+});
+
+it("protects a path claimed by another project between preview and approval", async () => {
+  const { transport, dir } = await fixture();
+  const name = "comm_node";
+  const other = { ...target, projectId: secondId, directory: "work/other" };
+  const preview = (dest: ProjectTarget) =>
+    transport.preview(dest, sources, signal, undefined, undefined, name);
+  const first = await preview(target);
+  const next = await preview(other);
+  await transport.sync(target, sources, first, signal, undefined, undefined, name);
+  await expect(transport.sync(other, sources, next, signal, undefined, undefined, name)).rejects.toThrow(
+    /Project link unavailable/,
+  );
+  await expect(preview(other)).rejects.toThrow(/Project link unavailable/);
+  expect(readlinkSync(join(dir, "JetAnvil", name))).toBe(join(dir, target.directory, "current"));
+  expect(existsSync(join(dir, other.directory, "current"))).toBe(false);
 });
 
 it.each(["cancel", "mutate"])(
