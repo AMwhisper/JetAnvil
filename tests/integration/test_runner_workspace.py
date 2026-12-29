@@ -47,7 +47,7 @@ def rpc(home, *operations):
     assert child.returncode == 0 and not child.stderr
     replies = list(map(json.loads, child.stdout.splitlines()))
     assert [r["id"] for r in replies] == list(range(len(frames)))
-    assert replies[0]["result"] == {"protocolVersion": 1, "runnerVersion": "0.2.32",
+    assert replies[0]["result"] == {"protocolVersion": 1, "runnerVersion": "0.2.33",
                                     "capabilities": ["device.discover", "device.inspect", STATUS, PREPARE,
                                                      "artifact.status", "artifact.begin", "artifact.chunk",
                                                      "artifact.commit", "artifact.abort",
@@ -58,6 +58,7 @@ def rpc(home, *operations):
                                                      "project.status", "project.begin", "project.chunk",
                                                      "project.commit", "project.abort",
                                                      "process.start", "process.poll", "process.stop",
+                                                     "debug.start", "debug.poll", "debug.stop",
                                                      "project.inspect", "device.sample",
                                                      "environment.inspect", "environment.install", "environment.resolve",
                                                      "project.history", "project.verify", "project.rollback",

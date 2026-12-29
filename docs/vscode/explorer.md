@@ -7,7 +7,7 @@
 1. 在受信任的 VS Code 桌面窗口打开本仓库，执行 **JetAnvil: Open JetAnvil Workspace**，选择 [clock 与 counter 工作区](../../examples/processes/jetanvil.workspace.yaml)。按[远程终端指南](processes.md)将两个程序部署到同一台 Linux SSH 主机并启动。
 2. 从侧栏 **Target → Device Explorer** 或命令 **JetAnvil: Open Device Explorer** 打开设备页。顶部显示实际连接的主机、探测到的架构、运行中的应用数和 Shell 数。**Logical target** 来自 Workspace 配置。在 Ubuntu 上用回环 SSH 测试时，主机架构可能显示 `amd64`，配置目标仍可指向 Orin。
 3. 选择 `clock`，展开 **Project and release IDs** 核对完整标识符。点 **Pin logs** 后切到 `counter`。**Pinned to** 仍指向 `clock`。点击 **Show terminal** 会切到 `counter` 的应用终端。按 Enter 增加计数，点击 **Stop** 只会停止 `counter` 的应用。检查 `clock` 的 PID 和运行时长。
-4. 点击 **Open project** 将所选成员设为部署和启动目标。先用 **Preview changes** 检查本地文件和当前发布，再选择 **Start** 或 **Debug**。**Back to project** 返回带 **Editing** 标记的工程。只在设备页选择另一行会保留原来的编辑目标。
+4. 点击 **Open project** 将所选成员设为部署和启动目标。先用 **Preview changes** 检查本地文件和当前发布，再选择 **Start**、**Debug with pdb** 或 [Debug in VS Code](debug.md)。**Back to project** 返回带 **Editing** 标记的工程。只在设备页选择另一行会保留原来的编辑目标。
 5. 执行 **JetAnvil: Refresh Device Explorer** 或点 **Refresh** 重新核验远端。发布新版本后，如果应用或 Shell 仍在旧版本目录中运行，对应会话下方会出现提示。需要新版本时，在工程页核对版本后手动 **Restart**，或关闭并重新打开 Shell。
 
 ## 文件与端口
@@ -49,7 +49,7 @@
 
 - **Project logs** 默认显示本连接的发布与会话事件。每个工程和环境最多保留 50 条事件，按最近更新最多保留 128 组。**Pin logs** 固定来源，**Unpin logs** 恢复跟随当前选择。
 - **Follow output** 只适用于正在普通模式运行的应用。核对主机、工程和 PID 后确认。一次只能订阅一个应用，只显示确认后的新输出，最多保留 100 行，每行最多 512 个 UTF-16 代码单元。应用输出可能含终端回显和敏感信息。隐藏面板、离开设备页、切换日志来源、停止跟随或结束应用会清除该输出缓存。原生终端的滚动历史独立保留。
-- **Show terminal** 打开应用或调试器的已有终端。**Show shell** 和 **Close shell** 管理独立 Bash。输入、调试器交互和 Shell 内容留在原生终端。扩展公开的状态快照和 **Output → JetAnvil** 不包含跟随的应用正文。
+- **Show terminal** 打开应用或 pdb 的已有终端。原生调试会话使用 **Show Run and Debug**，在 **Call Stack** 下选择工程。**Show shell** 和 **Close shell** 管理独立 Bash。Shell 内容和调试器交互不会进入工程日志。扩展公开的状态快照和 **Output → JetAnvil** 不包含跟随的应用正文。
 - **Disconnect** 结束这条连接管理的交互会话并清空事件和输出。重连后重新读取已部署版本和用户服务状态。systemd 负责服务的生命周期。扩展不会自动恢复运行或接管其他 SSH 连接的进程。
 
 ## Ubuntu 回环验收

@@ -17,6 +17,7 @@ export async function prepareProjects(
   ros2,
   apt,
   registry,
+  debug,
 ) {
   if (roots.length !== 2 || !/\/jetanvil-loopback-[^/]+\/remote-home$/.test(remote))
     throw Error("Use the isolated SSH test with exactly two project roots.");
@@ -106,6 +107,10 @@ export async function prepareProjects(
     }
     if (apt) config = configureApt(config, index, apt);
     if (registry) config = configureRegistry(config, index);
+    if (debug) {
+      configureDebug(config, dir, index);
+      counts[key] += index ? 3 : 1;
+    }
     writeFileSync(join(dir, "jetanvil.yaml"), JSON.stringify(config));
   }
   const checks = { intervalSeconds: 1, timeoutSeconds: 20, retries: 2 };
@@ -153,6 +158,28 @@ export async function prepareProjects(
     }),
   );
   return counts;
+}
+
+// Only the two fixed probes run. Keep the compiler, interpreter and working directory
+// independent of the imported projects' toolchains, Python modules and startup files.
+function configureDebug(config, dir, index) {
+  const cwd = "ja-debug";
+  const probe = join(dir, cwd);
+  mkdirSync(probe);
+  delete config.dependencies;
+  const example = new URL("../../../../examples/debug/", import.meta.url);
+  config.debug = { type: index ? "lldb" : "debugpy", mode: "launch" };
+  if (!index) {
+    config.runtime = { type: "python", entry: "ja-debug/probe.py", cwd };
+    copyFileSync(new URL("sensor/probe.py", example), join(probe, "probe.py"));
+    return;
+  }
+  // Run only the fixed example's CMakeLists. Exercise DWARF paths pointing at
+  // the temporary build tree after the build directory has been removed.
+  for (const path of ["probe.cpp", "CMakeLists.txt"])
+    copyFileSync(new URL("worker/src/" + path, example), join(probe, path));
+  config.build = { system: "cmake", source: cwd, profile: "Debug", outputs: ["bin/probe"] };
+  config.runtime = { type: "binary", entry: "artifacts/bin/probe", cwd };
 }
 
 // Review-only SDK declarations for the copied sources. Never run project code.

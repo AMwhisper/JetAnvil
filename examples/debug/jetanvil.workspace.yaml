@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=../../contracts/workspace/v1.schema.json
+version: 1
+workspace: { id: "227816ac-0eae-4ea7-a050-7d0df12f8bc9", name: debug-lab }
+projects:
+  sensor: { projectId: "25864598-296f-4adc-8312-b0cb147ae3a9", path: sensor }
+  worker: { projectId: "d3e6b648-3f5b-4668-a5e4-97cbd4aa0cf2", path: worker }
+devices:
+  edge:
+    displayName: Linux debug host
+defaultProfile: development
+profiles:
+  development:
+    device: edge
+    members: { sensor: dev, worker: dev }

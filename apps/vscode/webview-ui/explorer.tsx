@@ -9,7 +9,7 @@ import { PortForwarding } from "./forwarding.tsx";
 import { DeviceMonitor } from "./monitor.tsx";
 import { ServiceGroup } from "./orchestration.tsx";
 import { processPhases as phases, serviceBadge, serviceRunning } from "../src/protocol.ts";
-import { active, phaseTone } from "./project-process.tsx";
+import { active, phaseTone, sessionTitle } from "./project-process.tsx";
 import { BackgroundService } from "./services.tsx";
 import { RemoteFiles } from "./remote-files.tsx";
 import { ReleaseHistory } from "./release-history.tsx";
@@ -25,7 +25,12 @@ function application(row: ExplorerRow) {
   if (row.busy && !active(app)) return { tone: "warning", label: "In use elsewhere" };
   if (!app)
     return row.busy === false ? { tone: "muted", label: "Idle" } : { tone: "muted", label: "Unknown" };
-  const label = app.status === "running" && app.mode === "debug" ? "Debugging" : phases[app.status];
+  const label =
+    app.status === "running" && app.mode === "debug"
+      ? app.paused
+        ? "Paused"
+        : "Debugging"
+      : phases[app.status];
   return { tone: phaseTone(app), label };
 }
 
@@ -96,14 +101,18 @@ function ProjectList({
 
 function Session({ session, row, disabled, send }: PanelProps & { session: ProcessView; row: ExplorerRow }) {
   const shell = session.mode === "shell";
-  const name = shell ? "Remote shell" : session.mode === "debug" ? "Python debugger" : "Application";
+  const name = sessionTitle(session);
   const canAct = !disabled && session.status === "running";
   return (
     <div className="explorer-session">
       <div className="row">
         <div className="controls">
           <strong>{name}</strong>
-          {session.pid && active(session) && <code>PID {session.pid}</code>}
+          {session.pid && active(session) && (
+            <code>
+              {session.native && "Adapter "}PID {session.pid}
+            </code>
+          )}
           {session.exitCode !== undefined && <span>Exit code {session.exitCode}</span>}
           {shell && <span className="muted">{phases[session.status]}</span>}
         </div>
@@ -118,7 +127,7 @@ function Session({ session, row, disabled, send }: PanelProps & { session: Proce
                 <rect x="1" y="2" width="14" height="12" rx="1.5" />
                 <path d="m4 5 3 3-3 3m4 0h4" />
               </svg>
-              {shell ? "Show shell" : "Show terminal"}
+              {shell ? "Show shell" : session.native ? "Show Run and Debug" : "Show terminal"}
             </button>
             <button
               className="stop"
@@ -176,6 +185,8 @@ function Deployment({
   connected: boolean;
   state: ViewState;
 }) {
+  const process = state.foundation?.process;
+  const waiting = state.dirty || !state.foundation?.delivery?.plan?.current || row.integrity !== "verified";
   const directory = row.directory && (row.directory.startsWith("/") ? "" : "~/") + row.directory;
   return (
     <section className="explorer-deployment" aria-label="Selected project">
@@ -239,6 +250,27 @@ function Deployment({
               </dd>
             </div>
           </dl>
+          {row.active &&
+            row.member &&
+            process &&
+            !active(row.app) &&
+            !serviceRunning(row.service?.status) && (
+              <div className="controls">
+                <button
+                  className="secondary"
+                  disabled={disabled || row.busy || waiting || !!process.nativeBlocked}
+                  onClick={() => send({ type: "explorer", action: "native", key: row.key })}
+                >
+                  Debug in VS Code
+                </button>
+                <span className="muted">
+                  {waiting
+                    ? "Open project and preview changes before debugging."
+                    : (process.nativeBlocked ??
+                      (process.type === "python" ? "Python · debugpy" : "C++ · LLDB"))}
+                </span>
+              </div>
+            )}
           {row.error && (
             <div className="blocked" role="alert">
               {row.error}
@@ -392,7 +424,11 @@ function Logs({
         <span className={pinned ? "planned" : "muted"}>{pinned ? "Pinned to" : "Source"}</span>
         <strong>{projectName(source)}</strong>
         <span className="muted">{source.environment}</span>
-        {active(source.app) && source.app?.pid && <code>PID {source.app.pid}</code>}
+        {active(source.app) && source.app?.pid && (
+          <code>
+            {source.app.native && "Adapter "}PID {source.app.pid}
+          </code>
+        )}
       </div>
       {events.length ? (
         <LogTail lines={events} label="Project events" />

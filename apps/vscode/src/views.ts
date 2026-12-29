@@ -222,9 +222,12 @@ function taskRows({
               ? [
                   item(
                     "focus",
-                    "Show Project Terminal",
-                    "terminal",
-                    "PID " + foundation.process.app.pid,
+                    foundation.process.app.native ? "Show Run and Debug" : "Show Project Terminal",
+                    foundation.process.app.native ? "debug-alt" : "terminal",
+                    foundation.process.app.paused
+                      ? "Paused"
+                      : (foundation.process.app.native ? "Adapter PID " : "PID ") +
+                          foundation.process.app.pid,
                     "processFocus",
                     stamp,
                   ),
@@ -240,6 +243,7 @@ function taskRows({
                     "processStart",
                     stamp,
                   ),
+                  item("native", "Debug Project in VS Code", "debug-alt", "", "nativeDebug", stamp),
                   item("debug", "Debug with pdb", "debug-alt", "", "processDebug", stamp),
                 ]),
             item("manage", "Manage Remote Sessions", "list-tree", "", "processList"),

@@ -2,8 +2,8 @@
   "name": "jetanvil",
   "license": "MIT",
   "displayName": "JetAnvil",
-  "description": "Build and deploy projects to Jetson over SSH. Match JetPack releases, check shared dependencies and manage services and files in Device Explorer.",
-  "version": "0.2.32",
+  "description": "Build, deploy and debug Python and C++ on Jetson over SSH. Check JetPack compatibility and manage projects in Device Explorer.",
+  "version": "0.2.33",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -38,7 +38,8 @@
   },
   "categories": [
     "Other",
-    "Visualization"
+    "Visualization",
+    "Debuggers"
   ],
   "activationEvents": [
     "workspaceContains:**/jetanvil.yaml",
@@ -58,6 +59,23 @@
     "README.md"
   ],
   "contributes": {
+    "debuggers": [
+      {
+        "type": "jetanvil",
+        "label": "JetAnvil SSH",
+        "languages": ["python", "cpp", "c"],
+        "configurationAttributes": {
+          "launch": {
+            "properties": {}
+          }
+        }
+      }
+    ],
+    "breakpoints": [
+      { "language": "python" },
+      { "language": "cpp" },
+      { "language": "c" }
+    ],
     "commands": [
       {
         "category": "JetAnvil",
@@ -450,6 +468,13 @@
         "command": "jetanvil.processStart",
         "title": "Start Project",
         "icon": "$(play)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.nativeDebug",
+        "title": "Debug Project in VS Code",
+        "icon": "$(debug-alt)",
         "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
       },
       {

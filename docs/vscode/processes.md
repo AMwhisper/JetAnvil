@@ -11,13 +11,13 @@ JetAnvil 0.2.19 在 VS Code 的原生终端中运行 Project v2 已发布的应�
 3. 在 **Remote processes** 点击 **Start**。复核主机、发布目录、入口和版本号，确认后在终端按 Enter 刷新 UTC 时间和运行时长。
 4. 保持连接，选中 `counter` 并重复发布和启动。侧栏应显示两个 **Running**。在第二个终端按 Enter 计数，输入 `r` 可归零。两边都可以用 `q` 正常退出。
 5. 点 **Restart** 并确认。观察 `counter` 会话 ID 变化、计数归零。切回 `clock`，点 **Show terminal** 并按 Enter，运行时长应继续增长。可用 **JetAnvil: Manage Remote Sessions** 查看所有仍活跃的应用、调试器和 Shell，即使当前 Profile 未列出它们。
-6. 切回 `counter`，**Stop** 仅停止它的应用。在重新选择成员、切换环境或重连后，先用 **Preview changes** 确认 **Up to date**。选择 **Debug** 可进入下方调试流程。
+6. 切回 `counter`，**Stop** 仅停止它的应用。在重新选择成员、切换环境或重连后，先用 **Preview changes** 确认 **Up to date**。选择 **Debug with pdb** 可进入下方调试流程。
 
 **Open remote terminal** 在所选发布版本的文件根目录打开 Bash，无需 `runtime.entry`。它不加载用户的 Bash 启动脚本。可以用 `pwd -P` 检查实际发布目录。**Show remote terminal** 聚焦已有 Shell，**Close shell** 结束它。Shell 和应用使用不同的终端，Shell 内的环境变量不会自动传给应用。Shell 具有该 SSH 账号的文件访问权限，发布目录不是安全沙箱。
 
 ## Python 断点
 
-[计数器](../../examples/processes/counter/main.py)第 7 行打印当前计数。确认 **Debug** 后，在应用终端的 `(Pdb)` 提示符逐条输入。
+[计数器](../../examples/processes/counter/main.py)第 7 行打印当前计数。确认 **Debug with pdb** 后，在应用终端的 `(Pdb)` 提示符逐条输入。
 
 | 输入 | 预期结果 |
 | --- | --- |
@@ -29,7 +29,7 @@ JetAnvil 0.2.19 在 VS Code 的原生终端中运行 Project v2 已发布的应�
 | `p count` | 显示 `1` |
 | `quit` | 退出调试器，另一个工程继续运行 |
 
-使用 `help`、`list` 和 `where` 查看命令、源码和调用栈。调试使用远端 Python 自带的 `pdb`。当前未提供编辑器红点断点、DAP、附加既有 PID 或原生二进制调试。调试器可以执行 Python 表达式，只在可信主机上使用。
+使用 `help`、`list` 和 `where` 查看命令、源码和调用栈。调试使用远端 Python 自带的 `pdb`。需要编辑器断点、变量面板或 C++ 调试时，请用 [Debug in VS Code](debug.md)。调试器可以执行 Python 表达式，只在可信主机上使用。
 
 ## 配置自己的入口
 

@@ -118,7 +118,7 @@ export class ProjectDelivery {
     const approved = this.verified;
     if (!approved?.previous) throw Error("Verify the active release first.");
     try {
-      const { target, sources, root } = await this.inputs(signal);
+      const { target, sources, root, debugSources } = await this.inputs(signal);
       const binding = await this.deploymentBinding();
       const latest = await new ProjectTransport(client, root).preview(
         target,
@@ -129,6 +129,7 @@ export class ProjectDelivery {
       );
       if (!latest.current || latest.previous !== approved.previous || approved !== this.verified)
         throw Error("The deployment changed. Preview changes again.");
+      return debugSources;
     } catch (error) {
       if (this.verified === approved) this.clear("Verify the deployment again before starting.");
       throw error;
@@ -202,7 +203,12 @@ export class ProjectDelivery {
       directory: this.view.directory,
     };
     const built = await this.build?.verified(sources, signal, architecture);
-    return { target, sources: built?.sources ?? sources, root: built?.root ?? this.root };
+    return {
+      target,
+      sources: built?.sources ?? sources,
+      root: built?.root ?? this.root,
+      debugSources: { root: this.root, files: sources, compiledSourceRoot: built?.compiledSourceRoot },
+    };
   }
 
   async transfer(

@@ -9,7 +9,14 @@ import type {
 import { Chevron } from "./ui.tsx";
 import { buildBlocker } from "./project-build.tsx";
 
+export function sessionTitle(session: ProcessView) {
+  if (session.mode === "shell") return "Remote shell";
+  if (session.native) return (session.native === "python" ? "Python" : "C++") + " · VS Code debugger";
+  return session.mode === "debug" ? "Python debugger" : "Application";
+}
+
 export function phaseTone(session: ProcessView) {
+  if (session.paused) return "warning";
   switch (session.status) {
     case "lost":
       return "failed";
@@ -31,8 +38,12 @@ function Session({ session, release }: { session?: ProcessView; release?: string
   return (
     <>
       <div className="controls" role="status">
-        <span className={"status " + phaseTone(session)}>{phases[status]}</span>
-        {live && pid !== undefined && <code>PID {pid}</code>}
+        <span className={"status " + phaseTone(session)}>{session.paused ? "Paused" : phases[status]}</span>
+        {live && pid !== undefined && (
+          <code>
+            {session.native && "Adapter "}PID {pid}
+          </code>
+        )}
         {exitCode !== undefined && <span>Exit code {exitCode}</span>}
         {releaseId && (
           <details className="process-identity">
@@ -77,7 +88,7 @@ export function ProjectProcesses({
   send: (message: ViewMessage) => void;
 }) {
   if (!state.discovery?.allowed || !state.ssh) return null;
-  const { app, shell, entry, type, blocked, debugBlocked, shellBlocked, error } = process;
+  const { app, shell, entry, type, blocked, nativeBlocked, debugBlocked, shellBlocked, error } = process;
   const connected = state.ssh.connected && !!state.ssh.host;
   const busy = !!state.discovery.busy;
   const delivery = state.foundation?.delivery;
@@ -99,7 +110,8 @@ export function ProjectProcesses({
   if (waiting) hints.add(waiting);
   else {
     if (blocked && (!hasApp || app?.mode === "run")) hints.add(blocked);
-    if (debugBlocked && (!hasApp || app?.mode === "debug")) hints.add(debugBlocked);
+    if (nativeBlocked && (!hasApp || app?.native)) hints.add(nativeBlocked);
+    if (type === "python" && debugBlocked && !nativeBlocked && !app?.native) hints.add(debugBlocked);
     if (shellBlocked && !hasShell) hints.add(shellBlocked);
   }
   return (
@@ -124,7 +136,7 @@ export function ProjectProcesses({
         <div className="row project-route">
           <div>
             <div className="controls">
-              <strong>{app?.mode === "debug" && hasApp ? "Python debugger" : "Application"}</strong>
+              <strong>{app && hasApp ? sessionTitle(app) : "Application"}</strong>
               {type && <span className="muted">{type}</span>}
               {entry && <code>{entry}</code>}
             </div>
@@ -143,7 +155,7 @@ export function ProjectProcesses({
                     disabled={busy || app?.status !== "running"}
                     onClick={() => request("focus")}
                   >
-                    Show terminal
+                    {app?.native ? "Show Run and Debug" : "Show terminal"}
                   </button>
                   <button
                     className="secondary"
@@ -151,7 +163,7 @@ export function ProjectProcesses({
                       busy ||
                       !!waiting ||
                       app?.status !== "running" ||
-                      !!(app.mode === "debug" ? debugBlocked : blocked)
+                      !!(app.native ? nativeBlocked : app.mode === "debug" ? debugBlocked : blocked)
                     }
                     onClick={() => request("restart")}
                   >
@@ -179,10 +191,17 @@ export function ProjectProcesses({
                   </button>
                   <button
                     className="secondary"
+                    disabled={busy || !!waiting || !entry || !!nativeBlocked}
+                    onClick={() => request("native")}
+                  >
+                    Debug in VS Code
+                  </button>
+                  <button
+                    className="secondary"
                     disabled={busy || !!waiting || !entry || !!debugBlocked}
                     onClick={() => request("debug")}
                   >
-                    Debug
+                    Debug with pdb
                   </button>
                 </>
               )}
@@ -237,7 +256,9 @@ export function ProjectProcesses({
       {connected && (
         <div className="scope">
           {app?.mode === "debug" && app.status === "running"
-            ? "Use the Python debugger in the application terminal. Enter help at the (Pdb) prompt for commands."
+            ? app.native
+              ? "Select the project under Run and Debug → Call Stack. Use F10 to step and F5 to continue."
+              : "Use the Python debugger in the application terminal. Enter help at the (Pdb) prompt for commands."
             : "Application output and the interactive shell open in separate VS Code terminals."}
         </div>
       )}

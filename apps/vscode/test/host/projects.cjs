@@ -89,6 +89,10 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
       const local = join(workspace, key, item.path);
       assert.equal(statSync(file).size, item.size);
       assert.equal(createHash("sha256").update(readFileSync(file)).digest("hex"), item.sha256);
+      if (expected.debug && key === "second" && item.path === "artifacts/bin/probe") {
+        assert(item.executable && statSync(file).mode & 0o111);
+        continue;
+      }
       assert.equal(createHash("sha256").update(readFileSync(local)).digest("hex"), item.sha256);
       assert.equal(!!(statSync(file).mode & 0o111), item.executable);
     }
@@ -139,6 +143,11 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   const published = {};
   for (const key of ["first", "second"]) {
     await select(key);
+    if (expected.debug && key === "second") {
+      await confirm("projectBuild");
+      assert.equal(view().build.status, "built", JSON.stringify(view().build));
+      checks.push("CMake Debug build for the fixed C++ probe");
+    }
     const plan = await preview();
     assert.equal(plan.files.length, expected.counts[key]);
     assert.equal(plan.files.length, plan.needed.length);
@@ -154,6 +163,8 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   }
   if (aptTest) return aptTest.verify();
   if (registryTest) return registryTest.verify();
+  if (expected.debug)
+    return require("./debug.cjs")({ api, command, checks, waitFor, workspace, select, preview, confirm });
   if (expected.echoPort)
     return require("./remote-files.cjs")({
       api,

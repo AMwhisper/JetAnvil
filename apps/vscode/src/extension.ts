@@ -214,6 +214,7 @@ class Workspace {
     const changes = workspace.createFileSystemWatcher("**/jetanvil.yaml");
     const manifests = workspace.createFileSystemWatcher("**/{jetanvil.workspace.yaml,jetanvil.lock}");
     context.subscriptions.push(
+      this.sessions.debugger.register(),
       this.client,
       this.panel,
       this.diagnostics,
@@ -323,6 +324,9 @@ class Workspace {
         // Native tree commands may arrive after the user has switched members.
         if (stamp === undefined || stamp === String(this.revision)) return this.projectAction(action);
       });
+    register("nativeDebug", (stamp) => {
+      if (stamp === undefined || stamp === String(this.revision)) return this.projectAction("native");
+    });
     register("processList", () => {
       if (workspace.isTrusted && this.remote.connected) return this.sessions.manage();
     });
@@ -2185,6 +2189,10 @@ class Workspace {
       return true;
     }
     if (!this.remote.connected) return;
+    if (action === "native") {
+      if (row.active && row.member && key === this.delivery.key) return this.projectAction("native");
+      return;
+    }
     if (action === "pin") this.explorer.togglePin();
     else if (action === "unfollow") this.sessions.logs.unfollow();
     else if (action === "follow") {
@@ -2264,22 +2272,41 @@ class Workspace {
     const restart = action === "restart";
     if (restart && session?.view.status !== "running") return;
     if (!restart && session && ["running", "starting", "stopping"].includes(session.view.status)) return;
-    if (state.dirty || !delivery.release) return this.show("plan");
-    const mode = restart ? session!.view.mode : shell ? "shell" : action === "debug" ? "debug" : "run";
+    if (state.dirty || !delivery.release) {
+      this.show("plan");
+      return;
+    }
+    const native = action === "native" || (restart && !!session?.view.native);
+    const mode = native
+      ? "native"
+      : restart
+        ? session!.view.mode
+        : shell
+          ? "shell"
+          : action === "debug"
+            ? "debug"
+            : "run";
     const request = processRequest(delivery, mode);
+    const language = request.runtime?.type === "python" ? "Python" : "C++";
     const python = request.pythonEnvironment ? delivery.python : undefined;
     const install = !!python && python.view.status !== "ready";
     const selection = this.selection;
-    const title = restart
-      ? "Restart Project"
-      : shell
-        ? "Open Remote Terminal"
-        : mode === "debug"
-          ? "Debug with pdb"
-          : "Start Project";
-    const label = ["JetAnvil", state.foundation.alias ?? state.project, state.environment, mode, host].join(
-      " · ",
-    );
+    const title = native
+      ? (restart ? "Restart " : "Debug ") + language + " in VS Code"
+      : restart
+        ? "Restart Project"
+        : shell
+          ? "Open Remote Terminal"
+          : mode === "debug"
+            ? "Debug with pdb"
+            : "Start Project";
+    const label = [
+      "JetAnvil",
+      state.foundation.alias ?? state.project,
+      state.environment,
+      native ? language : mode,
+      host,
+    ].join(" · ");
     const run = request.runtime;
     const description = (request.directory.startsWith("/") ? "" : "~/") + request.directory;
     const detail = run
@@ -2305,9 +2332,11 @@ class Workspace {
         title: "JetAnvil · " + state.project + " · " + state.environment,
         placeHolder: install
           ? "Trust these packages and this release? Package code can run as the SSH user."
-          : restart
-            ? "Stop the selected process and launch the verified release?"
-            : "Only proceed with a trusted release and host. Disconnecting ends this session.",
+          : native
+            ? "Debugging can evaluate code as the SSH user. Only proceed with trusted code and a trusted host."
+            : restart
+              ? "Stop the selected process and launch the verified release?"
+              : "Only proceed with a trusted release and host. Disconnecting ends this session.",
       });
       if (answer !== option) return;
     } finally {
@@ -2328,7 +2357,8 @@ class Workspace {
       "process",
       async (signal) => {
         await this.checkMember(delivery, selection);
-        if (!python || install) await delivery.recheck(client, signal);
+        let sources;
+        if (!python || install) sources = await delivery.recheck(client, signal);
         if (!shell) await this.prepareTarget(delivery.key, "run", signal);
         signal.throwIfAborted();
         if (python) {
@@ -2349,8 +2379,9 @@ class Workspace {
           // Check the release and membership again before stopping a live process.
           await this.checkMember(delivery, selection);
           await this.validateEnvironment(python, signal);
-          await delivery.recheck(client, signal);
+          sources = await delivery.recheck(client, signal);
         }
+        if (native && !sources) throw Error("Verify the debug sources again.");
         signal.throwIfAborted();
         if (restart) {
           if (session!.view.status !== "running") throw Error("The original process is no longer running.");
@@ -2373,8 +2404,21 @@ class Workspace {
           request,
           signal,
           python ? (python.versions?.current?.digest ?? "unlocked") : undefined,
+          native && sources
+            ? {
+                ...sources,
+                compiledSourceRoot:
+                  delivery.settings.debug?.sourceMap?.buildRoot ?? sources.compiledSourceRoot,
+              }
+            : undefined,
         );
-        this.output.appendLine(label + " · " + started.status + (started.pid ? " · PID " + started.pid : ""));
+        this.output.appendLine(
+          label +
+            " · " +
+            started.status +
+            (started.pid ? (native ? " · Adapter PID " : " · PID ") + started.pid : ""),
+        );
+        if (native && started.error) void window.showErrorMessage("JetAnvil · " + started.error);
         return started;
       },
       false,

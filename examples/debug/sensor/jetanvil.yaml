@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=../../../contracts/project/v2.schema.json
+version: 2
+project: { id: "25864598-296f-4adc-8312-b0cb147ae3a9", name: sensor }
+environment: dev
+runtime: { type: python, entry: probe.py }
+debug: { type: debugpy, mode: launch }

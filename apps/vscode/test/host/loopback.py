@@ -139,7 +139,7 @@ def registry_observation(root, result):
     return (json.dumps(response) + "\n").encode()
 
 
-def serve(connection, host_key, client_key, remote, resources, trace, services, echo, registry):
+def serve(connection, host_key, client_key, remote, resources, trace, services, echo, registry, private_apt):
     bootstrap, command, expected, *isolated = resources
     def video_event(*fields):
         # The driver checks independent byte counts and hashes. Keep RGB data,
@@ -238,7 +238,7 @@ def serve(connection, host_key, client_key, remote, resources, trace, services, 
                             size = len(base64.b64decode(params["data"], validate=True))
                             with (remote.parent / "chunks").open("a") as record:
                                 record.write(f"{params['role']} {params['offset']} {size}\n")
-                        if not isolated and method == "apt.install":
+                        if not private_apt and method == "apt.install":
                             raise AssertionError("Loopback installations require a private APT root.")
                         process.stdin.write(raw)
                         process.stdin.flush()
@@ -294,7 +294,8 @@ def run_driver(listener, host, client, remote, resources, env, video, echo=None)
                 continue
             worker = threading.Thread(target=serve, args=(conn, host, client, remote, resources, not video,
                                                                  "JETANVIL_SERVICE_TEST" in env, echo,
-                                                                 "JETANVIL_REGISTRY_TEST" in env),
+                                                                 "JETANVIL_REGISTRY_TEST" in env,
+                                                                 env.get("JETANVIL_APT_TEST") == "private"),
                                       daemon=True)
             workers = [(sock, thread) for sock, thread in workers if thread.is_alive()]
             workers.append((conn, worker))
@@ -396,6 +397,7 @@ def main():
     parser.add_argument("--apt", action="store_true", help="exercise an offline, unprivileged APT database")
     parser.add_argument("--apt-check", action="store_true", help="check installed Ubuntu ROS packages read-only")
     parser.add_argument("--registry", action="store_true", help="compare Ubuntu and simulated JetPack inspections")
+    parser.add_argument("--debug", action="store_true", help="debug isolated Python and C++ probes in VS Code")
     parser.add_argument("--ros2", action="store_true", help="build a trusted Python client and ROS 2 workspace")
     parser.add_argument("--builds", action="store_true", help="run trusted Python and CMake builds in project copies")
     parser.add_argument("--remote-files", action="store_true", help="test file transfers and loopback forwarding")
@@ -403,6 +405,9 @@ def main():
     parser.add_argument("--orchestration", action="store_true", help="exercise service health and dependency recovery")
     parser.add_argument("--services", action="store_true", help="test two temporary systemd user units with --projects")
     args = parser.parse_args()
+    if args.debug and (args.projects is None or args.registry or args.apt or args.apt_check or args.ros2 or
+                       args.builds or args.processes or args.services or args.remote_files):
+        parser.error("--debug requires --projects and cannot use other project tests")
     if args.registry and (args.projects is None or args.apt or args.apt_check or args.ros2 or
                           args.builds or args.processes or args.services or args.remote_files):
         parser.error("--registry requires --projects and cannot use other project tests")
@@ -474,6 +479,12 @@ Host ja-loopback ja-untrusted
         env.pop("JETANVIL_BUILD_TEST", None)
         env.pop("JETANVIL_APT_TEST", None)
         env.pop("JETANVIL_REGISTRY_TEST", None)
+        env.pop("JETANVIL_DEBUG_TEST", None)
+        if args.debug:
+            sys.path.insert(0, str(HERE))
+            import debug_fixture
+            resources = debug_fixture.debug_resources(resources, env)
+            env["JETANVIL_DEBUG_TEST"] = "1"
         if args.registry:
             (root / "registry-scenario").write_text("ubuntu", encoding="ascii")
             env["JETANVIL_REGISTRY_TEST"] = "1"

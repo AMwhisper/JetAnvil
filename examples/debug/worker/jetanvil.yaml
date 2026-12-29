@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../../../contracts/project/v2.schema.json
+version: 2
+project: { id: "d3e6b648-3f5b-4668-a5e4-97cbd4aa0cf2", name: worker }
+environment: dev
+adapters: { cmake: {} }
+build:
+  system: cmake
+  source: src
+  profile: Debug
+  outputs: ["bin/probe"]
+runtime: { type: binary, entry: artifacts/bin/probe }
+debug: { type: lldb, mode: launch }

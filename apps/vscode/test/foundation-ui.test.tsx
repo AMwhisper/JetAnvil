@@ -476,7 +476,7 @@ it("distinguishes workspace member status, shell and application identities, and
 it("keeps remote launch, Python debugging and shell permissions independent", () => {
   const ready = processPage({});
   expect(ready).toMatch(/class="primary start"><svg[^]*?Start<\/button>/);
-  expect(ready).toContain('class="secondary">Debug</button>');
+  expect(ready).toContain('class="secondary">Debug with pdb</button>');
   expect(ready).toContain('class="secondary">Open remote terminal</button>');
   const missing = processPage({
     entry: undefined,
@@ -485,7 +485,7 @@ it("keeps remote launch, Python debugging and shell permissions independent", ()
   });
   expect(missing.match(/Set runtime.entry/g)).toHaveLength(1);
   expect(missing).toContain('class="primary start" disabled=""');
-  expect(missing).toContain('disabled="">Debug</button>');
+  expect(missing).toContain('disabled="">Debug with pdb</button>');
   expect(missing).toContain('class="secondary">Open remote terminal</button>');
   const native = processPage({
     type: "binary",
@@ -493,7 +493,7 @@ it("keeps remote launch, Python debugging and shell permissions independent", ()
     shellBlocked: "Shell is disabled",
   });
   expect(native).toContain('class="primary start"><svg');
-  expect(native).toContain('disabled="">Debug</button>');
+  expect(native).toContain('disabled="">Debug with pdb</button>');
   expect(native).toContain('disabled="">Open remote terminal</button>');
 });
 
@@ -595,4 +595,14 @@ it("shows the reviewed ROS package order offline and the verified provider relea
   expect(deployPage({ ros: client }, { discovery: { ...discovery, allowed: false } })).not.toMatch(
     /ROS 2 client|sensors/,
   );
+});
+
+it("separates VS Code debugging and terminal debugging", () => {
+  const binary = processPage({ type: "binary", debugBlocked: "Python only" });
+  expect(binary).toContain('class="secondary">Debug in VS Code</button>');
+  expect(binary).toContain('disabled="">Debug with pdb</button>');
+  const debug = processPage({ app: { ...running, mode: "debug", native: "cpp", paused: true } });
+  for (const text of ["Paused", "C++ · VS Code debugger", "Adapter PID", "Show Run and Debug", "Call Stack"])
+    expect(debug).toContain(text);
+  expect(debug).not.toContain("(Pdb)");
 });

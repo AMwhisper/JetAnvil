@@ -84,8 +84,8 @@ export class SessionLogs {
     this.event(
       key,
       [
-        mode + " " + view.status,
-        view.pid && "PID " + view.pid,
+        mode + " " + (view.paused ? "paused" : view.status),
+        view.pid && (view.native ? "Adapter PID " : "PID ") + view.pid,
         view.exitCode !== undefined && "Exit code " + view.exitCode,
         "Release " + view.releaseId.slice(0, 12),
       ]

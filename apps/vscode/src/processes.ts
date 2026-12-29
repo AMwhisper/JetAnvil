@@ -10,6 +10,9 @@ import type { ProjectDelivery } from "./project-delivery.ts";
 import { processControls } from "./process-request.ts";
 import { SessionLogs } from "./session-logs.ts";
 
+import { NativeDebugger, NativeSession } from "./native-debug.ts";
+import type { DebugSources } from "./debug-protocol.ts";
+
 type Lane = "app" | "shell";
 const keyFor = (identity: string, lane: Lane) => identity + "/" + lane;
 const active = (view: ProcessView) => ["starting", "running", "stopping"].includes(view.status);
@@ -153,7 +156,8 @@ class ProjectTerminal implements vscode.Pseudoterminal {
 
 /** The lifetime of this table is one authenticated host connection. Names and aliases are display-only. */
 export class ProjectSessions {
-  private readonly sessions = new Map<string, ProjectTerminal>();
+  readonly debugger = new NativeDebugger();
+  private readonly sessions = new Map<string, ProjectTerminal | NativeSession>();
   readonly logs: SessionLogs;
   constructor(
     private readonly update: () => void,
@@ -195,7 +199,9 @@ export class ProjectSessions {
         states.push(
           task.status === "running"
             ? task.mode === "debug"
-              ? "Debugging"
+              ? task.paused
+                ? "Paused"
+                : "Debugging"
               : "Running"
             : task.status === "starting"
               ? "Starting"
@@ -214,26 +220,25 @@ export class ProjectSessions {
     request: RemoteProcessRequest,
     signal: AbortSignal,
     pythonLock?: string,
+    native?: DebugSources,
   ) {
     if (key !== request.projectId + "/" + request.environment) throw Error("Project identity changed.");
     const id = keyFor(key, request.mode === "shell" ? "shell" : "app");
     const previous = this.sessions.get(id);
     if (previous && active(previous.view)) throw Error("A session is already active.");
     previous?.dispose();
-    const session = new ProjectTerminal(
-      label,
-      request,
-      () => {
-        // Shutdown clears the table before awaiting SSH cleanup. A lost stop acknowledgement
-        // still needs to reach the user after the originating terminal has been closed.
-        if (session.view.status === "lost" && session.view.pid) this.unconfirmed?.(label);
-        if (this.sessions.get(id) === session) {
-          this.logs.lifecycle(key, session.view);
-          this.update();
-        }
-      },
-      this.logs,
-    );
+    const notify = () => {
+      // Shutdown clears the table before awaiting SSH cleanup. A lost stop acknowledgement
+      // still needs to reach the user after the originating terminal has been closed.
+      if (session.view.status === "lost" && session.view.pid) this.unconfirmed?.(label);
+      if (this.sessions.get(id) === session) {
+        this.logs.lifecycle(key, session.view);
+        this.update();
+      }
+    };
+    const session = native
+      ? new NativeSession(label, request, notify, this.debugger, native)
+      : new ProjectTerminal(label, request, notify, this.logs);
     if (pythonLock) session.view.pythonLock = pythonLock;
     this.sessions.set(id, session);
     this.logs.lifecycle(key, session.view);
@@ -251,17 +256,21 @@ export class ProjectSessions {
     const selected = await vscode.window.showQuickPick(
       sessions.map((session) => ({
         label: session.label,
-        description: session.view.status + " · " + (session.view.pid ? "PID " + session.view.pid : "pending"),
+        description:
+          (session.view.paused ? "paused" : session.view.status) +
+          " · " +
+          (session.view.pid ? (session.view.native ? "Adapter PID " : "PID ") + session.view.pid : "pending"),
         detail: "Release " + session.view.releaseId,
         session,
       })),
       { title: "JetAnvil · Manage Remote Sessions" },
     );
     if (!selected) return;
-    const action = await vscode.window.showQuickPick(["Show Terminal", "Stop Session"], {
+    const show = selected.session.view.native ? "Show Run and Debug" : "Show Terminal";
+    const action = await vscode.window.showQuickPick([show, "Stop Session"], {
       title: selected.label,
     });
-    if (action === "Show Terminal") selected.session.focus();
+    if (action === show) selected.session.focus();
     if (action === "Stop Session") await selected.session.stop();
   }
 

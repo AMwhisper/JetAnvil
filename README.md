@@ -2,11 +2,11 @@
 
 **简体中文** · [English](README.en.md) · [MIT 许可证](LICENSE)
 
-**JetAnvil 是面向 NVIDIA Jetson 的开源远程开发平台。** 在 Ubuntu 工作站上，你可以在 VS Code 中检查设备依赖、构建工程、通过 SSH 增量发布多个工程，并在独立终端中调试程序，或让 systemd 在后台运行它们。普通 Python 工程和预编译程序无需 AI 模型。
+**JetAnvil 是面向 NVIDIA Jetson 的开源远程开发平台。** 在 Ubuntu 工作站上，你可以在 VS Code 中检查设备依赖、构建工程、通过 SSH 增量发布多个工程，并用编辑器断点调试 Python 和 C++，或让 systemd 在后台运行它们。普通 Python 工程和预编译程序无需 AI 模型。
 
-**当前版本 · VS Code 扩展 0.2.32 · 路线 P2.30 Registry 扩展**
+**当前版本 · VS Code 扩展 0.2.33 · 路线 P2.31 原生远程调试**
 
-[离线安装](#在-vs-code-里离线试用) · [检查 JetPack 兼容性](#检查-jetpack-兼容性) · [APT](#管理设备上的-apt-依赖) · [ROS 2](#构建并共享-ros-2-接口) · [工程构建](#构建并发布工程) · [文件与端口](#浏览远程文件与转发端口) · [故障诊断](#诊断应用故障与查看告警) · [服务编排](#编排服务与检查健康状态) · [后台服务](#后台服务与开机自启动) · [部署版本回滚](#查看和回滚部署版本) · [Python 锁](#锁定更新和回滚-python-环境) · [Python 环境](#隔离两个工程的-python-依赖) · [设备监控](#实时查看设备负载和功耗) · [多工程管理](#在-device-explorer-中管理多个工程) · [普通软件工程](#普通软件工程无需模型) · [开发路线](#开发路线) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
+[离线安装](#在-vs-code-里离线试用) · [原生远程调试](#在编辑器里并行调试两个工程) · [检查 JetPack 兼容性](#检查-jetpack-兼容性) · [APT](#管理设备上的-apt-依赖) · [ROS 2](#构建并共享-ros-2-接口) · [工程构建](#构建并发布工程) · [文件与端口](#浏览远程文件与转发端口) · [故障诊断](#诊断应用故障与查看告警) · [服务编排](#编排服务与检查健康状态) · [后台服务](#后台服务与开机自启动) · [部署版本回滚](#查看和回滚部署版本) · [Python 锁](#锁定更新和回滚-python-环境) · [Python 环境](#隔离两个工程的-python-依赖) · [设备监控](#实时查看设备负载和功耗) · [多工程管理](#在-device-explorer-中管理多个工程) · [普通软件工程](#普通软件工程无需模型) · [开发路线](#开发路线) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
 
 ## 选择一个示例
 
@@ -20,6 +20,7 @@
 | 检测端口正常但业务异常、进程存活但不再处理数据 | [体验 HTTP 与心跳告警](#诊断应用故障与查看告警) | 支持 systemd 用户服务的 Linux SSH 主机，设备本机端口 18766 空闲 |
 | 先等上游就绪再启动下游 | [编排 clock 和 reader](#编排服务与检查健康状态) | 支持 systemd 用户服务的 SSH 主机和一个空闲的本机 TCP 端口 |
 | 断开 SSH 后继续运行应用 | [启动心跳服务](#后台服务与开机自启动) | 支持 systemd 用户服务的 SSH 主机，最后登出后继续运行需启用 lingering |
+| 在编辑器中同时调试 Python 和 C++ | [调试示例](#在编辑器里并行调试两个工程) | Linux SSH 主机上的 debugpy、LLDB，构建端的 CMake 和 C++ 编译器 |
 | 在同一台主机上同时运行和调试两个程序 | [启动 clock 和 counter](#在-vs-code-终端运行和调试工程) | VS Code 扩展和可登录的 Linux SSH 主机，普通 Ubuntu 即可 |
 | 只读检查文件、接口和依赖冲突 | [检查 dashboard 和 metrics](#在本机检查两个工程) | 本地 Node.js 和 Python，无需 SSH |
 | 在工作站自动验收部署、重启和断点调试 | [运行回环测试](#验收安装版扩展) | Ubuntu 图形会话，测试自动创建临时 SSH 服务 |
@@ -29,7 +30,7 @@
 
 新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
-| 目标 | 0.2.32 已支持 |
+| 目标 | 0.2.33 已支持 |
 | --- | --- |
 | 导入已有工程 | 静态检查源码和清单，预览 v2 配置，确认后创建新文件。已有 v1 文件保持原样 |
 | 检查多工程工作区 | 按 Profile 选择各工程的环境，检查 UUID、接口绑定、目标约束和文件筛选结果 |
@@ -44,6 +45,7 @@
 | 排查应用故障 | 验证 HTTP 状态和 JSON 字段，检查主进程心跳。在 Device Explorer 确认告警、查看处置建议并追溯断线期间的故障 |
 | 编排多工程服务 | 在 Profile 声明依赖和检查方式，按就绪顺序启动、逆序停止，追踪健康状态及设备端自动恢复 |
 | 管理后台服务 | 按工程和环境固定发布版本和 Python 锁，设置自启动、崩溃重启，重连后查看状态、读取持久日志或独立启停 |
+| 原生远程调试 | 在本地源码打断点，用 VS Code 查看变量、调用栈和单步执行，在 **Device Explorer** 查看各工程暂停状态和调试版本 |
 | 管理远程进程 | 按工程和环境打开 Bash、运行 Python 脚本或可执行文件、用 `pdb` 调试 Python，查看 PID 和发布版本，独立停止或重启 |
 | 回滚部署版本 | 在 **Deployment history** 对照当前部署和运行版本，校验旧文件及其 Python 环境，一次切换，按需重启 |
 | 锁定与回滚 | 在 `jetanvil.lock` 中记录直接和传递依赖的版本及 wheel SHA-256，预览差异，校验新环境后切换，按工程恢复旧环境 |
@@ -72,7 +74,7 @@ npm run --silent inspect -- --discover examples/workspace/dashboard
 
 在 JSON 中查看 `bindings` 和 `dependencies`。`dashboard.metric` 的 `resolved` 表示已匹配 `metrics.metric`。两个工程对 `packaging` 的版本要求互斥，`Isolated` 表示可分别管理。上述命令只在本机检查，不创建虚拟环境、不安装依赖，也不上传文件。详见[工作区与文件筛选](docs/core/workspace.md)和[依赖锁定与隔离](docs/core/lock.md)。
 
-这两个工程用于演示接口和依赖检查，没有配置应用入口。要用 **Start** 和 **Debug**，请打开 [clock 和 counter 工作区](examples/processes/jetanvil.workspace.yaml)。也可先在本机运行 `npm run --silent inspect -- --workspace examples/processes/jetanvil.workspace.yaml`，确认两个成员各选中一个 `main.py`。
+这两个工程用于演示接口和依赖检查，没有配置应用入口。要用 **Start** 和 **Debug with pdb**，请打开 [clock 和 counter 工作区](examples/processes/jetanvil.workspace.yaml)。也可先在本机运行 `npm run --silent inspect -- --workspace examples/processes/jetanvil.workspace.yaml`，确认两个成员各选中一个 `main.py`。
 
 ## 普通软件工程无需模型
 
@@ -109,8 +111,8 @@ npm run demo -- --project examples/cuda-tool/jetanvil.yaml --why cuda-cudart-12-
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。已有 VSIX 时，使用 **Extensions → … → Install from VSIX…** 选择安装包，或使用下面的校验和安装命令。若从源码构建，先在仓库根目录用 Node.js 24 或 26 运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.32.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.32.vsix
+(cd dist && sha256sum -c jetanvil-0.2.33.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.33.vsix
 ```
 
 ### 在 VS Code 终端运行和调试工程
@@ -121,7 +123,18 @@ code --install-extension ./dist/jetanvil-0.2.32.vsix
 4. 在 **Remote processes** 选择 **Start** 并确认。保持连接，切换到 `counter`，分别完成预览、部署和启动。两个工程都使用 `default` 环境，无需切换 Profile。**No registry capabilities** 表示这两个标准库示例没有声明需要求解的能力。
 5. 在 `counter` 终端按 Enter 增加计数，点 **Restart** 确认计数归零。切回 `clock`，点 **Show terminal** 并按 Enter，运行时长应继续增长。两个程序均可输入 `q` 退出。
 
-**试一次断点调试。** 切回 `counter`，先点 **Stop**，再点 **Preview changes** 核验已部署版本。选择 **Debug** 后，在 `(Pdb)` 提示符依次输入 `break 7`、`continue` 和 `p count`，应看到 `0`。再次输入 `continue`，等程序提示时按 Enter，下次断点处输入 `p count` 应看到 `1`。用 `quit` 退出调试器。详见[远程终端与进程管理](docs/vscode/processes.md)。
+**试一次断点调试。** 切回 `counter`，先点 **Stop**，再点 **Preview changes** 核验已部署版本。选择 **Debug with pdb** 后，在 `(Pdb)` 提示符依次输入 `break 7`、`continue` 和 `p count`，应看到 `0`。再次输入 `continue`，等程序提示时按 Enter，下次断点处输入 `p count` 应看到 `1`。用 `quit` 退出调试器。详见[远程终端与进程管理](docs/vscode/processes.md)。
+
+### 在编辑器里并行调试两个工程
+
+打开[双工程工作区](examples/debug/jetanvil.workspace.yaml)，选择 `development`，连接一台可信的 Linux SSH 主机。远端 Python 解释器需能导入 `debugpy`，远端系统需安装 `lldb-dap` 或 `lldb-vscode` 和配套的 LLDB Server。VSIX 不含这两个调试器。示例默认使用系统 Python 和本机构建工具链。为 Orin 构建时请使用 ARM64 工具链或匹配架构的构建主机。
+
+1. 在 [probe.py](examples/debug/sensor/probe.py) 和 [probe.cpp](examples/debug/worker/src/probe.cpp) 的第 3 行各打一个断点。
+2. 选择 `sensor`，依次执行 **Preview changes**、**Deploy Files**。在 **Device Explorer** 的当前工程中点击 **Debug in VS Code** 并确认。让 Python 暂停在断点。
+3. 切换到 `worker`，先执行 **Build Project**，再预览、部署并启动调试。两个工程都应显示 **Paused**。从 **Run and Debug → Call Stack** 选择会话，在 **Variables → Locals** 中查看 `value`。按 F10 单步，Python 的值应从 40 变为 42，C++ 从 7 变为 10。
+4. 选中一个工程点 **Stop**，另一个仍可单步或按 F5 继续。需要重新启动时使用 JetAnvil 的 **Restart**。断开 SSH 会结束该连接的交互会话。
+
+原生调试会启动已核验发布中的新进程，暂不支持附加到已有 PID 或服务。无需手写 `launch.json` 或配置调试端口。调试表达式可使用 SSH 账号权限执行代码。参见[调试器配置、源码映射和工作站验收](docs/vscode/debug.md)。
 
 ### 检查 JetPack 兼容性
 
@@ -212,7 +225,7 @@ code --install-extension ./dist/jetanvil-0.2.32.vsix
 2. 默认从 SSH 账号的 `~/.jetanvil/wheels/` 读取可信的兼容 wheel，包括传递依赖。也可以选 **PyPI** 允许目标机联网。选择 **Install dependencies**，核对主机、成员、来源和版本后确认。对另一个成员重复操作。
 3. 两边都显示 **Ready** 后，展开 **Environment details** 对照解释器路径与实际版本。发布文件后，可在两个工程的 **Open remote terminal** 中分别运行 `python -c "print(__import__('packaging').__version__)"`。
 
-有 Python 入口的工程也可以在 **Start**、**Debug** 或 **Restart** 时确认自动准备依赖。Python 依赖保存在工程虚拟环境内。APT 依赖单独检查和确认。参见[环境配置、离线准备与故障排查](docs/vscode/environments.md)。
+有 Python 入口的工程也可以在 **Start**、**Debug with pdb** 或 **Restart** 时确认自动准备依赖。Python 依赖保存在工程虚拟环境内。APT 依赖单独检查和确认。参见[环境配置、离线准备与故障排查](docs/vscode/environments.md)。
 
 ### 锁定、更新和回滚 Python 环境
 
@@ -250,7 +263,7 @@ code --install-extension ./dist/jetanvil-0.2.32.vsix
 
 1. 选中 `clock`，查看 **Deployed release**、文件完整性和运行中的 PID。点击 **Refresh** 会在远端重新校验发布文件。若进程仍使用旧版本，页面会提示版本差异。
 2. 在 **Project logs** 点 **Pin logs**，再选择 `counter`。日志仍来自 `clock`，**Show terminal** 和 **Stop** 则操作 `counter`。只有点 **Open project** 才会把所选工程切换为部署和启动目标。
-3. 默认只显示部署与会话事件。对可信的普通应用，点 **Follow output** 并确认后可查看后续输出，其中可能含终端回显。Shell 和调试器内容只在原生终端中显示。
+3. 默认只显示部署与会话事件。对可信的普通应用，点 **Follow output** 并确认后可查看后续输出，其中可能含终端回显。Shell 内容和调试器交互不会写入工程日志。
 
 **Disconnect 会结束本连接管理的交互会话。** 重连可查看发布版本和 systemd 服务。启动交互式应用前需回到工程页执行 **Preview changes**。详见[设备视图与日志指南](docs/vscode/explorer.md)。
 
@@ -292,7 +305,7 @@ runtime:
 - **Start** 使用发布后的相对路径启动应用。预编译程序使用 `type: binary`，文件需具备执行权限。Python 入口可按声明准备虚拟环境。请提前安装原生库和 ROS 2 外部依赖。ROS 2 节点可使用 `type: ros2` 和 `package/executable` 入口。
 - **Open remote terminal** 在已核验的发布目录打开独立 Bash，无需配置 `runtime.entry`。每个工程和环境可同时拥有一个 Shell 和一个运行或调试中的应用。
 - **Restart** 保持原运行或调试模式，使用当前已核验的版本。发布新文件不会重启旧进程。切换成员或重连后，先用 **Preview changes** 核验版本，再启动或重启。
-- **JetAnvil: Manage Remote Sessions** 可跨工程查看 PID 和发布版本，选择 **Show Terminal** 或 **Stop Session**。切换成员会保留会话，关闭终端会结束对应会话。**Disconnect** 会结束该连接管理的交互会话，后台服务由 systemd 管理。
+- **JetAnvil: Manage Remote Sessions** 可跨工程查看 PID 和发布版本，选择 **Show Terminal**、**Show Run and Debug** 或 **Stop Session**。切换成员会保留会话，关闭终端会结束对应会话。**Disconnect** 会结束该连接管理的交互会话，后台服务由 systemd 管理。
 
 ### 在工作站体验实时流
 
@@ -359,8 +372,8 @@ runtime:
 | P2.28 | ROS 2 Workspace Support | ROS 2 工作区、构建与环境管理 | 0.2.30 |
 | P2.29 | Native Dependency Management | APT、系统依赖管理与冲突保护 | 0.2.31 |
 | P2.30 | Registry Expansion | 多版本设备匹配与共享依赖检查 | 0.2.32 |
-| P2.31 | Native Remote Debugging | VS Code 原生 Python、C++ 调试 | 下一阶段 |
-| P2.32 | Workspace Orchestration | 多工程协同启动、健康检查和跨工程联合回滚 | 部分完成 |
+| P2.31 | Native Remote Debugging | VS Code 原生 Python、C++ 调试 | 0.2.33 |
+| P2.32 | Workspace Orchestration | 多工程协同启动、健康检查和跨工程联合回滚 | 下一阶段，已有部分支持 |
 | P2.33 | Remote Desktop & Application Access | 远程桌面与图形应用访问 | 待开发 |
 | P2.34 | Container Deployment | Docker、Compose 和容器隔离 | 待开发 |
 | P2.35 | Universal AI Runtime | 通用模型与推理后端适配 | 待开发 |
@@ -373,8 +386,8 @@ runtime:
 - [Python Registry](python/registry) 整理软件包、版本和文件证据，生成可离线核验的[快照](data/snapshots/registry-v2-jetpack-6.2.1.json)。
 - [Discovery](packages/discovery/src/index.ts) 在工作区宿主机静态收集工程证据，生成配置草案和文件清单。
 - [Core](packages/core/src/index.ts) 展开环境配置，将所需能力（Capability）匹配到具体实现（Provider），求解依赖并预览任务。
-- [Controller](packages/controller/src/index.ts) 管理文件传输和任务调度，为每个[交互终端](packages/controller/src/process.ts)建立独立 SSH 连接。
-- [Runner](python/runner/runner.py) 在目标端按需启动，探测设备、校验发布文件、在伪终端中启动程序并回收会话子进程。确认安装服务时，它会为 systemd 用户管理器保存独立启动器和固定版本信息。
+- [Controller](packages/controller/src/index.ts) 管理文件传输和任务调度，为每个[交互终端](packages/controller/src/process.ts)和[原生调试会话](packages/controller/src/debug.ts)建立独立 SSH 连接。
+- [Runner](python/runner/runner.py) 在目标端按需启动，探测设备、校验发布文件、启动伪终端或调试适配器并回收会话子进程。确认安装服务时，它会为 systemd 用户管理器保存独立启动器和固定版本信息。
 
 ## 试跑 YOLOv8 ONNX 示例
 
@@ -479,6 +492,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 
 | 命令 | 验收内容 |
 | --- | --- |
+| `npm run vscode:debug` | 构建 C++ 探针，验证双工程同时命中断点、单步、局部变量、独立重启与停止、调试器回收 |
 | `npm run vscode:registry` | 核对 Ubuntu 架构、模拟 6.0 GA 和 6.2.1，验证冲突、证据缺失、预览后换版和双工程部署 |
 | `npm run vscode:apt` | 在[临时 APT 根目录](docs/vscode/apt.md#工作站验收)检查共享约束、只读保护、过期计划、间接包安装和部署前自动准备。需普通用户和 `dpkg-dev` |
 | `npm run vscode:apt-check` | 只读核对工作站已安装的 Python 3、ROS 2 Humble 的 rclpy 和 geometry_msgs，验证两个工程独立发布 |
@@ -524,6 +538,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 | [P2.19 远程终端与进程管理](docs/vscode/processes.md) | 工程终端、启动与停止、手动重启、Python 调试与多工程回环验收 |
 | [P2.20 Device Explorer](docs/vscode/explorer.md) | 同一主机上的多工程视图、发布完整性、运行版本、项目日志与终端切换 |
 | [P2.23 Python 依赖锁定与环境回滚](docs/vscode/python-lock.md) | 版本与摘要、冻结策略、差异预览、独立更新、离线回滚及故障处理 |
+| [0.2.33 原生远程调试](docs/vscode/debug.md) · [双工程示例](examples/debug/jetanvil.workspace.yaml) | SSH 调试通道、源码映射、并发会话和故障排查 |
 | [0.2.32 JetPack 兼容性](docs/vscode/jetpack.md) · [数据来源](docs/registry/compatibility.md) | 设备匹配、跨工程版本约束与离线复现 |
 | [0.2.31 原生依赖管理](docs/vscode/apt.md) | APT 版本合并、模拟、新增包安装、冲突保护和验收 |
 | [0.2.30 ROS 2 工作区](docs/vscode/ros2.md) | 工作区识别、包排序、colcon 合并安装、共享接口、运行环境与验收 |

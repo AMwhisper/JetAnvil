@@ -1438,3 +1438,28 @@ it("keeps device-wide APT installs out of unavailable, busy and read-only states
   expect(busy).toContain("Waiting for APT to finish");
   expect(busy).not.toMatch(/>Cancel<|Install missing/);
 });
+
+it("scopes native launches to the active member and shows paused peers independently", () => {
+  const rows: ExplorerRow[] = [
+    { ...first, app: undefined },
+    { ...second, app: { ...second.app!, native: "cpp", paused: true } },
+  ];
+  const page = (selected: string, current: boolean) =>
+    render(
+      {},
+      {
+        foundation: {
+          ...foundation,
+          process: { type: "python" },
+          explorer: { ...explorer, rows, selected },
+          delivery: { plan: { current } } as FoundationView["delivery"],
+        },
+      },
+    );
+  expect(page(first.key, true)).toContain('class="secondary">Debug in VS Code</button>');
+  expect(page(first.key, false)).toContain('disabled="">Debug in VS Code</button>');
+  const other = page(second.key, true);
+  for (const text of ["C++ · VS Code debugger", "Paused", "Show Run and Debug", "Adapter PID 246"])
+    expect(other).toContain(text);
+  expect(other).not.toContain("Debug in VS Code");
+});

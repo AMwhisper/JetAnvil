@@ -19,6 +19,8 @@ import {
 
 export type BuiltProject = {
   root: string;
+  /** Original DWARF prefix only. This temporary source tree is gone after the build. */
+  compiledSourceRoot: string;
   sources: ProjectSource[];
   artifacts: ProjectFile[];
   architectures: string[];
@@ -411,6 +413,7 @@ export async function buildProject(
       let cleanup: Promise<void> | undefined;
       return {
         root: release,
+        compiledSourceRoot: join(work, "source"),
         sources: destinations.map((path) => ({ source: path, path })),
         artifacts: structuredClone(artifacts),
         architectures: [...architectures].sort(),

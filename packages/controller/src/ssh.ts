@@ -45,13 +45,16 @@ import {
   type VerifiedRelease,
 } from "./releases.ts";
 import {
+  debugMethods,
   processMethods,
   startRemoteProcess,
   validateProcessRequest,
   type ProcessMethod,
+  type ProcessRequest,
   type RemoteProcessRequest,
   type RemoteProcess,
 } from "./process.ts";
+import { startRemoteDebug, type RemoteDebug } from "./debug.ts";
 import {
   serviceMethods,
   serviceTarget,
@@ -184,6 +187,9 @@ const rpcReasons: Record<number, string> = {
   [-32052]: "APT installation requires root or non-interactive sudo permission on the SSH host.",
   [-32053]: "APT installation or verification failed. Inspect the host before retrying.",
   [-32054]: "APT is busy. Wait for other package operations to finish and check again.",
+  [-32055]: "debugpy is unavailable. Install debugpy in the selected Python environment.",
+  [-32056]: "LLVM debugger unavailable. Install lldb-dap or lldb-vscode on the SSH host.",
+  [-32057]: "The debug adapter could not start or its channel was interrupted.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
@@ -329,6 +335,7 @@ function handshake(value: unknown) {
     apt: methods.includes("apt.inspect") && methods.includes("apt.install"),
     pythonLocks: methods.includes("environment.resolve"),
     processes: processMethods.every((method) => methods.includes(method)),
+    debug: debugMethods.every((method) => methods.includes(method)),
   };
 }
 
@@ -460,6 +467,7 @@ export class SSHConnection {
   #pythonLocks = false;
   #monitor?: DeviceMonitor;
   #processes = false;
+  #debug = false;
   #graceful = false;
   readonly #sessions = new Map<string, () => Promise<void>>();
 
@@ -502,6 +510,7 @@ export class SSHConnection {
     this.#apt = capabilities.apt;
     this.#pythonLocks = capabilities.pythonLocks;
     this.#processes = capabilities.projects && capabilities.processes;
+    this.#debug = capabilities.projects && capabilities.debug;
     if (this.#error || child.exitCode !== null)
       throw this.#error ?? new Error("SSH Runner closed during initialization.");
     this.#state = "open";
@@ -963,11 +972,50 @@ export class SSHConnection {
     onOutput: (data: string) => void,
     signal?: AbortSignal,
   ): Promise<RemoteProcess> {
-    if (!this.connected) throw new Error("Connect to the SSH host first.");
-    if (!this.#processes) throw new Error("SSH Runner lacks process management support.");
     if (typeof onOutput !== "function") throw new Error("Expected a terminal output handler.");
+    return this.#interactive(input, "process", signal, (request, rpc, lifetime, dispose) =>
+      startRemoteProcess(request, rpc, onOutput, lifetime, dispose),
+    );
+  }
+
+  /** A native debug adapter occupies the same project slot as a running app or terminal PDB. */
+  async startDebug(
+    input: RemoteProcessRequest,
+    onMessage: (message: Record<string, unknown>) => void,
+    signal?: AbortSignal,
+  ): Promise<RemoteDebug> {
+    if (typeof onMessage !== "function") throw new Error("Expected a debug message handler.");
+    return this.#interactive(input, "debug", signal, (request, rpc, lifetime, dispose) =>
+      startRemoteDebug(request, rpc, onMessage, lifetime, dispose),
+    );
+  }
+
+  async #interactive<T>(
+    input: RemoteProcessRequest,
+    kind: "process" | "debug",
+    signal: AbortSignal | undefined,
+    start: (
+      request: RemoteProcessRequest,
+      rpc: ProcessRequest,
+      lifetime: AbortSignal,
+      dispose: () => Promise<void>,
+    ) => Promise<T>,
+  ) {
+    const requireSupport = (channel: SSHConnection) => {
+      if (kind === "debug" && !channel.#debug) throw new Error("SSH Runner lacks native debugger support.");
+      if (kind === "process" && !channel.#processes)
+        throw new Error("SSH Runner lacks process management support.");
+    };
+    if (!this.connected) throw new Error("Connect to the SSH host first.");
+    requireSupport(this);
     if (signal?.aborted) throw canceled();
     const request = validateProcessRequest(input);
+    if (kind === "debug") {
+      if (request.mode !== "run" || !request.runtime)
+        throw new Error("Native debugging requires a run configuration.");
+      if (Object.keys(request.runtime.env).some((name) => /^(DEBUGPY|PYDEVD|LLDB)/.test(name)))
+        throw new Error("Reserved debugger environment variable.");
+    }
     if (request.pythonEnvironment) this.#requireEnvironments(!!request.pythonEnvironment.lock);
     const scope = [request.projectId, request.environment, request.mode === "shell" ? "shell" : "app"].join(
       "/",
@@ -975,13 +1023,12 @@ export class SSHConnection {
     const { channel, lifetime, dispose } = this.#session(scope, signal);
     try {
       await channel.connect(lifetime);
-      if (!channel.#processes) throw new Error("Dedicated SSH Runner lacks process management support.");
+      requireSupport(channel);
       if (request.pythonEnvironment) channel.#requireEnvironments(!!request.pythonEnvironment.lock);
       channel.#graceful = true;
-      return await startRemoteProcess(
+      return await start(
         request,
         (method, params, decode, abort) => channel.#request(method, params, decode, abort),
-        onOutput,
         lifetime,
         dispose,
       );
@@ -1136,6 +1183,7 @@ export class SSHConnection {
               "files.begin",
               "files.commit",
               "process.start",
+              "debug.start",
             ].includes(entry.method)
           ? 15 * 60_000
           : entry.method.startsWith("environment.")

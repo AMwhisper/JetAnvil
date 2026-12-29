@@ -215,9 +215,20 @@ export type ProjectDeliveryView = {
     previous: string | null;
   };
 };
-export const processActions = ["start", "debug", "restart", "stop", "focus", "shell", "closeShell"] as const;
+export const processActions = [
+  "start",
+  "debug",
+  "native",
+  "restart",
+  "stop",
+  "focus",
+  "shell",
+  "closeShell",
+] as const;
 export type ProcessAction = (typeof processActions)[number];
 export type ProcessView = {
+  native?: "python" | "cpp";
+  paused?: boolean;
   pythonLock?: string;
   mode: "run" | "debug" | "shell";
   status: "starting" | "running" | "stopping" | "stopped" | "exited" | "lost";
@@ -232,6 +243,7 @@ export type ProjectProcessView = {
   type?: string;
   blocked?: string;
   debugBlocked?: string;
+  nativeBlocked?: string;
   shellBlocked?: string;
   app?: ProcessView;
   shell?: ProcessView;
@@ -495,6 +507,7 @@ export type ExplorerView = {
 export const explorerActions = [
   "select",
   "project",
+  "native",
   "focus",
   "shell",
   "stop",

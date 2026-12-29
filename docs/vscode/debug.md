@@ -1,0 +1,72 @@
+# 0.2.33 · 在 VS Code 中远程调试 Python 和 C++
+
+JetAnvil 用 [VS Code 的调试扩展接口](https://code.visualstudio.com/api/extension-guides/debugger-extension)注册内联适配器。每次确认启动后，扩展为一个工程和环境创建独立的 SSH Runner。Runner 在远端启动 [debugpy](https://github.com/microsoft/debugpy/wiki/Debug-configuration-settings) 或 [LLDB](https://lldb.llvm.org/use/lldbdap.html)，通过标准输入输出转发[调试适配器协议](https://microsoft.github.io/debug-adapter-protocol/specification)。用户无需开放调试端口、设置转发或编写 `launch.json`。
+
+## 准备环境
+
+| 位置 | 要求 |
+| --- | --- |
+| 工作区宿主机 | 受信任的 VS Code 桌面工作区、JetAnvil 0.2.33 和已验证的 OpenSSH 连接。构建示例需 CMake 和 C++ 编译器。使用 Remote SSH 时，工作区宿主机是运行扩展的一端。 |
+| Python 目标 | `runtime.type: python`。项目虚拟环境或 `/usr/bin/python3` 必须能在 `-I -B` 下导入 `debugpy.adapter.__main__`。仅在工作站安装 Python 调试扩展无法满足远端依赖。 |
+| C++ 目标 | `runtime.type: binary`。使用适合目标架构且保留调试符号的可执行文件。安装系统提供的 `lldb-dap` 或 `lldb-vscode` 及匹配的 LLDB Server，SSH 账号需有权调试自己启动的子进程。 |
+
+远端使用受管 Python 环境时，可在开发环境的 `dependencies.run` 中加入 `{ kind: python, name: debugpy }`。按[环境管理](environments.md)的步骤检查包来源、更新锁并部署。不要手工修改已经锁定的虚拟环境。未声明 Python 依赖的[示例](../../examples/debug/jetanvil.workspace.yaml)使用系统 Python。可在目标主机上执行以下只读检查。
+
+```bash
+/usr/bin/python3 -I -B -c 'import debugpy.adapter.__main__'
+ls /usr/bin/lldb-dap* /usr/bin/lldb-vscode* 2>/dev/null
+```
+
+Runner 在 `/usr/bin` 查找无版本后缀或后缀为 `-22` 至 `-14` 的适配器。可执行文件需归系统所有且不允许组或其他用户写入。这个范围是发现规则。工作站验收使用 debugpy 1.8.20 和 lldb-vscode-14，其他版本仍需实际验证。VSIX 不捆绑这些工具。
+
+## 同时调试两个工程
+
+1. 在 VS Code 中打开仓库，运行 **JetAnvil: Open JetAnvil Workspace**，选择 [debug-lab](../../examples/debug/jetanvil.workspace.yaml) 的 `development` 组合，连接可信 SSH 主机。
+2. 在 [sensor/probe.py](../../examples/debug/sensor/probe.py) 和 [worker/src/probe.cpp](../../examples/debug/worker/src/probe.cpp) 的第 3 行按 F9。两处断点都设在加法语句上。
+3. 选择 `sensor`，执行 **Preview changes** 和 **Deploy Files**。回到已部署的成员时，先点 **Preview changes**，确认显示 **Up to date**。从工程页、侧栏或 **Device Explorer** 选择 **Debug in VS Code**，也可以运行 **JetAnvil: Debug Project in VS Code**。核对设备、入口、环境和发布版本后确认。
+4. 让 `sensor` 暂停，切换到 `worker`。先执行 **Build Project**，再预览、部署和调试。在 **Device Explorer** 中只选中一行即可检查其他会话。需要切换部署目标时点 **Open project**，再预览文件。
+5. 两行均应显示 **Paused**。选择 **Show Run and Debug**，在 **Call Stack** 中按别名和环境切换会话。**Variables → Locals** 中的 `value` 应分别为 40 和 7。在各会话中按 F10 单步到第 4 行，应分别变为 42 和 10。也可用 F11 进入函数、Shift+F11 跳出、F5 继续。
+6. 使用 JetAnvil 的 **Restart** 重新核验当前工程并启动新会话，或在选中的行点 **Stop**。Shift+F5 结束当前选中的 VS Code 调试会话。其他工程和独立 Bash 会话继续运行。
+
+## 声明入口和映射源码
+
+[Python 示例](../../examples/debug/sensor/jetanvil.yaml)和 [C++ 示例](../../examples/debug/worker/jetanvil.yaml)都使用 Project v2。`runtime.entry` 和 `runtime.cwd` 以已发布的文件根目录为基准。应用沿用核验过的 Python 环境、ROS 2 环境和声明的参数及环境变量。调试器保留 `DEBUGPY`、`PYDEVD` 和 `LLDB` 前缀的环境变量。无需设置 `runtime.terminal`，原生调试是一次性启动，不执行后台服务的重启策略。
+
+- 省略 `debug` 时，根据 `runtime.type` 选择适配器。可显式指定 `debug.type: debugpy` 或 `debug.type: lldb`，也接受 `python` 和 `cpp`。`debug.type: pdb` 对应[终端调试](processes.md)。切换到编辑器调试前，删除该限定或改为 `debugpy`。
+- 仅支持 `launch`。调试已运行的服务、按 PID 附加、自动追踪子进程和直接启动 `runtime.type: ros2` 暂不支持。调试 ROS 2 程序时需明确选择已发布的 Python 或二进制入口，并准备相应运行环境。
+- 本地文件必须在工程选中的文件清单内。Python 使用目标文件路径映射，支持重命名和展平。CMake 构建会保留编译时的源码前缀用于断点映射，构建临时目录仍会正常清理。预编译的 C++ 程序默认使用工作区内源码的绝对路径。如 DWARF 使用了不同前缀，可指定以下配置。此例将本地 `src/probe.cpp` 对应到符号中的 `/build/worker/src/probe.cpp`。
+
+```yaml
+runtime:
+  type: binary
+  entry: bin/worker
+debug:
+  type: lldb
+  mode: launch
+  sourceMap:
+    buildRoot: /build/worker
+```
+
+同一工程和环境的普通应用、pdb 和原生调试共用应用锁，Bash 另占一个会话。启动前重新核验成员、目标、清单和部署版本。发布新版本不会把旧会话切换到新文件。VS Code 用一次性票据接入当前调试器。启动路径来自已核验的发布，远程调试器不能要求工作站执行终端命令或另开调试器。仅对可信工程和主机启用调试，表达式和调试控制台可在 SSH 账号权限下执行代码。变量内容和调试流量不会作为工程输出写入 **Project logs**。
+
+## 常见问题
+
+| 现象 | 检查 |
+| --- | --- |
+| 按钮不可用 | 选中当前成员并保存配置，预览且核验已发布版本。检查是否已有应用或服务占用此工程。 |
+| 断点为空心 | 检查是否选择了正确会话、源码是否已部署、标记行是否有可执行语句。C++ 建议使用 `Debug` 或 `-g -O0`，保留符号并核对源码前缀。更改源码后需重新构建、部署和调试。 |
+| 提示找不到适配器 | 在 SSH 主机检查项目实际解释器或系统 LLDB。若 LLDB 启动失败，还需核对配套的 LLDB Server、CPU 架构、动态库和系统调试权限。 |
+| 会话意外结束 | 断开连接会回收本次启动的调试器及子进程。若显示 `Session lost`，先在主机确认进程状态，再重连并核验版本。`Adapter PID` 是调试器进程号。 |
+
+## 工作站验收
+
+在 Ubuntu 图形会话中准备桌面 VS Code、Node.js 24 或 26、OpenSSH 客户端、系统 Python 的 Paramiko、CMake、g++ 和两种调试器。在仓库根目录运行以下命令。
+
+```bash
+npm run vsix
+npm run vscode:debug
+```
+
+也可用 `npm run vscode:debug -- /path/to/first /path/to/second` 测试两个工程的临时副本。驱动只在副本中添加固定探针，使用专用 CMake 文件构建 C++ 探针，不启动传入工程的业务入口。测试安装本地 VSIX，通过一次性 SSH 服务核验两组上传，然后使用 VS Code 的调试 API 检查断点、源码路径、局部变量、单步、重启、停止和清理。
+
+适配器安装在非系统目录时，测试服务可使用 `JETANVIL_TEST_DEBUGPY_LIBS`、`JETANVIL_TEST_LLDB` 和可选的 `JETANVIL_TEST_LLDB_LIBS`。回环服务会先比对 VSIX 中的 Runner，再仅在测试进程中替换适配器查找路径。正式扩展不接受这些覆盖。Ubuntu amd64 的回环验收不涵盖 Jetson ARM64 真机、业务节点或外接设备。

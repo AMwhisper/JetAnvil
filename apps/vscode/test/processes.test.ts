@@ -327,3 +327,24 @@ it("drops application output on session loss while preserving a diagnostic lifec
   expect(JSON.stringify(sessions.logs.read(p.key))).not.toMatch(/before loss|private/);
   await sessions.close();
 });
+
+it("validates native debugger types, symbol prefixes and application identity separately from pdb", () => {
+  const python = delivery({ terminal: false }, { terminal: false, type: "debugpy" });
+  expect(processControls(python).nativeBlocked).toBeUndefined();
+  expect(processControls(python).debugBlocked).toBeTruthy();
+  const binary = { type: "binary", entry: "bin/worker" };
+  expect(
+    processRequest(delivery(binary, { type: "lldb", sourceMap: { buildRoot: "/src/worker" } }), "native")
+      .runtime,
+  ).toMatchObject(binary);
+  for (const invalid of [
+    delivery({}, { mode: "attach" }),
+    delivery({}, { type: "lldb" }),
+    delivery(binary, { type: "debugpy" }),
+    delivery(binary, { sourceMap: { buildRoot: "/build/../other" } }),
+    delivery(binary, { sourceMap: { unknown: "/other" } }),
+    delivery({ env: { DEBUGPY_LOG_DIR: "/tmp" } }),
+    delivery({ type: "ros2" }),
+  ])
+    expect(processControls(invalid).nativeBlocked).toBeTruthy();
+});

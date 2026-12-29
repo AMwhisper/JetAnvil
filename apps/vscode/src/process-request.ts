@@ -9,7 +9,10 @@ import type { ProjectDelivery } from "./project-delivery.ts";
 import type { ProcessView, ProjectProcessView } from "./protocol.ts";
 
 /** Resolve only declarative release-relative entries. Webview messages contain no argv, PID or command. */
-export function processRequest(delivery: ProjectDelivery, mode: ProcessView["mode"]): RemoteProcessRequest {
+export function processRequest(
+  delivery: ProjectDelivery,
+  mode: ProcessView["mode"] | "native",
+): RemoteProcessRequest {
   const { release, settings } = delivery;
   if (delivery.view.blocked) throw Error(delivery.view.blocked);
   if (!release?.current || !release.previous) throw Error("Preview changes to verify the active release.");
@@ -28,6 +31,32 @@ export function processRequest(delivery: ProjectDelivery, mode: ProcessView["mod
     throw Error("Package source changed. Preview changes to verify the selected environment.");
   if (python?.view.status === "changed")
     throw Error("Review the changed Python environment in Device Explorer.");
+  if (mode === "native") {
+    const { runtime, debug } = settings;
+    const isPython = runtime?.type === "python";
+    if ((!isPython && runtime?.type !== "binary") || debug?.mode === "attach")
+      throw Error("VS Code debugging requires a python or binary entry in launch mode.");
+    if (debug?.type && !(isPython ? ["python", "debugpy"] : ["cpp", "lldb"]).includes(debug.type))
+      throw Error("Check debug.type against runtime.type or omit debug.type for automatic selection.");
+    if (Object.keys(runtime?.env ?? {}).some((key) => /^(DEBUGPY|PYDEVD|LLDB)/.test(key)))
+      throw Error("Debugger environment overrides are unavailable for native sessions.");
+    const map = debug?.sourceMap;
+    if (
+      map &&
+      Object.keys(map).length &&
+      (isPython ||
+        Object.keys(map).length !== 1 ||
+        !map.buildRoot?.startsWith("/") ||
+        /[\\\p{Cc}]/u.test(map.buildRoot) ||
+        map.buildRoot
+          .slice(1)
+          .split("/")
+          .some((x) => !x || x === "." || x === ".."))
+    )
+      throw Error(
+        "For C++ use debug.sourceMap.buildRoot with the absolute source prefix in the debug symbols.",
+      );
+  }
   return buildRequest(delivery, release, release.previous, mode, python?.spec);
 }
 
@@ -57,7 +86,7 @@ function buildRequest(
   delivery: ProjectDelivery,
   release: Pick<ProjectPlan, "projectId" | "environment" | "directory" | "files">,
   releaseId: string,
-  mode: ProcessView["mode"],
+  mode: ProcessView["mode"] | "native",
   pythonEnvironment?: PythonEnvironmentSpec,
   service = false,
 ): RemoteProcessRequest {
@@ -69,7 +98,7 @@ function buildRequest(
     environment,
     directory,
     releaseId,
-    mode,
+    mode: mode === "native" ? ("run" as const) : mode,
     cols: 100,
     rows: 30,
     ...(pythonEnvironment && { pythonEnvironment }),
@@ -79,11 +108,11 @@ function buildRequest(
   const { runtime, debug } = settings;
   if (!runtime?.entry || (runtime.type !== "python" && runtime.type !== "binary" && runtime.type !== "ros2"))
     throw Error("Set runtime.type to python, binary or ros2 and provide runtime.entry in jetanvil.yaml.");
-  if (!service && runtime.restart && runtime.restart !== "never")
+  if (!service && mode !== "native" && runtime.restart && runtime.restart !== "never")
     throw Error(
       "Use Device Explorer → Background service for automatic restarts. For a terminal, set runtime.restart to never.",
     );
-  if (!service && runtime.terminal === false)
+  if (!service && mode !== "native" && runtime.terminal === false)
     throw Error(
       "Use Device Explorer → Background service or enable runtime.terminal for an interactive launch.",
     );
@@ -128,7 +157,7 @@ function buildRequest(
 
 export function processControls(delivery: ProjectDelivery, reason?: string): ProjectProcessView {
   const runtime = delivery.settings.runtime;
-  const check = (mode: ProcessView["mode"]) => {
+  const check = (mode: ProcessView["mode"] | "native") => {
     if (reason) return reason;
     try {
       processRequest(delivery, mode);
@@ -141,6 +170,7 @@ export function processControls(delivery: ProjectDelivery, reason?: string): Pro
     entry: runtime?.entry,
     blocked: check("run"),
     debugBlocked: check("debug"),
+    nativeBlocked: check("native"),
     shellBlocked: check("shell"),
   };
 }

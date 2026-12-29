@@ -1,11 +1,12 @@
-/** Each PTY belongs to a single SSH Runner. No PID or arbitrary command is accepted as input. */
+/** PTYs and debugger pipes each belong to one SSH Runner. Never address a remote session by PID. */
 import { validatePythonEnvironmentSpec, type PythonEnvironmentSpec } from "./python-environment.ts";
 import { fields, id, digest } from "./jobs.ts";
 import { destination, filePath, type ProjectTarget } from "./project.ts";
 import { validateRemotePath } from "./remote-files.ts";
 
 export const processMethods = ["process.start", "process.poll", "process.stop"] as const;
-export type ProcessMethod = (typeof processMethods)[number];
+export const debugMethods = ["debug.start", "debug.poll", "debug.stop"] as const;
+export type ProcessMethod = (typeof processMethods)[number] | (typeof debugMethods)[number];
 export type ProcessRequest = <T>(
   method: ProcessMethod,
   params: object,
@@ -186,32 +187,38 @@ export function validateProcessRequest(input: RemoteProcessRequest): RemoteProce
   return result;
 }
 
-const maxInput = 4096;
 const maxOutput = 65536;
-const capacity = 1024 * 1024;
+export const maxDebugMessage = 8 * 1024 * 1024;
 
 // A bounded byte queue handles UTF-8 splits, partial writes and input arriving during a poll.
-// Keep the bytes until the Runner has acknowledged exactly how many entered its PTY.
+// Keep the bytes until the Runner has acknowledged exactly how many entered its PTY or pipe.
 class InputBuffer {
   #data?: Buffer;
   #start = 0;
   #length = 0;
+  readonly #capacity: number;
+  readonly #maxInput: number;
+  constructor(debug: boolean) {
+    this.#capacity = 1024 * 1024 + (debug ? maxDebugMessage : 0);
+    this.#maxInput = debug ? 65536 : 4096;
+  }
   append(data: string) {
     if (!data) return;
-    if (Buffer.byteLength(data) > capacity - this.#length) throw new Error("Terminal input buffer is full.");
+    if (Buffer.byteLength(data) > this.#capacity - this.#length)
+      throw new Error("Session input buffer is full.");
     const bytes = Buffer.from(data);
-    const store = (this.#data ??= Buffer.allocUnsafe(capacity));
-    const offset = (this.#start + this.#length) % capacity;
+    const store = (this.#data ??= Buffer.allocUnsafe(this.#capacity));
+    const offset = (this.#start + this.#length) % this.#capacity;
     const copied = bytes.copy(store, offset);
     if (copied < bytes.length) bytes.copy(store, 0, copied);
     this.#length += bytes.length;
   }
   chunk() {
     if (!this.#data || !this.#length) return;
-    return this.#data.subarray(this.#start, this.#start + Math.min(maxInput, this.#length));
+    return this.#data.subarray(this.#start, this.#start + Math.min(this.#maxInput, this.#length));
   }
   consume(count: number) {
-    this.#start = (this.#start + count) % capacity;
+    this.#start = (this.#start + count) % this.#capacity;
     this.#length -= count;
     if (!this.#length) this.#start = 0;
   }
@@ -241,7 +248,7 @@ function response(value: unknown, sessionId: string, sent: number) {
     throw new Error("Invalid SSH Runner process update.");
   const bytes = Buffer.from(value.output, "base64");
   if (bytes.length > maxOutput || bytes.toString("base64") !== value.output)
-    throw new Error("Invalid SSH Runner terminal output.");
+    throw new Error("Invalid SSH Runner session output.");
   return {
     bytes,
     accepted: value.accepted,
@@ -277,7 +284,23 @@ export async function startRemoteProcess(
   );
 
   const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
-  const pending = new InputBuffer();
+  const stream = sessionStream("process", sessionId, rpc, lifetime, dispose, (bytes, ended) => {
+    const output = decoder.decode(bytes, { stream: !ended });
+    if (output) onOutput(output);
+  });
+  return Object.freeze({ sessionId, pid, ...stream });
+}
+
+/** Share the wire-level flow control and shutdown path without ever decoding DAP bytes as PTY text. */
+export function sessionStream(
+  kind: "process" | "debug",
+  sessionId: string,
+  rpc: ProcessRequest,
+  lifetime: AbortSignal,
+  dispose: () => Promise<void>,
+  onBytes: (bytes: Buffer, ended: boolean) => void,
+) {
+  const pending = new InputBuffer(kind === "debug");
   let size: Dimensions | undefined;
   let wake: (() => void) | undefined;
   let stopping = false;
@@ -299,14 +322,13 @@ export async function startRemoteProcess(
         size = undefined;
         const start = performance.now();
         const update = await rpc(
-          "process.poll",
+          `${kind}.poll`,
           options,
           (value) => response(value, sessionId, part?.length ?? 0),
           interrupt.signal,
         );
         pending.consume(update.accepted);
-        const output = decoder.decode(update.bytes, { stream: update.exitCode === undefined });
-        if (output) onOutput(output);
+        onBytes(update.bytes, update.exitCode !== undefined);
         if (update.exitCode !== undefined) return { status: "exited", exitCode: update.exitCode };
         const delay = 50 - (performance.now() - start);
         if (
@@ -328,7 +350,7 @@ export async function startRemoteProcess(
         }
       }
       await rpc(
-        "process.stop",
+        `${kind}.stop`,
         { sessionId },
         (value) => {
           if (
@@ -344,7 +366,10 @@ export async function startRemoteProcess(
     } catch {
       return {
         status: "lost",
-        error: "Remote process session lost. Verify the process state before restarting.",
+        error:
+          kind === "debug"
+            ? "Remote debug adapter disconnected or returned invalid data."
+            : "Remote process session lost. Verify the process state before restarting.",
       };
     } finally {
       stopping = true;
@@ -357,9 +382,7 @@ export async function startRemoteProcess(
   lifetime.addEventListener("abort", requestStop, { once: true });
   if (lifetime.aborted) requestStop();
   const done = pump();
-  return Object.freeze({
-    sessionId,
-    pid,
+  return {
     done,
     write(data: string) {
       if (stopping) return;
@@ -375,5 +398,5 @@ export async function startRemoteProcess(
       requestStop();
       return done;
     },
-  });
+  };
 }

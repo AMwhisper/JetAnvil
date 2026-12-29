@@ -81,6 +81,10 @@ PROCESS_START = "process.start"
 PROCESS_POLL = "process.poll"
 PROCESS_STOP = "process.stop"
 PROCESS_METHODS = (PROCESS_START, PROCESS_POLL, PROCESS_STOP)
+DEBUG_START = "debug.start"
+DEBUG_POLL = "debug.poll"
+DEBUG_STOP = "debug.stop"
+DEBUG_METHODS = (DEBUG_START, DEBUG_POLL, DEBUG_STOP)
 START = "engine.start"
 POLL = "engine.poll"
 CANCEL = "engine.cancel"
@@ -100,7 +104,7 @@ VIDEO_METHODS = (VIDEO_START, VIDEO_FRAME, VIDEO_POLL, VIDEO_FINISH, VIDEO_CANCE
 METHODS = [DISCOVER, INSPECT]
 if BUNDLE is not None:
     METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS, *ENGINE_METHODS, *DEPLOY_METHODS, DEPLOY_FRAME,
-                    *VIDEO_METHODS, *PROJECT_METHODS, *PROCESS_METHODS, PROJECT_INSPECT, DEVICE_SAMPLE,
+                    *VIDEO_METHODS, *PROJECT_METHODS, *PROCESS_METHODS, *DEBUG_METHODS, PROJECT_INSPECT, DEVICE_SAMPLE,
                     ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE, *RELEASE_METHODS, *SERVICE_METHODS, *FILES_METHODS,
                     APT_INSPECT, APT_INSTALL))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
@@ -3917,16 +3921,24 @@ def ros_distribution(name):
     return prefix
 
 
+def release_path(target, directory_fd, relative=""):
+    """Bind host paths to the verified release, never its mutable 'current' symlink."""
+    root = Path(os.environ["HOME"]) / target["directory"] / "releases" / target["releaseId"] / "files"
+    path = root / relative
+    if (os.readlink(f"/proc/self/fd/{directory_fd}") != str(path) or ":" in str(root)
+            or not str(root).isprintable() or not os.path.samestat(path.lstat(), os.fstat(directory_fd))):
+        raise ProjectDestinationError
+    return root
+
+
 def ros_overlay(source, target, paths, overlay):
-    # Bind paths to the retained release, never its mutable "current" symlink.
     marker = f"{overlay}/{ROS_MARKERS}/"
     if not any(path.startswith(marker) and ROS_PACKAGE.fullmatch(path[len(marker):]) for path in paths):
         raise RosRuntimeError(-32041)
-    root = Path(os.environ["HOME"]) / target["directory"] / "releases" / target["releaseId"] / "files"
-    if (os.readlink(f"/proc/self/fd/{source}") != str(root) or ":" in str(root)
-            or not str(root).isprintable() or not os.path.samestat(root.lstat(), os.fstat(source))):
-        raise RosRuntimeError(-32041)
-    return root / overlay
+    try:
+        return release_path(target, source) / overlay
+    except ProjectDestinationError as exc:
+        raise RosRuntimeError(-32041) from exc
 
 
 def launch_identities(source, items):
@@ -4047,7 +4059,7 @@ def controlling_terminal():
 
 
 def supervise_children():
-    # One runner per PTY. Adopt orphaned descendants, including shell jobs in
+    # One runner per PTY or debugger. Adopt orphaned descendants, including shell jobs in
     # other process groups, rather than signaling an arbitrary PID or session.
     import ctypes
     if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
@@ -4113,7 +4125,17 @@ def process_environment(params, command, ros):
     return env
 
 
-class TerminalProcess:
+class SupervisedProcess:
+    def close(self):
+        # Give cleanup its bounded grace period even on a second hangup.
+        with ExitStack() as signals:
+            for sig in (signal.SIGHUP, signal.SIGTERM):
+                previous = signal.signal(sig, signal.SIG_IGN)
+                signals.callback(signal.signal, sig, previous)
+            self.stack.close()
+
+
+class TerminalProcess(SupervisedProcess):
     """One authenticated channel owns one PTY, one lock and an opaque session token."""
 
     def __init__(self, params):
@@ -4137,14 +4159,6 @@ class TerminalProcess:
                                           start_new_session=True, preexec_fn=controlling_terminal)
             self.stack.callback(stop_children, self.child, self.children)
             self.stack = self.stack.pop_all()
-
-    def close(self):
-        # Give cleanup its bounded grace period even on a second hangup.
-        with ExitStack() as signals:
-            for sig in (signal.SIGHUP, signal.SIGTERM):
-                previous = signal.signal(sig, signal.SIG_IGN)
-                signals.callback(signal.signal, sig, previous)
-            self.stack.close()
 
     def poll(self, params):
         if params.keys() - {"sessionId", "input", "cols", "rows"} or ("cols" in params) != ("rows" in params):
@@ -4184,6 +4198,127 @@ class TerminalProcess:
         # The leader may already have exited with a full PTY buffer. Drain all
         # queued output before reporting its exit and retiring this connection.
         if code is not None and len(output) < MAX_TERMINAL_READ:
+            result.update(status="exited", exitCode=code)
+        return result
+
+
+class DebugAdapterError(Exception):
+    messages = {
+        -32055: "debugpy is unavailable. Install debugpy in the selected Python environment.",
+        -32056: "LLVM debugger unavailable. Install lldb-dap or lldb-vscode on the SSH host.",
+        -32057: "The debug adapter could not start or its channel was interrupted.",
+    }
+
+    def __init__(self, code):
+        super().__init__(self.messages[code])
+        self.code = code
+
+
+MAX_DEBUG_CHUNK = 65536
+LLDB_ADAPTERS = tuple(f"/usr/bin/{name}{suffix}"
+                      for name in ("lldb-dap", "lldb-vscode")
+                      for suffix in ("", *(f"-{major}" for major in range(22, 13, -1))))
+
+
+def debug_command(python, env):
+    """Select an installed adapter without consulting project files, shell or PATH."""
+    if python:
+        command = [python, "-I", "-B"]
+        try:
+            # Probe with exactly the adapter's interpreter and isolation flags.
+            subprocess.run([*command, "-c", "import debugpy.adapter.__main__"], env=env, cwd="/",
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           check=True, timeout=5)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise DebugAdapterError(-32055) from exc
+        return [*command, "-m", "debugpy.adapter"]
+    system_uids = {0, os.stat("/").st_uid}
+    for path in LLDB_ADAPTERS:
+        try:
+            info = os.stat(path)
+        except OSError:
+            continue
+        if (stat.S_ISREG(info.st_mode) and info.st_uid in system_uids
+                and not info.st_mode & 0o022 and os.access(path, os.X_OK)):
+            return [path]
+    raise DebugAdapterError(-32056)
+
+
+class DebugProcess(SupervisedProcess):
+    """A single SSH connection owns the adapter, debuggee descendants and application lock."""
+
+    def __init__(self, params):
+        process_params(params)
+        if params["mode"] != "run" or any(
+                key.startswith(("DEBUGPY", "PYDEVD", "LLDB")) for key in params["runtime"]["env"]):
+            raise ValueError
+        self.session_id = secrets.token_hex(16)
+        self.closed_at = None
+        self.stack = ExitStack()
+        with self.stack, ExitStack() as pins:
+            command, cwd, _, ros = execution_files(pins, params)
+            root = release_path(params, cwd, params["runtime"].get("cwd", ""))
+            lock_process(self.stack, params)
+            env = process_environment(params, command, ros)
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            python = command[0] if params["runtime"]["type"] == "python" else None
+            self.details = {"root": str(root), "adapter": "debugpy" if python else "lldb"}
+            if python:
+                self.details["python"] = python
+            self.children = supervise_children()
+            adapter = debug_command(python, env)
+            try:
+                # Keep the adapter outside the project. The extension explicitly sets
+                # the verified program and working directory in its DAP launch request.
+                self.child = subprocess.Popen(adapter, cwd="/", env=env, start_new_session=True, bufsize=0,
+                                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                              stderr=subprocess.DEVNULL)
+                self.stack.callback(self.child.stdin.close)
+                self.stack.callback(self.child.stdout.close)
+                self.stack.callback(stop_children, self.child, self.children)
+                os.set_blocking(self.child.stdin.fileno(), False)
+                os.set_blocking(self.child.stdout.fileno(), False)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise DebugAdapterError(-32057) from exc
+            self.stack = self.stack.pop_all()
+
+    def poll(self, params):
+        if params.keys() - {"sessionId", "input"}:
+            raise ValueError
+        data = decoded_chunk(params["input"]) if "input" in params else b""
+        if len(data) > MAX_DEBUG_CHUNK:
+            raise ValueError
+        accepted = 0
+        code = self.child.poll()
+        output = bytearray()
+        try:
+            if code is not None:
+                stop_children(self.child, self.children)
+            elif data:
+                # A busy pipe can accept a prefix or nothing. The controller retains
+                # the suffix and drains replies even during a large request.
+                try:
+                    accepted = os.write(self.child.stdin.fileno(), data)
+                except BlockingIOError:
+                    pass
+                except BrokenPipeError:
+                    self.closed_at = self.closed_at or time.monotonic()
+            with suppress(BlockingIOError):
+                while len(output) < MAX_DEBUG_CHUNK:
+                    part = os.read(self.child.stdout.fileno(), MAX_DEBUG_CHUNK - len(output))
+                    if not part:
+                        self.closed_at = self.closed_at or time.monotonic()
+                        break
+                    output.extend(part)
+        except OSError as exc:
+            raise DebugAdapterError(-32057) from exc
+        # EOF can precede waitpid on a normal exit. Allow the adapter to finish
+        # without blocking a poll, but never keep a disconnected process alive.
+        if code is None and self.closed_at is not None and time.monotonic() - self.closed_at > 0.5:
+            raise DebugAdapterError(-32057)
+        result = {"sessionId": self.session_id, "status": "running", "accepted": accepted,
+                  "output": base64.b64encode(output).decode("ascii")}
+        if code is not None and len(output) < MAX_DEBUG_CHUNK:
             result.update(status="exited", exitCode=code)
         return result
 
@@ -5366,19 +5501,21 @@ class Session:
     def process_request(self, method, params):
         if self.transfer is not None or self.job is not None or self.frame is not None:
             raise ProjectBusy
-        if method == PROCESS_START:
+        if method in (PROCESS_START, DEBUG_START):
             if self.process_used:
                 raise ProjectBusy
-            self.process = TerminalProcess(params)
+            self.process = DebugProcess(params) if method == DEBUG_START else TerminalProcess(params)
             self.process_used = True
             for sig in (signal.SIGHUP, signal.SIGTERM):
                 signal.signal(sig, disconnect_terminal)
+            details = self.process.details if method == DEBUG_START else {"mode": params["mode"]}
             return {"sessionId": self.process.session_id, "pid": self.process.child.pid,
-                    "releaseId": params["releaseId"], "mode": params["mode"]}
+                    "releaseId": params["releaseId"], **details}
         if (self.process is None or not isinstance(params, dict)
+                or isinstance(self.process, DebugProcess) != (method in DEBUG_METHODS)
                 or params.get("sessionId") != self.process.session_id):
             raise ValueError
-        if method == PROCESS_POLL:
+        if method in (PROCESS_POLL, DEBUG_POLL):
             result = self.process.poll(params)
             if result["status"] == "exited":
                 self.close()
@@ -5549,13 +5686,15 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.32",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.33",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
-        if method in PROCESS_METHODS:
+        if method in PROCESS_METHODS or method in DEBUG_METHODS:
             try:
                 return packet(rid, result=self.process_request(method, params))
+            except DebugAdapterError as error:
+                return self.error(rid, code=error.code, message=str(error))
             except (PythonEnvironmentError, RosRuntimeError) as error:
                 return packet(rid, code=error.code, message=str(error))
             except ProjectDestinationError:
