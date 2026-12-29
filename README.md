@@ -2,13 +2,24 @@
 
 **简体中文** · [English](README.en.md) · [MIT 许可证](LICENSE)
 
-**JetAnvil 是面向 NVIDIA Jetson 系列设备的开源远程开发平台。** 在 Ubuntu 工作站上，你可以用 VS Code 检查设备环境，了解哪些依赖可以复用、哪些需要补齐，再决定是否向设备写入文件。
+**JetAnvil 是面向 NVIDIA Jetson 的开源远程开发平台。** 在 Ubuntu 工作站上，你可以在 VS Code 中检查设备依赖、通过 SSH 增量发布多个工程，并在独立终端中运行和调试它们。普通 Python 工程和预编译程序无需 AI 模型。
 
-**P2.19 · Remote Terminal & Process Management（VS Code 扩展 0.2.19）** 支持在同一台设备上分别运行和调试多个工程。打开 `jetanvil.yaml` v2 工程或多工程工作区，通过 SSH 将程序、脚本、配置和可选模型增量发布到指定目录。核验发布版本后，可在 VS Code 终端中打开 Bash、启动程序或用 Python `pdb` 调试。已有 v1 工程仍可使用原有流程，包括在 Orin Nano 8GB 上从 YOLOv8 ONNX 构建 TensorRT FP16 Engine、部署应用和验证推理。
+**当前版本 · VS Code 扩展 0.2.19 · P2.19 远程终端与进程管理**
 
-[多工程快速体验](#在本机检查两个工程) · [普通软件工程](#普通软件工程无需模型) · [VS Code 离线安装](#在-vs-code-里离线试用) · [开发路线](#开发路线) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
+[离线安装](#在-vs-code-里离线试用) · [普通软件工程](#普通软件工程无需模型) · [开发路线](#开发路线) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
+
+## 选择一个示例
+
+| 想体验什么 | 从哪里开始 | 需要什么 |
+| --- | --- | --- |
+| 在同一台主机上同时运行和调试两个程序 | [启动 clock 和 counter](#在-vs-code-终端运行和调试工程) | VS Code 扩展和可登录的 Linux SSH 主机，普通 Ubuntu 即可 |
+| 只读检查文件、接口和依赖冲突 | [检查 dashboard 和 metrics](#在本机检查两个工程) | 本地 Node.js 和 Python，无需 SSH |
+| 在工作站自动验收部署、重启和断点调试 | [运行回环测试](#验收安装版扩展) | Ubuntu 图形会话，测试自动创建临时 SSH 服务 |
+| 体验 YOLOv8 ONNX、TensorRT FP16 和实时监控 | [试用内置推理示例](#在工作站体验实时流) | 工作站可模拟推理，真实推理需兼容的 Jetson 环境 |
 
 ## 当前可以做什么
+
+新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
 | 目标 | P2.19 已支持 |
 | --- | --- |
@@ -39,6 +50,8 @@ npm run --silent inspect -- --discover examples/workspace/dashboard
 [示例工作区](examples/workspace/jetanvil.workspace.yaml)包含 [Python 仪表盘](examples/workspace/dashboard/jetanvil.yaml)和 [ROS 2 接口工程](examples/workspace/metrics/jetanvil.yaml)。默认 `development` 组合会选中仪表盘的 2 个文件和接口工程的 3 个文件。切换到 `release` 后，仪表盘改用 `orin-nano-release`，接口工程仍用 `default`。最后一条命令显示导入预览，保留原配置。
 
 在 JSON 中查看 `bindings` 和 `dependencies`。`dashboard.metric` 的 `resolved` 表示已匹配 `metrics.metric`。两个工程对 `packaging` 的版本要求互斥，`Isolated` 表示可分别管理。上述命令只在本机检查，不创建虚拟环境、不安装依赖，也不上传文件。详见[工作区与文件筛选](docs/core/workspace.md)和[依赖锁定与隔离](docs/core/lock.md)。
+
+这两个工程用于演示接口和依赖检查，没有配置应用入口。要用 **Start** 和 **Debug**，请打开 [clock 和 counter 工作区](examples/processes/jetanvil.workspace.yaml)。也可先在本机运行 `npm run --silent inspect -- --workspace examples/processes/jetanvil.workspace.yaml`，确认两个成员各选中一个 `main.py`。
 
 ## 普通软件工程无需模型
 
@@ -79,17 +92,27 @@ npm run demo -- --project examples/cuda-tool/jetanvil.yaml --why cuda-cudart-12-
 code --install-extension ./dist/jetanvil-0.2.19.vsix
 ```
 
-安装后，可以在当前受信任的 VS Code 窗口中完成多工程预览。
+### 在 VS Code 终端运行和调试工程
 
-1. 在命令面板执行 **JetAnvil: Open JetAnvil Workspace**。如果出现文件选择框，选择 `examples/workspace/jetanvil.workspace.yaml`。也可以用 VS Code 打开仓库中的 [Multi-root 示例](examples/workspace/metrics-lab.code-workspace)。
-2. 执行 **JetAnvil: Switch Workspace Project** 切换成员，在 **File preview** 检查文件，在 **Interface bindings** 核对接口。用 **JetAnvil: Switch Workspace Profile** 切换到 `release`。打开 `dashboard` 后可看到冻结模式的缺锁提示。示例工程仍有未求解的依赖，不能生成完整锁文件。
-3. 要导入自己的目录，执行 **JetAnvil: Import Existing Projects**。逐一审阅候选配置后，只有点击 **Create File** 才会创建新文件。v1 迁移仅显示预览。
+1. 在受信任的 VS Code 窗口打开本仓库根目录，按 **Ctrl+Shift+P**，执行 **JetAnvil: Open JetAnvil Workspace**，选择 [examples/processes/jetanvil.workspace.yaml](examples/processes/jetanvil.workspace.yaml)。如果当前工作区根目录或 VS Code 工作区文件旁已有同名清单，扩展会优先加载它。
+2. 选择 `clock`。在 **Project deployment → Connect via SSH** 输入 OpenSSH 别名或 `[user@]host[:port]`。先核验主机密钥，使用公钥或 SSH agent 登录。目标 Linux 主机需有 `/usr/bin/python3` 3.10+。使用 VS Code Remote SSH 时，JetAnvil 从扩展宿主机另建连接。详见 [SSH 设置](docs/vscode/ssh.md)。
+3. 点击 **Preview changes**，确认清单只有 `main.py`，核对主机和目录后选择 **Deploy Files** 并确认。若显示 **Up to date**，可直接进入下一步。**部署会写入远端，启动和终端命令使用 SSH 账号的权限。**
+4. 在 **Remote processes** 选择 **Start** 并确认。保持连接，切换到 `counter`，分别完成预览、部署和启动。两个工程都使用 `default` 环境，无需切换 Profile。**No registry capabilities** 表示这两个标准库示例没有声明需要求解的能力。
+5. 在 `counter` 终端按 Enter 增加计数，点 **Restart** 确认计数归零。切回 `clock`，点 **Show terminal** 并按 Enter，运行时长应继续增长。两个程序均可输入 `q` 退出。
+
+**试一次断点调试。** 切回 `counter`，先点 **Stop**，再点 **Preview changes** 核验已部署版本。选择 **Debug** 后，在 `(Pdb)` 提示符依次输入 `break 7`、`continue` 和 `p count`，应看到 `0`。再次输入 `continue`，等程序提示时按 Enter，下次断点处输入 `p count` 应看到 `1`。用 `quit` 退出调试器。详见[远程终端与进程管理](docs/vscode/processes.md)。
+
+### 导入或预览自己的工程
+
+执行 **JetAnvil: Import Existing Projects**，选择一个或多个工程根目录。逐一审阅候选配置，点击 **Create File** 才会创建新文件。已有 v1 配置只预览迁移结果。
+
+要查看多环境配置，执行 **JetAnvil: Open JetAnvil Workspace**，选择 [dashboard 和 metrics 工作区](examples/workspace/jetanvil.workspace.yaml)，或打开 [Multi-root 示例](examples/workspace/metrics-lab.code-workspace)。用 **JetAnvil: Switch Workspace Project** 切换成员，检查 **File preview** 和 **Interface bindings**。用 **JetAnvil: Switch Workspace Profile** 切换到 `release` 后，`dashboard` 将提示冻结模式缺少锁文件。示例工程仍有未求解的依赖，不能生成完整锁文件。
 
 ### 将两个工程发布到同一台 SSH 主机
 
 这一步需要可访问的 Linux SSH 主机和已核验的主机密钥。**确认部署会实际写入所选主机。** 文件发布不会安装依赖、编译工程或自动启动程序。
 
-1. 回到 `development`，选择 `dashboard`，在 **Project deployment** 点击 **Connect via SSH**。核对 SSH 账号、主机和发布路径。
+1. 在 [dashboard 和 metrics 工作区](examples/workspace/jetanvil.workspace.yaml) 选择 `development` Profile 和 `dashboard`，在 **Project deployment** 点击 **Connect via SSH**。核对 SSH 账号、主机和发布路径。
 2. 默认 `managed` 模式使用 `~/.jetanvil/projects/<工程 UUID>/<环境>`，可用 `deployment.directory` 指定其下的相对子目录。选择 **Change directory** 或 **JetAnvil: Set Project Deployment Directory** 可在当前会话中为这个工程和环境临时指定专属目录。清空输入即可恢复 YAML 设置。
 3. 点击 **Preview changes** 或执行 **JetAnvil: Preview Project Deployment**。展开文件列表，核对要上传、可复用和新版本将不再包含的路径。点击 **Deploy Files** 或执行 **JetAnvil: Deploy Project Files**，核对提示并确认。校验通过后在目标目录的 `current` 下访问文件。
 4. 保持连接，切换到 `metrics`，使用另一个专属目录，单独预览并确认。再次预览 `dashboard`，文件未变时应显示 **Up to date**。更新其中一个工程不会切换另一个工程的版本。
@@ -104,19 +127,20 @@ deployment:
 
 该示例将文件发布到 `~/apps/dashboard-dev/current`。详见[多文件部署指南](docs/vscode/projects.md)。要体验原有的 v1 部署流程，执行 **JetAnvil: Open YOLOv8 Example** 查看任务计划。下方的独立演示窗口可用于完整模拟部署与实时预览。
 
-### 在 VS Code 终端运行和调试工程
+### 为自己的工程配置启动入口
 
-**想直接体验两个可运行的工程？** 在 VS Code 中打开仓库根目录，执行 **JetAnvil: Open JetAnvil Workspace**，选择[终端示例工作区](examples/processes/jetanvil.workspace.yaml)。按上面的流程分别发布并启动 `clock` 和 `counter`，保留默认的托管目录。它们各自只上传一个 `main.py`，使用 Python 标准库，可在普通 Ubuntu SSH 主机上运行。**No registry capabilities** 表示示例没有声明需要求解的能力。
+下面的片段适用于发布根目录包含 `main.py` 的 v2 工程。将它放在单环境配置的根节点、多环境的 `defaults` 或具体环境中。完整示例见 [counter/jetanvil.yaml](examples/processes/counter/jetanvil.yaml)。
 
-在 `counter` 终端按 Enter 累加计数，再点 **Restart**，确认计数归零。回到 `clock` 终端按 Enter，查看 UTC 时间和持续增长的运行时长。两个终端都可以输入 `q` 退出应用。
+```yaml
+runtime:
+  type: python
+  entry: main.py
+```
 
-1. 选中工程和环境。刚完成 **Deploy Files** 后即可启动。重新选择工程或连接主机后，先点 **Preview changes** 核验 `current`。若未显示 **Up to date**，请检查差异，确认需要更新后再发布。
-2. 在 **Remote processes** 选择 **Open remote terminal**，或执行 **JetAnvil: Open Remote Terminal**。核对主机、目录和版本号后确认。Bash 在已核验的发布目录中打开，无需配置应用入口。可以用上面的 `dashboard` 和 `metrics` 示例分别打开终端。这两个示例没有声明可运行的入口。
-3. 对自己的 v2 工程，将 `runtime.type` 设为 `python` 或 `binary`，将 `runtime.entry` 设为发布目录内的相对路径，例如 `src/main.py`。二进制文件需有执行权限。保存并核验发布版本后，用 **Start** 或 **JetAnvil: Start Project** 启动。**应用和终端命令会以 SSH 账号的权限执行。** 请先准备运行依赖，JetAnvil 不会自动构建或启动 ROS 2 工作区。
-4. **Show terminal** 返回应用终端，**Stop** 停止该应用。发布新版本不会自动重启应用。**Restart** 沿用运行或调试模式并加载当前已核验的版本。要调试 Python，先停止该工程当前环境中正常运行的应用，再选 **Debug** 或 **JetAnvil: Debug Project with Python pdb**。在 `(Pdb)` 提示符输入 `help` 查看命令。
-5. 保持 SSH 连接，切换到同一工作区的另一成员。每个工程和环境可同时拥有一个应用进程组和一个独立的 Bash 终端。切换成员不会停止它们。执行 **JetAnvil: Manage Remote Sessions** 可按 PID 和发布版本核对会话，再选择 **Show Terminal** 或 **Stop Session**。关闭某个终端只会停止对应会话。**Disconnect** 会结束该连接的全部会话，重连后需手动启动。
-
-在 Ubuntu 图形会话中构建 VSIX 并准备好下方[测试依赖](#运行测试)后，可单独运行 `npm run vscode:processes`。测试在临时回环 SSH 主机上为两个临时导入的工程运行独立诊断程序，验证真实进程控制和 Python `pdb` 交互。详见[远程终端与进程管理指南](docs/vscode/processes.md)。
+- **Start** 使用发布后的相对路径启动应用。预编译程序使用 `type: binary`，文件需具备执行权限。请先准备运行依赖，扩展不会自动编译 ROS 2 工作区或创建虚拟环境。
+- **Open remote terminal** 在已核验的发布目录打开独立 Bash，无需配置 `runtime.entry`。每个工程和环境可同时拥有一个 Shell 和一个运行或调试中的应用。
+- **Restart** 保持原运行或调试模式，使用当前已核验的版本。发布新文件不会重启旧进程。切换成员或重连后，先用 **Preview changes** 核验版本，再启动或重启。
+- **JetAnvil: Manage Remote Sessions** 可跨工程查看 PID 和发布版本，选择 **Show Terminal** 或 **Stop Session**。切换成员会保留会话，关闭终端会结束对应会话。**Disconnect** 会结束该连接管理的全部会话。
 
 ### 在工作站体验实时流
 
@@ -189,8 +213,8 @@ deployment:
 - [Python Registry](python/registry) 整理软件包、版本和文件证据，生成可离线核验的[快照](data/snapshots/registry-v2-jetpack-6.2.1.json)。
 - [Discovery](packages/discovery/src/index.ts) 在工作区宿主机静态收集工程证据，生成配置草案和文件清单。
 - [Core](packages/core/src/index.ts) 展开环境配置，将所需能力（Capability）匹配到具体实现（Provider），求解依赖并预览任务。
-- [Controller](packages/controller/src/index.ts) 管理连接、文件传输、任务调度和日志。
-- [Runner](python/runner/runner.py) 在目标端按需启动，探测设备、管理工作区并执行明确请求的操作。
+- [Controller](packages/controller/src/index.ts) 管理文件传输和任务调度，为每个[交互终端](packages/controller/src/process.ts)建立独立 SSH 连接。
+- [Runner](python/runner/runner.py) 在目标端按需启动，探测设备、校验发布文件、在伪终端中启动程序并回收会话子进程。
 
 ## 试跑 YOLOv8 ONNX 示例
 
@@ -283,11 +307,23 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 (cd data/baseline/registry-0.1 && sha256sum -c SHA256SUMS)
 ```
 
-在 Ubuntu 图形会话中可用 `npm run vsix` 和 `npm run vscode:ssh-smoke` 验收安装版扩展。图片测试需要 `python3-pil`，视频测试需要包含 `ffprobe` 的 `ffmpeg` 包。SSH 测试额外使用系统的 `python3-paramiko` 和 OpenSSH 客户端。原生进程测试与 YOLOv8 后处理测试还需 `cc` 和支持 C++17 的 `g++`。
+图片测试需要 `python3-pil`，视频测试需要包含 `ffprobe` 的 `ffmpeg` 包。原生进程测试与 YOLOv8 后处理测试还需 `cc` 和支持 C++17 的 `g++`。
 
 没有 python3-apt 时可以单独运行 `.venv/bin/python -m pytest -q python/registry/tests tests/integration/test_mapping.py`。此时个别 Debian 单元测试会跳过。全量集成测试要求 Debian 解析器，缺少它会明确失败。运行 pytest 时请确认 PATH 中使用受支持的 Node，缺少 Node 24+ 时会跳过跨语言对照。
 
 [Registry v2](contracts/registry/v2.schema.json) 定义快照结构。项目配置支持 [Project v1](contracts/project/v1.schema.json) 和 [Project v2](contracts/project/v2.schema.json)。[Workspace v1](contracts/workspace/v1.schema.json)、[Local Settings v1](contracts/local/v1.schema.json) 和 [Lock v1](contracts/lock/v1.schema.json) 各自维护版本。修改契约后运行 `npm run generate`，再运行以上测试。`npm test` 会检查生成类型是否过期。[TypeScript 验证器](packages/contracts/src/index.ts)接受已解码对象，返回带类型的数据或带路径的错误。Registry 发布前还需 Python 的图语义检查。
+
+### 验收安装版扩展
+
+在 Ubuntu 图形会话中准备桌面版 VS Code、OpenSSH 客户端和系统 Python 的 `python3-paramiko`。从仓库根目录执行 `npm run vsix`，再按需要选一项测试。每项测试都会在独立的临时 VS Code 配置中安装 VSIX，使用本机回环 SSH，无需开启系统 sshd 或连接 Jetson。
+
+| 命令 | 验收内容 |
+| --- | --- |
+| `npm run vscode:processes` | 双工程并行、独立终端、过期重启保护、停止、重启、Python 断点与单步、断连清理 |
+| `npm run vscode:projects` | 托管目录与自定义目录、增量发布、摘要校验和重连 |
+| `npm run vscode:ssh-smoke` | SSH 主机密钥检查、设备探测、v1 模拟构建和推理、工作区回归 |
+
+前两项可在命令后添加 `-- /path/to/project-a /path/to/project-b`，改用两个可信工程的临时副本。进程测试运行[诊断脚本](apps/vscode/test/host/probe.py)，只对原工程的 Python 文件做编译检查。要验证真实入口及外设，请在目标环境另行运行应用。
 
 ## 阅读顺序
 

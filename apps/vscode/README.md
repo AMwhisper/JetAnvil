@@ -4,9 +4,20 @@ JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspec
 
 Version 0.2.19 adds remote terminals, process controls and Python debugging to the incremental SSH deployment workflow introduced in 0.2.18. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
 
+## Choose a workspace
+
+Open the repository root in a trusted VS Code window and run **JetAnvil: Open JetAnvil Workspace**. The example workspaces live in the source checkout. Choose the manifest that fits your goal.
+
+| Goal | Workspace manifest | Environment |
+| --- | --- | --- |
+| [Deploy, run and debug two Python programs](#run-and-debug-project-v2-applications) | `examples/processes/jetanvil.workspace.yaml` | `clock` and `counter` both use `default` |
+| [Review interfaces, dependencies and deployment files](#preview-a-multi-project-workspace) | `examples/workspace/jetanvil.workspace.yaml` | Start with the `development` profile. These projects have no application entry points |
+
+If a workspace root or the folder containing the VS Code workspace file already has a `jetanvil.workspace.yaml`, the command opens that manifest directly.
+
 ## Preview a multi-project workspace
 
-1. In a trusted Ubuntu workspace, run **JetAnvil: Open JetAnvil Workspace** in the Command Palette. The extension looks for `jetanvil.workspace.yaml` at a workspace root or beside the VS Code workspace file. If none is present, select `examples/workspace/jetanvil.workspace.yaml` from the source checkout. The preview opens in the current window.
+1. Open the `dashboard` and `metrics` workspace above. The preview opens in your current window without an SSH connection.
 2. Use **JetAnvil: Switch Workspace Profile** to compare `development`, `release` and `interfaces-only`. The first two select a Python dashboard and a ROS 2 interface package. The last reads only the interface project. Each profile fixes its members' environments. Without profiles you can change each member's environment separately.
 3. Use **JetAnvil: Switch Workspace Project** or select a project in the sidebar. Review **Interface bindings**, **Workspace dependencies**, **Isolation plan** and **File preview**. **Resolved** confirms interface declarations match. **Isolated** means incompatible Python requirements can use independent environments. Both installations still require verification. The sample release intentionally requires a frozen lock that has yet to be generated.
 4. Use **Refresh preview** after changing source files or local settings. Machine-specific project locations and device identifiers can be read from `~/.jetanvil/settings.json` on the extension host. Use a `file:///` directory URI for project locations. A project outside the workspace folder needs confirmation unless it is an open workspace root.
@@ -19,7 +30,7 @@ Choose **Create File** for each file you want to save. For multiple projects, ch
 
 ## Deploy Project v2 files over SSH
 
-1. In the sample workspace, select the `development` profile and `dashboard`. Save your changes and review **File preview**. Under **Project deployment**, choose **Connect via SSH** and enter a verified OpenSSH host or alias. The Linux extension host needs `/usr/bin/ssh`. The Linux target needs a verified host key, key-based login and `/usr/bin/python3` 3.10 or later.
+1. In the `dashboard` and `metrics` workspace, select the `development` profile and `dashboard`. Save your changes and review **File preview**. Under **Project deployment**, choose **Connect via SSH** and enter a verified OpenSSH host or alias. The Linux extension host needs `/usr/bin/ssh`. The Linux target needs a verified host key, key-based login and `/usr/bin/python3` 3.10 or later.
 2. Check the host and release path. Choose **Change directory** or run **JetAnvil: Set Project Deployment Directory** for a temporary override. The override applies to this project and environment in the current session. Clear the input to restore the project setting.
 3. Choose **Preview changes** or **JetAnvil: Preview Project Deployment** to compare paths, sizes and hashes without uploading file contents. Review the paths to upload, reuse or omit from the next release. Expand a file to see its SHA-256.
 4. Choose **Deploy Files** or **JetAnvil: Deploy Project Files** and confirm the destination. **This writes files to the connected host.** JetAnvil uploads changed files, verifies the release and switches the `current` link in this directory. It does not install packages, create virtual environments or run project code.
@@ -37,9 +48,11 @@ This example publishes to `~/apps/dashboard-dev/current`. See the [multi-file de
 
 ## Run and debug Project v2 applications
 
-For two runnable examples, open the repository root in VS Code, run **JetAnvil: Open JetAnvil Workspace** and select [examples/processes/jetanvil.workspace.yaml](https://github.com/AMwhisper/JetAnvil/blob/main/examples/processes/jetanvil.workspace.yaml). Deploy and start `clock` and `counter` separately in their default managed directories. Each publishes one Python file and runs on an Ubuntu SSH host without Jetson hardware. **No registry capabilities** is expected for these standard library examples.
+Open [examples/processes/jetanvil.workspace.yaml](https://github.com/AMwhisper/JetAnvil/blob/main/examples/processes/jetanvil.workspace.yaml) and select `clock`. Choose **Connect via SSH** and enter a verified OpenSSH alias or `[user@]host[:port]`. In a Remote SSH window, JetAnvil opens its own connection from the extension host using that host’s SSH configuration.
 
-Press Enter in `counter` to increment the count. Choose **Restart** to reset it. Press Enter in `clock` to check that its uptime kept increasing. Type `q` to exit either application. For a Python debugging exercise, stop `counter`, select **Debug**, and enter `break 7`, `continue` and `p count` at successive `(Pdb)` prompts. Enter `continue`, press Enter at the counter prompt, then enter `p count` again to see the value change from 0 to 1.
+Choose **Preview changes**, verify that only `main.py` is selected, then choose **Deploy Files** and confirm. If the release is already **Up to date**, skip deployment. Under **Remote processes**, choose **Start** and confirm. Stay connected, switch to `counter` and repeat the same steps. Both examples use the Python standard library on an ordinary Ubuntu SSH host. **No registry capabilities** is expected.
+
+Press Enter in `counter` to increment the count. Choose **Restart** to reset it. Press Enter in `clock` to check that its uptime kept increasing. Type `q` to exit either application. For a Python debugging exercise, return to `counter`, select **Stop**, **Preview changes** and **Debug**, and enter `break 7`, `continue` and `p count` at successive `(Pdb)` prompts. Enter `continue`, press Enter at the counter prompt, then enter `p count` again to see the value change from 0 to 1.
 
 After **Deploy Files** succeeds, open **Remote processes**. If you switched back to a project or reconnected, select **Preview changes** first. Check for **Up to date** to confirm the files under `current` match the project. Review and publish any intended changes before launching a new session.
 

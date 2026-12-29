@@ -2,13 +2,24 @@
 
 [简体中文](README.md) · **English** · [MIT License](LICENSE)
 
-**JetAnvil is an open-source remote development platform for NVIDIA Jetson.** From an Ubuntu workstation, use VS Code to inspect a device, see which dependencies it can reuse and review what would change before writing files to it.
+**JetAnvil is an open-source remote development platform for NVIDIA Jetson.** From VS Code on an Ubuntu workstation, inspect device dependencies, deploy changed files over SSH and run or debug multiple projects in separate terminals. Python scripts and prebuilt programs can run without an AI model.
 
-**P2.19 · Remote Terminal & Process Management (VS Code extension 0.2.19)** lets you run and debug projects independently on the same device. Open a `jetanvil.yaml` v2 project or a multi-project workspace and publish changed programs, scripts, configuration files and optional models over SSH. Once you verify the release, use VS Code terminals to open Bash, run a program or debug Python with `pdb`. Existing v1 projects retain their workflows, including building TensorRT FP16 engines from YOLOv8 ONNX on Orin Nano 8GB, deploying the application and verifying inference results.
+**Current release · VS Code extension 0.2.19 · P2.19 Remote Terminal & Process Management**
 
-[Multi-project quick start](#inspect-two-projects-locally) · [General software projects](#plan-a-project-without-an-ai-model) · [Offline VS Code installation](#try-the-vs-code-extension-offline) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
+[Offline installation](#try-the-vs-code-extension-offline) · [General software projects](#plan-a-project-without-an-ai-model) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
+
+## Choose an example
+
+| Goal | Start here | Requirements |
+| --- | --- | --- |
+| Run two programs on one host and debug them independently | [Start clock and counter](#run-and-debug-projects-in-vs-code-terminals) | The extension and a Linux SSH host. An ordinary Ubuntu machine works |
+| Inspect files, interfaces and dependency conflicts locally | [Inspect dashboard and metrics](#inspect-two-projects-locally) | Local Node.js and Python, no SSH needed |
+| Test deployment, restarts and breakpoints automatically | [Run the loopback tests](#test-the-packaged-extension) | An Ubuntu desktop session. The tests start a temporary SSH server |
+| Try YOLOv8 ONNX, TensorRT FP16 and live monitoring | [Try the bundled inference example](#try-a-live-stream-on-the-workstation) | Simulate inference on the workstation or use a compatible Jetson for real inference |
 
 ## What works today
+
+For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
 | Goal | Available in P2.19 |
 | --- | --- |
@@ -40,6 +51,8 @@ The [sample workspace](examples/workspace/jetanvil.workspace.yaml) combines a [P
 
 Check `bindings` and `dependencies` in the JSON output. The `resolved` status connects `dashboard.metric` to `metrics.metric`. The projects require disjoint versions of `packaging`. The `Isolated` status means they can use separate environments. These local checks do not create virtual environments, install packages or upload files. See [workspace and file selection](docs/core/workspace.md) and [dependency locking and isolation](docs/core/lock.md).
 
+These projects demonstrate interface and dependency checks and have no application entry points. To use **Start** and **Debug**, open the [clock and counter workspace](examples/processes/jetanvil.workspace.yaml). Run `npm run --silent inspect -- --workspace examples/processes/jetanvil.workspace.yaml` locally to check that each member selects one `main.py`.
+
 ## Plan a project without an AI model
 
 A command-line utility that uses CUDA can declare its target and required capability using the [original v1 example](examples/cuda-tool/jetanvil.yaml). The [v2 example](examples/cuda-tool-v2/jetanvil.yaml) adds a persistent project UUID and an adapter. Both formats remain supported.
@@ -68,7 +81,7 @@ The plan lists two steps, `configure` and `prepare`. With the bundled JetPack 6.
 
 > `run:cuda.runtime` → `provider:nvidia:cudart` → `cuda-cudart-12-6=12.6.68-1`
 
-Projects that declare only capabilities support configuration checks and dependency planning. To run an application, prepare files that can run on the target, configure file selection in a v2 project and follow the guides to [multi-file deployment](docs/vscode/projects.md) and [remote terminals and processes](docs/vscode/processes.md). The example CLI prints Chinese summaries and also supports `--json`.
+Projects that declare only capabilities support configuration checks and dependency planning. To run an application, prepare files that can run on the target, configure file selection in a v2 project and follow the guides to [multi-file deployment](docs/vscode/projects.md) and [remote terminals and processes](docs/vscode/processes.md). The `inspect` command prints JSON by default. For `plan` and `demo`, add `--json` to get structured output in place of the Chinese summary.
 
 ## Try the VS Code extension offline
 
@@ -79,17 +92,27 @@ Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. To build from so
 code --install-extension ./dist/jetanvil-0.2.19.vsix
 ```
 
-After installation, try a multi-project preview in your current trusted VS Code window.
+### Run and debug projects in VS Code terminals
 
-1. Run **JetAnvil: Open JetAnvil Workspace** from the Command Palette. If prompted, select `examples/workspace/jetanvil.workspace.yaml`. You can also open the [multi-root example](examples/workspace/metrics-lab.code-workspace) in VS Code.
-2. Run **JetAnvil: Switch Workspace Project** and examine **File preview** and **Interface bindings**. Use **JetAnvil: Switch Workspace Profile** to choose `release`. Open `dashboard` to see the frozen release environment flag its missing lock. Unresolved dependencies prevent this sample from generating a complete lock.
-3. For your own folders, choose **JetAnvil: Import Existing Projects**. Review each proposal and select **Create File** to write a new configuration. Upgrades from v1 are preview-only.
+1. Open the repository root in a trusted VS Code window. Press **Ctrl+Shift+P**, run **JetAnvil: Open JetAnvil Workspace** and select [examples/processes/jetanvil.workspace.yaml](examples/processes/jetanvil.workspace.yaml). If a workspace root or the directory containing the VS Code workspace file already contains a manifest with that name, the extension opens it first.
+2. Select `clock`. Under **Project deployment → Connect via SSH**, enter an OpenSSH alias or `[user@]host[:port]`. Verify the host key first and use public key authentication or an SSH agent. The Linux target needs `/usr/bin/python3` 3.10 or later. In a VS Code Remote SSH window, JetAnvil opens a separate connection from the extension host. See [SSH settings](docs/vscode/ssh.md).
+3. Choose **Preview changes** and check that only `main.py` is selected. Review the host and directory, then choose **Deploy Files** and confirm. If you see **Up to date**, go straight to the next step. **Deployment writes files to the host. Applications and terminal commands run with the SSH account’s permissions.**
+4. Choose **Start** under **Remote processes** and confirm. Stay connected, switch to `counter` and repeat the preview, deployment and launch. Both projects use the `default` environment without profiles. **No registry capabilities** means the two standard library examples declare no capabilities to resolve.
+5. Press Enter in the `counter` terminal to increment the count. Choose **Restart** and check that the count resets to zero. Switch back to `clock`, choose **Show terminal** and press Enter. Its uptime should have kept increasing. Type `q` to exit either program.
+
+**Try a breakpoint.** Return to `counter`, choose **Stop**, then **Preview changes** to verify the release. Select **Debug**. At successive `(Pdb)` prompts, enter `break 7`, `continue` and `p count`. Expect `0`. Enter `continue` again and press Enter at the application prompt. At the next breakpoint, `p count` should print `1`. Use `quit` to leave the debugger. See [remote terminals and process management](docs/vscode/processes.md).
+
+### Import or preview your own projects
+
+Run **JetAnvil: Import Existing Projects** and select one or more project roots. Review each proposal and select **Create File** to write a new configuration. Upgrades from v1 are preview-only.
+
+To explore multiple environments, use **JetAnvil: Open JetAnvil Workspace** to select the [dashboard and metrics workspace](examples/workspace/jetanvil.workspace.yaml) or open the [multi-root example](examples/workspace/metrics-lab.code-workspace). Run **JetAnvil: Switch Workspace Project** to inspect **File preview** and **Interface bindings**. Choose `release` with **JetAnvil: Switch Workspace Profile**. The frozen `dashboard` environment flags its missing lock. Unresolved dependencies prevent this sample from generating a complete lock.
 
 ### Publish two projects to the same SSH host
 
 This step requires a reachable Linux SSH host and a verified host key. **Confirming a deployment writes files to the selected host.** Publishing files does not install dependencies, build the project or launch an application.
 
-1. Return to `development`, select `dashboard`, then choose **Connect via SSH** under **Project deployment**. Check the account, host and release path.
+1. In the [dashboard and metrics workspace](examples/workspace/jetanvil.workspace.yaml), select the `development` profile and `dashboard`, then choose **Connect via SSH** under **Project deployment**. Check the account, host and release path.
 2. The default `managed` mode uses `~/.jetanvil/projects/<project UUID>/<environment>` with an optional relative subdirectory from `deployment.directory`. Use **Change directory** or **JetAnvil: Set Project Deployment Directory** to override the destination for this project and environment during the current session. Clear the input to restore the YAML setting.
 3. Select **Preview changes** or run **JetAnvil: Preview Project Deployment**. Expand the file lists to check what will be uploaded, reused or omitted from the new release. Select **Deploy Files** or run **JetAnvil: Deploy Project Files**. Review the prompt and confirm. After verification, find the files under `current` in the destination directory.
 4. Stay connected, switch to `metrics` and use a separate directory. Preview and confirm independently. Preview `dashboard` again to see **Up to date** if nothing changed. Updating one project leaves the other project’s release in place.
@@ -104,19 +127,20 @@ deployment:
 
 This example publishes files under `~/apps/dashboard-dev/current`. See the [multi-file deployment guide](docs/vscode/projects.md). For the v1 workflow, run **JetAnvil: Open YOLOv8 Example** to review the task plan. The isolated demo below opens a separate window for a simulated deployment and live preview.
 
-### Run and debug projects in VS Code terminals
+### Configure an application entry point
 
-**Try two runnable projects.** Open the repository root in VS Code, run **JetAnvil: Open JetAnvil Workspace** and select the [terminal example workspace](examples/processes/jetanvil.workspace.yaml). Deploy and start `clock` and `counter` separately using their default managed directories. Each publishes only `main.py` and uses the Python standard library on an ordinary Ubuntu SSH host. **No registry capabilities** means these examples declare no capabilities to resolve.
+For a v2 project that publishes `main.py` at the release root, add the following fields to the single-environment configuration, to `defaults` or to a specific environment. See the complete [counter/jetanvil.yaml](examples/processes/counter/jetanvil.yaml).
 
-Press Enter in the `counter` terminal to increment the count. Choose **Restart** and check that the count resets to zero. Return to the `clock` terminal and press Enter to see UTC time and the continuing uptime. Type `q` in either terminal to exit that application.
+```yaml
+runtime:
+  type: python
+  entry: main.py
+```
 
-1. Select a project and environment. You can launch a session immediately after a successful **Deploy Files**. After switching back to a project or reconnecting, select **Preview changes** to verify `current`. If the result is **Up to date**, proceed. Otherwise, review the differences and deploy any intended changes first.
-2. In **Remote processes**, select **Open remote terminal** or run **JetAnvil: Open Remote Terminal**. Check the host, directory and release ID, then confirm. Bash opens in the verified release directory without an application entry. Try this with both `dashboard` and `metrics` above. Neither sample declares a runnable entry.
-3. For your own v2 project, set `runtime.type` to `python` or `binary` and `runtime.entry` to a path relative to the published files, such as `src/main.py`. A binary needs execute permission. Save and verify the release, then choose **Start** or **JetAnvil: Start Project**. **Applications and terminal commands run with the SSH account’s permissions.** Prepare runtime dependencies first. JetAnvil does not automatically build projects or launch ROS 2 nodes.
-4. **Show terminal** returns to the application terminal. **Stop** ends the application. Publishing new files does not restart it. **Restart** keeps the run or debug mode and loads the currently verified release. To debug Python, stop any running application for this project and environment, then choose **Debug** or **JetAnvil: Debug Project with Python pdb**. Enter `help` at the `(Pdb)` prompt.
-5. Keep the SSH connection open and switch to another workspace member. Each project and environment can have one application process group and a separate Bash terminal. Switching members leaves them running. Use **JetAnvil: Manage Remote Sessions** to inspect PIDs and release IDs, then choose **Show Terminal** or **Stop Session**. Closing a terminal ends only its session. **Disconnect** ends all sessions on that connection. Restart them manually after reconnecting.
-
-To try this on an Ubuntu desktop, build the VSIX, install the [test prerequisites](#run-the-tests) and run `npm run vscode:processes` separately. The test uses temporary loopback SSH and standalone diagnostic programs in two projects imported for the test. It exercises real process controls and interactive Python debugging. See [remote terminals and processes](docs/vscode/processes.md).
+- **Start** uses the entry path relative to the published files. For prebuilt programs, use `type: binary` and a file with execute permission. Prepare runtime dependencies first. The extension does not automatically build ROS 2 workspaces or create virtual environments.
+- **Open remote terminal** starts Bash in the verified release directory even without `runtime.entry`. Each project and environment can have one shell alongside one running or debugging application.
+- **Restart** keeps the run or debug mode and uses the currently verified release. Publishing new files leaves existing processes running. After switching members or reconnecting, use **Preview changes** before starting or restarting an application.
+- **JetAnvil: Manage Remote Sessions** lists PIDs and release IDs across projects. Select **Show Terminal** or **Stop Session**. Switching members preserves sessions. Closing a terminal ends that session. **Disconnect** ends all sessions managed by the connection.
 
 ### Try a live stream on the workstation
 
@@ -189,8 +213,8 @@ The [VS Code extension](apps/vscode) and command-line examples use the same [Typ
 - The [Python Registry](python/registry) collects package, version and file evidence into a verifiable [offline snapshot](data/snapshots/registry-v2-jetpack-6.2.1.json).
 - [Discovery](packages/discovery/src/index.ts) inspects projects statically on the workspace host and produces configuration drafts and file previews.
 - [Core](packages/core/src/index.ts) resolves environment inheritance, maps each required capability to a provider, solves dependencies and previews tasks.
-- The [Controller](packages/controller/src/index.ts) manages connections, file transfer, scheduling and logs.
-- The [Runner](python/runner/runner.py) starts on demand on the target, inspects devices, manages workspaces and performs explicitly requested operations.
+- The [Controller](packages/controller/src/index.ts) manages file transfers and scheduling and opens a dedicated SSH connection for each [interactive terminal](packages/controller/src/process.ts).
+- The [Runner](python/runner/runner.py) starts on demand on the target, inspects devices, verifies releases, launches programs in pseudoterminals and cleans up child processes.
 
 ## Run the YOLOv8 ONNX example
 
@@ -291,11 +315,23 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 (cd data/baseline/registry-0.1 && sha256sum -c SHA256SUMS)
 ```
 
-In an Ubuntu graphical session, run `npm run vsix` and `npm run vscode:ssh-smoke` to test the packaged extension. Image tests require `python3-pil`. Video tests need `ffmpeg` with `ffprobe`. SSH tests also require system `python3-paramiko` and the OpenSSH client. Native process and YOLOv8 post-processing tests use `cc` and a C++17-capable `g++`.
+Image tests require `python3-pil`. Video tests need `ffmpeg` with `ffprobe`. Native process and YOLOv8 post-processing tests use `cc` and a C++17-capable `g++`.
 
 Without `python3-apt`, run `.venv/bin/python -m pytest -q python/registry/tests tests/integration/test_mapping.py` for a subset. Some Debian unit tests will skip. The full integration suite fails if the Debian parser is unavailable. Keep a supported Node.js version on `PATH` when running pytest. Cross-language checks skip without Node.js 24 or later.
 
 [Registry v2](contracts/registry/v2.schema.json) defines snapshots. Project configurations support both [Project v1](contracts/project/v1.schema.json) and [Project v2](contracts/project/v2.schema.json). [Workspace v1](contracts/workspace/v1.schema.json), [Local Settings v1](contracts/local/v1.schema.json) and [Lock v1](contracts/lock/v1.schema.json) have independent versions. After changing a contract, run `npm run generate` and repeat the tests. The npm suite checks generated types for drift. [TypeScript validators](packages/contracts/src/index.ts) accept decoded objects and return typed data or errors with paths. Registry publication also requires Python graph validation.
+
+### Test the packaged extension
+
+Use an Ubuntu graphical session with desktop VS Code, the OpenSSH client and `python3-paramiko` for the system Python. Run `npm run vsix` from the repository root, then choose a test below. Each installs the VSIX in a temporary VS Code profile and starts a loopback SSH server. No system sshd or Jetson is required.
+
+| Command | What it checks |
+| --- | --- |
+| `npm run vscode:processes` | Concurrent projects, separate terminals, stale restart protection, stop and restart, Python breakpoints, stepping and disconnect cleanup |
+| `npm run vscode:projects` | Managed and custom directories, incremental publishing, digest verification and reconnects |
+| `npm run vscode:ssh-smoke` | SSH host key checks, device discovery, simulated v1 builds and inference, and workspace regression tests |
+
+Append `-- /path/to/project-a /path/to/project-b` to either of the first two commands to use temporary copies of two trusted projects. The process test runs a [diagnostic script](apps/vscode/test/host/probe.py). It compiles the original Python files to check syntax without importing or running the applications. Test actual entry points and peripherals separately on the intended host.
 
 ## Documentation
 
