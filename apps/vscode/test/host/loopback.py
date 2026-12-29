@@ -310,6 +310,12 @@ Host ja-loopback ja-untrusted
         env.pop("JETANVIL_PROJECT_TEST", None)
         env.pop("JETANVIL_PROCESS_TEST", None)
         if args.processes:
+            sys.path.insert(0, str(ROOT / "tests/integration"))
+            from fixture_wheel import wheel
+
+            wheel(remote, "ja_leaf")
+            for version in ("1.0", "2.0"):
+                wheel(remote, "ja_fixture", version, "ja-leaf==1.0")
             env["JETANVIL_PROCESS_TEST"] = "1"
         if args.projects is not None:
             env["JETANVIL_PROJECT_TEST"] = json.dumps([str(Path(p).resolve(strict=True)) for p in args.projects])

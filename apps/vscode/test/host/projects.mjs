@@ -37,6 +37,16 @@ export async function prepareProjects(workspace, remote, roots, processes) {
       copyFileSync(from, file);
     }
     if (processes) {
+      // Never install the user's packages. Preserve non-Python evidence and force
+      // a real conflict across two private prefixes using only the local test wheels.
+      config.dependencies ??= {};
+      for (const [phase, items] of Object.entries(config.dependencies))
+        config.dependencies[phase] = items.filter((item) => item.kind !== "python");
+      (config.dependencies.run ??= []).push({
+        kind: "python",
+        name: "ja_fixture",
+        version: index ? "==2.0" : "==1.0",
+      });
       // A fresh subdirectory prevents project modules or pdb startup files from shadowing the probe.
       mkdirSync(join(dir, "ja-probe"));
       copyFileSync(new URL("./probe.py", import.meta.url), join(dir, "ja-probe/check.py"));

@@ -28,6 +28,16 @@ export function isSelection(value: unknown): value is TaskName[] {
   );
 }
 
+function isProjectKey(key: unknown): key is string {
+  return (
+    typeof key === "string" &&
+    !/\/(constructor|prototype)$/.test(key) &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/[a-z][a-z0-9_-]{0,63}$/.test(
+      key,
+    )
+  );
+}
+
 /** Only accept known intents. File paths and command IDs never come from the page. */
 export function parseMessage(raw: unknown, expectedRevision: number | undefined): ViewMessage | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
@@ -59,19 +69,19 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
         return { type, action, interval };
       break;
     }
+    case "environmentAction": {
+      const { action, key, source } = raw as Record<string, unknown>;
+      if (!isProjectKey(key)) return;
+      if (action === "check" || action === "install") return { type, action, key };
+      if (action === "source" && (source === "wheelhouse" || source === "pypi"))
+        return { type, action, key, source };
+      break;
+    }
     case "explorer": {
       const { action, key } = raw as Record<string, unknown>;
       if (action === "open" || action === "back" || action === "refresh") return { type, action };
       const known = explorerActions.find((item) => item === action);
-      if (
-        known &&
-        typeof key === "string" &&
-        !/\/(constructor|prototype)$/.test(key) &&
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/[a-z][a-z0-9_-]{0,63}$/.test(
-          key,
-        )
-      )
-        return { type, action: known, key };
+      if (known && isProjectKey(key)) return { type, action: known, key };
       break;
     }
     case "process": {

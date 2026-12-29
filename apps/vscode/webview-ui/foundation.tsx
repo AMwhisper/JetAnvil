@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { DeviceExplorer } from "./explorer.tsx";
+import { DependencyList, DependencyStatus } from "./environment.tsx";
 import type { FoundationView, ProjectDeliveryView, ViewMessage, ViewState } from "../src/protocol.ts";
 import { ProjectProcesses } from "./project-process.tsx";
 import { Chevron, fileSize } from "./ui.tsx";
@@ -103,18 +104,6 @@ function FilePreview({ files }: { files: Files }) {
       </div>
     </section>
   );
-}
-
-function Status({ value }: { value: string }) {
-  const text = value.charAt(0).toUpperCase() + value.slice(1);
-  const tone = ["Conflict", "Blocked", "Incompatible", "Missing"].includes(text)
-    ? "blocked"
-    : text === "Resolved"
-      ? "up-to-date"
-      : text === "Isolated"
-        ? "planned"
-        : "warning";
-  return <span className={"badge " + tone}>{text}</span>;
 }
 
 type DeliveryPlan = NonNullable<ProjectDeliveryView["plan"]>;
@@ -348,8 +337,11 @@ function ProjectDelivery({
         </div>
       </div>
       <div className="scope">
-        JetAnvil publishes files for this project and environment only. It does not install packages or start
+        File deployment applies only to this project and environment. It does not install packages or start
         services.
+        {state.foundation?.explorer?.rows.some(
+          (row) => row.active && row.dependencies?.requirements.length && row.dependencies.mode !== "system",
+        ) && " Manage Python packages in Device Explorer."}
       </div>
     </section>
   );
@@ -382,7 +374,7 @@ function Dependencies({ view }: { view: FoundationView }) {
                   <code>
                     {consumer} → {provider ?? "Unbound"}
                   </code>
-                  <Status value={status} />
+                  <DependencyStatus value={status} />
                 </div>
                 {!provider && candidates.length > 0 && (
                   <span className="muted">Candidates · {candidates.join(", ")}</span>
@@ -398,20 +390,7 @@ function Dependencies({ view }: { view: FoundationView }) {
           <span className="muted">Declared requirements · {view.dependencies.length}</span>
         </div>
         {view.dependencies.length ? (
-          <ul className="foundation-list box">
-            {view.dependencies.map(({ key, status, reason, requirements }) => (
-              <li key={key}>
-                <div className="row">
-                  <code>{key}</code>
-                  <Status value={status} />
-                </div>
-                {requirements.map((item, index) => (
-                  <div key={index}>{item}</div>
-                ))}
-                <div className="muted">{reason}</div>
-              </li>
-            ))}
-          </ul>
+          <DependencyList items={view.dependencies} />
         ) : (
           <div className="muted">No explicit package constraints to compare.</div>
         )}

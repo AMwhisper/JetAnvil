@@ -17,6 +17,8 @@ import {
   type TaskName,
 } from "@jetanvil/core";
 import { DeviceMonitoring } from "./device-monitor.ts";
+import { readManifest } from "@jetanvil/discovery/import";
+import { ProjectEnvironments, type ProjectEnvironment } from "./environments.ts";
 import { DeviceExplorer } from "./device-explorer.ts";
 import { parseMessage, isDeviceId, isScenario, isSelection, isTask } from "./bridge.ts";
 import { ArtifactSelection, pickedSource, transferBytes } from "./artifacts.ts";
@@ -47,6 +49,7 @@ import type {
   DeviceId,
   Discovery,
   ExplorerMessage,
+  EnvironmentMessage,
   MonitorMessage,
   EngineOperation,
   DeploymentOperation,
@@ -113,6 +116,7 @@ class Workspace {
         this.publish(state, false);
     },
   );
+  private readonly environments = new ProjectEnvironments();
   private readonly explorer = new DeviceExplorer(this.sessions);
   private readonly monitoring = new DeviceMonitoring((monitor) => {
     const state = this.current;
@@ -257,6 +261,7 @@ class Workspace {
       if (arg === undefined) return this.explorerAction({ type: "explorer", action: "open" });
       const intent = parseMessage(arg, this.current?.revision);
       if (intent?.type === "monitor") return this.monitorAction(intent);
+      if (intent?.type === "environmentAction") return this.environmentAction(intent);
       if (intent?.type === "explorer") return this.explorerAction(intent);
     });
     register("refreshDeviceExplorer", () => this.explorerAction({ type: "explorer", action: "refresh" }));
@@ -424,6 +429,7 @@ class Workspace {
     if (file) return this.load(file);
     this.invalidate();
     this.explorer.reset();
+    this.environments.reset();
     this.uri = undefined;
     this.selection = undefined;
     this.current = undefined;
@@ -454,6 +460,7 @@ class Workspace {
     const sameGroup = selection && selection.path === this.selection?.path;
     if (this.uri && !sameGroup && (!same(this.uri, file) || selection?.path !== this.selection?.path)) {
       this.explorer.reset();
+      this.environments.reset();
       void this.sessions.close();
       void this.remote.close();
     }
@@ -527,6 +534,7 @@ class Workspace {
       ssh.engine = this.engines.view(state, ssh);
       ssh.deployment = this.engines.deployment.view(state, ssh);
     }
+    if (this.delivery) this.delivery.python = this.environments.get(this.delivery.key);
     const foundation =
       state.foundation && this.delivery && workspace.isTrusted
         ? this.sessions.decorate(
@@ -540,6 +548,7 @@ class Workspace {
         ssh.connected,
         this.candidates.find((d) => d.id === "local")?.architecture,
       );
+      this.environments.decorate(foundation.explorer);
     }
     const monitor = this.monitoring.bind(
       workspace.isTrusted ? this.remote.client : undefined,
@@ -643,17 +652,19 @@ class Workspace {
     } catch (error) {
       if (revision !== this.revision || this.stopped) return;
       const issue = abort.signal.aborted
-        ? kind === "process"
-          ? "Process action interrupted. Check the session status."
-          : kind === "project"
-            ? "Transfer interrupted. The active release may have changed. Reconnect if needed and preview again."
-            : kind === "artifacts"
-              ? "Transfer canceled. Preview changes again."
-              : kind === "video"
-                ? "Video selection canceled."
-                : kind === "image"
-                  ? "Image selection canceled."
-                  : "Device probe canceled."
+        ? kind === "environment"
+          ? "Python environment action canceled."
+          : kind === "process"
+            ? "Process action interrupted. Check the session status."
+            : kind === "project"
+              ? "Transfer interrupted. The active release may have changed. Reconnect if needed and preview again."
+              : kind === "artifacts"
+                ? "Transfer canceled. Preview changes again."
+                : kind === "video"
+                  ? "Video selection canceled."
+                  : kind === "image"
+                    ? "Image selection canceled."
+                    : "Device probe canceled."
         : message(error);
       if (kind === "connect" || kind === "workspace") this.remote.error = issue;
       else if (kind === "explorer")
@@ -680,8 +691,10 @@ class Workspace {
   }
 
   private async resetConnection() {
+    if (this.probe && ["environment", "process", "explorer"].includes(this.probe.kind)) this.cancelProbe();
     this.monitoring.bind(undefined, false);
     this.explorer.reset();
+    this.environments.reset();
     void this.sessions.close();
     this.delivery?.clear();
     this.engines.reset();
@@ -813,6 +826,7 @@ class Workspace {
       "explorer",
       async (signal) => {
         await this.explorer.inspect(client, signal);
+        if (this.remote.client === client) await this.environments.inspectAll(client, signal);
         const delivery = this.delivery;
         if (client !== this.remote.client || !delivery?.release) return;
         const row = this.explorer.view(true).rows.find((r) => r.key === delivery.key);
@@ -821,6 +835,117 @@ class Workspace {
       },
       false,
     );
+  }
+
+  private async validateEnvironment(entry: ProjectEnvironment, signal: AbortSignal) {
+    const file = this.uri?.fsPath;
+    const environment = this.current?.environment;
+    if (!file || !environment) throw Error("Refresh the project first.");
+    const selection = this.selection;
+    const catalog = selection && (await loadCatalog(selection, this.approvedRoots, true));
+    const manifests = new Set([file, selection?.path]);
+    for (const root of catalog?.roots.values() ?? []) manifests.add(join(root, "jetanvil.yaml"));
+    if (
+      workspace.textDocuments.some((d) => d.isDirty && d.uri.scheme === "file" && manifests.has(d.uri.fsPath))
+    )
+      throw Error("Save project and workspace manifests before managing dependencies.");
+    const saved = new ProjectEnvironments();
+    saved.configure(parseProjectV2(await readManifest(file)), environment, file, catalog);
+    signal.throwIfAborted();
+    if (
+      !workspace.isTrusted ||
+      this.stopped ||
+      this.environments.get(entry.key) !== entry ||
+      saved.get(entry.key)?.signature !== entry.signature
+    )
+      throw Error("The Python environment plan changed. Refresh the workspace and review dependencies.");
+  }
+
+  private async environmentAction(intent: EnvironmentMessage) {
+    const state = this.current;
+    const view = state?.foundation?.explorer;
+    const client = this.remote.client;
+    const { key, action } = intent;
+    const row = view?.rows.find((r) => r.key === key);
+    const entry = this.environments.get(key);
+    if (
+      !workspace.isTrusted ||
+      !client ||
+      !this.remote.connected ||
+      this.stopped ||
+      this.probe ||
+      this.confirming ||
+      this.controller.activeId ||
+      !state ||
+      state.loading ||
+      state.dirty ||
+      state.revision !== this.revision ||
+      state.tab !== "device" ||
+      view?.selected !== key ||
+      !row?.member ||
+      !entry?.spec
+    )
+      return;
+    if (action === "source") {
+      this.environments.setSource(key, intent.source);
+      this.publish({ ...state, revision: ++this.revision });
+      return true;
+    }
+    const install = action === "install" && entry.view.status !== "ready";
+    if (install) {
+      if (entry.view.status === "changed") return;
+      const option = {
+        label: "Install dependencies",
+        description: [this.remote.label, row.alias ?? row.name, row.environment].join(" · "),
+        detail: entry.summary,
+      };
+      this.confirming = true;
+      try {
+        const answer = await window.showQuickPick([option, { label: "Cancel" }], {
+          title: "JetAnvil · " + option.description,
+          placeHolder: "Only install packages you trust. Their code can run as the SSH user.",
+        });
+        if (answer !== option) return;
+      } finally {
+        this.confirming = false;
+      }
+      if (
+        state.revision !== this.revision ||
+        this.remote.client !== client ||
+        !workspace.isTrusted ||
+        this.stopped ||
+        this.probe ||
+        this.environments.get(key) !== entry
+      )
+        return;
+    }
+    const reply = await this.deviceOperation(
+      "environment",
+      async (signal) => {
+        if (install) await this.validateEnvironment(entry, signal);
+        if (this.remote.client !== client) throw Error("SSH connection changed.");
+        try {
+          const result = await entry.update(client, install, signal, () =>
+            this.publish(this.current!, false),
+          );
+          if (client !== this.remote.client || this.environments.get(key) !== entry) return;
+          this.sessions.logs.event(
+            key,
+            "Python environment · " + result.status + (result.reused ? " · reused" : ""),
+          );
+          return result;
+        } catch (error) {
+          if (client === this.remote.client && this.environments.get(key) === entry)
+            this.sessions.logs.event(
+              key,
+              signal.aborted ? "Python environment canceled." : "Python environment action failed.",
+            );
+          throw error;
+        }
+      },
+      false,
+    );
+    return reply?.result;
   }
 
   private async explorerAction(intent: ExplorerMessage) {
@@ -947,6 +1072,8 @@ class Workspace {
     if (state.dirty || !delivery.release) return this.show("plan");
     const mode = restart ? session!.view.mode : shell ? "shell" : action === "debug" ? "debug" : "run";
     const request = processRequest(delivery, mode);
+    const python = request.pythonEnvironment ? delivery.python : undefined;
+    const install = !!python && python.view.status !== "ready";
     const selection = this.selection;
     const title = restart
       ? "Restart Project"
@@ -968,17 +1095,20 @@ class Workspace {
         ].join(" · ")
       : "Interactive Bash · Commands run as the SSH user";
     const option = {
-      label: title,
+      label: install ? "Install dependencies & " + title : title,
       description: host + " · " + description,
-      detail: detail + " · Release " + request.releaseId.slice(0, 12),
+      detail:
+        (python ? python.summary + " · " : "") + detail + " · Release " + request.releaseId.slice(0, 12),
     };
     this.confirming = true;
     try {
       const answer = await window.showQuickPick([option, { label: "Cancel" }], {
         title: "JetAnvil · " + state.project + " · " + state.environment,
-        placeHolder: restart
-          ? "Stop the selected process and launch the verified release?"
-          : "Only proceed with a trusted release and host. Disconnecting ends this session.",
+        placeHolder: install
+          ? "Trust these packages and this release? Package code can run as the SSH user."
+          : restart
+            ? "Stop the selected process and launch the verified release?"
+            : "Only proceed with a trusted release and host. Disconnecting ends this session.",
       });
       if (answer !== option) return;
     } finally {
@@ -999,7 +1129,28 @@ class Workspace {
       "process",
       async (signal) => {
         await this.checkMember(delivery, selection);
-        await delivery.recheck(client, signal);
+        if (!python || install) await delivery.recheck(client, signal);
+        signal.throwIfAborted();
+        if (python) {
+          await this.validateEnvironment(python, signal);
+          if (this.remote.client !== client) throw Error("SSH connection changed.");
+          const result = await python.update(client, install, signal, () =>
+            this.publish(this.current!, false),
+          );
+          if (this.remote.client !== client || this.environments.get(delivery.key) !== python)
+            throw Error("SSH connection changed.");
+          if (result.status !== "ready")
+            throw Error("Python environment is no longer ready. Review dependencies in Device Explorer.");
+          this.sessions.logs.event(
+            delivery.key,
+            "Python environment · " + (!install || result.reused ? "reused" : "ready"),
+          );
+          // Both installation and content hashing can be slow on removable storage.
+          // Check the release and membership again before stopping a live process.
+          await this.checkMember(delivery, selection);
+          await this.validateEnvironment(python, signal);
+          await delivery.recheck(client, signal);
+        }
         signal.throwIfAborted();
         if (restart) {
           if (session!.view.status !== "running") throw Error("The original process is no longer running.");
@@ -1662,6 +1813,7 @@ class Workspace {
           );
           foundation.delivery = this.delivery.view;
           this.explorer.configure(project, env, catalog, this.directories);
+          this.environments.configure(project, env, file.fsPath, catalog);
         }
         this.diagnostics.delete(file);
         this.publish({
@@ -1853,6 +2005,7 @@ class Workspace {
     if (m.type === "monitor") return this.monitorAction(m);
     if (m.type === "liveInput" && !this.current.foundation) return this.liveInput(m.action);
     if (this.probe && !["tab", "cancelProbe", "showLogs"].includes(m.type)) return;
+    if (m.type === "environmentAction") return this.environmentAction(m);
     if (m.type === "explorer") return this.explorerAction(m);
     if (m.type === "process") return this.projectAction(m.action);
     if (m.type === "member") return this.chooseMember(m.name);

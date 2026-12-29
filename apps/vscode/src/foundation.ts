@@ -18,6 +18,7 @@ import {
   type FolderPreview,
 } from "@jetanvil/discovery/import";
 import { inspectWorkspace } from "@jetanvil/discovery/workspace";
+import { dependencyViews } from "./environments.ts";
 import type { FoundationView } from "./protocol.ts";
 
 const { window, workspace, Uri } = vscode;
@@ -71,7 +72,7 @@ export async function pickWorkspace() {
 }
 
 export type Catalog = Awaited<ReturnType<typeof inspectWorkspace>>;
-export async function loadCatalog(selection: Selection, approved: Set<string>) {
+export async function loadCatalog(selection: Selection, approved: Set<string>, savedOnly = false) {
   trusted();
   const localText = await readManifest(join(homedir(), ".jetanvil", "settings.json")).catch((error) => {
     if (error.code !== "ENOENT") throw error;
@@ -79,7 +80,7 @@ export async function loadCatalog(selection: Selection, approved: Set<string>) {
   const catalog = await inspectWorkspace(selection.path, {
     profile: selection.profile,
     environments: selection.environments,
-    readEditor: openText,
+    readEditor: savedOnly ? undefined : openText,
     local: localText ? parseLocalSettings(localText) : undefined,
     confirmExternal: async (root, alias) => {
       if (
@@ -137,15 +138,7 @@ export async function foundationView(
     adapters: Object.keys(source.adapters ?? {}),
     bindings: catalog?.plan.bindings ?? [],
     pending,
-    dependencies: dependencies.map((d) => ({
-      key: d.key,
-      status: d.status,
-      reason: d.reason,
-      requirements: d.requirements.map((r) => {
-        const owner = members.find((m) => m.project.id === r.owner.split("/")[0])?.alias ?? project.name;
-        return [owner, r.phase, r.version ?? "any", r.scope].join(" · ");
-      }),
-    })),
+    dependencies: dependencyViews(dependencies, project, catalog),
     isolation: [
       policy.strategy,
       ...(source.adapters?.python ? ["Python · " + policy.python] : []),

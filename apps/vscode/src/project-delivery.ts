@@ -8,6 +8,7 @@ import {
 import { checkDeploymentDirectory, parseLock, checkLock, type ProjectDocument } from "@jetanvil/core";
 import { destination, projectInputs } from "@jetanvil/discovery/deployment";
 import { readManifest } from "@jetanvil/discovery/import";
+import type { ProjectEnvironment } from "./environments.ts";
 import type { ProjectDeliveryView } from "./protocol.ts";
 
 export function directoryError(value: string) {
@@ -39,6 +40,7 @@ export class ProjectDelivery {
   private approved?: ProjectPlan;
   private verified?: ProjectPlan;
   processError?: string;
+  python?: ProjectEnvironment;
   readonly settings;
   readonly root: string;
   readonly key: string;

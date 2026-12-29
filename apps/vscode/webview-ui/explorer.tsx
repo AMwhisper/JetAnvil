@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import type { ExplorerRow, ExplorerView, ProcessView, ViewMessage, ViewState } from "../src/protocol.ts";
 import { DiscoveryControl } from "./device.tsx";
+import { PythonEnvironment } from "./environment.tsx";
 import { DeviceMonitor } from "./monitor.tsx";
 import { processPhases as phases } from "../src/protocol.ts";
 import { active, phaseTone } from "./project-process.tsx";
@@ -143,9 +144,10 @@ function Session({ session, row, disabled, send }: PanelProps & { session: Proce
 function Deployment({
   row,
   connected,
+  state,
   disabled,
   send,
-}: PanelProps & { row: ExplorerRow; connected: boolean }) {
+}: PanelProps & { row: ExplorerRow; connected: boolean; state: ViewState }) {
   const directory = row.directory && (row.directory.startsWith("/") ? "" : "~/") + row.directory;
   return (
     <section className="explorer-deployment" aria-label="Selected project">
@@ -248,6 +250,7 @@ function Deployment({
         )}
       </details>
       {row.target && <div className="explorer-target muted">Configured target · {row.target}</div>}
+      <PythonEnvironment row={row} state={state} connected={connected} send={send} />
       {connected && row.app && <Session row={row} session={row.app} disabled={disabled} send={send} />}
       {connected && row.shell && <Session row={row} session={row.shell} disabled={disabled} send={send} />}
     </section>
@@ -505,6 +508,7 @@ export function DeviceExplorer({
                 key={selected.key}
                 row={selected}
                 connected={connected}
+                state={state}
                 disabled={disabled}
                 send={send}
               />

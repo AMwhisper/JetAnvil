@@ -4,9 +4,9 @@
 
 **JetAnvil is an open-source remote development platform for NVIDIA Jetson.** From VS Code on an Ubuntu workstation, inspect device dependencies, deploy changed files over SSH and run or debug multiple projects in separate terminals. Python scripts and prebuilt programs can run without an AI model.
 
-**Current release · VS Code extension 0.2.21 · P2.21 Device Monitoring**
+**Current release · VS Code extension 0.2.22 · P2.22 Dependency Management & Environment Isolation**
 
-[Offline installation](#try-the-vs-code-extension-offline) · [Device monitoring](#monitor-device-load-and-power) · [Device Explorer](#manage-projects-in-device-explorer) · [General software projects](#plan-a-project-without-an-ai-model) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
+[Offline installation](#try-the-vs-code-extension-offline) · [Python environments](#isolate-python-dependencies) · [Device monitoring](#monitor-device-load-and-power) · [Device Explorer](#manage-projects-in-device-explorer) · [General software projects](#plan-a-project-without-an-ai-model) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
 
 ## Choose an example
 
@@ -21,7 +21,7 @@
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in P2.21 |
+| Goal | Available in P2.22 |
 | --- | --- |
 | Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
 | Check a workspace | Select project environments by profile and verify UUIDs, interface bindings, target constraints and file selections |
@@ -29,6 +29,7 @@ For a new project, define the files, destination and entry point in `jetanvil.ya
 | Manage projects on one device | Compare deployed and running releases in **Device Explorer**, inspect PIDs and logs, and switch between application, debugger and Bash terminals |
 | Monitor a device | Track CPU and GPU usage, memory, temperature, CPU and GPU clocks and power across the last 60 samples, even when no application or inference task is running |
 | Manage remote processes | Open Bash, run Python scripts or executables, debug Python with `pdb`, check PIDs and release IDs, and stop or restart each project and environment separately |
+| Install Python dependencies | In **Device Explorer**, review conflicts and approve offline wheels or PyPI. Run, debug and open Bash in a separate virtual environment for each project and environment |
 | Assess dependency conflicts | Compare numeric Python version constraints and review isolation suggestions. The CLI can create and verify locks for native ARM64 Debian dependencies that the Registry resolver can fully resolve |
 | Inspect a device | Read JetPack, L4T, installed packages and runtime library evidence on the workspace host or over SSH |
 | Plan dependencies | Declare capabilities in `jetanvil.yaml`, resolve the smallest set of additions for each environment and explain the selections |
@@ -90,8 +91,8 @@ Projects that declare only capabilities support configuration checks and depende
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. To build from source, use Node.js 24 or 26 and run `npm ci` and `npm run vsix` from the repository root. Git does not include the generated `dist/` directory. If you already have the VSIX, use **Extensions → … → Install from VSIX…** or verify and install it from the command line.
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.21.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.21.vsix
+(cd dist && sha256sum -c jetanvil-0.2.22.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.22.vsix
 ```
 
 ### Run and debug projects in VS Code terminals
@@ -103,6 +104,16 @@ code --install-extension ./dist/jetanvil-0.2.21.vsix
 5. Press Enter in the `counter` terminal to increment the count. Choose **Restart** and check that the count resets to zero. Switch back to `clock`, choose **Show terminal** and press Enter. Its uptime should have kept increasing. Type `q` to exit either program.
 
 **Try a breakpoint.** Return to `counter`, choose **Stop**, then **Preview changes** to verify the release. Select **Debug**. At successive `(Pdb)` prompts, enter `break 7`, `continue` and `p count`. Expect `0`. Enter `continue` again and press Enter at the application prompt. At the next breakpoint, `p count` should print `1`. Use `quit` to leave the debugger. See [remote terminals and process management](docs/vscode/processes.md).
+
+### Isolate Python dependencies
+
+Open the [dashboard and metrics workspace](examples/workspace/jetanvil.workspace.yaml) in a trusted window and select `development`. The SSH host needs `/usr/bin/python3` with `venv` and system pip.
+
+1. Connect in **Target → Device Explorer** and select `dashboard`. Expand **Python environment → Dependency checks**. This project needs `packaging>=23,<24` while `metrics` needs `packaging>=24`. **Isolated** means separate installations can coexist. Incompatible requirements within one environment produce **Conflict** and block installation.
+2. Place trusted compatible wheels, including transitive dependencies, in `~/.jetanvil/wheels/` on the SSH host. Alternatively, select **PyPI** to allow network downloads. Choose **Install dependencies**, review the host, member, source and requirements, then confirm. Repeat for the other member.
+3. When both show **Ready**, compare their interpreters and installed versions in **Environment details**. Once the files are deployed, use **Open remote terminal** for each member and run `python -c "print(__import__('packaging').__version__)"` to compare versions.
+
+For projects with a Python entry point, **Start**, **Debug** and **Restart** can prepare dependencies after confirmation. Publishing files is a separate step. JetAnvil leaves system Python, APT and ROS 2 unchanged. See [environment setup and troubleshooting](docs/vscode/environments.md).
 
 ### Monitor device load and power
 
@@ -160,7 +171,7 @@ runtime:
   entry: main.py
 ```
 
-- **Start** uses the entry path relative to the published files. For prebuilt programs, use `type: binary` and a file with execute permission. Prepare runtime dependencies first. The extension does not automatically build ROS 2 workspaces or create virtual environments.
+- **Start** uses the entry path relative to the published files. For prebuilt programs, use `type: binary` and a file with execute permission. Python entries can use managed virtual environments. Prepare native libraries, ROS 2 dependencies and workspace builds separately.
 - **Open remote terminal** starts Bash in the verified release directory even without `runtime.entry`. Each project and environment can have one shell alongside one running or debugging application.
 - **Restart** keeps the run or debug mode and uses the currently verified release. Publishing new files leaves existing processes running. After switching members or reconnecting, use **Preview changes** before starting or restarting an application.
 - **JetAnvil: Manage Remote Sessions** lists PIDs and release IDs across projects. Select **Show Terminal** or **Stop Session**. Switching members preserves sessions. Closing a terminal ends that session. **Disconnect** ends all sessions managed by the connection.
@@ -223,7 +234,7 @@ Select **Change input → Release packages installed** and choose **Run + Verify
 | Area | Planned work |
 | --- | --- |
 | General projects | Extend build and runtime adapters and verify published applications |
-| Package management | Expand package source coverage, create isolated environments and apply approved installs and upgrades |
+| Package management | Add Python dependency locks, upgrades and rollback. Expand native package and ROS 2 support |
 | Remote development and debugging | Browse remote files, attach a debugger and access remote desktops or web applications |
 | Deployment and operations | Manage background services that stay up after SSH disconnects and roll back releases |
 | AI tools | Support more model formats and runtimes, with optional model inspection, inference checks and result viewers |
@@ -345,11 +356,11 @@ Without `python3-apt`, run `.venv/bin/python -m pytest -q python/registry/tests 
 
 ### Test the packaged extension
 
-Use an Ubuntu graphical session with desktop VS Code, the OpenSSH client and `python3-paramiko` for the system Python. Run `npm run vsix` from the repository root, then choose a test below. Each installs the VSIX in a temporary VS Code profile and starts a loopback SSH server. No system sshd or Jetson is required.
+Use an Ubuntu graphical session with desktop VS Code, the OpenSSH client and `python3-paramiko` for the system Python. Run `npm run vsix` from the repository root, then choose a test below. The process test also needs the system Python `venv` module and `python3-pip`. Each installs the VSIX in a temporary VS Code profile and starts a loopback SSH server. No system sshd or Jetson is required.
 
 | Command | What it checks |
 | --- | --- |
-| `npm run vscode:processes` | Concurrent projects, live and idle host monitoring, pause and resume, Device Explorer release comparison, pinned and isolated logs, remote file changes, independent terminals and restarts, Python breakpoints, stepping, cleanup and reconnect |
+| `npm run vscode:processes` | Offline installation of conflicting versions, failed installs, environment drift, concurrent projects, live and idle host monitoring, pause and resume, Device Explorer release comparison, pinned and isolated logs, remote file changes, independent terminals and restarts, Python breakpoints, stepping, cleanup and reconnect |
 | `npm run vscode:projects` | Managed and custom directories, incremental publishing, digest verification and reconnects |
 | `npm run vscode:ssh-smoke` | SSH host key checks, device discovery, simulated v1 builds and inference, and workspace regression tests |
 
@@ -384,6 +395,7 @@ Start with the [VS Code user guide](apps/vscode/README.md) in English. Most desi
 | [P2.18 multi-file project deployment](docs/vscode/projects.md) | Incremental SSH sync, custom directories and independent releases for each project and environment |
 | [P2.19 remote terminals and processes](docs/vscode/processes.md) | Project terminals, start, stop, manual restart, Python debugging and multi-project loopback tests |
 | [P2.20 Device Explorer](docs/vscode/explorer.md) | Manage projects on one host, check integrity and running releases, pin logs and switch terminals |
+| [P2.22 dependency management and environment isolation](docs/vscode/environments.md) | Version conflicts, offline wheels, private Python environments, launch checks and troubleshooting |
 | [P2.21 device monitoring](docs/vscode/monitoring.md) | Dedicated SSH sampling, sensor sources, trends, pause and resume, Ubuntu and Jetson checks |
 | [Shared fixtures](fixtures/registry/README.md) | Original excerpts, synthetic records and negative cases |
 | [Python migration](python/registry/src/jetanvil_registry/migration) · [TypeScript contracts](packages/contracts) | Generation and validation from source bytes, cross-language snapshot identity checks |

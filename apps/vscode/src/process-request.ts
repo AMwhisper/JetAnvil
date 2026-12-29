@@ -8,7 +8,20 @@ export function processRequest(delivery: ProjectDelivery, mode: ProcessView["mod
   if (delivery.view.blocked) throw Error(delivery.view.blocked);
   if (!release?.current || !release.previous) throw Error("Preview changes to verify the active release.");
   const { projectId, environment, directory, previous: releaseId } = release;
-  const base = { projectId, environment, directory, releaseId, mode, cols: 100, rows: 30 };
+  const python = mode === "shell" || settings.runtime?.type === "python" ? delivery.python : undefined;
+  if (python?.blocked) throw Error(python.blocked);
+  if (python?.view.status === "changed")
+    throw Error("Review the changed Python environment in Device Explorer.");
+  const base = {
+    projectId,
+    environment,
+    directory,
+    releaseId,
+    mode,
+    cols: 100,
+    rows: 30,
+    ...(python?.spec && { pythonEnvironment: python.spec }),
+  };
   if (mode === "shell") return validateProcessRequest(base);
   const { runtime, debug } = settings;
   if (!runtime?.entry || (runtime.type !== "python" && runtime.type !== "binary"))

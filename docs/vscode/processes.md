@@ -52,9 +52,9 @@ debug:
 ```
 
 - `entry` 和可选的 `cwd` 都相对于**发布后的文件根目录**。省略 `cwd` 即从该根目录启动。使用 `flat` 布局时，入口也应按展平后的路径填写。不要使用绝对路径、`..` 或包含命令行的字符串。
-- `python` 使用目标机的 `/usr/bin/python3 -B -u`。调试加 `-m pdb`，省略 `debug` 时默认可用。`binary` 直接启动可执行文件，目标架构、运行库和执行权限需匹配。
-- `args` 的每个元素传作一个参数，不进行 Shell 展开。最多 128 个参数和 64 个环境变量，单值至多 4096 UTF-8 字节。变量名使用大写英文字母、下划线和数字，首位不能是数字。保留 `PATH`、`HOME`、`SHELL`、`TERM`、`PWD`、`USER`、`LOGNAME`、`IFS`、`ENV`、`BASH_ENV` 以及 `PYTHON`、`LD_` 前缀。不要将凭据写入项目清单或命令行。
-- 此阶段支持手动重启、交互终端和启动式 Python 调试。省略 `restart` 或设为 `never`。依赖规划、锁文件和设备声明不保证程序可运行。需预先准备目标机运行环境。扩展不会构建 ROS 2 工作区、创建虚拟环境、自动执行激活脚本、安装依赖或创建常驻服务。v1 推理流程保持原有入口。
+- `python` 在受管环境使用 `<venv>/bin/python -B -u`，其余情况使用 `/usr/bin/python3 -B -u`。调试加 `-m pdb`，省略 `debug` 时默认可用。`binary` 直接启动可执行文件，目标架构、运行库和执行权限需匹配。
+- `args` 的每个元素传作一个参数，不进行 Shell 展开。最多 128 个参数和 64 个环境变量，单值至多 4096 UTF-8 字节。变量名使用大写英文字母、下划线和数字，首位不能是数字。保留 `VIRTUAL_ENV`、`PATH`、`HOME`、`SHELL`、`TERM`、`PWD`、`USER`、`LOGNAME`、`IFS`、`ENV`、`BASH_ENV` 以及 `PYTHON`、`LD_` 前缀。不要将凭据写入项目清单或命令行。
+- 此阶段支持手动重启、交互终端和启动式 Python 调试。省略 `restart` 或设为 `never`。依赖规划、锁文件和设备声明不保证程序可运行。从 P2.22 起，可在启动、调试或打开终端时确认[自动安装 Python 依赖](environments.md)。扩展不会构建 ROS 2 工作区、执行自定义激活脚本或创建常驻服务。v1 推理流程保持原有入口。
 
 ## 发布与进程的关系
 
@@ -67,7 +67,7 @@ debug:
 
 ## Ubuntu 回环验收
 
-在 Ubuntu 图形会话中使用桌面版 VS Code 1.150 或更新的 1.x 版本、Node.js 24 或 26、OpenSSH 客户端和系统 Python 的 `python3-paramiko`。从仓库根目录执行。
+在 Ubuntu 图形会话中使用桌面版 VS Code 1.150 或更新的 1.x 版本、Node.js 24 或 26、OpenSSH 客户端和系统 Python 的 `python3-paramiko`、`venv` 模块及 `python3-pip`。从仓库根目录执行。
 
 ```sh
 npm ci
@@ -81,4 +81,4 @@ npm run vscode:processes
 npm run vscode:processes -- /path/to/project-a /path/to/project-b
 ```
 
-测试使用独立 VS Code 配置安装 VSIX，在临时目录中复制选中的文件，为两个工程各添加一份 [诊断入口](../../apps/vscode/test/host/probe.py)。它检查部署的 Python 源文件能否编译，不导入原工程模块。诊断程序不依赖原工程的设备、依赖包或启动设置。测试通过本机回环 SSH 验证托管及自定义目录、双进程并行、交互终端、过期操作拒绝、重启、停止、断点、单步和断连回收。测试结束后清理临时配置与副本。Orin Nano 8GB 是逻辑目标，验收结果不代表 Jetson 硬件或原工程功能已验证。
+测试使用独立 VS Code 配置安装 VSIX，在临时目录中复制选中的文件，为两个工程各添加一份 [诊断入口](../../apps/vscode/test/host/probe.py)。测试在副本中用本地测试 wheel 替换 Python 依赖声明，验证互斥版本的独立安装和使用。诊断入口检查部署的 Python 源文件能否编译，不导入原工程模块。诊断程序不依赖原工程的设备、依赖包或启动设置。测试通过本机回环 SSH 验证托管及自定义目录、双进程并行、交互终端、过期操作拒绝、重启、停止、断点、单步和断连回收。测试结束后清理临时配置与副本。Orin Nano 8GB 是逻辑目标，验收结果不代表 Jetson 硬件或原工程功能已验证。

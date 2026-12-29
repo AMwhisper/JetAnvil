@@ -38,3 +38,9 @@ export {
   type RemoteProcessExit,
   type RemoteProcessRequest,
 } from "./process.ts";
+export {
+  validatePythonEnvironmentSpec,
+  type PythonEnvironmentSpec,
+  type PythonEnvironmentRequest,
+  type PythonEnvironmentResult,
+} from "./python-environment.ts";

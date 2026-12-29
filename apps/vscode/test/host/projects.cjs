@@ -24,6 +24,34 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   await command("sshReconnect");
   assert(state().ssh.connected, state().ssh.error);
   assert.equal(state().ssh.host, "ja-loopback");
+  if (!expected.processes) {
+    // Exercise the imported declarations before any file transfer. Never fetch the user's packages.
+    await command("deviceExplorer");
+    const explorer = state().foundation.explorer;
+    assert.equal(explorer.rows.length, 2);
+    for (const row of explorer.rows) {
+      const config = JSON.parse(readFileSync(join(workspace, row.alias, "jetanvil.yaml"), "utf8"));
+      const python = Object.values(config.dependencies ?? {})
+        .flat()
+        .filter((item) => item.kind === "python");
+      const plan = row.dependencies;
+      assert.equal(plan.source, "wheelhouse");
+      if (plan.status !== "blocked") {
+        assert.equal(plan.status, python.length ? "missing" : "empty", JSON.stringify(plan));
+        const names = python.map((item) => item.name.toLowerCase().replace(/[-_.]+/g, "-"));
+        assert.deepEqual(
+          plan.requirements.map((r) => r.split(/[<>=]/, 1)[0]).sort(),
+          [...new Set(names)].sort(),
+        );
+      }
+      checks.push(row.alias + " · imported Python requirements " + python.length + " · " + plan.status);
+    }
+    assert(!existsSync(join(home, ".jetanvil/environments")));
+    assert.equal(
+      await command("deviceExplorer", { type: "explorer", action: "back", revision: state().revision }),
+      true,
+    );
+  }
   const preview = async () => {
     const before = wire();
     const plan = await command("projectPreview", { directory: "/ignored" });

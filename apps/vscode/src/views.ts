@@ -627,6 +627,7 @@ export class NativeViews {
         "$(sync~spin) JetAnvil · " +
         {
           inspect: "Inspecting device",
+          environment: "Preparing Python environment",
           explorer: "Checking project releases",
           discover: "Discovering devices",
           connect: "Connecting via SSH",

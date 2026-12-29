@@ -1,6 +1,6 @@
 // Validate the installed VSIX through the public commands and actual VS Code pseudoterminals.
 const assert = require("node:assert/strict");
-const { existsSync, readFileSync, realpathSync, unlinkSync, writeFileSync } = require("node:fs");
+const { renameSync, existsSync, readFileSync, realpathSync, unlinkSync, writeFileSync } = require("node:fs");
 const { dirname, join } = require("node:path");
 const vscode = require("vscode");
 
@@ -75,19 +75,6 @@ module.exports = async function processes({
     assert(alive(session.pid));
     return { ...session, term };
   }
-  const runs = {};
-  for (const key of ["first", "second"]) {
-    await select(key);
-    await verify();
-    const run = (runs[key] = await launch("processStart", "run"));
-    const report = await phase(key, run.pid, "ready");
-    assert.equal(await command("processStart"), undefined);
-    assert.equal(await command("processDebug"), undefined);
-    checks.push(key + " · Python files checked " + report.checked + " · syntax errors " + report.errors);
-  }
-  assert.notEqual(runs.first.pid, runs.second.pid);
-  assert.notEqual(runs.first.sessionId, runs.second.sessionId);
-  assert(current().members.every((m) => m.status === "Running"));
   const explorer = () => current().explorer;
   const row = (alias) => explorer().rows.find((r) => r.alias === alias);
   const intent = (action, alias) => ({
@@ -105,6 +92,70 @@ module.exports = async function processes({
     assert(explorer().architecture);
     assert.equal(explorer().error, undefined);
   };
+  const envIntent = (action, alias, source) => ({
+    revision: api.getState().revision,
+    type: "environmentAction",
+    action,
+    key: row(alias).key,
+    ...(source && { source }),
+  });
+  const deps = (alias) => row(alias).dependencies;
+  await open();
+  assert(explorer().rows.every((r) => r.dependencies.status === "missing"));
+  assert(deps("first").assessments.some((a) => a.key === "python:ja-fixture" && a.status === "Isolated"));
+  assert.equal(await act("select", "first"), true);
+  assert.equal(current().alias, "second");
+  assert.equal(await command("deviceExplorer", envIntent("check", "second")), undefined);
+  const staleInstall = envIntent("install", "first");
+  assert.equal(await command("deviceExplorer", envIntent("source", "first", "pypi")), true);
+  assert.equal(deps("first").status, "unchecked");
+  assert.equal(await command("deviceExplorer", staleInstall), undefined);
+  assert.equal(await command("deviceExplorer", envIntent("source", "first", "wheelhouse")), true);
+  assert.equal((await command("deviceExplorer", envIntent("check", "first"))).status, "missing");
+  const installed = await confirm("deviceExplorer", envIntent("install", "first"));
+  assert.equal(installed?.status, "ready", JSON.stringify(deps("first")));
+  assert.equal(installed.reused, false);
+  assert.deepEqual(
+    installed.packages.map((p) => p.name),
+    ["ja-fixture", "ja-leaf"],
+  );
+  assert.equal(deps("second").status, "missing");
+  assert.equal(await act("back"), true);
+  const prefixes = {};
+  const runs = {};
+  for (const key of ["first", "second"]) {
+    await select(key);
+    await verify();
+    if (key === "second") {
+      // No matching wheel. The first PTY and environment must survive the failed launch.
+      const file = join(home, ".jetanvil/wheels/ja_fixture-2.0-py3-none-any.whl");
+      const held = join(home, "unavailable.whl");
+      renameSync(file, held);
+      try {
+        assert.equal(await confirm("processStart"), undefined);
+        assert.equal(deps(key).status, "error", JSON.stringify(deps(key)));
+        assert(alive(runs.first.pid) && existsSync(prefixes.first));
+      } finally {
+        renameSync(held, file);
+      }
+    }
+    const run = (runs[key] = await launch("processStart", "run"));
+    const report = await phase(key, run.pid, "ready");
+    assert.equal(report.version, key === "first" ? "1.0" : "2.0");
+    assert.equal(report.prefix, deps(key).directory);
+    assert.equal(deps(key).status, "ready");
+    prefixes[key] = report.prefix;
+    assert.equal(await command("processStart"), undefined);
+    assert.equal(await command("processDebug"), undefined);
+    checks.push(key + " · Python files checked " + report.checked + " · syntax errors " + report.errors);
+  }
+  assert.notEqual(prefixes.first, prefixes.second);
+  checks.push(
+    "Python environments · explicit install and automatic launch with 1.0 and 2.0, transitive wheel, failed install preserved first PID, different verified prefixes",
+  );
+  assert.notEqual(runs.first.pid, runs.second.pid);
+  assert.notEqual(runs.first.sessionId, runs.second.sessionId);
+  assert(current().members.every((m) => m.status === "Running"));
   const monitoring = () => explorer().monitor;
   const monitor = (action, interval, revision = api.getState().revision) =>
     command("deviceExplorer", { type: "monitor", action, interval, revision });
@@ -119,6 +170,7 @@ module.exports = async function processes({
       .trim()
       .split("\n")
       .filter(Boolean);
+  const earlier = new Set(wire()).size;
   await open();
   const revision = api.getState().revision;
   const readings = await samples(3);
@@ -129,7 +181,7 @@ module.exports = async function processes({
   assert(latest.at > readings[0].at);
   assert.equal(api.getState().revision, revision);
   assert.equal(monitoring().interval, 1);
-  assert.equal(new Set(wire()).size, 1);
+  assert.equal(new Set(wire()).size, earlier + 1);
   assert.equal(await monitor("interval", 0), undefined);
   assert.equal(await monitor("pause", undefined, revision - 1), undefined);
   assert.equal(await monitor("interval", 2), true);
@@ -146,7 +198,7 @@ module.exports = async function processes({
   assert.equal(await monitor("resume"), true);
   const restarted = await samples(2);
   assert(restarted[0].at > latest.at && restarted[0].cpuPercent === null);
-  assert.equal(new Set(wire()).size, 2);
+  assert.equal(new Set(wire()).size, earlier + 2);
   assert.equal(api.getState().revision, revision);
   checks.push("Device monitoring · real SSH host sample " + JSON.stringify(latest));
   checks.push(
@@ -182,7 +234,7 @@ module.exports = async function processes({
   assert(!JSON.stringify(api.getState()).includes("first pong"));
   await samples(3);
   assert.equal(monitoring().samples[0].at, restarted[0].at);
-  assert.equal(new Set(wire()).size, 2);
+  assert.equal(new Set(wire()).size, earlier + 2);
   assert.equal(await act("pin", "first"), true);
   assert.equal(explorer().output, undefined);
   assert(hasEvent("second") && !hasEvent("first"));
@@ -206,6 +258,12 @@ module.exports = async function processes({
   assert(alive(runs.second.pid));
   await verify();
   const shell = await launch("processShell", "shell");
+  shell.term.sendText('printf "%s" "$VIRTUAL_ENV" > "$HOME/shell-env"');
+  await waitFor(
+    () =>
+      existsSync(join(home, "shell-env")) && readFileSync(join(home, "shell-env"), "utf8") === prefixes.first,
+    "shell virtual environment",
+  );
   shell.term.sendText('pwd -P > "$HOME/shell-marker"');
   const marker = join(home, "shell-marker");
   await waitFor(
@@ -221,6 +279,23 @@ module.exports = async function processes({
   assert.equal(await act("back"), true);
   await waitFor(() => current().process.shell.status === "stopped" && !alive(shell.pid), "shell cleanup");
   checks.push("Two live applications, independent terminal input, concurrent shell, terminal close");
+
+  // Detect changes after the last observation and before stopping the original process.
+  const unexpected = join(prefixes.first, "unexpected");
+  writeFileSync(unexpected, "drift", { flag: "wx" });
+  assert.equal(await confirm("processRestart"), undefined);
+  assert.equal(deps("first").status, "changed");
+  assert.equal(app().pid, runs.first.pid);
+  assert(alive(runs.first.pid) && alive(runs.second.pid));
+  await open();
+  assert.equal(await command("deviceExplorer", envIntent("install", "first")), undefined);
+  assert.equal(readFileSync(unexpected, "utf8"), "drift");
+  unlinkSync(unexpected);
+  assert.equal((await command("deviceExplorer", envIntent("check", "first"))).status, "ready");
+  assert.equal(await act("back"), true);
+  checks.push(
+    "Python environment drift blocked restart, both application PIDs survived, restored contents verified",
+  );
 
   // Change only the diagnostic copy. A refused restart must preserve the two active PIDs.
   const copy = join(__dirname, "../workspace/first/ja-probe/check.py");
@@ -260,7 +335,7 @@ module.exports = async function processes({
     debug.term.sendText("break " + line);
     debug.term.sendText("continue");
     debug.term.sendText('p mark("breakpoint")');
-    await phase(key, debug.pid, "breakpoint");
+    assert.equal((await phase(key, debug.pid, "breakpoint")).prefix, prefixes[key]);
     debug.term.sendText("next");
     await phase(key, debug.pid, "ready");
     debug.term.sendText("quit");
@@ -320,6 +395,7 @@ module.exports = async function processes({
   await command("sshReconnect");
   assert.equal(row("first").releaseId, runs.first.releaseId);
   assert.equal(row("second").releaseId, replacement.previous);
+  for (const key of ["first", "second"]) assert.equal(deps(key).directory, prefixes[key]);
   assert(explorer().rows.every((r) => r.integrity === "verified" && !r.app && !r.busy));
   assert.equal(current().delivery.plan, undefined);
   await command("refreshDeviceExplorer");

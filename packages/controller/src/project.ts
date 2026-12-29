@@ -100,16 +100,25 @@ export function filePath(path: string) {
   return path;
 }
 
-export function destination({ projectId, environment, directory }: ProjectTarget): ProjectTarget {
+export function projectIdentity({
+  projectId,
+  environment,
+}: Pick<ProjectTarget, "projectId" | "environment">) {
   if (
     typeof projectId !== "string" ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(projectId) ||
     typeof environment !== "string" ||
     !/^[a-z][a-z0-9_-]{0,63}$/.test(environment) ||
-    ["constructor", "prototype"].includes(environment) ||
-    typeof directory !== "string"
+    ["constructor", "prototype"].includes(environment)
   )
     throw new Error("Invalid project identity or deployment directory.");
+  return { projectId, environment };
+}
+
+export function destination(input: ProjectTarget): ProjectTarget {
+  const { projectId, environment } = projectIdentity(input);
+  const { directory } = input;
+  if (typeof directory !== "string") throw new Error("Invalid project identity or deployment directory.");
   checkDeploymentDirectory(directory, { projectId, environment });
   return { projectId, environment, directory };
 }

@@ -612,7 +612,19 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 .explorer-deployment summary { width: fit-content; color: var(--muted); }
 .explorer-deployment details > div { padding: 3px 0 0 16px; color: var(--muted); }
 .explorer-deployment details code { color: var(--fg); }
-.explorer-session { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
+.explorer-session, .explorer-environment { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
+.explorer-environment { display: grid; gap: 5px; grid-template-columns: minmax(0, 1fr); }
+.explorer-environment .row > .controls { font-size: 1em; gap: 5px 12px; }
+.explorer-environment .foundation-list, .environment-packages, .environment-requirements {
+  max-height: 22em; overflow-y: auto; overscroll-behavior: contain;
+}
+.explorer-environment .foundation-list { margin-top: 6px; }
+.explorer-environment details + details { border-top: 0; }
+.explorer-environment > .muted, .explorer-environment > .warning { font-size: .94em; }
+.environment-requirements { max-height: 4.7em; }
+.environment-install { margin-top: 3px; }
+.environment-install > :last-child { margin-inline-start: auto; }
+.environment-packages { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0 0 16px; list-style: none; padding: 0; }
 .explorer-session details { margin-top: 4px; }
 .explorer-session .warning { margin-top: 5px; }
 .explorer-logs { flex: 1; border-top: 1px solid var(--line); background: var(--vscode-terminal-background, var(--canvas)); }

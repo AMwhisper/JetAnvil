@@ -1,4 +1,5 @@
 /** Each PTY belongs to a single SSH Runner. No PID or arbitrary command is accepted as input. */
+import { validatePythonEnvironmentSpec, type PythonEnvironmentSpec } from "./python-environment.ts";
 import { fields, id, digest } from "./jobs.ts";
 import { destination, filePath, type ProjectTarget } from "./project.ts";
 
@@ -16,6 +17,7 @@ export type RemoteProcessRequest = ProjectTarget &
   Dimensions & {
     releaseId: string;
     mode: "run" | "debug" | "shell";
+    pythonEnvironment?: PythonEnvironmentSpec;
     runtime?: {
       type: "python" | "binary";
       entry: string;
@@ -54,6 +56,7 @@ const reserved = new Set([
   "IFS",
   "ENV",
   "BASH_ENV",
+  "VIRTUAL_ENV",
 ]);
 const text = (value: unknown): value is string =>
   typeof value === "string" &&
@@ -73,13 +76,22 @@ export function validateProcessRequest(input: RemoteProcessRequest): RemoteProce
       "cols",
       "rows",
       "runtime",
+      "pythonEnvironment",
     ]) ||
     !digest(input.releaseId) ||
     !["run", "debug", "shell"].includes(input.mode)
   )
     throw new Error("Expected a release ID and a supported process mode.");
   const { mode, releaseId, runtime } = input;
-  const request = { ...destination(input), releaseId, mode, ...dimensions(input.cols, input.rows) };
+  const request = {
+    ...destination(input),
+    releaseId,
+    mode,
+    ...dimensions(input.cols, input.rows),
+    ...("pythonEnvironment" in input && {
+      pythonEnvironment: validatePythonEnvironmentSpec(input.pythonEnvironment),
+    }),
+  };
   if (mode === "shell") {
     if ("runtime" in input) throw new Error("Shell sessions cannot supply launch options.");
     return request;
@@ -90,6 +102,8 @@ export function validateProcessRequest(input: RemoteProcessRequest): RemoteProce
     (mode === "debug" && runtime.type !== "python")
   )
     throw new Error("Choose a Python entry or executable. Debugging requires Python.");
+  if (request.pythonEnvironment && runtime.type !== "python")
+    throw new Error("Python environments require a Python entry or shell.");
   const { type, entry, args, env, cwd } = runtime;
   const argv = Array.isArray(args) && args.length <= 128 ? [...args] : undefined;
   if (!argv?.every(text)) throw new Error("Expected at most 128 arguments of up to 4096 bytes each.");

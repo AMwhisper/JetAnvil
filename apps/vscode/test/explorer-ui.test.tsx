@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import type {
+  EnvironmentView,
   ExplorerRow,
   ExplorerView,
   FoundationView,
@@ -203,6 +204,159 @@ it("provides refresh cancellation and suppresses conflicting actions", () => {
   expect(html).toContain(">Cancel</button>");
   expect(html).toContain('disabled="">Stop</button>');
   expect(html).not.toContain(">Disconnect</button>");
+});
+
+const python: EnvironmentView = {
+  requirements: ["demo-util>=2,<3"],
+  source: "wheelhouse",
+  mode: "isolated",
+  status: "unchecked",
+  assessments: [
+    {
+      key: "python:demo-util",
+      status: "Isolated",
+      reason: "Disjoint Python requirements use separate environments.",
+      requirements: ["clock · run · ==1 · isolated", "counter · run · >=2,<3 · isolated"],
+    },
+  ],
+};
+
+function environment(patch: Partial<EnvironmentView>, state: Partial<ViewState> = {}) {
+  return render({ rows: [{ ...first, dependencies: { ...python, ...patch } }] }, state);
+}
+
+it("shows the inspected project's Python requirements independently of editing and pinned logs", () => {
+  const html = render({
+    selected: second.key,
+    pinned: true,
+    rows: [
+      { ...first, dependencies: { ...python, requirements: ["demo-util==1"] } },
+      { ...second, dependencies: python },
+    ],
+  });
+  for (const text of [
+    "Python environment",
+    "Isolated venv",
+    "demo-util&gt;=2,&lt;3",
+    "1 isolated",
+    "clock · run · ==1",
+    "counter · run · &gt;=2,&lt;3",
+    "Check environment",
+    "Install dependencies",
+    '<option value="wheelhouse" selected="">Offline wheels',
+    "~/.jetanvil/wheels",
+    "after confirmation",
+  ])
+    expect(html).toContain(text);
+  expect(html).not.toMatch(/demo-util==1|downloads from PyPI|[\u4e00-\u9fff]/);
+  expect(html).toMatch(/Pinned to.*Clock/);
+  expect(render({ rows: [{ ...first, dependencies: python }], selected: "absent" })).not.toContain(
+    "Check environment",
+  );
+});
+
+it("directs the active project to Device Explorer for installation separately from deployment", () => {
+  const project = render(
+    {},
+    {
+      tab: "plan",
+      foundation: {
+        ...foundation,
+        delivery: { mode: "managed", directory: "apps/clock", override: false },
+        explorer: { ...explorer, rows: [{ ...first, dependencies: python }] },
+      },
+    },
+  );
+  expect(project).toContain("Manage Python packages in Device Explorer.");
+  expect(project).not.toMatch(/Install dependencies|Check environment/);
+});
+
+it("distinguishes the inspected venv and installed packages from an expected path", () => {
+  const observed = {
+    directory: "/home/demo/.jetanvil/environments/clock/dev/abc",
+    fingerprint: "e".repeat(64),
+    pythonVersion: "3.12.3",
+    packages: [{ name: "demo-util", version: "2.1.0" }],
+    reused: true,
+  };
+  const html = environment({ ...observed, status: "ready" });
+  for (const text of [
+    "Ready · reused",
+    "Python 3.12.3",
+    "Reusable on next launch",
+    observed.directory + "/bin/python",
+    observed.fingerprint,
+    "1 installed",
+    "demo-util==2.1.0",
+  ])
+    expect(html).toContain(text);
+  expect(html).toContain("Check environment");
+  expect(html).not.toContain("Install dependencies");
+  for (const status of ["missing", "changed"] as const) {
+    const unverified = environment({ ...observed, status });
+    expect(unverified).toContain("Expected interpreter");
+    expect(unverified).not.toMatch(/Ready · reused|demo-util==2.1.0|1 installed/);
+    if (status === "changed") {
+      expect(unverified).toContain("preserves the changed environment");
+      expect(unverified).toContain('disabled="">Install dependencies');
+    }
+  }
+  const stale: EnvironmentView = { ...python, ...observed, status: "ready" };
+  const offline = environment(stale, { ssh: { connected: false, host: "last-host" } });
+  const other = render({ rows: [{ ...first, member: false, active: false, dependencies: stale }] });
+  for (const page of [offline, other]) {
+    expect(page).toContain("Dependency checks");
+    expect(page).not.toMatch(
+      /Check environment|Reusable on next launch|Package source|demo-util==2.1.0|bin\/python/,
+    );
+  }
+});
+
+it("keeps static conflicts, system Python and ROS 2 separate from automatic installation", () => {
+  const blocked = environment({
+    status: "blocked",
+    error: "Inspect <unsafe> & retry.",
+    assessments: [
+      { ...python.assessments[0]!, status: "Conflict", reason: "Incompatible constraints." },
+      { key: "ros2:rclcpp", status: "Blocked", reason: "Shared constraints conflict.", requirements: [] },
+    ],
+  });
+  expect(blocked).toContain("2 conflicts");
+  expect(blocked).toContain("System and ROS 2 packages require manual setup");
+  expect(blocked).toContain("Inspect &lt;unsafe&gt; &amp; retry.");
+  const system = environment({ mode: "system" });
+  expect(system).toContain("System Python · review only");
+  const empty = environment({ requirements: [], assessments: [], status: "empty" });
+  expect(empty).toContain("No Python requirements");
+  expect(empty).not.toContain("Dependency checks");
+  for (const page of [blocked, system, empty])
+    expect(page).not.toMatch(/Check environment|Install dependencies|Package source|<unsafe>/);
+});
+
+it("labels remote downloads and installation failures, and keeps pending actions cancellable", () => {
+  const html = environment({
+    status: "error",
+    source: "pypi",
+    mode: "system-site",
+    error: "No matching wheel.",
+    assessments: [{ ...python.assessments[0]!, status: "Needs review" }],
+  });
+  expect(html).toContain("Venv with system packages");
+  expect(html).toContain("1 for review");
+  expect(html).toContain('<option value="pypi" selected="">PyPI');
+  expect(html).toContain("Allows downloads from PyPI on the SSH host");
+  expect(html).toContain("No matching wheel.");
+  expect(html).not.toContain("~/.jetanvil/wheels");
+  for (const status of ["checking", "installing"] as const) {
+    const busy = environment({ status }, { discovery: { allowed: true, devices: [], busy: "environment" } });
+    expect(busy).toContain(status === "checking" ? "Checking…" : "Installing…");
+    expect(busy).toContain(">Cancel</button>");
+    expect(busy).toContain(status === "checking" ? "Cancel check" : "Cancel installation");
+    expect(busy).not.toContain("Install dependencies");
+    expect(busy).toContain('disabled="">Check environment');
+    expect(busy).toContain('aria-label="Package source" disabled=""');
+  }
+  expect(environment({}, { dirty: true })).toContain('disabled="">Install dependencies');
 });
 
 it("escapes application output, events and names, and requires a matching log source", () => {

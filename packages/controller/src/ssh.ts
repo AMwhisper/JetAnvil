@@ -31,6 +31,12 @@ import {
   type RemoteProcessRequest,
   type RemoteProcess,
 } from "./process.ts";
+import {
+  environmentRequest,
+  environmentResult,
+  type PythonEnvironmentRequest,
+  type PythonEnvironmentResult,
+} from "./python-environment.ts";
 import { deviceSample, type DeviceMonitor } from "./telemetry.ts";
 import type { DeviceCandidate } from "./runner.ts";
 import { engineJob, type EngineRequest } from "./engine.ts";
@@ -66,6 +72,8 @@ type Method =
   | "device.inspect"
   | "device.sample"
   | "project.inspect"
+  | "environment.inspect"
+  | "environment.install"
   | (typeof artifactMethods)[number]
   | JobMethod;
 const required = [
@@ -98,6 +106,10 @@ const rpcReasons: Record<number, string> = {
   [-32018]: "Remote process rejected. Check the runtime entry, PTY and launch settings.",
   [-32019]:
     "Cannot verify the remote release or read its application lock. Check permissions and /proc/locks.",
+  [-32020]: "Python environment support is unavailable. Check python3-venv and pip on the device.",
+  [-32021]: "Python dependency installation failed. Check package versions, wheel availability and storage.",
+  [-32022]: "Python environment is missing or has changed. Check the installation and directory permissions.",
+  [-32023]: "Python environment is busy. Wait for installation to finish and check running sessions.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
@@ -236,6 +248,7 @@ function handshake(value: unknown) {
     projects: projectMethods.every((method) => methods.includes(method)),
     inspection: methods.includes("project.inspect"),
     monitoring: methods.includes("device.sample"),
+    environments: methods.includes("environment.inspect") && methods.includes("environment.install"),
     processes: processMethods.every((method) => methods.includes(method)),
   };
 }
@@ -342,9 +355,10 @@ export class SSHConnection {
   #projects = false;
   #inspection = false;
   #monitoring = false;
+  #environments = false;
   #monitor?: DeviceMonitor;
   #processes = false;
-  #terminal = false;
+  #graceful = false;
   readonly #sessions = new Map<string, () => Promise<void>>();
 
   constructor(runnerDirectory: string, profile: SSHProfile, onClose?: (message: string) => void) {
@@ -379,6 +393,7 @@ export class SSHConnection {
     this.#projects = capabilities.projects;
     this.#inspection = capabilities.inspection;
     this.#monitoring = capabilities.monitoring;
+    this.#environments = capabilities.environments;
     this.#processes = capabilities.projects && capabilities.processes;
     if (this.#error || child.exitCode !== null)
       throw this.#error ?? new Error("SSH Runner closed during initialization.");
@@ -557,21 +572,46 @@ export class SSHConnection {
     );
   }
 
-  /** Never multiplex live terminal traffic with deployment transactions. Each session
-   * inherits this exact OpenSSH profile and shuts down when its parent disconnects. */
-  async startProcess(
-    input: RemoteProcessRequest,
-    onOutput: (data: string) => void,
-    signal?: AbortSignal,
-  ): Promise<RemoteProcess> {
+  #requireEnvironments() {
     if (!this.connected) throw new Error("Connect to the SSH host first.");
-    if (!this.#processes) throw new Error("SSH Runner lacks process management support.");
-    if (typeof onOutput !== "function") throw new Error("Expected a terminal output handler.");
+    if (!this.#environments) throw new Error("SSH Runner lacks Python environment support.");
+  }
+
+  inspectEnvironment(input: PythonEnvironmentRequest, signal?: AbortSignal) {
+    return this.#environment("environment.inspect", input, signal);
+  }
+
+  installEnvironment(input: PythonEnvironmentRequest, signal?: AbortSignal) {
+    return this.#environment("environment.install", input, signal);
+  }
+
+  /** Hashing a large venv can take minutes. Separate cancellable checks and all
+   * installations so interrupting one will never drop the parent or its PTYs. */
+  async #environment(
+    method: "environment.inspect" | "environment.install",
+    input: PythonEnvironmentRequest,
+    signal?: AbortSignal,
+  ): Promise<PythonEnvironmentResult> {
+    this.#requireEnvironments();
     if (signal?.aborted) throw canceled();
-    const request = validateProcessRequest(input);
-    const scope = [request.projectId, request.environment, request.mode === "shell" ? "shell" : "app"].join(
-      "/",
-    );
+    const request = environmentRequest(input);
+    const decode = (value: unknown) => environmentResult(request, value, method);
+    if (method === "environment.inspect" && !signal) return this.#request(method, request, decode);
+
+    const scope = [request.projectId, request.environment, method].join("/");
+    const { channel, lifetime, dispose } = this.#session(scope, signal);
+    try {
+      await channel.connect(lifetime);
+      channel.#requireEnvironments();
+      // Only the installer owns child processes that need a graceful EOF.
+      channel.#graceful = method === "environment.install";
+      return await channel.#request(method, request, decode, lifetime);
+    } finally {
+      await dispose();
+    }
+  }
+
+  #session(scope: string, signal?: AbortSignal) {
     if (this.#sessions.has(scope))
       throw new Error("A session is already active for this project and environment.");
     const channel = new SSHConnection(this.#directory, this.#profile);
@@ -587,10 +627,31 @@ export class SSHConnection {
       this.#sessions.delete(scope);
       disposed.resolve();
     };
+    return { channel, lifetime, dispose };
+  }
+
+  /** Never multiplex live terminal traffic with deployment transactions. Each session
+   * inherits this exact OpenSSH profile and shuts down when its parent disconnects. */
+  async startProcess(
+    input: RemoteProcessRequest,
+    onOutput: (data: string) => void,
+    signal?: AbortSignal,
+  ): Promise<RemoteProcess> {
+    if (!this.connected) throw new Error("Connect to the SSH host first.");
+    if (!this.#processes) throw new Error("SSH Runner lacks process management support.");
+    if (typeof onOutput !== "function") throw new Error("Expected a terminal output handler.");
+    if (signal?.aborted) throw canceled();
+    const request = validateProcessRequest(input);
+    if (request.pythonEnvironment) this.#requireEnvironments();
+    const scope = [request.projectId, request.environment, request.mode === "shell" ? "shell" : "app"].join(
+      "/",
+    );
+    const { channel, lifetime, dispose } = this.#session(scope, signal);
     try {
       await channel.connect(lifetime);
       if (!channel.#processes) throw new Error("Dedicated SSH Runner lacks process management support.");
-      channel.#terminal = true;
+      if (request.pythonEnvironment) channel.#requireEnvironments();
+      channel.#graceful = true;
       return await startRemoteProcess(
         request,
         (method, params, decode, abort) => channel.#request(method, params, decode, abort),
@@ -664,7 +725,7 @@ export class SSHConnection {
     if (this.#state !== "closing") {
       this.#state = "closing";
       this.#error ??= new Error("SSH connection closed.");
-      this.#forceTimer = setTimeout(() => this.#kill(), this.#terminal ? 2000 : 500);
+      this.#forceTimer = setTimeout(() => this.#kill(), this.#graceful ? 2000 : 500);
       this.#child?.stdin.end();
     }
     await Promise.all([this.#closed.promise, this.#stopSessions()]);
@@ -731,9 +792,11 @@ export class SSHConnection {
               "process.start",
             ].includes(entry.method)
           ? 15 * 60_000
-          : entry.method === "device.sample"
-            ? 8_000
-            : 60_000,
+          : entry.method.startsWith("environment.")
+            ? 330_000 // Leave 30 s for connection setup within a six-minute operation budget.
+            : entry.method === "device.sample"
+              ? 8_000
+              : 60_000,
     );
     const off = entry.cleanup;
     entry.cleanup = () => {
@@ -820,9 +883,8 @@ export class SSHConnection {
   #fail(error: Error) {
     if (this.#error || this.#state === "closed") return;
     this.#error = error;
-    // A PTY may already exist before the start acknowledgement. Deliver EOF
-    // first so the Runner can reap its descendants even when a launch is canceled.
-    if (this.#terminal) {
+    // Deliver EOF first so the Runner can reap a PTY or a pip process even on cancellation.
+    if (this.#graceful) {
       void this.close();
       return;
     }
@@ -836,15 +898,18 @@ export class SSHConnection {
     let error = this.#error ?? new Error(disconnectReason(this.#stderr, code));
     if (
       (this.#job && this.#job !== "project") ||
+      this.#active?.method === "environment.install" ||
       this.#active?.method === "project.commit" ||
       this.#active?.method === "workspace.prepare" ||
       this.#active?.method === "artifact.commit"
     ) {
       const uncertain = new Error(
         error.message +
-          (this.#job
-            ? " Remote " + this.#job + " state is unknown. Check the workspace before retrying."
-            : " Remote workspace state is unknown. Check its status before retrying."),
+          (this.#active?.method === "environment.install"
+            ? " Remote Python environment state is unknown. Inspect it before retrying."
+            : this.#job
+              ? " Remote " + this.#job + " state is unknown. Check the workspace before retrying."
+              : " Remote workspace state is unknown. Check its status before retrying."),
       );
       uncertain.name = error.name;
       error = uncertain;

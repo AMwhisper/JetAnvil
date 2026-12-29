@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-Version 0.2.21 adds live device monitoring in Device Explorer. Check host load, clocks, temperature and power without running inference. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
+Version 0.2.22 adds dependency checks and isolated Python environments in Device Explorer. Check host load, clocks, temperature and power without running inference. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
 
 ## Choose a workspace
 
@@ -46,6 +46,17 @@ deployment:
 
 This example publishes to `~/apps/dashboard-dev/current`. See the [multi-file deployment guide](https://github.com/AMwhisper/JetAnvil/blob/main/docs/vscode/projects.md) for details.
 
+## Manage Python dependencies
+
+Use a trusted Project v2 workspace and a Linux SSH host with `/usr/bin/python3`, `venv` and system pip. In **Device Explorer**, select a member and open **Python environment**. The `development` profile of the example workspace uses different `packaging` versions for `dashboard` and `metrics`.
+
+1. Review **Dependency checks**. **Isolated** allows conflicting pins in separate environments. Resolve a **Conflict** within one environment before installation. A project uses one interpreter for all four phases. Only `kind: python` entries in the saved `dependencies` go to pip.
+2. Set **Offline wheels** to use trusted wheel files and their dependencies in `~/.jetanvil/wheels/` on the target. Keep `~/.jetanvil` private to the SSH account with mode `0700`. Choose **PyPI** explicitly to allow network downloads. The source resets on disconnect.
+3. Choose **Install dependencies** and confirm the host, member, source and versions. First launch, debug, restart and Bash sessions can also prompt to install. Packages can execute code with your SSH account's permissions.
+4. Use **Check environment** and expand **Environment details** to inspect the interpreter, fingerprint and actual versions. A **Changed** environment is preserved and blocked. Review the files and select a new environment name or restore the verified contents before retrying.
+
+Managed interpreters live under `~/.jetanvil/environments/`. Changing a requirement selects a separate directory. Existing processes keep their interpreter until restarted. With no Python requirements or explicit `system` mode, the host interpreter stays in use. The `system-site` mode allows runtime access to system packages. Installation supports wheels only. Frozen locks and container targets do not support automatic installation.
+
 ## Run and debug Project v2 applications
 
 Open [examples/processes/jetanvil.workspace.yaml](https://github.com/AMwhisper/JetAnvil/blob/main/examples/processes/jetanvil.workspace.yaml) and select `clock`. Choose **Connect via SSH** and enter a verified OpenSSH alias or `[user@]host[:port]`. In a Remote SSH window, JetAnvil opens its own connection from the extension host using that host’s SSH configuration.
@@ -56,7 +67,7 @@ Press Enter in `counter` to increment the count. Choose **Restart** to reset it.
 
 After **Deploy Files** succeeds, open **Remote processes**. If you switched back to a project or reconnected, select **Preview changes** first. Check for **Up to date** to confirm the files under `current` match the project. Review and publish any intended changes before launching a new session.
 
-Try **Open remote terminal** with `dashboard`, then switch to `metrics`, verify its release and open its own terminal. Each opens Bash in that release directory without an application entry. **Terminal commands and applications execute on the selected host with the SSH account’s permissions.** Check the host, directory and release ID before confirming a launch or restart. JetAnvil does not automatically install packages, build v2 projects or launch ROS 2 nodes.
+Try **Open remote terminal** with `dashboard`, then switch to `metrics`, verify its release and open its own terminal. Each opens Bash in that release directory without an application entry. **Terminal commands and applications execute on the selected host with the SSH account’s permissions.** Check the host, directory and release ID before confirming a launch or restart. Python requirements may prompt for installation before a terminal opens. Prepare native dependencies, v2 builds and ROS 2 nodes separately.
 
 For your own project, add a relative entry path to the single-environment configuration, `defaults` or a specific environment. Include the file in the deployment and use its path in the published layout. To run a prebuilt executable, set `runtime.type` to `binary` and select a file with execute permission.
 
@@ -106,7 +117,7 @@ The following sections cover the v1 example workflow.
 2. Use a public key or an agent and a previously verified host key. Verify the fingerprint through a trusted channel before adding a new host to known_hosts. JetAnvil does not accept unknown keys, prompt for passwords, forward the agent or open tunnels. Use a direct connection. Optional **User** settings are `jetanvil.ssh.defaultHost` and `jetanvil.ssh.configFile` (absolute path to a trusted configuration). JetAnvil remembers the last successful endpoint in workspace state. Reconnect is manual.
 3. In **Device**, inspect **SSH host** for actual measurements or **Orin Nano 8GB sample** for **Simulated over SSH**. The sample starts with 39 release packages installed. Development needs 6 more. Release needs 0 more. Switch environments under **Environment match**, then select **Inspect dependencies**.
 4. **Check status** compares the configuration digest without uploading the configuration. **Prepare workspace** or **Update workspace** writes the effective configuration, including model path, and a manifest under `~/.jetanvil/workspaces/<project-key>/<environment>/` on the selected SSH host. This is a real write even with the sample. Preparing a workspace uploads no project files. Artifact sync is a separate action. Review the selected host, environment and configuration first.
-5. **Disconnect** ends the session. **Reconnect** and inspect again to check both workspaces. If a write is interrupted, check its status before retrying. A **Ready** workspace confirms configuration integrity only. Deployment and inference require separate actions. JetAnvil does not install packages.
+5. **Disconnect** ends the session. **Reconnect** and inspect again to check both workspaces. If a write is interrupted, check its status before retrying. A **Ready** workspace confirms configuration integrity only. Deployment and inference require separate actions. The v1 workflow does not install packages.
 
 When VS Code Remote SSH already hosts the extension on the target, **Local host** inspects that machine. **Connect via SSH** starts a separate connection from the extension host.
 

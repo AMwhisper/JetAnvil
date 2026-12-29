@@ -111,6 +111,7 @@ export type Discovery = {
     | "project"
     | "process"
     | "explorer"
+    | "environment"
     | "engine"
     | "deployment"
     | "image"
@@ -204,7 +205,25 @@ export const processPhases = {
   lost: "Connection lost",
 } satisfies Record<ProcessView["status"], string>;
 
+export type EnvironmentView = {
+  requirements: string[];
+  mode: "isolated" | "system-site" | "system";
+  source: "wheelhouse" | "pypi";
+  status:
+    "empty" | "unchecked" | "checking" | "installing" | "missing" | "ready" | "changed" | "blocked" | "error";
+  assessments: FoundationView["dependencies"];
+  error?: string;
+  directory?: string;
+  pythonVersion?: string;
+  fingerprint?: string;
+  packages?: { name: string; version: string }[];
+  reused?: boolean;
+};
+export type EnvironmentMessage =
+  | { type: "environmentAction"; action: "check" | "install"; key: string }
+  | { type: "environmentAction"; action: "source"; source: EnvironmentView["source"]; key: string };
 export type ExplorerRow = {
+  dependencies?: EnvironmentView;
   key: string;
   projectId: string;
   alias?: string;
@@ -332,6 +351,7 @@ export type HostMessage =
       state: Pick<ViewState, "revision" | "execution" | "canExecute" | "executionHint" | "ssh">;
     };
 export type ViewMessage =
+  | EnvironmentMessage
   | MonitorMessage
   | ExplorerMessage
   | { type: "ready" }
