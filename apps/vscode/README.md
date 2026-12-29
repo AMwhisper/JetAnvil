@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-Version 0.2.27 adds HTTP and heartbeat checks, per-project alerts and a health timeline to Device Explorer. Check host load, clocks, temperature and power without running inference. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
+Version 0.2.28 adds project file browsing, verified uploads and downloads, and TCP port forwarding to Device Explorer. Check host load, clocks, temperature and power without running inference. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
 
 ## Choose a workspace
 
@@ -79,6 +79,20 @@ Set `lock.mode` to `frozen` to require a matching lock and prevent lock edits. A
 4. Existing processes keep running. Open the project and use **Restart deployed** or **Start deployed** for the current release. This action uses the saved local Python or binary entry, arguments and working directory. Check their compatibility with the older source. Other members and existing shells keep their sessions.
 
 See the [deployment history guide](https://github.com/AMwhisper/JetAnvil/blob/main/docs/vscode/releases.md) for verification, retention and recovery. System packages, databases and device drivers are outside the rollback.
+
+## Browse remote files and forward a port
+
+Connect to a trusted Linux SSH device in a Project v2 workspace. Choose **Device Explorer**. File operations belong to the selected deployment. Forwarded ports belong to the device connection.
+
+1. Deploy a project, select its row and expand **Remote files**. Open folders under **Current release**, use **Up** to return to a parent or **Refresh** to reload the directory. Choose **Download**, pick a new local filename and confirm the paths. Current release files are read-only and checked against the deployment manifest.
+2. Switch to **Shared files** and choose **Upload file**. Select one regular file and review the SSH host, project, environment and paths. The first successful upload creates `shared/` beside `current/`. Shared files survive deployment and rollback. Your application must explicitly read them from this location.
+3. Expand **Port forwarding**. For a web service already listening on the device's loopback port 8080, set **Local port** to 18080 and **Device port** to 8080. Choose **Start forwarding** and confirm. Open `http://127.0.0.1:18080/` on the extension host. **Stop** closes the listener and active channels. Disconnecting SSH closes all forwards. Reconnecting starts with none.
+
+Transfers verify SHA-256 and never replace an existing destination. Each file can be up to 8 GiB. Directories are limited to 2,000 entries. The browser excludes hidden names, links and special files. Use a Linux filesystem supporting anonymous temporary files for uploads and hard links for downloads. Canceling a request near completion may leave a verified file at the destination. Refresh before retrying.
+
+Each forward binds only `127.0.0.1` on the extension host and connects only to `127.0.0.1` on the device. All local processes with access to that listener can use it. Local ports range from 1024 to 65535 and device ports from 1 to 65535. Each device allows eight listeners with eight concurrent connections each. SSH must permit direct TCP channels. A listening port does not guarantee the remote application is reachable. With VS Code Remote SSH the extension host may be a different machine from your desktop.
+
+Run `npm run vscode:remote-files` after building the VSIX to exercise two deployments, transfers and a private loopback echo service on Ubuntu.
 
 ## Diagnose application health
 

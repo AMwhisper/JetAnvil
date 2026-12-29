@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
-import { dirname, join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join } from "node:path";
 import {
   Controller,
   FileTransport,
@@ -50,8 +51,11 @@ import { ProjectSessions } from "./processes.ts";
 import { destination } from "@jetanvil/discovery/deployment";
 import { deployedProcessRequest, processRequest } from "./process-request.ts";
 import { WorkspacePanel } from "./panel.ts";
+import { RemoteFiles } from "./remote-files.ts";
 import { RemoteSession, profile, endpoint, rememberedEndpoint, workspaceParams } from "./remote.ts";
 import type {
+  ForwardPortMessage,
+  RemoteFilesMessage,
   AcknowledgeAlertMessage,
   Binding,
   DeviceId,
@@ -112,6 +116,9 @@ class Workspace {
   private probeError?: string;
   private pendingProbe?: Promise<unknown>;
   private readonly remote: RemoteSession;
+  private readonly remoteFiles = new RemoteFiles();
+  private forwardingBusy = false;
+  private forwardingError?: string;
   private readonly sessions = new ProjectSessions(
     () => {
       const state = this.current;
@@ -184,9 +191,13 @@ class Workspace {
     );
     this.client = new PreviewClient(context.asAbsolutePath("dist"));
     this.devices = new DiscoveryService(context.asAbsolutePath("dist"));
-    this.remote = new RemoteSession(context.asAbsolutePath("dist"), () => {
-      if (!this.stopped) void this.safe(() => this.resetConnection());
-    });
+    this.remote = new RemoteSession(
+      context.asAbsolutePath("dist"),
+      () => {
+        if (!this.stopped) void this.safe(() => this.resetConnection());
+      },
+      () => this.updateAccess(),
+    );
     this.lastHost =
       rememberedEndpoint(context.workspaceState.get("sshHost")) ??
       rememberedEndpoint(
@@ -279,6 +290,11 @@ class Workspace {
     register("deviceExplorer", (arg) => {
       if (arg === undefined) return this.explorerAction({ type: "explorer", action: "open" });
       const intent = parseMessage(arg, this.current?.revision);
+      if (intent?.type === "forwardPort") return this.forwardAction(intent);
+      if (intent?.type === "remoteFiles") {
+        const local = (arg as { localUri?: unknown }).localUri;
+        return this.remoteFileAction(intent, local instanceof vscode.Uri ? local : undefined);
+      }
       if (intent?.type === "monitor") return this.monitorAction(intent);
       if (intent?.type === "acknowledgeAlert") return this.acknowledgeAlert(intent);
       if (intent?.type === "orchestrationAction") return this.groupAction(intent);
@@ -347,6 +363,10 @@ class Workspace {
     // needs the filename and preview of the user's local media.
     const explorer = state?.foundation?.explorer;
     if (explorer?.output) explorer.output = [];
+    if (explorer?.files) {
+      explorer.files.path = "";
+      delete explorer.files.entries;
+    }
     for (const row of explorer?.rows ?? []) if (row.service?.logs) row.service.logs.lines = [];
     const image = state?.ssh?.deployment?.image;
     if (image) {
@@ -508,6 +528,7 @@ class Workspace {
 
   private invalidate() {
     clearTimeout(this.timer);
+    this.remoteFiles.clear();
     this.explorer.leave();
     this.monitoring.bind(this.remote.client, false);
     this.delivery = undefined;
@@ -575,6 +596,17 @@ class Workspace {
         this.candidates.find((d) => d.id === "local")?.architecture,
       );
       if (focusDiagnostics) foundation.explorer.focusDiagnostics = state.revision;
+      const explorer = foundation.explorer;
+      explorer.files = this.remoteFiles.view(
+        this.remote.client,
+        explorer.rows.find((r) => r.key === explorer.selected),
+      );
+      if (ssh.connected && this.remote.forwards)
+        explorer.forwarding = {
+          ports: this.remote.forwards.ports,
+          busy: this.forwardingBusy,
+          error: this.forwardingError,
+        };
       this.environments.decorate(foundation.explorer);
       this.decorateHealth(
         foundation.explorer.rows,
@@ -754,7 +786,9 @@ class Workspace {
   }
 
   private async resetConnection() {
-    if (this.probe && ["environment", "process", "explorer", "service"].includes(this.probe.kind))
+    this.remoteFiles.clear();
+    this.forwardingError = undefined;
+    if (this.probe && ["environment", "process", "explorer", "service", "files"].includes(this.probe.kind))
       this.cancelProbe();
     this.monitoring.bind(undefined, false);
     this.explorer.reset();
@@ -809,6 +843,7 @@ class Workspace {
     const config = workspace.getConfiguration("jetanvil.ssh").inspect<string>("configFile")?.globalValue;
     const settings = profile(input, config);
     this.remote.error = undefined;
+    this.forwardingError = undefined;
     this.candidates = [];
     const reply = await this.deviceOperation("connect", (signal) => this.remote.connect(settings, signal));
     if (!reply || reply.revision !== this.revision || !this.remote.connected) return;
@@ -1699,6 +1734,172 @@ class Workspace {
       false,
     );
     return reply?.result;
+  }
+
+  private accessAvailable(revision: number) {
+    const state = this.current;
+    return (
+      workspace.isTrusted &&
+      !this.stopped &&
+      !this.controller.activeId &&
+      !this.probe &&
+      !this.confirming &&
+      this.remote.connected &&
+      state?.tab === "device" &&
+      !!state.foundation?.explorer &&
+      !state.loading &&
+      state.revision === revision &&
+      revision === this.revision
+    );
+  }
+
+  private updateAccess() {
+    const state = this.current;
+    if (state?.tab === "device" && state.revision === this.revision && !state.loading && !this.stopped)
+      this.publish(state, false);
+  }
+
+  /** A native command may supply a file URI, never a Webview message. Both
+   * paths require the same confirmation of direction, local file and device. */
+  private async remoteFileAction(intent: RemoteFilesMessage, localUri?: vscode.Uri) {
+    const state = this.current;
+    const client = this.remote.client;
+    const explorer = state?.foundation?.explorer;
+    const { key, action } = intent;
+    const row = explorer?.rows.find((r) => r.key === key);
+    if (
+      !state ||
+      !client ||
+      !row?.member ||
+      !row.releaseId ||
+      !row.directory ||
+      explorer?.selected !== key ||
+      !this.accessAvailable(state.revision)
+    )
+      return;
+    const live = () =>
+      this.accessAvailable(state.revision) &&
+      client === this.remote.client &&
+      this.current?.foundation?.explorer?.selected === key;
+    let request;
+    if (intent.action === "list") request = this.remoteFiles.prepare(client, row, intent);
+    else {
+      const files = explorer.files;
+      if (
+        !files?.entries ||
+        files.key !== key ||
+        files.busy ||
+        (intent.action === "upload"
+          ? files.root !== "shared"
+          : !files.entries.some((e) => e.kind === "file" && e.name === intent.name))
+      )
+        return;
+      if (this.pendingServices) await this.pendingServices;
+      if (!live()) return;
+      this.confirming = true;
+      try {
+        const upload = intent.action === "upload";
+        const uri =
+          localUri ??
+          (intent.action === "upload"
+            ? (
+                await window.showOpenDialog({
+                  title: "JetAnvil · Upload to shared files",
+                  canSelectFiles: true,
+                  canSelectFolders: false,
+                  canSelectMany: false,
+                  openLabel: "Select file",
+                })
+              )?.[0]
+            : await window.showSaveDialog({
+                title: "JetAnvil · Download a new file",
+                saveLabel: "Select destination",
+                defaultUri: vscode.Uri.file(join(homedir(), intent.name)),
+              }));
+        if (!uri || !workspace.isTrusted || client !== this.remote.client || state.revision !== this.revision)
+          return;
+        if (
+          uri.scheme !== "file" ||
+          uri.authority ||
+          uri.query ||
+          uri.fragment ||
+          !isAbsolute(uri.fsPath) ||
+          /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(uri.fsPath)
+        )
+          throw Error("Choose a local file on the extension host.");
+        request = this.remoteFiles.prepare(client, row, intent, uri.fsPath);
+        if (!request) return;
+        const remote = [row.directory, request.target.root, request.target.path].join("/");
+        const choice = {
+          label: upload ? "Upload file" : "Download file",
+          description: this.remote.label,
+          detail: upload ? uri.fsPath + " → " + remote : remote + " → " + uri.fsPath,
+        };
+        if (
+          (await window.showQuickPick([choice, { label: "Cancel" }], {
+            title: ["JetAnvil", row.alias ?? row.name, row.environment, row.releaseId.slice(0, 12)].join(
+              " · ",
+            ),
+            placeHolder: "Confirm this transfer. Existing files will not be replaced.",
+          })) !== choice
+        )
+          return;
+      } finally {
+        this.confirming = false;
+      }
+    }
+    if (!request || !live()) return;
+    const transfer = request;
+    const reply = await this.deviceOperation(
+      "files",
+      (signal) => this.remoteFiles.perform(client, key, transfer, signal, () => this.updateAccess()),
+      false,
+    );
+    return reply?.result;
+  }
+
+  private async forwardAction(intent: ForwardPortMessage) {
+    const state = this.current;
+    const forwards = this.remote.forwards;
+    if (!state || !forwards || this.forwardingBusy || !this.accessAvailable(state.revision)) return;
+    const { localPort } = intent;
+    const has = forwards.ports.some((port) => port.localPort === localPort);
+    if (intent.action === "start" ? has || forwards.ports.length >= 8 : !has) return;
+    if (intent.action === "start") {
+      const target =
+        "127.0.0.1:" + localPort + " → " + this.remote.label + " · 127.0.0.1:" + intent.remotePort;
+      const choice = {
+        label: "Start forwarding",
+        description: target,
+        detail: "Local processes can use this port until you stop forwarding or disconnect.",
+      };
+      this.confirming = true;
+      try {
+        if (
+          (await window.showQuickPick([choice, { label: "Cancel" }], {
+            title: "JetAnvil · Port forwarding",
+            placeHolder: "Allow access from this extension host to the device over SSH?",
+          })) !== choice
+        )
+          return;
+      } finally {
+        this.confirming = false;
+      }
+      if (!this.accessAvailable(state.revision) || forwards !== this.remote.forwards) return;
+    }
+    this.forwardingBusy = true;
+    this.forwardingError = undefined;
+    this.updateAccess();
+    try {
+      if (intent.action === "stop") return await forwards.stop(localPort);
+      return await forwards.start(localPort, intent.remotePort);
+    } catch (error) {
+      if (forwards === this.remote.forwards) this.forwardingError = message(error);
+    } finally {
+      this.forwardingBusy = false;
+      if (forwards === this.remote.forwards && !this.stopped && this.current?.revision === this.revision)
+        this.publish({ ...this.current, revision: ++this.revision });
+    }
   }
 
   private async explorerAction(intent: ExplorerMessage) {
@@ -2787,6 +2988,8 @@ class Workspace {
     if (m.type === "monitor") return this.monitorAction(m);
     if (m.type === "liveInput" && !this.current.foundation) return this.liveInput(m.action);
     if (this.probe && !["tab", "cancelProbe", "showLogs"].includes(m.type)) return;
+    if (m.type === "remoteFiles") return this.remoteFileAction(m);
+    if (m.type === "forwardPort") return this.forwardAction(m);
     if (m.type === "acknowledgeAlert") return this.acknowledgeAlert(m);
     if (m.type === "orchestrationAction") return this.groupAction(m);
     if (m.type === "serviceAction") return this.serviceAction(m);

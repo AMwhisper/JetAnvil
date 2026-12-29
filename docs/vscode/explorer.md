@@ -10,6 +10,10 @@
 4. 点击 **Open project** 将所选成员设为部署和启动目标。先用 **Preview changes** 检查本地文件和当前发布，再选择 **Start** 或 **Debug**。**Back to project** 返回带 **Editing** 标记的工程。只在设备页选择另一行会保留原来的编辑目标。
 5. 执行 **JetAnvil: Refresh Device Explorer** 或点 **Refresh** 重新核验远端。发布新版本后，如果应用或 Shell 仍在旧版本目录中运行，对应会话下方会出现提示。需要新版本时，在工程页核对版本后手动 **Restart**，或关闭并重新打开 Shell。
 
+## 文件与端口
+
+从 0.2.28 起，选中已部署工程并展开 **Remote files**，可在 **Current release** 查看和下载发布文件，或在 **Shared files** 与应用交换数据。设备级 **Port forwarding** 可把设备的本机服务转发到扩展宿主。切换工程行会更换文件视图，正在使用的转发保持连接。参见[远程文件与端口转发](remote-files.md)。
+
 ## 管理服务与版本
 
 从 0.2.26 起，选用配置了 `services` 的工作区 Profile 后，**Service orchestration** 显示启动顺序和健康状态。点成员可查看实际安装的检查策略与日志。**Start group** 等待上游通过检查，**Stop group** 逆序停止。参见[服务编排与健康检查](orchestration.md)。

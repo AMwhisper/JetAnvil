@@ -24,6 +24,16 @@ import {
   type ProjectInspection,
 } from "./project.ts";
 import {
+  remoteFileMethods,
+  remoteFileTarget,
+  listRemoteFiles,
+  transferRemoteFile,
+  type RemoteFileMethod,
+  type RemoteFileTarget,
+  type RemoteFileProgress,
+  type RemoteFileRequest,
+} from "./remote-files.ts";
+import {
   deploymentBinding,
   historyResult,
   releaseMethods,
@@ -92,6 +102,7 @@ type Method =
   | WorkspaceMethod
   | EnvironmentMethod
   | ProjectMethod
+  | RemoteFileMethod
   | ReleaseMethod
   | ServiceMethod
   | ProcessMethod
@@ -152,6 +163,10 @@ const rpcReasons: Record<number, string> = {
   [-32032]:
     "Service dependency is unavailable, invalid or cyclic. Verify the installed services and refresh.",
   [-32033]: "Remove dependent services before removing this service or its health checks.",
+  [-32034]: "Remote file unavailable, unsafe or changed.",
+  [-32035]: "This file already exists. Choose a different name.",
+  [-32036]: "Invalid or incomplete transfer, or digest mismatch.",
+  [-32037]: "Directory exceeds 2000 entries.",
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
@@ -179,7 +194,7 @@ export function validateSSHProfile(input: unknown): SSHProfile {
   };
 }
 
-const options = [
+export const sshOptions = [
   "BatchMode=yes",
   "PreferredAuthentications=publickey",
   "PasswordAuthentication=no",
@@ -234,7 +249,7 @@ function launch(directory: string, profile: SSHProfile) {
   const command = "/usr/bin/python3 -I -B -S -u -c '" + source.replaceAll("'", "'\"'\"'") + "'";
   const args = [
     "-T",
-    ...options.flatMap((option) => ["-o", option]),
+    ...sshOptions.flatMap((option) => ["-o", option]),
     ...(profile.configFile ? ["-F", profile.configFile] : []),
     ...(profile.port ? ["-p", String(profile.port)] : []),
     "--",
@@ -288,6 +303,7 @@ function handshake(value: unknown) {
     );
   return {
     projects: projectMethods.every((method) => methods.includes(method)),
+    files: remoteFileMethods.every((method) => methods.includes(method)),
     services: serviceMethods.every((method) => methods.includes(method)),
     releases: releaseMethods.every((method) => methods.includes(method)),
     inspection: methods.includes("project.inspect"),
@@ -376,6 +392,8 @@ type Pending = {
 
 /** A write may have committed by the time its SSH channel closes. Never replay blindly. */
 function interruptedWrite(method: Method | undefined, job: JobKind | "project" | undefined) {
+  if (method === "files.commit")
+    return "File transfer state is unknown. Check the destination before retrying.";
   if (method === "service.install" || method === "service.control")
     return "Remote service state is unknown. Refresh the service status before retrying.";
   if (method === "environment.install")
@@ -412,6 +430,7 @@ export class SSHConnection {
   #bytes = 0;
   #job?: JobKind | "project";
   #projects = false;
+  #files = false;
   #releases = false;
   #services = false;
   #inspection = false;
@@ -453,6 +472,7 @@ export class SSHConnection {
     child.stdin.write(bundle);
     const capabilities = await this.#request("initialize", { protocolVersion: 1 }, handshake, signal);
     this.#projects = capabilities.projects;
+    this.#files = capabilities.files;
     this.#services = capabilities.services;
     this.#releases = capabilities.projects && capabilities.releases;
     this.#inspection = capabilities.inspection;
@@ -619,6 +639,61 @@ export class SSHConnection {
     );
     if (signal?.aborted) throw canceled();
     return result;
+  }
+
+  async listFiles(input: RemoteFileTarget, signal?: AbortSignal) {
+    const target = remoteFileTarget(input, true);
+    return this.#fileSession(target, signal, (rpc) => listRemoteFiles(target, rpc));
+  }
+
+  async downloadFile(
+    input: RemoteFileTarget,
+    localPath: string,
+    signal?: AbortSignal,
+    onProgress?: (progress: RemoteFileProgress) => void,
+  ) {
+    const target = remoteFileTarget(input);
+    return this.#fileSession(target, signal, (rpc, lifetime) =>
+      transferRemoteFile("download", target, localPath, rpc, lifetime, onProgress),
+    );
+  }
+
+  async uploadFile(
+    input: RemoteFileTarget,
+    localPath: string,
+    signal?: AbortSignal,
+    onProgress?: (progress: RemoteFileProgress) => void,
+  ) {
+    const target = remoteFileTarget(input);
+    if (target.root !== "shared") throw Error("The current release is read-only. Upload to shared.");
+    return this.#fileSession(target, signal, (rpc, lifetime) =>
+      transferRemoteFile("upload", target, localPath, rpc, lifetime, onProgress),
+    );
+  }
+
+  async #fileSession<T>(
+    target: RemoteFileTarget,
+    signal: AbortSignal | undefined,
+    run: (rpc: RemoteFileRequest, lifetime: AbortSignal) => Promise<T>,
+  ) {
+    if (signal?.aborted) throw canceled();
+    if (!this.connected) throw Error("Connect to the SSH host first.");
+    if (!this.#files) throw Error("SSH Runner lacks remote file support.");
+    const scope = [target.projectId, target.environment, "files"].join("/");
+    const { channel, lifetime, dispose } = this.#session(scope, signal);
+    try {
+      await channel.connect(lifetime);
+      if (!channel.#files) throw Error("Dedicated SSH Runner lacks remote file support.");
+      // An interrupted chunk closes this channel only. Let EOF clean up remote staging.
+      channel.#graceful = true;
+      return await run(
+        (method, params, decode) =>
+          channel.#request(method, params, decode, method === "files.abort" ? undefined : lifetime),
+        lifetime,
+      );
+    } finally {
+      await dispose();
+    }
   }
 
   #requireServices() {
@@ -987,6 +1062,8 @@ export class SSHConnection {
               "service.control",
               "project.begin",
               "project.commit",
+              "files.begin",
+              "files.commit",
               "process.start",
             ].includes(entry.method)
           ? 15 * 60_000
@@ -1046,6 +1123,7 @@ export class SSHConnection {
         active.method === "initialize" ||
         active.method === "artifact.abort" ||
         active.method === "project.abort" ||
+        active.method === "files.abort" ||
         active.method === "engine.cancel" ||
         active.method === "video.cancel" ||
         active.method === "deployment.cancel"

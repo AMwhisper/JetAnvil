@@ -24,6 +24,7 @@ import tempfile
 import termios
 import threading
 import time
+import unicodedata
 from collections import deque
 from contextlib import ExitStack, contextmanager, suppress
 from datetime import datetime, timezone
@@ -68,6 +69,12 @@ SERVICE_INSTALL = "service.install"
 SERVICE_CONTROL = "service.control"
 SERVICE_LOGS = "service.logs"
 SERVICE_METHODS = (SERVICE_STATUS, SERVICE_INSTALL, SERVICE_CONTROL, SERVICE_LOGS)
+FILES_LIST = "files.list"
+FILES_BEGIN = "files.begin"
+FILES_CHUNK = "files.chunk"
+FILES_COMMIT = "files.commit"
+FILES_ABORT = "files.abort"
+FILES_METHODS = (FILES_LIST, FILES_BEGIN, FILES_CHUNK, FILES_COMMIT, FILES_ABORT)
 PROCESS_START = "process.start"
 PROCESS_POLL = "process.poll"
 PROCESS_STOP = "process.stop"
@@ -92,7 +99,7 @@ METHODS = [DISCOVER, INSPECT]
 if BUNDLE is not None:
     METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS, *ENGINE_METHODS, *DEPLOY_METHODS, DEPLOY_FRAME,
                     *VIDEO_METHODS, *PROJECT_METHODS, *PROCESS_METHODS, PROJECT_INSPECT, DEVICE_SAMPLE,
-                    ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE, *RELEASE_METHODS, *SERVICE_METHODS))
+                    ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE, *RELEASE_METHODS, *SERVICE_METHODS, *FILES_METHODS))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -1185,6 +1192,302 @@ def project_versions(method, params):
             current = release_id
         result = {key: saved[key] for key in PROJECT_TARGET | {"files", "binding"}}
         return {**result, "current": current, "releaseId": release_id}
+
+
+FILE_TARGET = PROJECT_TARGET | {"root", "releaseId", "path"}
+MAX_REMOTE_ENTRIES = 2000
+
+
+class RemoteFileError(Exception):
+    messages = {
+        -32034: "Remote file unavailable, unsafe or changed.",
+        -32035: "This file already exists. Choose a different name.",
+        -32036: "Invalid or incomplete transfer, or digest mismatch.",
+        -32037: "Directory exceeds 2000 entries.",
+    }
+
+    def __init__(self, code):
+        super().__init__(self.messages[code])
+        self.code = code
+
+
+def remote_parts(path):
+    parts = project_parts(path)
+    if (len(path.encode("utf-16-le")) > 2048 or any(p.startswith(".") or p.strip() != p for p in parts)
+            or any(unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") for c in path)):
+        raise ValueError
+    return parts
+
+
+def remote_file_params(method, params):
+    if not isinstance(params, dict):
+        raise ValueError
+    if method in (FILES_LIST, FILES_BEGIN):
+        keys = FILE_TARGET
+        if method == FILES_BEGIN:
+            if params.get("mode") not in ("upload", "download"):
+                raise ValueError
+            keys = keys | {"mode"}
+            if params["mode"] == "upload":
+                keys |= {"size", "sha256"}
+                if (params.get("root") != "shared" or type(params.get("size")) is not int
+                        or not 0 <= params["size"] <= MAX_ARTIFACT or not isinstance(params.get("sha256"), str)
+                        or not SHA256.fullmatch(params["sha256"])):
+                    raise ValueError
+        if (params.keys() != keys or params["root"] not in ("current", "shared")
+                or not isinstance(params["releaseId"], str) or not SHA256.fullmatch(params["releaseId"])):
+            raise ValueError
+        project_target(params)
+        if method == FILES_BEGIN or params["path"] != "":
+            remote_parts(params["path"])
+        return None
+    if not isinstance(params.get("token"), str) or not PROJECT_KEY.fullmatch(params["token"]):
+        raise ValueError
+    if method == FILES_CHUNK:
+        if (params.keys() - {"data"} != {"token", "offset"} or type(params["offset"]) is not int
+                or not 0 <= params["offset"] < MAX_ARTIFACT):
+            raise ValueError
+        return decoded_chunk(params["data"]) if "data" in params else None
+    if params.keys() != {"token"}:
+        raise ValueError
+    return None
+
+
+def remote_kind(info):
+    mode = info.st_mode
+    if info.st_uid != os.geteuid() or mode & 0o7022 or not mode & 0o400:
+        return None
+    if stat.S_ISDIR(mode) and mode & 0o100:
+        return "directory"
+    if stat.S_ISREG(mode) and info.st_nlink == 1 and info.st_size <= MAX_ARTIFACT:
+        return "file"
+    return None
+
+
+def remote_slot(parent, name):
+    try:
+        os.stat(name, dir_fd=parent, follow_symlinks=False)
+    except FileNotFoundError:
+        # Do not publish a new entry that would make this directory unlistable.
+        with os.scandir(parent) as entries:
+            for count, _ in enumerate(entries, 1):
+                if count >= MAX_REMOTE_ENTRIES:
+                    raise RemoteFileError(-32037)
+    else:
+        raise FileExistsError
+
+
+def remote_walk(stack, parent, components, *, create=False):
+    """Pin each ancestor, returning the deepest existing one without creating it on reads."""
+    for index, part in enumerate(components):
+        if create:
+            try:
+                remote_slot(parent, part)
+                os.mkdir(part, 0o700, dir_fd=parent)
+                os.fsync(parent)
+            except FileExistsError:
+                pass
+        try:
+            child = os.open(part, DIR_FLAGS, dir_fd=parent)
+        except FileNotFoundError:
+            if create:
+                raise ProjectBusy
+            return parent, index
+        stack.callback(os.close, child)
+        info = os.fstat(child)
+        if remote_kind(info) != "directory" or info.st_dev != os.fstat(parent).st_dev:
+            raise ValueError
+        parent = child
+    return parent, len(components)
+
+
+class RemoteFiles:
+    """Only the active release's manifest and its sibling shared/ tree are addressable."""
+
+    def __init__(self, params):
+        self.stack = ExitStack()
+        self.target = {key: params[key] for key in FILE_TARGET}
+        self.mode = params.get("mode", "list")
+        self.current = params["root"] == "current"
+        self.expected = params.get("sha256")
+        self.size = params.get("size")
+        self.token = secrets.token_hex(16)
+        self.digest = hashlib.sha256()
+
+    def close(self):
+        with suppress(OSError):
+            self.stack.close()
+
+    def begin(self):
+        try:
+            self.root, self.releases = project_root(self.stack, self.target, False)
+            current = current_project(self.root)
+            if not current:
+                raise ProjectDestinationError
+            if current != self.target["releaseId"]:
+                raise ProjectBusy
+            saved, self.source = project_release(self.stack, self.releases, current, self.target)
+        except (ValueError, OSError, RecursionError) as exc:
+            raise ProjectDestinationError from exc
+
+        path = self.target["path"]
+        self.components = [] if self.current else ["shared"]
+        if path:
+            self.components.extend(path.split("/"))
+        if self.mode != "list":
+            self.name = self.components.pop()
+        self.parent, self.depth = remote_walk(self.stack, self.base(), self.components)
+        missing = self.depth < len(self.components)
+        if self.mode == "list":
+            entries = [] if missing else self.listing(saved["files"])
+            self.recheck()
+            return {**self.target, "exists": not missing, "entries": entries}
+
+        if self.mode == "upload":
+            if not missing:
+                try:
+                    remote_slot(self.parent, self.name)
+                except FileExistsError as exc:
+                    raise RemoteFileError(-32035) from exc
+            # Anonymous staging requires neither a visible temporary file nor
+            # a shared directory until commit. EOF and death discard it.
+            self.stream = self.stack.enter_context(staged_file(self.root))
+        else:
+            if missing:
+                raise ValueError
+            info = os.stat(self.name, dir_fd=self.parent, follow_symlinks=False)
+            if remote_kind(info) != "file" or info.st_dev != os.fstat(self.parent).st_dev:
+                raise ValueError
+            if self.current:
+                item = next((f for f in saved["files"] if f["path"] == path), None)
+                if (not item or info.st_size != item["size"] or stat.S_IMODE(info.st_mode) != project_mode(item)):
+                    raise ValueError
+                self.expected = item["sha256"]
+            fd = os.open(self.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY, dir_fd=self.parent)
+            self.stream = self.stack.enter_context(os.fdopen(fd, "rb"))
+            self.size = info.st_size
+            if project_identity(os.fstat(fd)) != project_identity(info):
+                raise ProjectBusy
+        self.identity = project_identity(os.fstat(self.stream.fileno()))
+        return {**self.target, "token": self.token, "size": self.size}
+
+    def base(self):
+        return self.source if self.current else self.root
+
+    def listing(self, files):
+        path = self.target["path"]
+        prefix = path + "/" if path else ""
+        expected = {}
+        if self.current:
+            for item in files:
+                if item["path"].startswith(prefix):
+                    name, separator, _ = item["path"][len(prefix):].partition("/")
+                    expected[name] = None if separator else item
+            if not expected:
+                raise ValueError
+        rows = []
+        parent = os.fstat(self.parent)
+        with os.scandir(self.parent) as entries:
+            for index, entry in enumerate(entries):
+                if index >= MAX_REMOTE_ENTRIES:
+                    raise RemoteFileError(-32037)
+                try:
+                    remote_parts(prefix + entry.name)
+                    info = entry.stat(follow_symlinks=False)
+                except (ValueError, FileNotFoundError):
+                    continue
+                kind = remote_kind(info)
+                if kind is None or info.st_dev != parent.st_dev:
+                    continue
+                if self.current:
+                    item = expected.get(entry.name)
+                    if entry.name not in expected or (kind == "directory") != (item is None):
+                        continue
+                    if item and (item["size"] != info.st_size or stat.S_IMODE(info.st_mode) != project_mode(item)):
+                        continue
+                rows.append({"name": entry.name, "kind": kind, "size": info.st_size if kind == "file" else 0})
+        if project_identity(os.fstat(self.parent)) != project_identity(parent):
+            raise ProjectBusy
+        return sorted(rows, key=lambda item: (item["kind"], item["name"].encode("utf-16-be")))
+
+    def recheck(self):
+        with ExitStack() as stack:
+            release = self.target["releaseId"]
+            versions = recheck_project(stack, self.target, self.root, self.releases, release)
+            _, source = project_release(stack, versions, release, self.target)
+            if not os.path.sameopenfile(source, self.source):
+                raise ProjectBusy
+            folder, count = remote_walk(stack, self.base(), self.components[:self.depth])
+            if count != self.depth or not os.path.sameopenfile(folder, self.parent):
+                raise ProjectBusy
+
+    def check_file(self):
+        if current_project(self.root) != self.target["releaseId"]:
+            raise ProjectBusy
+        info = os.fstat(self.stream.fileno())
+        if project_identity(info) != self.identity:
+            raise ProjectBusy
+        if self.mode == "download":
+            actual = os.stat(self.name, dir_fd=self.parent, follow_symlinks=False)
+            if project_identity(actual) != self.identity or info.st_size != self.size:
+                raise ProjectBusy
+        elif info.st_nlink or info.st_size != self.stream.tell():
+            raise ValueError
+
+    def chunk(self, params, data):
+        offset = self.stream.tell()
+        remaining = self.size - offset
+        if params["offset"] != offset or not remaining or (data is None) != (self.mode == "download"):
+            raise RemoteFileError(-32036)
+        self.check_file()
+        if self.mode == "upload":
+            if len(data) > remaining:
+                raise RemoteFileError(-32036)
+            if self.stream.write(data) != len(data):
+                raise OSError
+            self.stream.flush()
+            # Hash the staged bytes incrementally. A multi-GiB commit needs no
+            # second full-file pass or unbounded RPC timeout.
+            stored = os.pread(self.stream.fileno(), len(data), offset)
+            if stored != data:
+                raise RemoteFileError(-32036)
+            self.identity = project_identity(os.fstat(self.stream.fileno()))
+        else:
+            data = self.stream.read(min(MAX_CHUNK, remaining))
+            if len(data) != min(MAX_CHUNK, remaining):
+                raise ProjectBusy
+            self.check_file()
+        self.digest.update(data)
+        result = {"token": self.token, "offset": self.stream.tell()}
+        if self.mode == "download":
+            result["data"] = base64.b64encode(data).decode("ascii")
+        return result
+
+    def commit(self):
+        digest = self.digest.hexdigest()
+        if self.stream.tell() != self.size or (self.expected is not None and digest != self.expected):
+            raise RemoteFileError(-32036)
+        if self.mode == "upload":
+            os.fsync(self.stream.fileno())
+            # Use the pinned per-project releases directory as a short-lived
+            # writer mutex. Do not upgrade or drop the shared deployment lock.
+            try:
+                fcntl.flock(self.releases, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ProjectBusy from exc
+        self.recheck()
+        self.check_file()
+        if self.mode == "upload":
+            parent, _ = remote_walk(self.stack, self.parent, self.components[self.depth:], create=True)
+            # linkat publishes the verified inode atomically, without replacing
+            # any same-name file, symlink or directory created during upload.
+            try:
+                remote_slot(parent, self.name)
+                link_staged(parent, self.stream, self.name)
+            except FileExistsError as exc:
+                raise RemoteFileError(-32035) from exc
+            os.fsync(parent)
+        return {**self.target, "size": self.size, "sha256": digest}
 
 
 class ProjectTransfer:
@@ -4779,6 +5082,25 @@ class Session:
         self.close()
         return result
 
+    def files(self, method, params, data):
+        if method in (FILES_LIST, FILES_BEGIN):
+            if self.transfer is not None:
+                raise ProjectBusy
+            self.transfer = RemoteFiles(params)
+            result = self.transfer.begin()
+            if method == FILES_LIST:
+                self.close()
+            return result
+        if self.transfer is None and method == FILES_ABORT:
+            return {"aborted": True}
+        if not isinstance(self.transfer, RemoteFiles) or self.transfer.token != params["token"]:
+            raise RemoteFileError(-32036)
+        if method == FILES_CHUNK:
+            return self.transfer.chunk(params, data)
+        result = self.transfer.commit() if method == FILES_COMMIT else {"aborted": True}
+        self.close()
+        return result
+
     def error(self, rid, code, message):
         self.close()
         return packet(rid, code=code, message=message)
@@ -4805,7 +5127,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.27",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.28",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
@@ -4822,6 +5144,28 @@ class Session:
                 return packet(rid, code=-32018, message="Invalid runtime, terminal or process session.")
         if self.process_used:
             return packet(rid, code=-32017, message="This connection is dedicated to a process.")
+        if method in FILES_METHODS:
+            if (self.job is not None or self.frame is not None
+                    or (self.transfer is not None and not isinstance(self.transfer, RemoteFiles))):
+                return packet(rid, code=-32015, message="Another operation is active.")
+            try:
+                data = remote_file_params(method, params)
+            except (ValueError, RecursionError):
+                return self.error(rid, -32602, "Invalid remote file parameters.")
+            try:
+                return packet(rid, result=self.files(method, params, data))
+            except RemoteFileError as error:
+                return self.error(rid, error.code, str(error))
+            except ProjectDestinationError:
+                return self.error(rid, -32013, "A valid deployed project is required.")
+            except ProjectBusy:
+                return self.error(rid, -32015, "Deployment busy or changed. Refresh and try again.")
+            except UnsupportedStaging:
+                return self.error(rid, -32006, "Uploads require O_TMPFILE and /proc/self/fd support.")
+            except (OSError, ValueError, RecursionError):
+                return self.error(rid, -32034, RemoteFileError.messages[-32034])
+        if isinstance(self.transfer, RemoteFiles):
+            return self.error(rid, -32015, "Finish the current file transfer first.")
         if method in SERVICE_METHODS:
             if self.transfer is not None or self.job is not None or self.frame is not None:
                 return packet(rid, code=-32028, message="Another operation is active.")

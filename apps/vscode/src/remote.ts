@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import {
+  PortForwards,
   SSHConnection,
   validateSSHProfile,
   type SSHProfile,
@@ -59,6 +60,7 @@ export function workspaceParams(uri: string, state: ViewState, write: boolean): 
 
 export class RemoteSession {
   private connection?: SSHConnection;
+  forwards?: PortForwards;
   private host?: string;
   private remote?: RemoteWorkspace;
   error?: string;
@@ -66,6 +68,7 @@ export class RemoteSession {
   constructor(
     private readonly dist: string,
     private readonly lost: () => void,
+    private readonly portsChanged?: () => void,
   ) {}
 
   get client() {
@@ -87,6 +90,8 @@ export class RemoteSession {
       this.connection = undefined;
       this.host = undefined;
       this.remote = undefined;
+      void this.forwards?.close();
+      this.forwards = undefined;
       this.error = reason + " Check the workspace after reconnecting. No operation was retried.";
       this.lost();
     });
@@ -97,6 +102,7 @@ export class RemoteSession {
       signal.throwIfAborted();
       if (this.connection !== client || !client.connected)
         throw new Error("Connection closed during discovery.");
+      this.forwards = new PortForwards(settings, this.portsChanged);
       return this.labels(devices);
     } catch (error) {
       if (this.connection === client) await this.close();
@@ -114,7 +120,9 @@ export class RemoteSession {
     this.host = undefined;
     this.remote = undefined;
     this.error = undefined;
-    await connection?.close();
+    const forwards = this.forwards;
+    this.forwards = undefined;
+    await Promise.all([connection?.close(), forwards?.close()]);
   }
 
   resetWorkspace() {

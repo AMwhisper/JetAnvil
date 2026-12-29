@@ -1,0 +1,130 @@
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import { expect, it, vi, beforeEach } from "vitest";
+import { PortForwards } from "../src/forward.ts";
+
+const { listen, spawn } = vi.hoisted(() => ({ listen: vi.fn(), spawn: vi.fn() }));
+vi.mock("node:net", async (original) => ({
+  ...(await original<typeof import("node:net")>()),
+  createServer: listen,
+}));
+vi.mock("node:child_process", async (original) => ({
+  ...(await original<typeof import("node:child_process")>()),
+  spawn,
+}));
+
+class Server extends EventEmitter {
+  listening = false;
+  listen = vi.fn((options: { signal: AbortSignal }, ready: () => void) => {
+    options.signal.addEventListener("abort", () => {
+      this.listening = false;
+      this.emit("close");
+    });
+    this.listening = true;
+    queueMicrotask(ready);
+  });
+}
+class Child extends EventEmitter {
+  stdin = new PassThrough();
+  stdout = new PassThrough();
+  stderr = new PassThrough();
+  exitCode = null;
+  signalCode = null;
+  kill = vi.fn(() => queueMicrotask(() => this.emit("close", null)));
+}
+const client = (remoteAddress = "127.0.0.1") => Object.assign(new PassThrough(), { remoteAddress });
+const profile = { host: "developer@edge", configFile: "/trusted config", port: 2222 };
+beforeEach(() => {
+  listen.mockReset().mockImplementation(() => new Server());
+  spawn.mockReset().mockImplementation(() => new Child());
+});
+
+it("owns only loopback listeners and independent stdio channels with the authenticated profile", async () => {
+  const manager = new PortForwards(profile);
+  await manager.start(9090, 8080);
+  const server = listen.mock.results[0]!.value as Server;
+  expect(server.listen).toHaveBeenCalledWith(
+    expect.objectContaining({ host: "127.0.0.1", port: 9090, exclusive: true }),
+    expect.any(Function),
+  );
+  const outsider = client("10.0.0.1");
+  server.emit("connection", outsider);
+  expect(outsider.destroyed).toBe(true);
+  expect(spawn).not.toHaveBeenCalled();
+  const connection = client();
+  server.emit("connection", connection);
+  const [command, args, options] = spawn.mock.calls[0]!;
+  expect(command).toBe("/usr/bin/ssh");
+  expect(args.slice(0, 3)).toEqual(["-T", "-W", "127.0.0.1:8080"]);
+  expect(args).toEqual(
+    expect.arrayContaining([
+      "StrictHostKeyChecking=yes",
+      "ClearAllForwardings=yes",
+      "BatchMode=yes",
+      "ForwardAgent=no",
+      "ProxyCommand=none",
+      "ControlMaster=no",
+    ]),
+  );
+  expect(args.slice(-6)).toEqual(["-F", profile.configFile, "-p", "2222", "--", profile.host]);
+  expect(options.shell).toBe(false);
+  expect(manager.ports).toEqual([{ localPort: 9090, remotePort: 8080, connections: 1 }]);
+  await manager.close();
+  expect(connection.destroyed).toBe(true);
+  expect(server.listening).toBe(false);
+  expect(manager.ports).toEqual([]);
+  await expect(manager.start(9090, 8080)).rejects.toThrow(/closed/);
+});
+
+it("rejects malformed values, duplicate listeners and requests beyond the per-device limits", async () => {
+  const manager = new PortForwards(profile);
+  for (const [local, remote] of [
+    [0, 1],
+    [1023, 1],
+    [8080, 0],
+    [65536, 1],
+    [8080, 65536],
+    [8080, 1.2],
+    [NaN, 8080],
+  ] as const)
+    await expect(manager.start(local, remote)).rejects.toThrow(/port/);
+  expect(listen).not.toHaveBeenCalled();
+  for (let n = 0; n < 8; n++) await manager.start(1024 + n, 65535);
+  await expect(manager.start(1024, 1)).rejects.toThrow(/already/);
+  await expect(manager.start(1033, 1)).rejects.toThrow(/Stop/);
+  const server = listen.mock.results[0]!.value as Server;
+  for (let n = 0; n < 8; n++) server.emit("connection", client());
+  const extra = client();
+  server.emit("connection", extra);
+  expect(extra.destroyed).toBe(true);
+  expect(spawn).toHaveBeenCalledTimes(8);
+  expect(await manager.stop(1024)).toBe(true);
+  expect(await manager.stop(1024)).toBe(false);
+  expect(manager.ports).toHaveLength(7);
+  await manager.close();
+});
+
+it("keeps a failed channel isolated, never returns OpenSSH stderr and allows a retry", async () => {
+  const manager = new PortForwards(profile);
+  await manager.start(12345, 80);
+  const server = listen.mock.results[0]!.value as Server;
+  const connection = client();
+  server.emit("connection", connection);
+  const proc = spawn.mock.results[0]!.value as Child;
+  proc.stderr.write("private key path");
+  proc.emit("close", 255);
+  expect(connection.destroyed).toBe(true);
+  expect(manager.ports[0]?.error).toMatch(/SSH forwarding policy/);
+  expect(JSON.stringify(manager.ports)).not.toContain("private");
+  server.emit("connection", client());
+  expect(manager.ports[0]?.error).toBeUndefined();
+  await manager.close();
+});
+
+it("cancels a pending bind when SSH disconnects", async () => {
+  const manager = new PortForwards(profile);
+  const start = manager.start(4040, 8080);
+  await manager.close();
+  await expect(start).rejects.toThrow(/canceled/);
+  expect(manager.ports).toEqual([]);
+});

@@ -1,3 +1,4 @@
+import { validateRemotePath } from "@jetanvil/controller";
 import { taskNames, type TaskName } from "@jetanvil/core";
 import {
   processActions,
@@ -129,6 +130,40 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
         return { type, action, key, digest };
       if (action === "source" && (source === "wheelhouse" || source === "pypi"))
         return { type, action, key, source };
+      break;
+    }
+    case "remoteFiles": {
+      const { action, key, root, path, name } = raw as Record<string, unknown>;
+      if (!isProjectKey(key)) return;
+      if (action === "upload") return { type, action, key };
+      try {
+        if (action === "list" && (root === "current" || root === "shared") && typeof path === "string")
+          return { type, action, key, root, path: validateRemotePath(path, true) };
+        if (action === "download" && typeof name === "string" && !name.includes("/"))
+          return { type, action, key, name: validateRemotePath(name) };
+      } catch {
+        return;
+      }
+      break;
+    }
+    case "forwardPort": {
+      const { action, localPort, remotePort } = raw as Record<string, unknown>;
+      if (
+        typeof localPort !== "number" ||
+        !Number.isInteger(localPort) ||
+        localPort < 1024 ||
+        localPort > 65535
+      )
+        return;
+      if (action === "stop") return { type, action, localPort };
+      if (
+        action === "start" &&
+        typeof remotePort === "number" &&
+        Number.isInteger(remotePort) &&
+        remotePort >= 1 &&
+        remotePort <= 65535
+      )
+        return { type, action, localPort, remotePort };
       break;
     }
     case "explorer": {

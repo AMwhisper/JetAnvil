@@ -35,7 +35,7 @@ Host orin-lab
     IdentitiesOnly yes
 ```
 
-第一次连接前，先通过设备控制台或管理员提供的可信渠道核对主机指纹，再将已验证的主机密钥登记到 OpenSSH 的 known_hosts。未知或变更的密钥会阻止连接。JetAnvil 使用公钥或 SSH agent，带口令的密钥请先在宿主侧解锁。本版只支持直接连接，禁用密码交互、代理跳转、端口转发和 agent 转发。配置项语义见 [OpenSSH 客户端手册](https://man.openbsd.org/ssh_config)。
+第一次连接前，先通过设备控制台或管理员提供的可信渠道核对主机指纹，再将已验证的主机密钥登记到 OpenSSH 的 known_hosts。未知或变更的密钥会阻止连接。JetAnvil 使用公钥或 SSH agent，带口令的密钥请先在宿主侧解锁。主连接只支持直接连接，禁用密码交互、代理跳转、配置文件中的自动端口转发和 agent 转发。0.2.28 起，可以在设备页单独确认[本机 TCP 端口转发](remote-files.md#转发本机-tcp-端口)。配置项语义见 [OpenSSH 客户端手册](https://man.openbsd.org/ssh_config)。
 
 可选的 **User Settings** 只在扩展宿主上读取。留空时使用常规 OpenSSH 配置。请只指定自己信任的配置文件。
 

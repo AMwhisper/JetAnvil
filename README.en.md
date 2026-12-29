@@ -4,14 +4,15 @@
 
 **JetAnvil is an open-source remote development platform for NVIDIA Jetson.** From VS Code on an Ubuntu workstation, inspect device dependencies, deploy changed files over SSH and run multiple projects in separate terminals or as systemd user services. Python scripts and prebuilt programs can run without an AI model.
 
-**Current release · VS Code extension 0.2.27 · P2.27 Application Health Checks & Diagnostics**
+**Current release · VS Code extension 0.2.28 · Roadmap P2.26 Remote Files & Port Forwarding**
 
-[Offline installation](#try-the-vs-code-extension-offline) · [Application diagnostics](#diagnose-application-faults) · [Service orchestration](#orchestrate-services-and-check-health) · [Background services](#run-a-background-service) · [Deployment history](#restore-a-deployment) · [Python locks](#lock-update-and-roll-back-python-environments) · [Python environments](#isolate-python-dependencies) · [Device monitoring](#monitor-device-load-and-power) · [Device Explorer](#manage-projects-in-device-explorer) · [General software projects](#plan-a-project-without-an-ai-model) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
+[Offline installation](#try-the-vs-code-extension-offline) · [Files and ports](#browse-remote-files-and-forward-ports) · [Application diagnostics](#diagnose-application-faults) · [Service orchestration](#orchestrate-services-and-check-health) · [Background services](#run-a-background-service) · [Deployment history](#restore-a-deployment) · [Python locks](#lock-update-and-roll-back-python-environments) · [Python environments](#isolate-python-dependencies) · [Device monitoring](#monitor-device-load-and-power) · [Device Explorer](#manage-projects-in-device-explorer) · [General software projects](#plan-a-project-without-an-ai-model) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
 
 ## Choose an example
 
 | Goal | Start here | Requirements |
 | --- | --- | --- |
+| Retrieve deployed files or access a device web service | [Browse remote files and forward ports](#browse-remote-files-and-forward-ports) | A deployed v2 project. Port forwarding requires direct TCP channels on the SSH server |
 | Detect an unhealthy endpoint or a stalled work loop | [Try HTTP and heartbeat alerts](#diagnose-application-faults) | A Linux SSH host with systemd user services and free loopback port 18766 |
 | Wait for a provider before launching a consumer | [Orchestrate clock and reader](#orchestrate-services-and-check-health) | An SSH host with systemd user services and an available loopback TCP port |
 | Keep an application running across SSH connections | [Start the heartbeat service](#run-a-background-service) | An SSH host with systemd user services and lingering for operation after the last logout |
@@ -24,13 +25,14 @@
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in P2.27 |
+| Goal | Available in 0.2.28 |
 | --- | --- |
 | Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
 | Check a workspace | Select project environments by profile and verify UUIDs, interface bindings, target constraints and file selections |
 | Publish project files | Give each project and environment a dedicated directory, compare files by SHA-256 and upload only changed content. After verification, switch that directory’s `current` link |
 | Manage projects on one device | Compare deployed and running releases in **Device Explorer**, inspect PIDs and logs, and switch between application, debugger and Bash terminals |
 | Monitor a device | Track CPU and GPU usage, memory, temperature, CPU and GPU clocks and power across the last 60 samples, even when no application or inference task is running |
+| Manage files and ports | Browse a release and its shared folder, verify transfers with SHA-256 and forward local TCP ports over SSH |
 | Diagnose application faults | Validate an HTTP response or track progress from the main process. Inspect failure causes, acknowledge alerts and review recovery events after reconnecting |
 | Orchestrate services | Declare dependencies and checks per profile. Start in readiness order, stop in reverse, and track health and automatic recovery on the device |
 | Manage background services | Pin a deployment and Python lock per project and environment, configure autostart and crash recovery, reconnect to inspect persistent logs or control individual services |
@@ -99,8 +101,8 @@ Projects that declare only capabilities support configuration checks and depende
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. To build from source, use Node.js 24 or 26 and run `npm ci` and `npm run vsix` from the repository root. Git does not include the generated `dist/` directory. If you already have the VSIX, use **Extensions → … → Install from VSIX…** or verify and install it from the command line.
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.27.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.27.vsix
+(cd dist && sha256sum -c jetanvil-0.2.28.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.28.vsix
 ```
 
 ### Run and debug projects in VS Code terminals
@@ -112,6 +114,16 @@ code --install-extension ./dist/jetanvil-0.2.27.vsix
 5. Press Enter in the `counter` terminal to increment the count. Choose **Restart** and check that the count resets to zero. Switch back to `clock`, choose **Show terminal** and press Enter. Its uptime should have kept increasing. Type `q` to exit either program.
 
 **Try a breakpoint.** Return to `counter`, choose **Stop**, then **Preview changes** to verify the release. Select **Debug**. At successive `(Pdb)` prompts, enter `break 7`, `continue` and `p count`. Expect `0`. Enter `continue` again and press Enter at the application prompt. At the next breakpoint, `p count` should print `1`. Use `quit` to leave the debugger. See [remote terminals and process management](docs/vscode/processes.md).
+
+### Browse remote files and forward ports
+
+Connect over SSH from a trusted Project v2 workspace and open **Device Explorer**. Files belong to the selected project and environment. Port forwards belong to the device connection.
+
+1. Deploy a project, select its row and expand **Remote files → Current release**. Enter a folder or choose **Up** to return. Select **Download**, choose a new local filename and confirm the paths. The current release is read-only.
+2. Select **Shared files → Upload file**. The first successful upload creates `shared/` alongside `current/` in the deployment directory. Use it for inputs or results that should survive a release change or rollback. Applications must explicitly read or write this location.
+3. For a web service already listening on the device at `127.0.0.1:8080`, expand **Port forwarding**. Set **Local port** to `18080` and **Device port** to `8080`. Choose **Start forwarding** and confirm. Open `http://127.0.0.1:18080/` on the extension host. Choose **Stop** or disconnect SSH to close the forward.
+
+Each transfer verifies SHA-256 and accepts up to 8 GiB per file. Existing files are never overwritten. Both ends use IPv4 loopback. Forwarding requires a new confirmation after reconnecting. With VS Code Remote SSH, the local port lives on the extension host. See the [extension guide](apps/vscode/README.md#browse-remote-files-and-forward-a-port).
 
 ### Diagnose application faults
 
@@ -291,13 +303,22 @@ Select **Change input → Release packages installed** and choose **Run + Verify
 
 ## Roadmap
 
-| Area | Planned work |
-| --- | --- |
-| General projects | Extend build and runtime adapters and verify published applications |
-| Package management | Extend native package and ROS 2 support. Add multi-platform Python locks and environment cleanup |
-| Remote development and debugging | Browse remote files, attach a debugger and access remote desktops or web applications |
-| Deployment and operations | Configure log and release retention |
-| AI tools | Support more model formats and runtimes, with optional model inspection, inference checks and result viewers |
+The table uses roadmap IDs. Install by extension version. Earlier milestones [0.2.26](docs/vscode/orchestration.md) and [0.2.27](docs/vscode/diagnostics.md) delivered service ordering and application health checks. These capabilities remain available and cover part of the work planned for P2.32.
+
+| ID | Milestone | Scope | Status |
+| --- | --- | --- | --- |
+| P2.25 | Background Services & Persistent Runtime | systemd user services, autostart and crash recovery | 0.2.25 |
+| P2.26 | Remote Files & Port Forwarding | Browse releases, transfer files and forward TCP ports | 0.2.28 |
+| P2.27 | Universal Build System | Python, CMake and custom build adapters | Next |
+| P2.28 | ROS 2 Workspace Support | ROS 2 workspaces, builds and environment management | Planned |
+| P2.29 | Native Dependency Management | APT, system dependencies and conflict protection | Planned |
+| P2.30 | Registry Expansion | More JetPack releases and compatibility data | Planned |
+| P2.31 | Native Remote Debugging | Native Python and C++ debugging in VS Code | Planned |
+| P2.32 | Workspace Orchestration | Coordinated startup, health checks and multi-project rollback | Partial |
+| P2.33 | Remote Desktop & Application Access | Remote desktops and graphical application access | Planned |
+| P2.34 | Container Deployment | Docker, Compose and container isolation | Planned |
+| P2.35 | Universal AI Runtime | Model formats and inference backend adapters | Planned |
+| P2.36 | Stability & Release Preparation | Reliability, resource cleanup, setup wizard and release preparation | Planned |
 
 ## Architecture
 
@@ -420,6 +441,7 @@ Use an Ubuntu graphical session with desktop VS Code, the OpenSSH client and `py
 
 | Command | What it checks |
 | --- | --- |
+| `npm run vscode:remote-files` | Test file browsing on two deployments, chunked uploads and downloads, overwrite protection, OpenSSH loopback forwarding, occupied ports, refused channels and cleanup on disconnect |
 | `npm run vscode:diagnostics` | Two temporary systemd user units test HTTP 200 with an unexpected JSON value, alert acknowledgment, background polling, heartbeat expiry while disconnected, an isolated restart and diagnostic history after reconnecting |
 | `npm run vscode:orchestration` | Two temporary user units test TCP and process readiness, ordering, recovery with SSH disconnected, persistent logs and reverse shutdown. Requires a systemd user manager and a free loopback port |
 | `npm run vscode:services` | Creates, enables and removes two temporary diagnostic units in the real systemd user manager. Checks autostart links, crash recovery, separate logs, release pins, reconnects and removal. Requires a user manager. Leaves lingering unchanged and skips reboot |
@@ -427,7 +449,7 @@ Use an Ubuntu graphical session with desktop VS Code, the OpenSSH client and `py
 | `npm run vscode:projects` | Managed and custom directories, incremental publishing, digest verification and reconnects |
 | `npm run vscode:ssh-smoke` | SSH host key checks, device discovery, simulated v1 builds and inference, and workspace regression tests |
 
-Append `-- /path/to/project-a /path/to/project-b` to any of the first five commands to use temporary copies of two trusted projects. The diagnostics and orchestration tests run [two diagnostic processes](apps/vscode/test/host/orchestration-probe.py). The service test runs a [service probe](apps/vscode/test/host/service-probe.py). The process test runs a [diagnostic script](apps/vscode/test/host/probe.py). It compiles the original Python files to check syntax without importing or running the applications. Test actual entry points and peripherals separately on the intended host.
+Append `-- /path/to/project-a /path/to/project-b` to any of the first six commands to use temporary copies of two trusted projects. The diagnostics and orchestration tests run [two diagnostic processes](apps/vscode/test/host/orchestration-probe.py). The service test runs a [service probe](apps/vscode/test/host/service-probe.py). The process test runs a [diagnostic script](apps/vscode/test/host/probe.py). It compiles the original Python files to check syntax without importing or running the applications. Test actual entry points and peripherals separately on the intended host.
 
 ## Documentation
 
@@ -459,8 +481,9 @@ Start with the [VS Code user guide](apps/vscode/README.md) in English. Most desi
 | [P2.19 remote terminals and processes](docs/vscode/processes.md) | Project terminals, start, stop, manual restart, Python debugging and multi-project loopback tests |
 | [P2.20 Device Explorer](docs/vscode/explorer.md) | Manage projects on one host, check integrity and running releases, pin logs and switch terminals |
 | [P2.23 dependency locking and rollback](docs/vscode/python-lock.md) | Wheel hashes, frozen policy, update previews, verified rollback and troubleshooting |
-| [P2.27 application health and diagnostics](docs/vscode/diagnostics.md) | HTTP and heartbeat checks, fault drills, alerts, offline recovery and upgrading older services |
-| [P2.26 service orchestration](docs/vscode/orchestration.md) | Dependency declarations, readiness checks, group controls and recovery |
+| [0.2.28 remote files and port forwarding](docs/vscode/remote-files.md) | Directory scope, verified uploads and downloads, local SSH forwarding and troubleshooting |
+| [0.2.27 application health and diagnostics](docs/vscode/diagnostics.md) | HTTP and heartbeat checks, fault drills, alerts, offline recovery and upgrading older services |
+| [0.2.26 service orchestration](docs/vscode/orchestration.md) | Dependency declarations, readiness checks, group controls and recovery |
 | [P2.25 background services](docs/vscode/services.md) | Systemd user units, autostart, crash recovery, reconnects and persistent output |
 | [P2.24 deployment history](docs/vscode/releases.md) | Release identity, joint rollback, explicit restart and verification |
 | [P2.22 dependency management and environment isolation](docs/vscode/environments.md) | Version conflicts, offline wheels, private Python environments, launch checks and troubleshooting |

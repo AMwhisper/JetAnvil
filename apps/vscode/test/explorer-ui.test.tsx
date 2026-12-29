@@ -10,6 +10,7 @@ import type {
   VersionsView,
   ExplorerRow,
   ExplorerView,
+  RemoteFilesView,
   FoundationView,
   MonitorSample,
   MonitorView,
@@ -1255,4 +1256,125 @@ it("hides alerts without a live, trusted service and keeps older services unchan
     serviceView(runningClock, alarm, {}, { discovery: { allowed: false, devices: [] } }),
   ])
     expect(page).not.toMatch(/Service alerts|Health timeline|Heartbeat expired|Acknowledge alert/);
+});
+
+const listing: RemoteFilesView = {
+  key: first.key,
+  root: "current",
+  path: "",
+  entries: [
+    { kind: "directory", name: "configs", size: 0 },
+    { kind: "file", name: "record <1>.bin", size: 1536 },
+    { kind: "file", name: "archive.tar", size: 9 * 1024 ** 3 },
+  ],
+};
+
+it("browses the current release read-only, even when deployed files changed", () => {
+  const html = render({ rows: [{ ...first, integrity: "changed" }], files: listing }, { dirty: true });
+  for (const label of [
+    "Remote files",
+    "Current release · 3 items",
+    "~/apps/clock/current",
+    "Read-only",
+    "Open folder configs",
+    "record &lt;1&gt;.bin",
+    "1.5 KiB",
+    "9.00 GiB",
+    'disabled="">Up',
+    "No overwrites",
+  ])
+    expect(html).toContain(label);
+  expect(html).toMatch(/title="Download record &lt;1&gt;.bin">Download/);
+  expect(html).toMatch(/title="Exceeds the 8 GiB transfer limit" disabled="">Download/);
+  expect(html).not.toContain("Upload file");
+});
+
+it("offers first upload in a missing shared root and navigates existing folders", () => {
+  const files: RemoteFilesView = { key: second.key, root: "shared", path: "", entries: [], exists: false };
+  const start = render({ files, selected: second.key });
+  expect(start).toContain("Your first upload creates the shared folder.");
+  expect(start).toContain('class="primary">Upload file');
+  expect(start).toContain("Persistent across releases");
+  const opened = render({ files: { ...files, exists: true, path: "data/fixtures" }, selected: second.key });
+  expect(opened).toContain("/srv/edge/counter/shared/data/fixtures");
+  expect(opened).toContain('class="secondary">Up');
+  expect(opened).toContain("This folder is empty.");
+  expect(opened).not.toContain("Your first upload");
+});
+
+it("isolates listings across workspace members and hides files without a deployed SSH target", () => {
+  const files: RemoteFilesView = { ...listing, root: "shared", path: "private" };
+  const switched = render({ files, selected: second.key });
+  expect(switched).toContain("Remote files");
+  expect(switched).not.toMatch(/record &lt;|archive.tar|private|Upload file/);
+  for (const row of [
+    { ...first, releaseId: undefined },
+    { ...first, directory: undefined },
+    { ...first, member: false },
+  ])
+    expect(render({ files, rows: [row] })).not.toMatch(/Remote files|private|archive.tar/);
+});
+
+it("shows transfer progress and escaped errors and prevents overlapping file requests", () => {
+  const busy = render(
+    {
+      files: { ...listing, root: "shared", busy: "upload", progress: { done: 512, total: 2048 } },
+    },
+    { discovery: { devices: [], allowed: true, busy: "files" } },
+  );
+  expect(busy).toContain("Accessing remote files…");
+  expect(busy).toContain("Uploading…");
+  expect(busy).toContain("512 B of 2.0 KiB");
+  expect(busy).toContain('aria-label="File transfer progress"');
+  for (const label of ["Upload file", "Download", "Refresh", "Shared files"])
+    expect(busy).toContain('disabled="">' + label);
+  const failed = render({ files: { ...listing, error: "File <report> exists." } });
+  expect(failed).toContain('role="alert">File &lt;report&gt; exists.');
+  expect(render({ files: { ...listing, message: "File saved." } })).toContain('role="status">File saved.');
+});
+
+const port = { localPort: 8080, remotePort: 8081, connections: 2 };
+it("shares loopback forwarding across projects and rejects a duplicate local port", () => {
+  for (const selected of [first.key, second.key]) {
+    const html = render({ selected, forwarding: { ports: [port] } });
+    for (const value of [
+      "Port forwarding",
+      "Local port",
+      "Device port",
+      "127.0.0.1:8080",
+      "127.0.0.1:8081",
+      "2 of 8 connections",
+      "Local port 8080 is already forwarded",
+      'disabled="">Start forwarding',
+      'title="Stop forwarding local port 8080">Stop',
+      "Disconnecting closes all forwards.",
+    ])
+      expect(html).toContain(value);
+  }
+  expect(render({ forwarding: { ports: [] } })).toContain('class="primary">Start forwarding');
+});
+
+it("keeps listeners stoppable on channel errors, caps forwards and locks pending changes", () => {
+  const ports = [{ ...port, error: "Device <offline>" }];
+  const page = render({ forwarding: { ports, error: "Cannot bind <port>." } });
+  expect(page).toContain("Device &lt;offline&gt;");
+  expect(page).toContain("Cannot bind &lt;port&gt;.");
+  expect(page).toContain('title="Stop forwarding local port 8080">Stop');
+  const busy = render({ forwarding: { ports, busy: true } });
+  expect(busy).toContain("Updating ports…");
+  expect(busy).toContain('disabled="">Stop');
+  const full = render({
+    forwarding: { ports: Array.from({ length: 8 }, (_, i) => ({ ...port, localPort: 8100 + i })) },
+  });
+  expect(full).toContain("All 8 ports are in use.");
+  expect(full).not.toContain("Start forwarding");
+});
+
+it("does not expose file or port snapshots in untrusted or disconnected views", () => {
+  for (const state of [{ ssh: { connected: false } }, { discovery: { allowed: false, devices: [] } }]) {
+    expect(render({ files: listing, forwarding: { ports: [port] } }, state)).not.toMatch(
+      /Remote files|archive.tar|Port forwarding|127.0.0.1:8080/,
+    );
+  }
+  expect(render()).not.toContain("Port forwarding");
 });

@@ -12,6 +12,15 @@ export {
 } from "./ssh.ts";
 export type { ArtifactRole, Artifact, ArtifactPlan } from "./artifacts.ts";
 export { FileTransport, type ArtifactSource, type TransferProgress } from "./transport.ts";
+export { PortForwards, type ForwardedPort } from "./forward.ts";
+export {
+  validateRemotePath,
+  type RemoteFileTarget,
+  type RemoteFileEntry,
+  type RemoteFileList,
+  type RemoteFileProgress,
+  type RemoteFileResult,
+} from "./remote-files.ts";
 export { executeEngine, type EngineRequest, type EngineResult, type EngineLog } from "./engine.ts";
 export {
   executeDeployment,

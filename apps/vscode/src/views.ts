@@ -631,6 +631,7 @@ export class NativeViews {
           environment: "Preparing Python environment",
           explorer: "Checking project releases",
           service: "Managing background service",
+          files: "Accessing remote files",
           discover: "Discovering devices",
           connect: "Connecting via SSH",
           workspace: "Remote workspace",

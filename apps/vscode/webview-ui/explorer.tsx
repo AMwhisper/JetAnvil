@@ -3,11 +3,13 @@ import type { ExplorerRow, ExplorerView, ProcessView, ViewMessage, ViewState } f
 import { DiscoveryControl } from "./device.tsx";
 import { ServiceAlerts } from "./diagnostics.tsx";
 import { PythonEnvironment } from "./environment.tsx";
+import { PortForwarding } from "./forwarding.tsx";
 import { DeviceMonitor } from "./monitor.tsx";
 import { ServiceGroup } from "./orchestration.tsx";
 import { processPhases as phases, serviceBadge, serviceRunning } from "../src/protocol.ts";
 import { active, phaseTone } from "./project-process.tsx";
 import { BackgroundService } from "./services.tsx";
+import { RemoteFiles } from "./remote-files.tsx";
 import { ReleaseHistory } from "./release-history.tsx";
 import { Chevron, fileSize } from "./ui.tsx";
 
@@ -160,11 +162,18 @@ function Session({ session, row, disabled, send }: PanelProps & { session: Proce
 function Deployment({
   row,
   rows,
+  files,
   connected,
   state,
   disabled,
   send,
-}: PanelProps & { row: ExplorerRow; rows: ExplorerRow[]; connected: boolean; state: ViewState }) {
+}: PanelProps & {
+  row: ExplorerRow;
+  rows: ExplorerRow[];
+  files?: ExplorerView["files"];
+  connected: boolean;
+  state: ViewState;
+}) {
   const directory = row.directory && (row.directory.startsWith("/") ? "" : "~/") + row.directory;
   return (
     <section className="explorer-deployment" aria-label="Selected project">
@@ -274,6 +283,16 @@ function Deployment({
       {row.target && <div className="explorer-target muted">Configured target · {row.target}</div>}
       {connected && row.member && directory && (
         <>
+          {row.releaseId && (
+            <RemoteFiles
+              key={row.releaseId}
+              projectKey={row.key}
+              directory={directory}
+              files={files}
+              disabled={disabled}
+              send={send}
+            />
+          )}
           <BackgroundService row={row} rows={rows} disabled={disabled} dirty={state.dirty} send={send} />
           <ReleaseHistory row={row} disabled={disabled} dirty={state.dirty} send={send} />
         </>
@@ -537,6 +556,14 @@ export function DeviceExplorer({
         {connected && explorer.monitor && (
           <DeviceMonitor key={ssh.host} monitor={explorer.monitor} send={send} />
         )}
+        {connected && explorer.forwarding && (
+          <PortForwarding
+            key={"ports/" + ssh.host}
+            forwarding={explorer.forwarding}
+            disabled={disabled}
+            send={send}
+          />
+        )}
         {connected && (
           <ServiceGroup explorer={explorer} disabled={disabled} dirty={state.dirty} send={send} />
         )}
@@ -550,6 +577,7 @@ export function DeviceExplorer({
                 key={"project/" + selected.key}
                 row={selected}
                 rows={explorer.rows}
+                files={explorer.files}
                 connected={connected}
                 state={state}
                 disabled={disabled}

@@ -116,6 +116,7 @@ export type Discovery = {
     | "process"
     | "explorer"
     | "service"
+    | "files"
     | "environment"
     | "engine"
     | "deployment"
@@ -397,7 +398,37 @@ export type MonitorView = {
 export type MonitorMessage =
   | { type: "monitor"; action: "pause" | "resume" }
   | { type: "monitor"; action: "interval"; interval: MonitorInterval };
+export type RemoteFileEntryView = { name: string; kind: "file" | "directory"; size: number };
+export type RemoteFilesView = {
+  key: string;
+  root: "current" | "shared";
+  path: string;
+  entries?: RemoteFileEntryView[];
+  exists?: boolean;
+  busy?: "list" | "upload" | "download";
+  progress?: { done: number; total: number };
+  message?: string;
+  error?: string;
+};
+export type RemoteFilesMessage = {
+  type: "remoteFiles";
+  key: string;
+} & (
+  | { action: "list"; root: "current" | "shared"; path: string }
+  | { action: "upload" }
+  | { action: "download"; name: string }
+);
+export type ForwardingView = {
+  ports: { localPort: number; remotePort: number; connections: number; error?: string }[];
+  error?: string;
+  busy?: boolean;
+};
+export type ForwardPortMessage =
+  | { type: "forwardPort"; action: "start"; localPort: number; remotePort: number }
+  | { type: "forwardPort"; action: "stop"; localPort: number };
 export type ExplorerView = {
+  files?: RemoteFilesView;
+  forwarding?: ForwardingView;
   focusDiagnostics?: number;
   orchestration?: OrchestrationView;
   monitor?: MonitorView;
@@ -496,6 +527,8 @@ export type HostMessage =
       state: Pick<ViewState, "revision" | "execution" | "canExecute" | "executionHint" | "ssh">;
     };
 export type ViewMessage =
+  | RemoteFilesMessage
+  | ForwardPortMessage
   | ServiceMessage
   | OrchestrationMessage
   | AcknowledgeAlertMessage

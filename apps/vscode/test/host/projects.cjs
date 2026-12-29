@@ -123,6 +123,17 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
     assert.equal((await preview()).current, true);
     assert.equal(await command("projectDeploy"), undefined);
   }
+  if (expected.echoPort)
+    return require("./remote-files.cjs")({
+      api,
+      command,
+      checks,
+      waitFor,
+      expected,
+      confirm,
+      upstream,
+      published,
+    });
   if (expected.processes)
     return require(
       expected.groupPort ? "./orchestration.cjs" : expected.services ? "./services.cjs" : "./processes.cjs",

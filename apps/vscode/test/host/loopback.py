@@ -1,7 +1,8 @@
 """Run the installed VSIX against an isolated, key-only loopback SSH server.
 
 The server accepts one fixed command and one byte-for-byte expected program,
-never a shell, a generic command, a forwarding request or arbitrary scripts.
+never a shell, a generic command or arbitrary scripts. The remote files test
+also permits one direct-tcpip destination owned by its temporary echo server.
 Only the test harness needs python3-paramiko. No system sshd changes.
 """
 import argparse
@@ -14,6 +15,7 @@ import os
 import shutil
 import signal
 import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -62,8 +64,18 @@ def video_bundle():
         sys.exit(f"Invalid or incomplete JetAnvil package {archive.name}. {hint}")
 
 
+class Echo(socketserver.StreamRequestHandler):
+    def handle(self):
+        with suppress(OSError):
+            self.request.settimeout(12)
+            while block := self.request.recv(65536):
+                self.request.sendall(block)
+
+
 class RestrictedServer(paramiko.ServerInterface):
-    def __init__(self, client_key, command):
+    def __init__(self, client_key, command, echo):
+        self.echo = echo
+        self.direct = False
         self.key = client_key
         self.command = command
         self.started = threading.Event()
@@ -81,6 +93,12 @@ class RestrictedServer(paramiko.ServerInterface):
             return paramiko.OPEN_SUCCEEDED
         return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
+    def check_channel_direct_tcpip_request(self, chanid, origin, destination):
+        if self.echo and destination == self.echo and chanid == 0:
+            self.direct = True
+            return paramiko.OPEN_SUCCEEDED
+        return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+
     def check_channel_exec_request(self, channel, command):
         if command != self.command:
             return False
@@ -88,7 +106,7 @@ class RestrictedServer(paramiko.ServerInterface):
         return True
 
 
-def serve(connection, host_key, client_key, remote, resources, trace, services):
+def serve(connection, host_key, client_key, remote, resources, trace, services, echo):
     bootstrap, command, expected = resources
     def video_event(*fields):
         # The driver checks independent byte counts and hashes. Keep RGB data,
@@ -98,12 +116,26 @@ def serve(connection, host_key, client_key, remote, resources, trace, services):
 
     with paramiko.Transport(connection) as transport:
         transport.add_server_key(host_key)
-        server = RestrictedServer(client_key, command)
+        server = RestrictedServer(client_key, command, echo)
         try:
             transport.start_server(server=server)
         except (EOFError, OSError, paramiko.SSHException):
             return  # a client rejecting the host key never opens a channel
         chan = transport.accept(12)
+        if chan and server.direct:
+            # No destination from the client is passed on to the TCP stack.
+            with chan, socket.create_connection(echo, timeout=10) as peer, suppress(OSError, EOFError):
+                chan.settimeout(12)
+                while chunk := chan.recv(65536):
+                    peer.sendall(chunk)
+                    remaining = len(chunk)
+                    while remaining:
+                        block = peer.recv(remaining)
+                        if not block:
+                            return
+                        chan.sendall(block)
+                        remaining -= len(block)
+            return
         if not chan or not server.started.wait(5):
             return
         with chan, chan.makefile("rb") as stream:
@@ -206,7 +238,7 @@ def key(root, name):
     return paramiko.Ed25519Key.from_private_key_file(str(path))
 
 
-def run_driver(listener, host, client, remote, resources, env, video):
+def run_driver(listener, host, client, remote, resources, env, video, echo=None):
     command = ["node", str(HERE / ("smoke.mjs" if video or "JETANVIL_PROJECT_TEST" in env else "ssh-check.mjs"))]
     if video:
         command.extend(sys.argv[1:])
@@ -220,7 +252,7 @@ def run_driver(listener, host, client, remote, resources, env, video):
             except socket.timeout:
                 continue
             worker = threading.Thread(target=serve, args=(conn, host, client, remote, resources, not video,
-                                                                 "JETANVIL_SERVICE_TEST" in env),
+                                                                 "JETANVIL_SERVICE_TEST" in env, echo),
                                       daemon=True)
             workers = [(sock, thread) for sock, thread in workers if thread.is_alive()]
             workers.append((conn, worker))
@@ -319,10 +351,13 @@ def main():
     parser.add_argument("--projects", nargs="*", metavar="ROOT",
                         help="test two project copies from the VSIX on the loopback host")
     parser.add_argument("--processes", action="store_true", help="exercise interactive PTYs with --projects")
+    parser.add_argument("--remote-files", action="store_true", help="test file transfers and loopback forwarding")
     parser.add_argument("--diagnostics", action="store_true", help="exercise application health and alerts")
     parser.add_argument("--orchestration", action="store_true", help="exercise service health and dependency recovery")
     parser.add_argument("--services", action="store_true", help="test two temporary systemd user units with --projects")
     args = parser.parse_args()
+    if args.remote_files and (args.projects is None or args.processes or args.services):
+        parser.error("--remote-files requires --projects and cannot use process or service tests")
     if args.diagnostics and not args.orchestration:
         parser.error("--diagnostics requires --orchestration")
     if args.orchestration and not args.services:
@@ -378,6 +413,7 @@ Host ja-loopback ja-untrusted
         env.pop("JETANVIL_SERVICE_TEST", None)
         env.pop("JETANVIL_GROUP_PORT", None)
         env.pop("JETANVIL_DIAGNOSTIC_TEST", None)
+        env.pop("JETANVIL_FILE_ECHO", None)
         if args.diagnostics:
             env["JETANVIL_DIAGNOSTIC_TEST"] = "1"
         if args.processes or args.services:
@@ -391,6 +427,16 @@ Host ja-loopback ja-untrusted
             env["JETANVIL_PROCESS_TEST"] = "1"
         if args.projects is not None:
             env["JETANVIL_PROJECT_TEST"] = json.dumps([str(Path(p).resolve(strict=True)) for p in args.projects])
+        if args.remote_files:
+            with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Echo) as echo:
+                env["JETANVIL_FILE_ECHO"] = str(echo.server_address[1])
+                thread = threading.Thread(target=echo.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    return run_driver(listener, host, client, remote, resources, env, False, echo.server_address)
+                finally:
+                    echo.shutdown()
+                    thread.join()
         if args.services:
             signal.signal(signal.SIGTERM, interrupted)
             return run_services(listener, host, client, remote, resources, env, args.orchestration)

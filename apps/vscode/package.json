@@ -2,8 +2,8 @@
   "name": "jetanvil",
   "license": "MIT",
   "displayName": "JetAnvil",
-  "description": "Deploy and debug projects on Jetson over SSH. Orchestrate systemd services, check application health and diagnose failures in Device Explorer.",
-  "version": "0.2.27",
+  "description": "Deploy and debug projects on Jetson over SSH. Manage services, browse remote files, transfer data and forward local ports in Device Explorer.",
+  "version": "0.2.28",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
