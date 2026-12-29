@@ -9,6 +9,7 @@ import type {
   DeploymentRequest,
   DeploymentResult,
   CaptureSource,
+  DeviceSample,
   VideoFrame,
   VideoResult,
   TransferProgress,
@@ -223,7 +224,19 @@ export type ExplorerRow = {
   busy?: boolean;
   error?: string;
 };
+export type MonitorSample = DeviceSample & { at: number };
+export type MonitorInterval = 1 | 2 | 5;
+export type MonitorView = {
+  status: "connecting" | "live" | "paused" | "error";
+  interval: MonitorInterval;
+  samples: MonitorSample[];
+  error?: string;
+};
+export type MonitorMessage =
+  | { type: "monitor"; action: "pause" | "resume" }
+  | { type: "monitor"; action: "interval"; interval: MonitorInterval };
 export type ExplorerView = {
+  monitor?: MonitorView;
   rows: ExplorerRow[];
   selected: string;
   logKey: string;
@@ -312,12 +325,14 @@ export type ViewState = {
   executionHint?: string;
 };
 export type HostMessage =
+  | { type: "monitor"; revision: number; monitor: MonitorView }
   | { type: "state"; state: ViewState }
   | {
       type: "progress";
       state: Pick<ViewState, "revision" | "execution" | "canExecute" | "executionHint" | "ssh">;
     };
 export type ViewMessage =
+  | MonitorMessage
   | ExplorerMessage
   | { type: "ready" }
   | { type: "member" | "profile"; name: string }

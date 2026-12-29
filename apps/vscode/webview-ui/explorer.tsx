@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import type { ExplorerRow, ExplorerView, ProcessView, ViewMessage, ViewState } from "../src/protocol.ts";
 import { DiscoveryControl } from "./device.tsx";
+import { DeviceMonitor } from "./monitor.tsx";
 import { processPhases as phases } from "../src/protocol.ts";
 import { active, phaseTone } from "./project-process.tsx";
 import { Chevron, fileSize } from "./ui.tsx";
@@ -491,6 +492,9 @@ export function DeviceExplorer({
             </div>
           )}
         </div>
+        {connected && explorer.monitor && (
+          <DeviceMonitor key={ssh.host} monitor={explorer.monitor} send={send} />
+        )}
         <div className="explorer-body">
           <div className="explorer-sidebar">
             <ProjectList explorer={explorer} connected={connected} disabled={disabled} send={send} />

@@ -16,6 +16,7 @@ import {
   taskNames,
   type TaskName,
 } from "@jetanvil/core";
+import { DeviceMonitoring } from "./device-monitor.ts";
 import { DeviceExplorer } from "./device-explorer.ts";
 import { parseMessage, isDeviceId, isScenario, isSelection, isTask } from "./bridge.ts";
 import { ArtifactSelection, pickedSource, transferBytes } from "./artifacts.ts";
@@ -46,6 +47,7 @@ import type {
   DeviceId,
   Discovery,
   ExplorerMessage,
+  MonitorMessage,
   EngineOperation,
   DeploymentOperation,
   MediaAction,
@@ -112,6 +114,24 @@ class Workspace {
     },
   );
   private readonly explorer = new DeviceExplorer(this.sessions);
+  private readonly monitoring = new DeviceMonitoring((monitor) => {
+    const state = this.current;
+    const foundation = state?.foundation;
+    if (
+      this.stopped ||
+      !workspace.isTrusted ||
+      !this.panel.visible ||
+      !this.remote.connected ||
+      !state ||
+      state.revision !== this.revision ||
+      state.tab !== "device" ||
+      !foundation?.explorer?.monitor
+    )
+      return;
+    // Keep revisioned task controls and open terminal confirmations valid across ticks.
+    this.current = { ...state, foundation: { ...foundation, explorer: { ...foundation.explorer, monitor } } };
+    this.panel.updateMonitor(this.current, monitor);
+  });
   private readonly artifacts = new ArtifactSelection();
   private readonly engines = new EngineSession();
   private lastHost?: string;
@@ -132,10 +152,11 @@ class Workspace {
         )
           this.cancelProbe();
       },
-      () => {
-        // A hidden Webview must not retain an application output subscription.
-        this.sessions.logs.unfollow();
-        if (this.current?.foundation?.explorer?.output) this.publish(this.current, false);
+      (visible) => {
+        if (!visible) this.sessions.logs.unfollow();
+        const state = this.current;
+        if (state?.foundation?.explorer && state.tab === "device" && state.revision === this.revision)
+          this.publish(state, false);
       },
     );
     this.client = new PreviewClient(context.asAbsolutePath("dist"));
@@ -235,6 +256,7 @@ class Workspace {
     register("deviceExplorer", (arg) => {
       if (arg === undefined) return this.explorerAction({ type: "explorer", action: "open" });
       const intent = parseMessage(arg, this.current?.revision);
+      if (intent?.type === "monitor") return this.monitorAction(intent);
       if (intent?.type === "explorer") return this.explorerAction(intent);
     });
     register("refreshDeviceExplorer", () => this.explorerAction({ type: "explorer", action: "refresh" }));
@@ -323,7 +345,13 @@ class Workspace {
     this.revision++;
     this.cancel();
     this.cancelProbe();
-    await Promise.allSettled([this.pending, this.pendingProbe, this.sessions.close(), this.remote.close()]);
+    await Promise.allSettled([
+      this.pending,
+      this.pendingProbe,
+      this.monitoring.close(),
+      this.sessions.close(),
+      this.remote.close(),
+    ]);
   }
 
   async safe<T>(action: () => T): Promise<Awaited<T> | undefined> {
@@ -448,6 +476,7 @@ class Workspace {
   private invalidate() {
     clearTimeout(this.timer);
     this.explorer.leave();
+    this.monitoring.bind(this.remote.client, false);
     this.delivery = undefined;
     this.artifacts.clear();
     this.engines.clear();
@@ -512,6 +541,11 @@ class Workspace {
         this.candidates.find((d) => d.id === "local")?.architecture,
       );
     }
+    const monitor = this.monitoring.bind(
+      workspace.isTrusted ? this.remote.client : undefined,
+      !!foundation?.explorer && state.tab === "device" && !state.loading && this.panel.visible,
+    );
+    if (foundation?.explorer && monitor) foundation.explorer.monitor = monitor;
     this.current = { ...state, foundation, canExecute, executionHint: hint, discovery, ssh };
     if (updateTree) {
       this.setRemoteCommands(ssh.engine?.actions ?? [], ssh.deployment?.actions ?? []);
@@ -646,6 +680,7 @@ class Workspace {
   }
 
   private async resetConnection() {
+    this.monitoring.bind(undefined, false);
     this.explorer.reset();
     void this.sessions.close();
     this.delivery?.clear();
@@ -754,6 +789,21 @@ class Workspace {
       )
         throw Error("Workspace membership changed. Reopen the workspace before continuing.");
     }
+  }
+
+  private monitorAction(intent: MonitorMessage) {
+    const state = this.current;
+    if (
+      this.stopped ||
+      !workspace.isTrusted ||
+      !this.panel.visible ||
+      !this.remote.connected ||
+      state?.tab !== "device" ||
+      state.revision !== this.revision ||
+      !state.foundation?.explorer?.monitor
+    )
+      return;
+    return this.monitoring.control(intent);
   }
 
   private async refreshExplorer() {
@@ -1800,6 +1850,7 @@ class Workspace {
 
   private receive(m: ViewMessage): unknown {
     if (this.current?.revision !== this.revision) return;
+    if (m.type === "monitor") return this.monitorAction(m);
     if (m.type === "liveInput" && !this.current.foundation) return this.liveInput(m.action);
     if (this.probe && !["tab", "cancelProbe", "showLogs"].includes(m.type)) return;
     if (m.type === "explorer") return this.explorerAction(m);

@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-Version 0.2.20 adds Device Explorer. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
+Version 0.2.21 adds live device monitoring in Device Explorer. Check host load, clocks, temperature and power without running inference. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
 
 ## Choose a workspace
 
@@ -79,6 +79,14 @@ Save your changes and verify the release again. Each project and environment can
 | **Stop** | **JetAnvil: Stop Project** | Stop the selected application or debugger and leave its shell running |
 
 Use **JetAnvil: Manage Remote Sessions** to check PIDs and release IDs across projects. Select a session, then **Show Terminal** or **Stop Session**. Publishing new files does not restart existing sessions. Closing a terminal ends its session. **Disconnect** ends all sessions on the connection. Launch them manually after reconnecting.
+
+## Monitor the SSH host
+
+In a trusted Project v2 folder or workspace, run **JetAnvil: Open Device Explorer** and select **Connect via SSH**. **Device monitoring** starts on a dedicated read-only SSH channel. It works before the first deployment and while applications, shells or debuggers are running. Selecting another project keeps the same host history.
+
+- Review CPU usage, GPU usage, memory, temperature, CPU clock, GPU clock and power. CPU usage needs two samples. Unreadable metrics show **Unavailable**. Check the source below each value. On Orin Nano, `VDD_IN` covers the module. On an x86 workstation with `/usr/bin/nvidia-smi`, `NVIDIA GPU 0` covers one GPU.
+- Choose **Interval** to sample every 1, 2 or 5 seconds. The charts show up to 60 samples. Hover for the range. **Pause** freezes the display and **Resume** starts a fresh series. A failed monitor can be restarted with **Retry**.
+- Collapse the section to keep sampling while you inspect projects. Hiding or leaving Device Explorer closes the monitoring channel. Returning to the page resumes active monitoring. **Disconnect** also ends the applications and terminals managed by this connection.
 
 ## Manage projects in Device Explorer
 

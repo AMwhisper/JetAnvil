@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
 import { parseMessage } from "./bridge.ts";
-import type { HostMessage, ViewMessage, ViewState } from "./protocol.ts";
+import type { HostMessage, MonitorView, ViewMessage, ViewState } from "./protocol.ts";
 
 export class WorkspacePanel {
   private panel?: vscode.WebviewPanel;
@@ -13,7 +13,7 @@ export class WorkspacePanel {
     private readonly extension: vscode.Uri,
     private readonly receive: (message: ViewMessage) => void,
     private readonly closed: () => void,
-    private readonly hidden: () => void,
+    private readonly visibilityChanged: (visible: boolean) => void,
   ) {}
 
   get visible() {
@@ -51,7 +51,7 @@ export class WorkspacePanel {
       } else this.receive(message);
     });
     const visibility = panel.onDidChangeViewState(() => {
-      if (this.panel === panel && !panel.visible) this.hidden();
+      if (this.panel === panel) this.visibilityChanged(panel.visible);
     });
     panel.onDidDispose(() => {
       visibility.dispose();
@@ -61,7 +61,7 @@ export class WorkspacePanel {
         this.flush = undefined;
         this.panel = undefined;
         this.ready = false;
-        this.hidden();
+        this.visibilityChanged(false);
         this.closed();
       }
     });
@@ -76,6 +76,14 @@ export class WorkspacePanel {
 <link rel="stylesheet" href="${url("styles.css")}">
 <script nonce="${nonce}" defer src="${url("main.js")}"></script></head>
 <body><div id="root"></div></body></html>`;
+  }
+
+  /** Send only the bounded device history, never file plans or followed terminal text. */
+  updateMonitor(state: ViewState, monitor: MonitorView) {
+    this.latest = state;
+    if (!this.panel?.visible || !this.ready) return;
+    const message: HostMessage = { type: "monitor", revision: state.revision, monitor };
+    void this.panel.webview.postMessage(message);
   }
 
   update(state: ViewState, full = false) {

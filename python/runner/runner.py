@@ -35,6 +35,7 @@ FORMAT = (r"${Package}\t${Version}\t${Architecture}\t${db:Status-Status}\t"
           r"${db:Status-Eflag}\t${Multi-Arch}\t${Provides}\n")
 DISCOVER = "device.discover"
 INSPECT = "device.inspect"
+DEVICE_SAMPLE = "device.sample"
 STATUS = "workspace.status"
 PREPARE = "workspace.prepare"
 ART_STATUS = "artifact.status"
@@ -73,7 +74,7 @@ VIDEO_METHODS = (VIDEO_START, VIDEO_FRAME, VIDEO_POLL, VIDEO_FINISH, VIDEO_CANCE
 METHODS = [DISCOVER, INSPECT]
 if BUNDLE is not None:
     METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS, *ENGINE_METHODS, *DEPLOY_METHODS, DEPLOY_FRAME,
-                    *VIDEO_METHODS, *PROJECT_METHODS, *PROCESS_METHODS, PROJECT_INSPECT))
+                    *VIDEO_METHODS, *PROJECT_METHODS, *PROCESS_METHODS, PROJECT_INSPECT, DEVICE_SAMPLE))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -108,10 +109,10 @@ def decode(text: str):
     return json.loads(text, object_pairs_hook=unique_keys, parse_constant=invalid_constant)
 
 
-def query(args: list[str], limit: int = 4 * 1024 * 1024) -> str:
-    """Bound both the time and memory used by fixed read-only dpkg queries."""
+def query(args: list[str], limit: int = 4 * 1024 * 1024, timeout: float = 5) -> str:
+    """Bound both the time and memory used by fixed read-only system queries."""
     data = bytearray()
-    end = time.monotonic() + 5
+    end = time.monotonic() + timeout
     with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, cwd="/", env={"LC_ALL": "C"}) as child:
         try:
@@ -2023,6 +2024,123 @@ def telemetry():
     return sample
 
 
+CPU_ROOT = Path("/sys/devices/system/cpu")
+HWMON = Path("/sys/class/hwmon")
+GPU_CLOCK = ("/sys/class/devfreq/17000000.gpu/cur_freq",
+             "/sys/devices/platform/bus@0/17000000.gpu/devfreq/17000000.gpu/cur_freq",
+             "/sys/devices/platform/17000000.gpu/devfreq/17000000.gpu/cur_freq",
+             "/sys/class/devfreq/gpu.0/cur_freq")
+
+
+def cpu_ticks():
+    # user, nice, system, idle, iowait, irq, softirq, steal. Guest times are
+    # already included in user and nice. Only read the aggregate line.
+    try:
+        with open("/proc/stat", "rb") as stream:
+            fields = stream.readline(512).split()
+    except OSError:
+        return None
+    if (len(fields) >= 9 and fields[0] == b"cpu"
+            and all(value.isdigit() and len(value) <= 20 for value in fields[1:9])):
+        return tuple(map(int, fields[1:9]))
+    return None
+
+
+def cpu_usage(previous, current):
+    if previous is None or current is None:
+        return None
+    delta = [new - old for new, old in zip(current, previous)]
+    total = sum(delta)
+    if min(delta) < 0 or not total:
+        return None
+    return round(100 * (total - delta[3] - delta[4]) / total, 2)
+
+
+def sensor_value(path, maximum):
+    raw = optional(str(path))
+    if re.fullmatch(r"[0-9]{1,12}", raw) and int(raw) <= maximum:
+        return int(raw)
+    return None
+
+
+def cpu_clock():
+    frequencies = []
+    with suppress(OSError):
+        for cpu in CPU_ROOT.glob("cpu[0-9]*"):
+            if optional(str(cpu / "online")) not in ("", "1"):
+                continue
+            for field in ("scaling_cur_freq", "cpuinfo_cur_freq"):
+                khz = sensor_value(cpu / "cpufreq" / field, 20_000_000)
+                if khz:
+                    frequencies.append(khz)
+                    break
+    return round(sum(frequencies) / len(frequencies) / 1000, 3) if frequencies else None
+
+
+def module_power():
+    # On Orin Nano and NX only VDD_IN covers the whole module. Never add the
+    # component rails or assume a particular hwmon number or channel order.
+    with suppress(OSError):
+        for device in HWMON.glob("hwmon[0-9]*"):
+            if optional(str(device / "name")) != "ina3221":
+                continue
+            for channel in range(1, 4):
+                if optional(str(device / f"power{channel}_label")) == "VDD_IN":
+                    microwatts = sensor_value(device / f"power{channel}_input", 1_000_000_000)
+                    if microwatts is not None:
+                        return microwatts / 1_000_000
+                if optional(str(device / f"in{channel}_label")) == "VDD_IN":
+                    mv = sensor_value(device / f"in{channel}_input", 100_000)
+                    ma = sensor_value(device / f"curr{channel}_input", 100_000)
+                    if mv and ma is not None and mv * ma <= 1_000_000_000:
+                        return mv * ma / 1_000_000
+    return None
+
+
+def workstation_gpu(sample):
+    """Read one discrete GPU. Board power is distinct from Jetson module power."""
+    try:
+        raw = query(["/usr/bin/nvidia-smi", "-i", "0",
+                     "--query-gpu=utilization.gpu,clocks.current.graphics,temperature.gpu,power.draw",
+                     "--format=csv,noheader,nounits"], limit=512, timeout=0.75)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return
+    rows = raw.splitlines()
+    if len(rows) != 1 or len(fields := rows[0].split(",")) != 4:
+        return
+    for field, name, low, high in zip(fields, ("gpuPercent", "gpuMHz", "temperatureC", "powerW"),
+                                     (0, 0, -100, 0), (100, 20_000, 250, 1000)):
+        value = field.strip()
+        if (sample[name] is None and re.fullmatch(r"-?[0-9]{1,6}(?:\.[0-9]{1,9})?", value)
+                and low <= float(value) <= high):
+            sample[name] = float(value)
+            if name == "temperatureC":
+                sample["sensor"] = "NVIDIA GPU 0"
+            elif name == "powerW":
+                sample["powerSource"] = "NVIDIA GPU 0"
+            else:
+                sample["gpuSource"] = "NVIDIA GPU 0"
+
+
+def device_sample(previous):
+    current = cpu_ticks()
+    sample = telemetry()
+    sample.update(cpuPercent=cpu_usage(previous, current), cpuMHz=cpu_clock(), gpuMHz=None,
+                  powerW=module_power(), powerSource=None, gpuSource=None)
+    if sample["powerW"] is not None:
+        sample["powerSource"] = "VDD_IN"
+    for path in GPU_CLOCK:
+        hz = sensor_value(path, 20_000_000_000)
+        if hz is not None:
+            sample["gpuMHz"] = hz / 1_000_000
+            break
+    if sample["gpuPercent"] is not None or sample["gpuMHz"] is not None:
+        sample["gpuSource"] = "Tegra"
+    elif os.uname().machine in ("x86_64", "i686"):
+        workstation_gpu(sample)
+    return sample, current
+
+
 class VideoProcess:
     """One persistent trusted app. Multiplex all three pipes to avoid blocking cancellation."""
 
@@ -2738,6 +2856,7 @@ class TerminalProcess:
 
 class Session:
     initialized = False
+    previous_ticks = None
     process = None
     process_used = False
     transfer = None
@@ -2911,7 +3030,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.20",
+            return packet(rid, result={"protocolVersion": 1, "runnerVersion": "0.2.21",
                                        "capabilities": METHODS})
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
@@ -2926,6 +3045,13 @@ class Session:
                 return packet(rid, code=-32018, message="Invalid runtime, terminal or process session.")
         if self.process_used:
             return packet(rid, code=-32017, message="This connection is dedicated to a process.")
+        if method == DEVICE_SAMPLE:
+            if request.get("params") != {}:
+                return packet(rid, code=-32602, message="Device sampling takes no parameters.")
+            if self.transfer is not None or self.job is not None or self.frame is not None:
+                return packet(rid, code=-32015, message="Another operation is active.")
+            result, self.previous_ticks = device_sample(self.previous_ticks)
+            return packet(rid, result=result)
         if method == PROJECT_INSPECT:
             if self.transfer is not None or self.job is not None or self.frame is not None:
                 return packet(rid, code=-32015, message="Another operation is active.")

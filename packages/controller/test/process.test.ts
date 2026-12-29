@@ -366,6 +366,25 @@ it("inspects independent releases, detects another PTY and preserves it when the
   await expect(connection.inspectProject(first)).resolves.toEqual({ ...one, busy: false });
 });
 
+it("samples a real Runner while a PTY and a project transfer use their own channels", async () => {
+  const { connection, deploy, transport, sources } = await deployed();
+  const app = await connection.startProcess(await deploy(first), vi.fn());
+  const signal = new AbortController().signal;
+  const preview = await transport.preview(second, sources, signal);
+  const monitor = await connection.openMonitor();
+  expect((await monitor.sample()).cpuPercent).toBeNull();
+  const transfer = transport.sync(second, sources, preview, signal);
+  const reading = monitor.sample();
+  expect((await transfer).current).toBe(true);
+  await expect(reading).resolves.toHaveProperty("memoryTotalMiB");
+  const interrupted = expect(monitor.sample()).rejects.toMatchObject({ name: "AbortError" });
+  await monitor.close();
+  await interrupted;
+  expect(connection.connected).toBe(true);
+  app.write("still running\r");
+  await expect(app.done).resolves.toEqual({ status: "exited", exitCode: 7 });
+});
+
 it("controls two independent PTYs, restarts one project and keeps the parent available", async () => {
   const { connection, deploy } = await deployed();
   const a = await deploy(first);

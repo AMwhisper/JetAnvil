@@ -31,6 +31,7 @@ import {
   type RemoteProcessRequest,
   type RemoteProcess,
 } from "./process.ts";
+import { deviceSample, type DeviceMonitor } from "./telemetry.ts";
 import type { DeviceCandidate } from "./runner.ts";
 import { engineJob, type EngineRequest } from "./engine.ts";
 import { deploymentJob, type DeploymentRequest } from "./deployment.ts";
@@ -63,6 +64,7 @@ type Method =
   | "initialize"
   | "device.discover"
   | "device.inspect"
+  | "device.sample"
   | "project.inspect"
   | (typeof artifactMethods)[number]
   | JobMethod;
@@ -233,6 +235,7 @@ function handshake(value: unknown) {
   return {
     projects: projectMethods.every((method) => methods.includes(method)),
     inspection: methods.includes("project.inspect"),
+    monitoring: methods.includes("device.sample"),
     processes: processMethods.every((method) => methods.includes(method)),
   };
 }
@@ -338,6 +341,8 @@ export class SSHConnection {
   #job?: JobKind | "project";
   #projects = false;
   #inspection = false;
+  #monitoring = false;
+  #monitor?: DeviceMonitor;
   #processes = false;
   #terminal = false;
   readonly #sessions = new Map<string, () => Promise<void>>();
@@ -373,6 +378,7 @@ export class SSHConnection {
     const capabilities = await this.#request("initialize", { protocolVersion: 1 }, handshake, signal);
     this.#projects = capabilities.projects;
     this.#inspection = capabilities.inspection;
+    this.#monitoring = capabilities.monitoring;
     this.#processes = capabilities.projects && capabilities.processes;
     if (this.#error || child.exitCode !== null)
       throw this.#error ?? new Error("SSH Runner closed during initialization.");
@@ -395,6 +401,60 @@ export class SSHConnection {
       },
       signal,
     );
+  }
+
+  /** Keep the CPU counter baseline on a dedicated Runner across samples. The
+   * control channel stays free for deployments, and aborting a sensor read
+   * can never interrupt a terminal or cancel a project transaction. */
+  async openMonitor(signal?: AbortSignal): Promise<DeviceMonitor> {
+    if (!this.connected) throw new Error("Connect to the SSH host first.");
+    if (!this.#monitoring) throw new Error("SSH Runner lacks device monitoring support.");
+    if (signal?.aborted) throw canceled();
+    if (this.#monitor) throw new Error("A device monitor is already active.");
+
+    const lifetime = new AbortController();
+    const channel = new SSHConnection(this.#directory, this.#profile, () => void close());
+    let pending = false;
+    let closing: Promise<void> | undefined;
+    const close = () => {
+      if (!closing) {
+        signal?.removeEventListener("abort", close);
+        lifetime.abort();
+        closing = channel.close().finally(() => {
+          this.#monitor = undefined;
+        });
+      }
+      return closing;
+    };
+    const monitor: DeviceMonitor = {
+      close,
+      sample: async () => {
+        if (closing) throw new Error("Device monitor is closed.");
+        if (pending) throw new Error("A device sample is already in progress.");
+        pending = true;
+        try {
+          const value = await channel.#request("device.sample", {}, deviceSample, lifetime.signal);
+          if (lifetime.signal.aborted) throw canceled();
+          return value;
+        } catch (error) {
+          await close();
+          throw error;
+        } finally {
+          pending = false;
+        }
+      },
+    };
+    this.#monitor = monitor;
+    signal?.addEventListener("abort", close, { once: true });
+    try {
+      await channel.connect(lifetime.signal);
+      if (lifetime.signal.aborted) throw canceled();
+      if (!channel.#monitoring) throw new Error("Dedicated SSH Runner lacks device monitoring support.");
+      return monitor;
+    } catch (error) {
+      await close();
+      throw error;
+    }
   }
 
   async workspace(
@@ -545,7 +605,9 @@ export class SSHConnection {
   }
 
   #stopSessions() {
-    return Promise.all([...this.#sessions.values()].map((stop) => stop()));
+    const pending = [...this.#sessions.values()].map((stop) => stop());
+    if (this.#monitor) pending.push(this.#monitor.close());
+    return Promise.all(pending);
   }
 
   executeEngine(input: EngineRequest, signal: AbortSignal, onLog?: (log: JobLog) => void) {
@@ -669,7 +731,9 @@ export class SSHConnection {
               "process.start",
             ].includes(entry.method)
           ? 15 * 60_000
-          : 60_000,
+          : entry.method === "device.sample"
+            ? 8_000
+            : 60_000,
     );
     const off = entry.cleanup;
     entry.cleanup = () => {

@@ -146,6 +146,9 @@ try {
     "telemetry.telemetryLevel": "off",
     "update.mode": "none",
     "workbench.startupEditor": "none",
+    // The isolated project driver accepts regular Quick Picks. Keep them open
+    // if the desktop gives focus back to a different window during a long test.
+    ...(projects && { "workbench.quickOpen.closeOnFocusLost": false }),
     "workbench.enableExperiments": false,
     ...(video
       ? { "window.title": live ? "JetAnvil · Local live stream" : "JetAnvil · Local video demo" }

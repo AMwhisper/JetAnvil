@@ -16,6 +16,7 @@ import {
 } from "./deployment.ts";
 import { cancelJob, digest, fields, id, jobUpdate, startJob, type Request } from "./jobs.ts";
 import type { EngineLog } from "./engine.ts";
+import { bounded, videoTelemetry, type VideoTelemetry } from "./telemetry.ts";
 import type { SSHConnection } from "./ssh.ts";
 
 export type VideoRequest = Pick<
@@ -26,14 +27,6 @@ export type VideoRequest = Pick<
   videoSha256: string;
   /** Live runs use a random 32-byte stream ID for videoSha256. Verification never reopens a source. */
   capture?: CaptureSource;
-};
-
-export type VideoTelemetry = {
-  gpuPercent: number | null;
-  memoryUsedMiB: number | null;
-  memoryTotalMiB: number | null;
-  temperatureC: number | null;
-  sensor: string | null;
 };
 
 export type VideoFrame = {
@@ -100,34 +93,6 @@ function parameters(input: VideoRequest, frames: AsyncIterable<Uint8Array> | und
   return "capture" in input ? { ...request, capture: validateCaptureSource(capture) } : request;
 }
 
-function bounded(value: unknown, lower: number, upper: number): value is number {
-  return typeof value === "number" && Number.isFinite(value) && lower <= value && value <= upper;
-}
-
-function telemetry(value: unknown): VideoTelemetry {
-  if (!fields(value, ["gpuPercent", "memoryUsedMiB", "memoryTotalMiB", "temperatureC", "sensor"]))
-    throw new Error("Invalid video telemetry.");
-  const { gpuPercent, memoryUsedMiB, memoryTotalMiB, temperatureC, sensor } = value;
-  if (gpuPercent !== null && !bounded(gpuPercent, 0, 100)) throw new Error("Invalid video GPU utilization.");
-  if (
-    !(memoryUsedMiB === null && memoryTotalMiB === null) &&
-    (!bounded(memoryTotalMiB, 1, 2 ** 31 - 1) ||
-      !Number.isInteger(memoryTotalMiB) ||
-      !bounded(memoryUsedMiB, 0, memoryTotalMiB) ||
-      !Number.isInteger(memoryUsedMiB))
-  )
-    throw new Error("Invalid video memory telemetry.");
-  if (
-    !(temperatureC === null && sensor === null) &&
-    (!bounded(temperatureC, -100, 250) ||
-      typeof sensor !== "string" ||
-      !sensor.trim() ||
-      !/^[A-Za-z0-9_. -]{1,64}$/.test(sensor))
-  )
-    throw new Error("Invalid video temperature sensor.");
-  return { gpuPercent, memoryUsedMiB, memoryTotalMiB, temperatureC, sensor };
-}
-
 function decodeFrame(value: unknown, index: number, expected: string | Counters): VideoFrame {
   if (
     !fields(value, ["index", "imageSha256", "latencyMs", "boxes", "telemetry", "live"]) ||
@@ -145,7 +110,7 @@ function decodeFrame(value: unknown, index: number, expected: string | Counters)
     imageSha256: value.imageSha256,
     latencyMs: value.latencyMs,
     boxes: value.boxes.map((box) => detection(box, 1)),
-    telemetry: telemetry(value.telemetry),
+    telemetry: videoTelemetry(value.telemetry),
   };
   if (typeof expected !== "string") frame.live = decodeLive(value.live, frame.imageSha256, expected);
   return frame;

@@ -20,13 +20,8 @@ export {
   type DetectionBox,
   type InferenceSummary,
 } from "./deployment.ts";
-export {
-  executeVideo,
-  type VideoRequest,
-  type VideoResult,
-  type VideoFrame,
-  type VideoTelemetry,
-} from "./video.ts";
+export { executeVideo, type VideoRequest, type VideoResult, type VideoFrame } from "./video.ts";
+export type { DeviceMonitor, DeviceSample, VideoTelemetry } from "./telemetry.ts";
 export { validateCaptureSource, type CaptureSource } from "./capture.ts";
 export {
   ProjectTransport,

@@ -4,9 +4,9 @@
 
 **JetAnvil is an open-source remote development platform for NVIDIA Jetson.** From VS Code on an Ubuntu workstation, inspect device dependencies, deploy changed files over SSH and run or debug multiple projects in separate terminals. Python scripts and prebuilt programs can run without an AI model.
 
-**Current release · VS Code extension 0.2.20 · P2.20 Device Explorer & Multi-Project Management**
+**Current release · VS Code extension 0.2.21 · P2.21 Device Monitoring**
 
-[Offline installation](#try-the-vs-code-extension-offline) · [Device Explorer](#manage-projects-in-device-explorer) · [General software projects](#plan-a-project-without-an-ai-model) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
+[Offline installation](#try-the-vs-code-extension-offline) · [Device monitoring](#monitor-device-load-and-power) · [Device Explorer](#manage-projects-in-device-explorer) · [General software projects](#plan-a-project-without-an-ai-model) · [Roadmap](#roadmap) · [Tests](#run-the-tests) · [Documentation](#documentation)
 
 ## Choose an example
 
@@ -21,12 +21,13 @@
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in P2.20 |
+| Goal | Available in P2.21 |
 | --- | --- |
 | Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
 | Check a workspace | Select project environments by profile and verify UUIDs, interface bindings, target constraints and file selections |
 | Publish project files | Give each project and environment a dedicated directory, compare files by SHA-256 and upload only changed content. After verification, switch that directory’s `current` link |
 | Manage projects on one device | Compare deployed and running releases in **Device Explorer**, inspect PIDs and logs, and switch between application, debugger and Bash terminals |
+| Monitor a device | Track CPU and GPU usage, memory, temperature, CPU and GPU clocks and power across the last 60 samples, even when no application or inference task is running |
 | Manage remote processes | Open Bash, run Python scripts or executables, debug Python with `pdb`, check PIDs and release IDs, and stop or restart each project and environment separately |
 | Assess dependency conflicts | Compare numeric Python version constraints and review isolation suggestions. The CLI can create and verify locks for native ARM64 Debian dependencies that the Registry resolver can fully resolve |
 | Inspect a device | Read JetPack, L4T, installed packages and runtime library evidence on the workspace host or over SSH |
@@ -89,8 +90,8 @@ Projects that declare only capabilities support configuration checks and depende
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. To build from source, use Node.js 24 or 26 and run `npm ci` and `npm run vsix` from the repository root. Git does not include the generated `dist/` directory. If you already have the VSIX, use **Extensions → … → Install from VSIX…** or verify and install it from the command line.
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.20.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.20.vsix
+(cd dist && sha256sum -c jetanvil-0.2.21.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.21.vsix
 ```
 
 ### Run and debug projects in VS Code terminals
@@ -102,6 +103,17 @@ code --install-extension ./dist/jetanvil-0.2.20.vsix
 5. Press Enter in the `counter` terminal to increment the count. Choose **Restart** and check that the count resets to zero. Switch back to `clock`, choose **Show terminal** and press Enter. Its uptime should have kept increasing. Type `q` to exit either program.
 
 **Try a breakpoint.** Return to `counter`, choose **Stop**, then **Preview changes** to verify the release. Select **Debug**. At successive `(Pdb)` prompts, enter `break 7`, `continue` and `p count`. Expect `0`. Enter `continue` again and press Enter at the application prompt. At the next breakpoint, `p count` should print `1`. Use `quit` to leave the debugger. See [remote terminals and process management](docs/vscode/processes.md).
+
+### Monitor device load and power
+
+In a trusted Project v2 folder or workspace, select **Target → Device Explorer → Connect via SSH**. **Device monitoring** starts automatically. No deployment, model or inference job is required. All projects on the host share the same readings. You can select a different project or pin its logs while sampling continues.
+
+![Device Explorer showing live CPU, GPU, memory, temperature, clocks and GPU power on Ubuntu](docs/vscode/images/device-monitoring.png)
+
+This view uses measurements from the Ubuntu loopback SSH test. The **Power** source `NVIDIA GPU 0` identifies the first discrete GPU. On Orin Nano, `VDD_IN` measures module input power. Unreadable metrics show **Unavailable**.
+
+- Sampling starts at one second. Choose 1, 2 or 5 seconds under **Interval**. CPU usage appears with the second sample. Hover over a chart for its sample count, minimum and maximum.
+- **Pause** freezes readings. **Resume** starts a fresh series. Hiding Device Explorer stops sampling. Returning to it resumes a previously active monitor. Application terminals keep running in both cases. See the [device monitoring guide](docs/vscode/monitoring.md).
 
 ### Manage projects in Device Explorer
 
@@ -214,7 +226,6 @@ Select **Change input → Release packages installed** and choose **Run + Verify
 | Package management | Expand package source coverage, create isolated environments and apply approved installs and upgrades |
 | Remote development and debugging | Browse remote files, attach a debugger and access remote desktops or web applications |
 | Deployment and operations | Manage background services that stay up after SSH disconnects and roll back releases |
-| Independent monitoring | Track CPU and GPU activity, clock rates, memory, temperature and power without an inference job, where the device supports them |
 | AI tools | Support more model formats and runtimes, with optional model inspection, inference checks and result viewers |
 
 ## Architecture
@@ -338,7 +349,7 @@ Use an Ubuntu graphical session with desktop VS Code, the OpenSSH client and `py
 
 | Command | What it checks |
 | --- | --- |
-| `npm run vscode:processes` | Concurrent projects, Device Explorer release comparison, pinned and isolated logs, remote file changes, independent terminals and restarts, Python breakpoints, stepping, cleanup and reconnect |
+| `npm run vscode:processes` | Concurrent projects, live and idle host monitoring, pause and resume, Device Explorer release comparison, pinned and isolated logs, remote file changes, independent terminals and restarts, Python breakpoints, stepping, cleanup and reconnect |
 | `npm run vscode:projects` | Managed and custom directories, incremental publishing, digest verification and reconnects |
 | `npm run vscode:ssh-smoke` | SSH host key checks, device discovery, simulated v1 builds and inference, and workspace regression tests |
 
@@ -373,6 +384,7 @@ Start with the [VS Code user guide](apps/vscode/README.md) in English. Most desi
 | [P2.18 multi-file project deployment](docs/vscode/projects.md) | Incremental SSH sync, custom directories and independent releases for each project and environment |
 | [P2.19 remote terminals and processes](docs/vscode/processes.md) | Project terminals, start, stop, manual restart, Python debugging and multi-project loopback tests |
 | [P2.20 Device Explorer](docs/vscode/explorer.md) | Manage projects on one host, check integrity and running releases, pin logs and switch terminals |
+| [P2.21 device monitoring](docs/vscode/monitoring.md) | Dedicated SSH sampling, sensor sources, trends, pause and resume, Ubuntu and Jetson checks |
 | [Shared fixtures](fixtures/registry/README.md) | Original excerpts, synthetic records and negative cases |
 | [Python migration](python/registry/src/jetanvil_registry/migration) · [TypeScript contracts](packages/contracts) | Generation and validation from source bytes, cross-language snapshot identity checks |
 

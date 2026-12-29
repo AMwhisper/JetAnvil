@@ -646,3 +646,49 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
   .explorer-list button { padding-block: 5px; }
   .explorer-lines > div { display: block; }
 }
+
+/* Host readings stay above both project panes, including pinned logs. */
+.device-monitor { border-bottom: 1px solid var(--line); padding: 8px var(--inset); }
+.device-monitor .controls:first-child { font-size: 1em; }
+.device-monitor h3 button { padding-inline: 0 4px; }
+.device-monitor button[aria-expanded=true] .chevron { transform: rotate(90deg); }
+.device-monitor p { margin: 6px 0; }
+.device-monitor time, .device-monitor .status, .monitor-readings dt { font-size: .93em; }
+.device-monitor select { margin-inline-start: 4px; padding-block: 2px; }
+.monitor-readings {
+  display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 6px 0;
+  margin-block: 7px 4px; line-height: 1.4;
+}
+.monitor-readings > div {
+  min-width: 0; display: grid; grid-template-rows: auto auto 1.3em 27px;
+  grid-template-columns: minmax(0,1fr); padding-inline: clamp(7px,1.2vw,16px);
+}
+.monitor-readings > div + div { border-inline-start: 1px solid var(--line); }
+.monitor-readings > div:first-child { padding-inline-start: 0; }
+.monitor-readings > div:last-child { padding-inline-end: 0; }
+.monitor-readings dd:first-of-type { font-size: 1.1em; font-weight: 600; margin-block: 2px; }
+.monitor-readings dd:first-of-type.muted { font-size: 1em; font-weight: 400; }
+.monitor-source { font-size: .87em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.monitor-cpu { --series: var(--link); }
+.monitor-gpu { --series: var(--reuse); }
+.monitor-memory { --series: var(--vscode-charts-purple,var(--link)); }
+.monitor-thermal { --series: var(--warn); }
+.monitor-power { --series: var(--vscode-charts-orange,var(--warn)); }
+.monitor-history { grid-row: 4; color: var(--series); width: 100%; height: 100%; stroke-width: 1.6; }
+@media (max-width: 860px) {
+  .monitor-readings { grid-template-columns: 1fr; gap: 3px; }
+  .monitor-readings > div {
+    align-items: center; padding-inline: 0;
+    grid-template-columns: minmax(0,1fr) minmax(0,1.15fr) minmax(0,1.2fr) minmax(0,1.6fr);
+    grid-template-rows: minmax(26px,auto); gap: 0 6px;
+  }
+  .monitor-readings > div + div { border: none; }
+  .monitor-history { grid-row: 1; grid-column: 4; height: 26px; }
+}
+@media (max-width: 475px) {
+  .monitor-readings > div { grid-template-columns: 1fr 1.1fr 1fr; grid-template-rows: auto auto; }
+  .monitor-readings dt { grid-column: 1; grid-row: 1/3; }
+  .monitor-source { grid-column: 2; grid-row: 2; }
+  .monitor-history { grid-column: 3; grid-row: 1/3; }
+  .monitor-readings dd:first-of-type { margin-block: 0; }
+}

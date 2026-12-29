@@ -2,8 +2,8 @@
   "name": "jetanvil",
   "license": "MIT",
   "displayName": "JetAnvil",
-  "description": "Manage projects on a Jetson over SSH. Inspect deployed and running releases, view project logs and open independent terminals.",
-  "version": "0.2.20",
+  "description": "Deploy and debug projects on Jetson over SSH. Monitor device usage, clocks, temperature and power in Device Explorer.",
+  "version": "0.2.21",
   "private": true,
   "publisher": "jetanvil",
   "engines": {

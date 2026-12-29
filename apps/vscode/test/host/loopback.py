@@ -152,6 +152,10 @@ def serve(connection, host_key, client_key, remote, resources, trace):
                             frame.update(block)
                             with (remote.parent / "frames").open("a") as record:
                                 record.write(f"{params['offset']} {len(block)} {frame.hexdigest()}\n")
+                        if method == "device.sample":
+                            # Count requests and distinguish Runner lifetimes without storing readings.
+                            with (remote.parent / "monitor-wire").open("a") as record:
+                                record.write(f"{process.pid}\n")
                         if method == "project.chunk":
                             size = len(base64.b64decode(params["data"], validate=True))
                             with (remote.parent / "project-wire").open("a") as record:
@@ -281,7 +285,7 @@ def main():
         remote = root / "remote-home"
         remote.mkdir(mode=0o700)
         if not args.video:
-            for name in ("chunks", "frames", "video-wire", "project-wire"):
+            for name in ("chunks", "frames", "video-wire", "project-wire", "monitor-wire"):
                 (root / name).touch()
         host, client = key(root, "host"), key(root, "client")
         listener.bind(("127.0.0.1", 0))

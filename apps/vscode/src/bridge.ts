@@ -52,6 +52,13 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
     case "execute":
     case "showLogs":
       return { type };
+    case "monitor": {
+      const { action, interval } = raw as Record<string, unknown>;
+      if (action === "pause" || action === "resume") return { type, action };
+      if (action === "interval" && (interval === 1 || interval === 2 || interval === 5))
+        return { type, action, interval };
+      break;
+    }
     case "explorer": {
       const { action, key } = raw as Record<string, unknown>;
       if (action === "open" || action === "back" || action === "refresh") return { type, action };

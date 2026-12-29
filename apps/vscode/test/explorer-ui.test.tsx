@@ -1,6 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import type { ExplorerRow, ExplorerView, FoundationView, ViewState } from "../src/protocol.ts";
+import type {
+  ExplorerRow,
+  ExplorerView,
+  FoundationView,
+  MonitorSample,
+  MonitorView,
+  ViewState,
+} from "../src/protocol.ts";
 import { Workspace } from "../webview-ui/workspace.tsx";
 
 const first: ExplorerRow = {
@@ -206,4 +213,143 @@ it("escapes application output, events and names, and requires a matching log so
   expect(render({ logKey: "removed", output: ["private"], events: ["private"] })).not.toMatch(
     /private|Project logs/,
   );
+});
+
+function sample(seconds: number, patch: Partial<MonitorSample> = {}): MonitorSample {
+  return {
+    at: Date.parse("2026-04-16T12:07:00Z") + seconds * 1000,
+    cpuPercent: 13.2,
+    gpuPercent: 0,
+    gpuSource: "Tegra",
+    memoryUsedMiB: 2574,
+    memoryTotalMiB: 7550,
+    temperatureC: 51,
+    sensor: "gpu-thermal",
+    cpuMHz: 1400,
+    gpuMHz: 612,
+    powerW: 8.6,
+    powerSource: "VDD_IN",
+    ...patch,
+  };
+}
+const monitor: MonitorView = {
+  status: "live",
+  interval: 2,
+  samples: [sample(0), sample(2), sample(4)],
+};
+
+it("shows one device monitor for all projects, distinct from the pinned source, even during release checks", () => {
+  const html = render(
+    { monitor, selected: second.key, pinned: true },
+    { discovery: { allowed: true, devices: [], busy: "explorer" } },
+  );
+  expect(html.match(/class="device-monitor"/g)).toHaveLength(1);
+  expect(html.match(/class="monitor-history"/g)).toHaveLength(7);
+  for (const text of [
+    "Device monitoring",
+    "Live",
+    "12:07:04 UTC",
+    "CPU usage",
+    "13.2%",
+    "GPU usage",
+    "0.0%",
+    "Tegra",
+    "Memory",
+    "2574 MiB",
+    "of 7550 MiB",
+    "Temperature",
+    "51.0 °C",
+    "gpu-thermal",
+    "CPU clock",
+    "1400 MHz",
+    "Core average",
+    "GPU clock",
+    "612 MHz",
+    "Power",
+    "8.60 W",
+    "VDD_IN",
+    "Checking project releases",
+  ])
+    expect(html).toContain(text);
+  expect(html).toMatch(/Pinned to.*Clock.*PID 145/);
+  expect(html).toMatch(/aria-expanded="true"/);
+  expect(html).toMatch(/<button class="secondary">Pause<\/button>/);
+  expect(html).toMatch(/<option value="2" selected="">2 s/);
+  expect(html).not.toMatch(/Unavailable|NaN|Infinity/);
+});
+
+it("keeps a host's metrics out of disconnected, untrusted, unsupported and project views", () => {
+  for (const html of [
+    render(),
+    render({ monitor }, { ssh: { connected: false, host: "former-host" } }),
+    render({ monitor }, { discovery: { allowed: false, devices: [] } }),
+    render({ monitor }, { tab: "plan" }),
+  ])
+    expect(html).not.toMatch(/Device monitoring|VDD_IN|Sampling interval/);
+  const empty = render({ monitor, rows: [] });
+  expect(empty).toContain("VDD_IN");
+  expect(empty).toContain("No projects");
+});
+
+it("distinguishes warming CPU counters, absent sensors and zero readings", () => {
+  const missing = sample(1, {
+    cpuPercent: null,
+    gpuPercent: null,
+    gpuMHz: null,
+    gpuSource: null,
+    powerW: null,
+    powerSource: null,
+    temperatureC: null,
+    sensor: null,
+  });
+  const first = render({ monitor: { ...monitor, samples: [missing] } });
+  expect(first).toContain("Warming up");
+  expect(first.match(/Unavailable/g)).toHaveLength(4);
+  const live = render({ monitor: { ...monitor, samples: [sample(0), missing] } });
+  expect(live.match(/Unavailable/g)).toHaveLength(5);
+  expect(live).not.toMatch(/Warming up|0\.0%|VDD_IN|gpu-thermal|Tegra|NaN|undefined/);
+  expect(live.match(/class="monitor-history"/g)).toHaveLength(2);
+});
+
+it("uses actual timestamps after cadence changes and leaves gaps at missing readings", () => {
+  const samples = [sample(0), sample(5), sample(6, { cpuPercent: null }), sample(7), sample(8)];
+  const html = render({ monitor: { ...monitor, interval: 1, samples } });
+  const cpu = html.split('class="monitor-cpu"')[1]!.split("</svg>")[0]!;
+  expect(cpu).toMatch(/M20\.00 [\d.]+h0L70\.00 [\d.]+M90\.00 [\d.]+h0L100\.00 /);
+  const delayed = render({ monitor: { ...monitor, samples: [sample(0), sample(12)] } });
+  expect(delayed).toMatch(/M0\.00 [\d.]+h0M100\.00 /);
+});
+
+it("starts a fresh series when changing power domains, thermal zones or GPU sources", () => {
+  const pc = {
+    powerSource: "NVIDIA GPU 0",
+    gpuSource: "NVIDIA GPU 0",
+    powerW: 250,
+    sensor: "x86_pkg_temp",
+  } as const;
+  const html = render({ monitor: { ...monitor, samples: [sample(0), sample(2, pc)] } });
+  expect(html.match(/class="monitor-history"/g)).toHaveLength(3);
+  expect(html).toContain("x86_pkg_temp");
+  expect(html).toContain("NVIDIA GPU 0");
+  expect(html).not.toMatch(/VDD_IN|Tegra|gpu-thermal/);
+  const later = render({
+    monitor: { ...monitor, samples: [sample(0), sample(2, pc), sample(4, { ...pc, powerW: 270 })] },
+  });
+  expect(later).toContain("Power · 2 readings · Min 250.00 W · Max 270.00 W");
+});
+
+it("keeps monitor lifecycle controls independent of release actions and marks stale values", () => {
+  const connecting = render({ monitor: { ...monitor, status: "connecting", samples: [] } });
+  expect(connecting).toContain("Waiting for the first sample");
+  expect(connecting).toContain("Pause");
+  expect(connecting).not.toContain("Unavailable");
+  const paused = render({ monitor: { ...monitor, status: "paused" } });
+  expect(paused).toContain("Paused");
+  expect(paused).toContain("Last sample · 12:07:04 UTC");
+  expect(paused).toContain("Resume");
+  const error = render({ monitor: { ...monitor, status: "error", error: "Failed <bad host>" } });
+  expect(error).toContain("Failed &lt;bad host&gt;");
+  expect(error).toContain("Retry");
+  expect(error).toContain("Last sample · 12:07:04 UTC");
+  expect(error).toContain("Show terminal");
 });

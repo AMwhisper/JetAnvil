@@ -1,7 +1,7 @@
 // Validate the installed VSIX through the public commands and actual VS Code pseudoterminals.
 const assert = require("node:assert/strict");
 const { existsSync, readFileSync, realpathSync, unlinkSync, writeFileSync } = require("node:fs");
-const { join } = require("node:path");
+const { dirname, join } = require("node:path");
 const vscode = require("vscode");
 
 module.exports = async function processes({
@@ -54,8 +54,21 @@ module.exports = async function processes({
       key + " " + name,
     );
   async function launch(action, mode) {
+    const revision = api.getState().revision;
     const session = await confirm(action);
-    assert.equal(session?.status, "running", JSON.stringify(current().process));
+    assert.equal(
+      session?.status,
+      "running",
+      JSON.stringify({
+        action,
+        before: revision,
+        after: api.getState().revision,
+        focused: vscode.window.state.focused,
+        app: app()?.status,
+        shell: current().process.shell?.status,
+        error: current().process.error ?? current().delivery.error,
+      }),
+    );
     assert.equal(session.mode, mode);
     assert.equal(session.releaseId, current().delivery.plan.previous);
     const term = await terminal(current().alias, mode);
@@ -92,7 +105,53 @@ module.exports = async function processes({
     assert(explorer().architecture);
     assert.equal(explorer().error, undefined);
   };
+  const monitoring = () => explorer().monitor;
+  const monitor = (action, interval, revision = api.getState().revision) =>
+    command("deviceExplorer", { type: "monitor", action, interval, revision });
+  const samples = (count) =>
+    waitFor(() => {
+      const view = monitoring();
+      if (view?.status === "error") throw Error(view.error);
+      return view?.status === "live" && view.samples.length >= count && view.samples;
+    }, "independent SSH telemetry");
+  const wire = () =>
+    readFileSync(join(dirname(home), "monitor-wire"), "utf8")
+      .trim()
+      .split("\n")
+      .filter(Boolean);
   await open();
+  const revision = api.getState().revision;
+  const readings = await samples(3);
+  const latest = readings.at(-1);
+  assert.equal(readings[0].cpuPercent, null);
+  assert(Number.isFinite(latest.cpuPercent) && latest.cpuPercent >= 0 && latest.cpuPercent <= 100);
+  assert(latest.memoryTotalMiB > 0 && latest.memoryUsedMiB <= latest.memoryTotalMiB);
+  assert(latest.at > readings[0].at);
+  assert.equal(api.getState().revision, revision);
+  assert.equal(monitoring().interval, 1);
+  assert.equal(new Set(wire()).size, 1);
+  assert.equal(await monitor("interval", 0), undefined);
+  assert.equal(await monitor("pause", undefined, revision - 1), undefined);
+  assert.equal(await monitor("interval", 2), true);
+  assert.equal(monitoring().interval, 2);
+  assert.equal(await monitor("pause"), true);
+  assert.equal(monitoring().status, "paused");
+  const frozen = monitoring();
+  const count = wire().length;
+  await new Promise((resolve) => setTimeout(resolve, 2200));
+  assert.deepEqual(monitoring(), frozen);
+  assert.equal(wire().length, count);
+  assert(alive(runs.first.pid) && alive(runs.second.pid));
+  assert.equal(await monitor("interval", 1), true);
+  assert.equal(await monitor("resume"), true);
+  const restarted = await samples(2);
+  assert(restarted[0].at > latest.at && restarted[0].cpuPercent === null);
+  assert.equal(new Set(wire()).size, 2);
+  assert.equal(api.getState().revision, revision);
+  checks.push("Device monitoring · real SSH host sample " + JSON.stringify(latest));
+  checks.push(
+    "Single persistent monitor for both applications, interval change, pause without wire traffic and resume on a fresh channel",
+  );
   for (const key of ["first", "second"]) {
     const member = row(key);
     assert.equal(member.integrity, "verified", JSON.stringify(member));
@@ -121,6 +180,9 @@ module.exports = async function processes({
   await waitFor(() => explorer().outputLines > 0, "followed output line count");
   assert.deepEqual(explorer().output, []);
   assert(!JSON.stringify(api.getState()).includes("first pong"));
+  await samples(3);
+  assert.equal(monitoring().samples[0].at, restarted[0].at);
+  assert.equal(new Set(wire()).size, 2);
   assert.equal(await act("pin", "first"), true);
   assert.equal(explorer().output, undefined);
   assert(hasEvent("second") && !hasEvent("first"));
@@ -131,6 +193,7 @@ module.exports = async function processes({
   assert.equal(await act("project", "first"), true);
   assert.equal(current().alias, "first");
   assert.equal(api.getState().tab, "plan");
+  assert.equal(monitoring(), undefined);
   checks.push(
     "Device Explorer · verified both releases and PIDs, rejected stale and cross-project stops, pinned private logs, focused a terminal and switched projects",
   );
@@ -237,7 +300,19 @@ module.exports = async function processes({
   assert.equal(current().delivery.plan, undefined);
   assert(alive(runs.first.pid) && alive(runs.second.pid));
   checks.push("Remote drift invalidated launch approval without stopping either session");
+  // Hide the panel with another editor. A hidden panel must not collect more data.
+  await samples(2);
+  await vscode.window.showTextDocument(vscode.Uri.file(join(__dirname, "package.json")), { preview: false });
+  await waitFor(() => !monitoring(), "monitor stopped on hidden panel");
+  const hiddenCount = wire().length;
+  await new Promise((resolve) => setTimeout(resolve, 1250));
+  assert.equal(wire().length, hiddenCount);
+  await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+  const visibleAgain = await samples(2);
+  assert.equal(visibleAgain[0].cpuPercent, null);
+  assert(alive(runs.first.pid) && alive(runs.second.pid));
   await command("sshDisconnect");
+  assert.equal(monitoring(), undefined);
   await waitFor(() => !alive(runs.first.pid) && !alive(runs.second.pid), "both PTYs closed on disconnect");
   assert(!api.getState().ssh.connected);
   assert.equal(explorer().events.length, 0);
@@ -249,6 +324,12 @@ module.exports = async function processes({
   assert.equal(current().delivery.plan, undefined);
   await command("refreshDeviceExplorer");
   assert.equal(explorer().events.length, 1);
+  const idle = await samples(2);
+  assert(idle[0].at > visibleAgain.at(-1).at && idle[0].cpuPercent === null);
+  assert(idle.at(-1).cpuPercent !== null);
+  checks.push(
+    "Monitoring stopped while hidden, resumed on reveal and sampled the idle host after disconnect and reconnect",
+  );
   await command("sshDisconnect");
   checks.push(
     "Disconnect reaped both applications and cleared logs. Reconnect restored both versions without launch approval.",
