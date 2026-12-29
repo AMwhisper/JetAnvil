@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import type { FoundationView, ProjectDeliveryView, ViewState } from "../src/protocol.ts";
+import type { FoundationView, ProjectBuildView, ProjectDeliveryView, ViewState } from "../src/protocol.ts";
 import { Workspace } from "../webview-ui/workspace.tsx";
 
 const view: FoundationView = {
@@ -274,6 +274,150 @@ it("suppresses deployment of failed or unsaved previews and still lets the user 
 });
 
 const deployed = { ...delivery, plan: { ...plan, current: true, needed: [], removed: [] } };
+const build: ProjectBuildView = {
+  system: "cmake",
+  location: "local",
+  host: "linux/x64",
+  source: "native",
+  directory: "artifacts",
+  commands: [
+    ["cmake", "-S", ".", "-B", "@BUILD@", "-DLABEL=two words"],
+    ["cmake", "--install", "@BUILD@", "--prefix", "@OUTPUT@"],
+  ],
+  outputs: ["bin/counter"],
+  status: "ready",
+  log: [],
+};
+
+it("previews local build commands and output paths without SSH or an available deployment path", () => {
+  const html = deployPage({ build, blocked: "Choose a directory." }, { ssh: undefined });
+  for (const label of [
+    "Project build",
+    "Ready to build",
+    "CMake",
+    "Extension host",
+    "linux/x64",
+    "native",
+    "artifacts",
+    "cmake -S . -B @BUILD@ &quot;-DLABEL=two words&quot;",
+    "cmake --install @BUILD@ --prefix @OUTPUT@",
+    "Expected outputs",
+    "bin/counter",
+    "Cross-compiling",
+    "Build Project",
+  ])
+    expect(html).toContain(label);
+  expect(html).not.toMatch(/disabled="">Build Project|Preview changes|Deploy Files|Connect via SSH/);
+  expect(deployPage()).not.toContain("Project build");
+  const hidden = deployPage({ build }, { discovery: { ...discovery, allowed: false } });
+  expect(hidden).not.toMatch(/Project build|Build Project|linux\/x64|bin\/counter/);
+});
+
+it("blocks stale previews until local build success and requires saved settings", () => {
+  const page = deployPage({ plan, build });
+  expect(page).toContain('disabled="">Preview changes');
+  expect(page).not.toMatch(/Deploy Files|bin\/show-metrics/);
+  expect(deployPage({ build }, { dirty: true })).toContain('disabled="">Build Project');
+  expect(deployPage({ build }, { discovery: { ...discovery, busy: "connect" } })).toContain(
+    'disabled="">Build Project',
+  );
+  const invalid = deployPage({
+    build: { ...build, status: "failed", commands: [], error: "Invalid build." },
+  });
+  expect(invalid).toContain("Invalid build.");
+  expect(invalid).toContain('disabled="">Build Project');
+});
+
+it("identifies generated Python outputs and the custom build destination", () => {
+  const wheel = deployPage({
+    build: { ...build, system: "python", outputs: [], commands: [["python3", "-m", "pip", "wheel", "."]] },
+  });
+  expect(wheel).toContain("python3 -m pip wheel .");
+  expect(wheel).toContain("All generated files");
+  const custom = deployPage({
+    build: { ...build, system: "custom", commands: [["./compile", "app directory", ""]] },
+  });
+  expect(custom).toContain("JETANVIL_OUTPUT_DIR");
+  expect(custom).toContain("./compile &quot;app directory&quot; &quot;&quot;");
+});
+
+it("locks controls during a build while retaining cancellation and access to recent output", () => {
+  const html = deployPage(
+    {
+      plan,
+      build: { ...build, status: "building", log: ["step 1", "<linking>"] },
+    },
+    { discovery: { ...discovery, busy: "build" } },
+  );
+  expect(html).toContain("Building…");
+  expect(html).toContain("Cancel build");
+  expect(html).toContain('role="log" aria-label="Build log"');
+  expect(html).toContain("step 1\n&lt;linking&gt;");
+  expect(html).toContain("Open Output");
+  for (const action of ["Change directory", "Preview changes", "Disconnect"])
+    expect(html).toContain('disabled="">' + action);
+  expect(html).not.toMatch(/Build Project|Deploy Files|config\/old.ini/);
+  const starting = deployPage(
+    { build: { ...build, status: "failed", error: "Previous failure", log: ["Old log"] } },
+    { discovery: { ...discovery, busy: "build" } },
+  );
+  expect(starting).toContain("Waiting for build output…");
+  expect(starting).not.toMatch(/Previous failure|Old log/);
+});
+
+it("publishes build results with file digests only after success and offers a separate deployment", () => {
+  const completed: ProjectBuildView = {
+    ...build,
+    status: "built",
+    fingerprint: "f".repeat(64),
+    artifacts: [{ path: "artifacts/bin/counter", size: 512, sha256: "d".repeat(64) }],
+    log: ["Installed"],
+  };
+  const built = deployPage({ build: completed });
+  for (const label of [
+    "Build succeeded",
+    "Build artifacts · 1",
+    "artifacts/bin/counter",
+    "SHA-256",
+    "d".repeat(64),
+    "Fingerprint",
+    "f".repeat(64),
+    'class="primary">Preview changes',
+  ])
+    expect(built).toContain(label);
+  expect(built).not.toMatch(/Expected outputs|Deploy Files/);
+  expect(deployPage({ build: completed, plan })).toContain("Deploy Files");
+  const failed = deployPage({
+    plan,
+    build: {
+      ...completed,
+      system: "custom",
+      status: "failed",
+      error: "Build <failed>",
+      commands: [["tool", "<script>"]],
+    },
+  });
+  expect(failed).toContain("Build &lt;failed&gt;");
+  expect(failed).toContain("&lt;script&gt;");
+  expect(failed).toContain("Build Project");
+  expect(failed).not.toMatch(
+    /<script>|disabled="">Build Project|Deploy Files|Fingerprint|artifacts\/bin\/counter/,
+  );
+});
+
+it("permits source-only deployment when a configured backend or build location is unsupported", () => {
+  for (const patch of [{ system: "colcon" }, { location: "target" }]) {
+    const page = deployPage({
+      plan,
+      build: { ...build, ...patch, status: "unsupported", error: "Not supported." },
+    });
+    expect(page).toContain("Source-only preview");
+    expect(page).toContain("Not supported.");
+    expect(page).toContain("Deploy Files");
+    expect(page).not.toMatch(/Build Project|Build commands|Expected outputs|disabled="">Preview changes/);
+  }
+});
+
 const running = {
   mode: "run" as const,
   status: "running" as const,
@@ -296,6 +440,15 @@ function processPage(
     { ssh, discovery, ...state },
   );
 }
+
+it("requires a fresh build before using a stale deployment plan for a new process", () => {
+  const page = processPage({}, {}, { ...deployed, build });
+  expect(page).toContain('class="primary start" disabled=""');
+  expect(page).toContain('disabled="">Open remote terminal');
+  const live = processPage({ app: running }, {}, { ...deployed, build });
+  expect(live).toContain('disabled="">Restart');
+  expect(live).toContain('class="stop">Stop');
+});
 
 it("distinguishes workspace member status, shell and application identities, and release drift", () => {
   const shell = {

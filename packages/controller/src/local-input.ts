@@ -82,6 +82,8 @@ export async function stream<R extends string>(
   progress?: LocalProgress<R>,
   upload?: Upload<R>,
   allowEmpty = false,
+  // Local builds copy the same checked bytes they hash without reopening a pathname.
+  capture?: (chunk: Buffer) => Promise<void>,
 ): Promise<LocalInput<R>> {
   signal.throwIfAborted();
   const { role } = source;
@@ -107,6 +109,7 @@ export async function stream<R extends string>(
       if (!bytesRead) throw changed();
       const part = buffer.subarray(0, bytesRead);
       hash.update(part);
+      if (capture) await capture(part);
       if (upload) {
         if (!sameFile(stat, await handle.stat({ bigint: true }))) throw changed();
         // Await each acknowledgement before reusing the buffer or reading more.

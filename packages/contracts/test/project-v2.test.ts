@@ -65,6 +65,22 @@ const invalid: Record<string, unknown>[] = [
   { files: { exclude: ["/etc/passwd"] } },
   { files: { exclude: ["../root"] } },
   { models: { a: { path: "src/../m.onnx" } } },
+  { build: { source: "../outside" } },
+  { build: { command: "sh build.sh" } },
+  { build: { command: [] } },
+  { build: { command: ["python3", "tool\u0000.py"] } },
+  { build: { command: Array(129).fill("arg") } },
+  { build: { outputs: ["a", "a"] } },
+  { build: { outputs: ["/bin/tool"] } },
+  { build: { timeoutSeconds: 0 } },
+  { build: { timeoutSeconds: 0.5 } },
+  { build: { timeoutSeconds: 3601 } },
+  { build: { env: { "CXX-FLAGS": "debug" } } },
+  { build: { env: { JETANVIL_OUTPUT_DIR: "/tmp/my-dir" } } },
+  { build: { env: { HOME: 1 } } },
+  { build: { env: { constructor: "unsafe" } } },
+  { build: { options: { CXXFLAGS: "a\nb" } } },
+  { build: { shell: true } },
   { deployment: { directory: "/" } },
   { runtime: { env: { constructor: "unsafe" } } },
   { tasks: { task: { command: "shell" } } },
@@ -81,4 +97,24 @@ it.each(invalid)("rejects invalid v2 documents at a useful JSON pointer %#", (pa
   const result = validate(input);
   if (result.ok) throw Error("unexpected valid input");
   expect(result.issues[0]?.path).toMatch(/^\//);
+});
+
+it("allows partial build settings in environment patches before inheritance", () => {
+  const input = {
+    ...base,
+    defaults: {
+      build: { system: "custom", source: ".", directory: "deploy/bin", command: ["./compile", "--local"] },
+    },
+    environments: {
+      dev: {
+        build: {
+          env: { PATH: "/bin:/usr/bin", AMENT_PREFIX_PATH: "/opt/ros/humble" },
+          outputs: ["driver"],
+          timeoutSeconds: 3600,
+        },
+      },
+    },
+  };
+  expect(full(input)).toBe(true);
+  expect(validate(input)).toEqual({ ok: true, value: input });
 });

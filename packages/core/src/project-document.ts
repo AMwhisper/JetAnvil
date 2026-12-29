@@ -7,6 +7,7 @@ import {
   type ProjectV1,
   type ProjectV2,
 } from "@jetanvil/contracts";
+import { projectBuildPlan } from "./build.ts";
 import { freeze, readonlyIndex } from "./immutable.ts";
 import { expandProjectV1, parseProject, selectEnvironment, type ProjectEnvironment } from "./project.ts";
 import { taskNames } from "./task-graph.ts";
@@ -142,6 +143,16 @@ function assess(config: ProjectV2, name: string, layer: Layer, report: Fail): Ex
   const origin = (field: string) => origins[field] ?? path + field;
   const fail: Fail = (field, msg, code) => report(origin(field), msg, code);
   checkTasks(settings, fail);
+  // Validate only after inheritance. Keep declarations for future backends editable.
+  if (settings.build?.system !== "colcon" && settings.build?.location !== "target") {
+    try {
+      projectBuildPlan(settings);
+    } catch (error) {
+      const issue = error instanceof ProjectConfigError && error.issues[0];
+      if (!issue) throw error;
+      fail(issue.path, issue.message, issue.code);
+    }
+  }
   const { target, capabilities, inference, models, isolation, deployment } = settings;
   const strategy = isolation?.strategy;
   if (target?.mode && strategy && strategy !== "auto" && strategy !== target.mode)

@@ -49,7 +49,7 @@ def test_runner_handshake_and_real_workstation_inventory(tmp_path):
     (tmp_path / "catalog.json").write_text("[]")
     init, discovery, inspection, unknown = run(tmp_path, INIT, DISCOVER, LOCAL, SAMPLE)
     assert [reply["id"] for reply in (init, discovery, inspection, unknown)] == [0, 1, 2, 3]
-    assert init["result"] == {"protocolVersion": 1, "runnerVersion": "0.2.28",
+    assert init["result"] == {"protocolVersion": 1, "runnerVersion": "0.2.29",
                               "capabilities": ["device.discover", "device.inspect"]}
     (candidate,) = discovery["result"]["devices"]
     data = inspection["result"]

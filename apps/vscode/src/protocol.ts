@@ -113,6 +113,7 @@ export type Discovery = {
     | "workspace"
     | "artifacts"
     | "project"
+    | "build"
     | "process"
     | "explorer"
     | "service"
@@ -164,7 +165,23 @@ export type PreviewRequest = {
 };
 export type PreviewReply = { id: number; result: Preview } | { id: number; error: string };
 
+export type ProjectBuildView = {
+  system: string;
+  location: string;
+  host: string;
+  source: string;
+  directory: string;
+  commands: string[][];
+  outputs?: string[];
+  status: "ready" | "building" | "built" | "failed" | "unsupported";
+  error?: string;
+  artifacts?: { path: string; size: number; sha256: string }[];
+  fingerprint?: string;
+  log: string[];
+};
+
 export type ProjectDeliveryView = {
+  build?: ProjectBuildView;
   directory: string;
   mode: "managed" | "direct";
   override: boolean;
@@ -549,7 +566,7 @@ export type ViewMessage =
   | { type: "sshReconnect" }
   | { type: "sshDisconnect" }
   | { type: "process"; action: ProcessAction }
-  | { type: "projectDirectory" | "projectPreview" | "projectDeploy" }
+  | { type: "projectDirectory" | "projectBuild" | "projectPreview" | "projectDeploy" }
   | { type: "workspaceStatus" }
   | { type: "workspacePrepare" }
   | { type: "artifactSelect"; role: ArtifactRole }

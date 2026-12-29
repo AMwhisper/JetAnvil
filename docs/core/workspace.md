@@ -65,7 +65,7 @@ project:
 | `dependencies`、`capabilities` | 按 `build`、`deploy`、`run`、`verify` 分阶段声明具体包和抽象能力 |
 | `files`、`models` | 文件选择规则和可选的具名模型资源。模型必须有工程相对路径 |
 | `inference` | `model` 引用 `models` 中的键。构建 Engine 时必须选择模型。识别模型文件本身不启用推理 |
-| `build`、`deployment` | 声明构建与部署选项。绝对部署目录仅允许用于 `direct` 模式。引用的文件组必须存在 |
+| `build`、`deployment` | 按环境选择 [Python、CMake 或自定义构建](../vscode/builds.md)，声明部署选项。绝对部署目录仅允许用于 `direct` 模式。引用的文件组必须存在 |
 | `runtime`、`debug`、`tasks` | 描述运行、调试和自定义任务。检查未知前置任务、禁用的前置任务及环，不执行命令 |
 | `isolation`、`lock` | 描述隔离与版本管理策略。当前仅分析，详见[锁文件说明](lock.md) |
 

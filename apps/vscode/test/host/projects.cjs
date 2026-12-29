@@ -15,12 +15,20 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
       .split("\n")
       .reduce((n, s) => n + Number(s), 0);
   const state = () => api.getState();
-  const view = () => state().foundation?.delivery;
+  const view = () => state()?.foundation?.delivery;
   await waitFor(() => view(), "multi-project workspace");
   assert.equal(state().foundation.device, "edge");
   assert.equal(state().foundation.members.length, 2);
   assert.equal(state().ssh.host, "ja-loopback");
   assert.equal(await command("projectDeploy"), undefined);
+  if (expected.builds) {
+    assert.equal(state().foundation.alias, "first");
+    assert.equal(view().build.status, "ready");
+    await confirm("projectBuild");
+    assert.equal(view().build.status, "built", JSON.stringify(view().build));
+    assert(!state().ssh.connected, "a local build must not connect to SSH");
+    checks.push("Local build before connecting to SSH");
+  }
   await command("sshReconnect");
   assert(state().ssh.connected, state().ssh.error);
   assert.equal(state().ssh.host, "ja-loopback");
@@ -31,7 +39,7 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
     assert.equal(explorer.rows.length, 2);
     for (const row of explorer.rows) {
       const config = JSON.parse(readFileSync(join(workspace, row.alias, "jetanvil.yaml"), "utf8"));
-      const python = Object.values(config.dependencies ?? {})
+      const python = Object.values(config.dependencies ?? config.defaults?.dependencies ?? {})
         .flat()
         .filter((item) => item.kind === "python");
       const plan = row.dependencies;
@@ -107,6 +115,20 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
     assert.equal(view().plan, undefined);
     assert.equal(await command("projectDeploy"), undefined);
   }
+  if (expected.builds)
+    return require("./builds.cjs")({
+      command,
+      checks,
+      expected,
+      select,
+      state,
+      view,
+      preview,
+      confirm,
+      wire,
+      workspace,
+      home,
+    });
   const published = {};
   for (const key of ["first", "second"]) {
     await select(key);

@@ -9,6 +9,7 @@ import {
 import { checkDeploymentDirectory, parseLock, checkLock, type ProjectDocument } from "@jetanvil/core";
 import { destination, projectInputs } from "@jetanvil/discovery/deployment";
 import { readManifest } from "@jetanvil/discovery/import";
+import { WorkspaceBuilds, type ProjectBuild } from "./project-build.ts";
 import type { ProjectEnvironment } from "./environments.ts";
 import type { ProjectDeliveryView } from "./protocol.ts";
 
@@ -54,6 +55,7 @@ export class ProjectDelivery {
   private verified?: ProjectPlan;
   processError?: string;
   python?: ProjectEnvironment;
+  readonly build?: ProjectBuild;
   readonly settings;
   readonly root: string;
   readonly key: string;
@@ -64,11 +66,13 @@ export class ProjectDelivery {
     private readonly environment: string,
     override: string | undefined,
     lock: string,
+    builds = new WorkspaceBuilds(),
   ) {
     this.key = project.id + "/" + environment;
     this.root = dirname(file);
     this.settings = project.environments.get(environment)!.settings;
-    this.view = { directory: "", mode: "direct", override: !!override };
+    this.build = builds.select(this.root, this.key, yaml, this.settings);
+    this.view = { directory: "", mode: "direct", override: !!override, build: this.build?.view };
     try {
       const { mode, directory } = destination(project, environment, override);
       this.view.mode = mode;
@@ -106,9 +110,9 @@ export class ProjectDelivery {
     const approved = this.verified;
     if (!approved?.previous) throw Error("Verify the active release first.");
     try {
-      const { target, sources } = await this.inputs(signal);
+      const { target, sources, root } = await this.inputs(signal);
       const binding = await this.deploymentBinding();
-      const latest = await new ProjectTransport(client, this.root).preview(
+      const latest = await new ProjectTransport(client, root).preview(
         target,
         sources,
         signal,
@@ -154,17 +158,31 @@ export class ProjectDelivery {
     };
   }
 
-  async checkSaved() {
-    if (this.view.blocked) throw Error(this.view.blocked);
+  private async checkConfig() {
     if ((await readManifest(this.file)) !== this.yaml)
       throw Error("Project configuration changed. Save it and refresh the project.");
+  }
+
+  async runBuild(signal: AbortSignal, onLog: (line: string) => void) {
+    if (!this.build?.plan) throw Error("Select a supported build system in jetanvil.yaml.");
+    this.clear();
+    await this.checkConfig();
+    const sources = await projectInputs(this.root, this.settings);
+    signal.throwIfAborted();
+    await this.build.run(sources, signal, onLog);
+    await this.checkConfig();
+  }
+
+  async checkSaved() {
+    if (this.view.blocked) throw Error(this.view.blocked);
+    await this.checkConfig();
     if (this.settings.lock?.mode === "frozen") {
       const text = await readManifest(join(this.root, "jetanvil.lock"), 8 * 1024 * 1024);
       checkLock(parseLock(text), this.project, this.environment);
     }
   }
 
-  private async inputs(signal: AbortSignal) {
+  private async inputs(signal: AbortSignal, architecture?: string) {
     await this.checkSaved();
     // Always rescan, including on confirmation. A newly included source must invalidate the old plan.
     signal.throwIfAborted();
@@ -175,7 +193,8 @@ export class ProjectDelivery {
       environment: this.environment,
       directory: this.view.directory,
     };
-    return { target, sources };
+    const built = await this.build?.verified(sources, signal, architecture);
+    return { target, sources: built?.sources ?? sources, root: built?.root ?? this.root };
   }
 
   async transfer(
@@ -183,13 +202,14 @@ export class ProjectDelivery {
     write: boolean,
     signal: AbortSignal,
     progress: (event: ProjectProgress) => void,
+    architecture?: string,
   ) {
     const approved = this.pending;
     if (this.view.blocked || (write && !approved)) throw Error(this.view.blocked ?? "Preview changes again.");
     this.clear();
-    const { target, sources } = await this.inputs(signal);
+    const { target, sources, root } = await this.inputs(signal, architecture);
     const binding = await this.deploymentBinding();
-    const transport = new ProjectTransport(client, this.root);
+    const transport = new ProjectTransport(client, root);
     const plan = write
       ? await transport.sync(target, sources, approved!, signal, progress, binding)
       : await transport.preview(target, sources, signal, progress, binding);

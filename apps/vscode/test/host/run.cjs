@@ -1061,6 +1061,7 @@ async function inspectSSH(api) {
     assert.equal(await command("artifactSync"), undefined);
     assert.equal(api.getState().ssh.connected, false);
     for (const op of [
+      "projectBuild",
       "projectDeploy",
       "projectPreview",
       "projectDirectory",

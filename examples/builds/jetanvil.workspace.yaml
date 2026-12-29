@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=../../contracts/workspace/v1.schema.json
+version: 1
+workspace: { id: "7fed50e0-09f7-4355-9e2f-fca1091500eb", name: build-lab }
+projects:
+  reporter: { projectId: "becb4d34-bdc3-4abc-bb58-545beabdad1f", path: reporter }
+  native: { projectId: "196c7705-d9ff-4923-b629-c183d8ede137", path: native }
+devices:
+  edge:
+    displayName: Orin Nano 8GB
+    target: { hardware: jetson-orin-nano-series, minMemoryMiB: 8192 }
+defaultProfile: development
+profiles:
+  development:
+    device: edge
+    members: { reporter: dev, native: dev }
+  archive:
+    device: edge
+    members: { reporter: dev, native: archive }

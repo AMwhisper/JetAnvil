@@ -4,6 +4,8 @@ JetAnvil 0.2.18 可以把一组经过选择和校验的文件发布到一台 SSH
 
 **此操作会真实写入 SSH 主机。** 工程声明的 JetPack、架构和设备槽位用于规划。文件发布本身不要求主机安装 TensorRT 或 ROS 2，也不证明可在该设备上运行。它不会安装依赖、执行脚本、重启服务或部署容器。需要运行旧版 YOLOv8 示例时请保留 v1 配置并使用[原有部署流程](deployment.md)。
 
+从 0.2.29 起，声明本地构建的环境先执行 [Build Project](builds.md)。文件预览与发布会验证输入和产物，并将选定源码与构建产物作为同一个版本发布。
+
 ## 用两个工程试一次
 
 1. 用 Ubuntu 桌面版 VS Code 1.150 或更高的 1.x 版本安装 [JetAnvil VSIX](../../README.md)。在受信任的窗口中执行 **JetAnvil: Open JetAnvil Workspace**，选择[示例工作区](../../examples/workspace/jetanvil.workspace.yaml)，切换至 `development`。如需导入自己的目录，先使用 **JetAnvil: Import Existing Projects**，审阅后分别保存。详见[工程与工作区](../core/workspace.md)。

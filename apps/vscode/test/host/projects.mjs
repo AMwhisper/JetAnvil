@@ -13,6 +13,7 @@ export async function prepareProjects(
   serviceIds,
   groupPort,
   diagnostics,
+  builds,
 ) {
   if (roots.length !== 2 || !/\/jetanvil-loopback-[^/]+\/remote-home$/.test(remote))
     throw Error("Use the isolated SSH test with exactly two project roots.");
@@ -22,7 +23,7 @@ export async function prepareProjects(
     const key = index ? "second" : "first";
     const dir = join(workspace, key);
     const report = await discoverProject(root);
-    const config = draftProject(report, serviceIds?.[index] ?? randomUUID());
+    let config = draftProject(report, serviceIds?.[index] ?? randomUUID());
     config.environment = "orin-nano-dev";
     config.target = {
       hardware: "jetson-orin-nano-series",
@@ -44,6 +45,7 @@ export async function prepareProjects(
       mkdirSync(dirname(file), { recursive: true });
       copyFileSync(from, file);
     }
+    if (builds) config = configureBuilds(config, index, selected);
     if (processes) {
       // Never install the user's packages. Preserve non-Python evidence and force
       // a real conflict across two private prefixes using only the local test wheels.
@@ -97,7 +99,11 @@ export async function prepareProjects(
       workspace: { id: randomUUID(), name: "project-check" },
       projects,
       devices: { edge: { target: { hardware: "jetson-orin-nano-series", minMemoryMiB: 8192 } } },
+      defaultProfile: "development",
       profiles: {
+        ...(builds && {
+          archive: { device: "edge", members: { first: "orin-nano-dev", second: "archive" } },
+        }),
         development: {
           device: "edge",
           services,
@@ -107,4 +113,48 @@ export async function prepareProjects(
     }),
   );
   return counts;
+}
+
+// --builds explicitly opts into running the supplied setup and CMake code.
+// Use the workstation's toolchain. No inherited commands or deployment paths.
+function configureBuilds(config, index, selected) {
+  const env = { PATH: "/usr/bin:/bin" };
+  if (!index) {
+    return { ...config, build: { system: "python", directory: "wheels", env } };
+  }
+  const cmake = selected.filter(({ path }) => /^(src\/[^/]+\/)?CMakeLists\.txt$/.test(path));
+  if (cmake.length !== 1) throw Error("Expected a single CMake package at the root or under src/.");
+  const source = dirname(cmake[0].path);
+  const build = { system: "cmake", source, env, options: { BUILD_TESTING: false } };
+  if (selected.some(({ path }) => path === join(source, "package.xml"))) {
+    // The optional Ubuntu 22.04 fixture builds one interface package with an
+    // existing ROS Humble installation. It never sources a workspace overlay.
+    const prefix = "/opt/ros/humble";
+    Object.assign(env, {
+      PATH: prefix + "/bin:/usr/bin:/bin",
+      AMENT_PREFIX_PATH: prefix,
+      CMAKE_PREFIX_PATH: prefix,
+      PYTHONPATH: prefix + "/lib/python3.10/site-packages:" + prefix + "/local/lib/python3.10/dist-packages",
+      LD_LIBRARY_PATH: prefix + "/lib:" + prefix + "/lib/x86_64-linux-gnu",
+    });
+    build.options.Python3_EXECUTABLE = "/usr/bin/python3";
+  }
+  const script =
+    "import os, shutil; shutil.make_archive(os.path.join(os.environ['JETANVIL_OUTPUT_DIR'], 'sources'), 'zip', 'src')";
+  const { environment, files, target, dependencies, deployment, ...project } = config;
+  return {
+    ...project,
+    defaults: { files, target, dependencies },
+    defaultEnvironment: environment,
+    environments: {
+      [environment]: { deployment, build },
+      archive: {
+        build: {
+          system: "custom",
+          command: ["/usr/bin/python3", "-I", "-c", script],
+          outputs: ["sources.zip"],
+        },
+      },
+    },
+  };
 }

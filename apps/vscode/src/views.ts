@@ -160,6 +160,19 @@ function taskRows({
               [],
               foundation.delivery.directory,
             ),
+            ...(foundation.delivery.build
+              ? [
+                  item(
+                    "projectBuild",
+                    "Build Project",
+                    "tools",
+                    foundation.delivery.build.system + " · " + foundation.delivery.build.status,
+                    foundation.delivery.build.status === "unsupported" ? "plan" : "projectBuild",
+                    [],
+                    foundation.delivery.build.error,
+                  ),
+                ]
+              : []),
             item(
               "projectPreview",
               "Preview Changes",
@@ -636,6 +649,7 @@ export class NativeViews {
           connect: "Connecting via SSH",
           workspace: "Remote workspace",
           project: "Project deployment",
+          build: "Building project",
           process: "Checking remote process",
           artifacts: "Checking artifacts",
           engine: "Remote engine task",

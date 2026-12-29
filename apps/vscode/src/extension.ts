@@ -44,6 +44,7 @@ import {
   type Selection,
 } from "./foundation.ts";
 import { PreviewClient } from "./client.ts";
+import { WorkspaceBuilds } from "./project-build.ts";
 import { ProjectDelivery, directoryError, deliverySummary } from "./project-delivery.ts";
 import { example, findProjects, markIssue, pickProject, pickSource, same, textFile } from "./files.ts";
 import { executionHint, initialView, Inputs } from "./model.ts";
@@ -93,6 +94,7 @@ class Workspace {
   private selection?: Selection;
   private readonly approvedRoots = new Set<string>();
   private readonly directories = new Map<string, string>();
+  private readonly builds = new WorkspaceBuilds();
   private delivery?: ProjectDelivery;
   private confirming = false;
   private readonly wizard: ImportWizard;
@@ -305,6 +307,7 @@ class Workspace {
     });
     register("refreshDeviceExplorer", () => this.explorerAction({ type: "explorer", action: "refresh" }));
     register("projectDirectory", () => this.chooseDirectory());
+    register("projectBuild", () => this.buildProject());
     register("projectPreview", () => this.publishFiles(false));
     register("projectDeploy", () => this.publishFiles(true));
     for (const action of ["start", "debug", "restart", "stop", "focus", "shell", "closeShell"] as const)
@@ -361,6 +364,11 @@ class Workspace {
     const state = this.current && structuredClone(this.current);
     // This API is visible to other extensions. Only the JetAnvil Webview
     // needs the filename and preview of the user's local media.
+    const build = state?.foundation?.delivery?.build;
+    if (build) {
+      build.log = [];
+      build.commands = [];
+    }
     const explorer = state?.foundation?.explorer;
     if (explorer?.output) explorer.output = [];
     if (explorer?.files) {
@@ -402,6 +410,7 @@ class Workspace {
       this.monitoring.close(),
       this.sessions.close(),
       this.remote.close(),
+      this.builds.clear(),
     ]);
   }
 
@@ -476,6 +485,7 @@ class Workspace {
     this.invalidate();
     this.explorer.reset();
     this.environments.reset();
+    void this.builds.clear();
     this.uri = undefined;
     this.selection = undefined;
     this.current = undefined;
@@ -492,6 +502,7 @@ class Workspace {
     void commands.executeCommand("setContext", "jetanvil.canStopStream", false);
     this.views.update(undefined);
     void commands.executeCommand("setContext", "jetanvil.projectV2", false);
+    void commands.executeCommand("setContext", "jetanvil.canBuildProject", false);
     void commands.executeCommand("setContext", "jetanvil.projectReady", false);
     this.setControls(false, false);
     this.diagnostics.clear();
@@ -505,6 +516,7 @@ class Workspace {
     // Members of one workspace can share the authenticated session, never the approved file plan.
     const sameGroup = selection && selection.path === this.selection?.path;
     if (this.uri && !sameGroup && (!same(this.uri, file) || selection?.path !== this.selection?.path)) {
+      void this.builds.clear();
       this.explorer.reset();
       this.environments.reset();
       void this.sessions.close();
@@ -669,6 +681,11 @@ class Workspace {
       void commands.executeCommand("setContext", "jetanvil.projectV2", !!this.delivery);
       void commands.executeCommand(
         "setContext",
+        "jetanvil.canBuildProject",
+        !!this.delivery?.build?.plan && !state.loading && !state.dirty,
+      );
+      void commands.executeCommand(
+        "setContext",
         "jetanvil.projectReady",
         !!(ssh.connected && this.delivery?.pending && !state.loading && !state.dirty),
       );
@@ -747,26 +764,31 @@ class Workspace {
     } catch (error) {
       if (revision !== this.revision || this.stopped) return;
       const issue = abort.signal.aborted
-        ? kind === "environment"
-          ? "Python environment action canceled."
-          : kind === "process"
-            ? "Process action interrupted. Check the session status."
-            : kind === "project"
-              ? "Transfer interrupted. The active release may have changed. Reconnect if needed and preview again."
-              : kind === "artifacts"
-                ? "Transfer canceled. Preview changes again."
-                : kind === "video"
-                  ? "Video selection canceled."
-                  : kind === "image"
-                    ? "Image selection canceled."
-                    : "Device probe canceled."
+        ? kind === "build"
+          ? "Project build canceled."
+          : kind === "environment"
+            ? "Python environment action canceled."
+            : kind === "process"
+              ? "Process action interrupted. Check the session status."
+              : kind === "project"
+                ? "Transfer interrupted. The active release may have changed. Reconnect if needed and preview again."
+                : kind === "artifacts"
+                  ? "Transfer canceled. Preview changes again."
+                  : kind === "video"
+                    ? "Video selection canceled."
+                    : kind === "image"
+                      ? "Image selection canceled."
+                      : "Device probe canceled."
         : message(error);
       if (kind === "connect" || kind === "workspace") this.remote.error = issue;
       else if (kind === "explorer")
         this.explorer.error = abort.signal.aborted
           ? "Device action canceled. Refresh to check the current release."
           : issue;
-      else if (kind === "project" && this.delivery) {
+      else if (kind === "build" && this.delivery) {
+        this.delivery.clear();
+        await this.delivery.build?.fail(issue);
+      } else if (kind === "project" && this.delivery) {
         this.explorer.invalidate(this.delivery.key);
         this.delivery.clear(issue);
       } else if (kind === "process" && this.delivery) this.delivery.processError = issue;
@@ -2137,6 +2159,67 @@ class Workspace {
     return reply?.result;
   }
 
+  private async buildProject() {
+    const state = this.current;
+    const delivery = this.delivery;
+    const build = delivery?.build;
+    if (
+      !workspace.isTrusted ||
+      !state?.foundation ||
+      !delivery ||
+      !build?.plan ||
+      this.stopped ||
+      this.probe ||
+      this.confirming ||
+      this.controller.activeId ||
+      state.loading ||
+      state.dirty ||
+      state.revision !== this.revision
+    )
+      return;
+
+    const selection = this.selection;
+    const tag = [state.project, state.environment, build.plan.system].join(" · ");
+    const option = {
+      label: "Build Project",
+      description: build.view.host + " · " + delivery.root,
+      detail: build.plan.commands.map(({ argv }) => JSON.stringify(argv)).join(" → "),
+    };
+    this.confirming = true;
+    try {
+      const answer = await window.showQuickPick([option, { label: "Cancel" }], {
+        title: "JetAnvil · Build " + tag + "?",
+        placeHolder:
+          "Build scripts run with your account permissions on the extension host. Only build trusted code.",
+      });
+      if (answer !== option) return;
+    } finally {
+      this.confirming = false;
+    }
+    if (delivery !== this.delivery || state.revision !== this.revision || !workspace.isTrusted) return;
+    if (this.current?.tab !== "plan") this.show("plan");
+    const reply = await this.deviceOperation("build", async (signal) => {
+      await this.checkMember(delivery, selection);
+      signal.throwIfAborted();
+      this.output.appendLine(tag + " · Building on " + build.view.host);
+      let last = 0;
+      await delivery.runBuild(signal, (line) => {
+        if (signal.aborted || delivery !== this.delivery || !this.current) return;
+        this.output.appendLine(line);
+        if (Date.now() - last < 100) return;
+        last = Date.now();
+        this.publish(this.current, false);
+      });
+      await this.checkMember(delivery, selection);
+      signal.throwIfAborted();
+      this.output.appendLine(
+        tag + " · Built " + build.view.artifacts!.length + " files · " + build.view.fingerprint,
+      );
+      return build.view.fingerprint;
+    });
+    if (reply?.revision === this.revision) return reply.result;
+  }
+
   private async publishFiles(write: boolean) {
     const state = this.current;
     const delivery = this.delivery;
@@ -2188,13 +2271,19 @@ class Workspace {
       await this.checkMember(delivery, selection);
       signal.throwIfAborted();
       let last = 0;
-      const result = await delivery.transfer(client, write, signal, (progress) => {
-        const now = Date.now();
-        if (now - last < 100 || signal.aborted || !this.current || delivery !== this.delivery) return;
-        last = now;
-        delivery.view.progress = progress;
-        this.publish(this.current, false);
-      });
+      const result = await delivery.transfer(
+        client,
+        write,
+        signal,
+        (progress) => {
+          const now = Date.now();
+          if (now - last < 100 || signal.aborted || !this.current || delivery !== this.delivery) return;
+          last = now;
+          delivery.view.progress = progress;
+          this.publish(this.current, false);
+        },
+        this.candidates.find((device) => device.id === "local")?.architecture,
+      );
       if (client !== this.remote.client || delivery !== this.delivery)
         throw Error("SSH session changed. Preview changes again.");
       this.explorer.record(result, write);
@@ -2788,6 +2877,7 @@ class Workspace {
             env,
             this.directories.get(project.id + "/" + env),
             foundation.lock,
+            this.builds,
           );
           foundation.delivery = this.delivery.view;
           this.explorer.configure(project, env, catalog, this.directories);
@@ -3007,6 +3097,7 @@ class Workspace {
         "refresh",
         "openYaml",
         "projectDirectory",
+        "projectBuild",
         "projectPreview",
         "projectDeploy",
         "sshConnect",
@@ -3020,6 +3111,8 @@ class Workspace {
     switch (m.type) {
       case "projectDirectory":
         return this.chooseDirectory();
+      case "projectBuild":
+        return this.buildProject();
       case "projectPreview":
         return this.publishFiles(false);
       case "projectDeploy":

@@ -15,6 +15,7 @@ export type CapabilitySpec =
     };
 export type CapabilityKey = string;
 export type CapabilityList = CapabilitySpec[];
+export type BuildValue = string;
 export type DeploymentPath = string;
 
 export interface SingleProjectV2 {
@@ -141,10 +142,24 @@ export interface InferenceV2 {
 export interface BuildOptions {
   system?: "none" | "python" | "cmake" | "colcon" | "custom";
   location?: "local" | "target";
+  source?: "." | RelativePath;
   directory?: RelativePath;
   profile?: TextValue;
+  /**
+   * @minItems 1
+   * @maxItems 128
+   */
+  command?: [BuildValue, ...BuildValue[]];
+  /**
+   * @maxItems 1024
+   */
+  outputs?: RelativePath[];
+  timeoutSeconds?: number;
+  env?: {
+    [k: string]: BuildValue;
+  };
   options?: {
-    [k: string]: string | boolean | number;
+    [k: string]: BuildValue | boolean | number;
   };
 }
 export interface DeploymentOptions {

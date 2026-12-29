@@ -5,6 +5,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { parseProjectV2 } from "@jetanvil/core";
 import type { SSHConnection } from "@jetanvil/controller";
 import { parseMessage } from "../src/bridge.ts";
+import { WorkspaceBuilds } from "../src/project-build.ts";
 import { directoryError, ProjectDelivery } from "../src/project-delivery.ts";
 
 const metadata = { id: "3466e4df-0dca-42cb-8e54-cbbc56efa5b7", name: "metrics" };
@@ -16,7 +17,7 @@ it("checks directory overrides in the host and never accepts paths or approvals 
   expect(directoryError("deploy/metrics")).toBeUndefined();
   expect(directoryError("/etc/metrics")).toBeTruthy();
   expect(directoryError("a/../b")).toBeTruthy();
-  for (const type of ["projectDirectory", "projectPreview", "projectDeploy"]) {
+  for (const type of ["projectDirectory", "projectBuild", "projectPreview", "projectDeploy"]) {
     const request = { type, revision: 2, confirmed: true, directory: "/some/path", files: [".env"] };
     expect(parseMessage(request, 1)).toBeUndefined();
     expect(parseMessage(request, 2)).toEqual({ type });
@@ -68,4 +69,90 @@ it("rejects frozen deployments without evidence and invalidates an approval if t
   await expect(delivery.transfer(client, true, signal, progress)).rejects.toThrow(/changed/);
   expect(delivery.pending).toBeUndefined();
   expect(call).toHaveBeenCalledTimes(1);
+});
+
+async function buildFixture(build: object) {
+  const root = await mkdtemp(join(tmpdir(), "ja-project-build-"));
+  const builds = new WorkspaceBuilds();
+  onTestFinished(async () => {
+    await builds.clear();
+    await rm(root, { recursive: true, force: true });
+  });
+  const file = join(root, "jetanvil.yaml");
+  const content = JSON.stringify({ ...JSON.parse(yaml), build });
+  await writeFile(file, content);
+  await writeFile(join(root, "input.txt"), "draft");
+  const open = (text = content) =>
+    new ProjectDelivery(file, text, parseProjectV2(text), "dev", undefined, "Not created", builds);
+  const call = vi
+    .fn()
+    .mockResolvedValue({ current: false, files: [], needed: [], removed: [], previous: null });
+  const client = { transferProject: call } as unknown as SSHConnection;
+  const signal = new AbortController().signal;
+  return { open, call, client, root, signal, content };
+}
+
+it("retains verified build files across refresh, never approvals, and rechecks inputs on confirmation", async () => {
+  const { open, call, client, root, signal, content } = await buildFixture({
+    system: "custom",
+    command: [
+      "/usr/bin/python3",
+      "-I",
+      "-c",
+      "import os,shutil; shutil.copy('input.txt',os.environ['JETANVIL_OUTPUT_DIR'])",
+    ],
+    outputs: ["input.txt"],
+  });
+  const delivery = open();
+  await expect(delivery.transfer(client, false, signal, vi.fn())).rejects.toThrow(/Build the project/);
+  expect(call).not.toHaveBeenCalled();
+  await delivery.runBuild(signal, vi.fn());
+  const fingerprint = delivery.view.build?.fingerprint;
+  expect(fingerprint).toMatch(/^[0-9a-f]{64}$/);
+  await delivery.transfer(client, false, signal, vi.fn());
+  const refreshed = open();
+  expect(refreshed.pending).toBeUndefined();
+  expect(refreshed.view.build?.fingerprint).toBe(fingerprint);
+  await refreshed.transfer(client, false, signal, vi.fn());
+  expect(call.mock.calls[1]![0].root).not.toBe(root);
+  expect(call.mock.calls[1]![0].sources).toContainEqual({
+    source: "artifacts/input.txt",
+    path: "artifacts/input.txt",
+  });
+  await writeFile(join(root, "input.txt"), "changed");
+  await expect(refreshed.transfer(client, true, signal, vi.fn())).rejects.toThrow(/changed/);
+  expect(refreshed.view.build?.status).toBe("failed");
+  expect(refreshed.pending).toBeUndefined();
+  expect(call).toHaveBeenCalledTimes(2);
+  expect(open(content + "\n").view.build?.status).toBe("ready");
+});
+
+it("blocks an amd64 ELF for a detected arm64 SSH host, independent of the selected sample", async () => {
+  const { open, call, client, signal } = await buildFixture({
+    system: "custom",
+    command: [
+      "/usr/bin/python3",
+      "-I",
+      "-c",
+      "import os; open(os.path.join(os.environ['JETANVIL_OUTPUT_DIR'],'tool'),'wb').write(bytes.fromhex('7f454c4602010100000000000000000002003e00'))",
+    ],
+    outputs: ["tool"],
+  });
+  const delivery = open();
+  await delivery.runBuild(signal, vi.fn());
+  await expect(delivery.transfer(client, false, signal, vi.fn(), "arm64")).rejects.toThrow(
+    /amd64 ELF.*arm64/,
+  );
+  expect(call).not.toHaveBeenCalled();
+  await delivery.transfer(client, false, signal, vi.fn(), "amd64");
+  expect(call).toHaveBeenCalledOnce();
+});
+
+it("keeps declarative colcon workspaces readable and explicitly previews sources only", async () => {
+  const { open, call, client, signal, root } = await buildFixture({ system: "colcon" });
+  const delivery = open();
+  expect(delivery.view.build?.status).toBe("unsupported");
+  await expect(delivery.runBuild(signal, vi.fn())).rejects.toThrow(/supported build system/);
+  await delivery.transfer(client, false, signal, vi.fn());
+  expect(call.mock.calls[0]![0].root).toBe(root);
 });

@@ -51,6 +51,7 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
     case "sshConnect":
     case "sshReconnect":
     case "sshDisconnect":
+    case "projectBuild":
     case "projectPreview":
     case "projectDeploy":
     case "projectDirectory":

@@ -351,11 +351,14 @@ def main():
     parser.add_argument("--projects", nargs="*", metavar="ROOT",
                         help="test two project copies from the VSIX on the loopback host")
     parser.add_argument("--processes", action="store_true", help="exercise interactive PTYs with --projects")
+    parser.add_argument("--builds", action="store_true", help="run trusted Python and CMake builds in project copies")
     parser.add_argument("--remote-files", action="store_true", help="test file transfers and loopback forwarding")
     parser.add_argument("--diagnostics", action="store_true", help="exercise application health and alerts")
     parser.add_argument("--orchestration", action="store_true", help="exercise service health and dependency recovery")
     parser.add_argument("--services", action="store_true", help="test two temporary systemd user units with --projects")
     args = parser.parse_args()
+    if args.builds and (args.projects is None or args.processes or args.services or args.remote_files):
+        parser.error("--builds requires --projects and cannot use other project tests")
     if args.remote_files and (args.projects is None or args.processes or args.services):
         parser.error("--remote-files requires --projects and cannot use process or service tests")
     if args.diagnostics and not args.orchestration:
@@ -414,6 +417,9 @@ Host ja-loopback ja-untrusted
         env.pop("JETANVIL_GROUP_PORT", None)
         env.pop("JETANVIL_DIAGNOSTIC_TEST", None)
         env.pop("JETANVIL_FILE_ECHO", None)
+        env.pop("JETANVIL_BUILD_TEST", None)
+        if args.builds:
+            env["JETANVIL_BUILD_TEST"] = "1"
         if args.diagnostics:
             env["JETANVIL_DIAGNOSTIC_TEST"] = "1"
         if args.processes or args.services:

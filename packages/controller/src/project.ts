@@ -170,7 +170,7 @@ export function inspection(target: ProjectTarget, value: unknown): ProjectInspec
   return { ...target, releaseId, files, bytes, integrity, busy };
 }
 
-function selected(sources: ProjectSource[]): LocalSource<string>[] {
+export function selectProjectSources(sources: ProjectSource[]): LocalSource<string>[] {
   if (!Array.isArray(sources) || !sources.length || sources.length > maxProjectFiles)
     throw new Error("Select between 1 and 2,000 project files.");
   // A locale-sensitive sort would assign different upload indices on different machines.
@@ -252,7 +252,7 @@ export async function transferProject(
   signal.throwIfAborted();
   verifyProjectRoot(root);
   const target = destination(operation.target);
-  const sources = selected(operation.sources);
+  const sources = selectProjectSources(operation.sources);
   const saved = approved && previews.get(approved);
   if (approved) {
     if (

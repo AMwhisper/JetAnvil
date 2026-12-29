@@ -2,8 +2,8 @@
   "name": "jetanvil",
   "license": "MIT",
   "displayName": "JetAnvil",
-  "description": "Deploy and debug projects on Jetson over SSH. Manage services, browse remote files, transfer data and forward local ports in Device Explorer.",
-  "version": "0.2.28",
+  "description": "Build Python, CMake and custom projects, deploy to Jetson over SSH and manage services, files and ports in Device Explorer.",
+  "version": "0.2.29",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -423,6 +423,13 @@
         "title": "Set Project Deployment Directory",
         "icon": "$(folder-opened)",
         "enablement": "!jetanvil.busy && isWorkspaceTrusted && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.projectBuild",
+        "title": "Build Project",
+        "icon": "$(tools)",
+        "enablement": "!jetanvil.busy && !jetanvil.probing && isWorkspaceTrusted && jetanvil.canBuildProject"
       },
       {
         "category": "JetAnvil",

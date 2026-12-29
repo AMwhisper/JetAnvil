@@ -7,6 +7,7 @@ import type {
   ViewState,
 } from "../src/protocol.ts";
 import { Chevron } from "./ui.tsx";
+import { buildBlocker } from "./project-build.tsx";
 
 export function phaseTone(session: ProcessView) {
   switch (session.status) {
@@ -80,7 +81,7 @@ export function ProjectProcesses({
   const connected = state.ssh.connected && !!state.ssh.host;
   const busy = !!state.discovery.busy;
   const delivery = state.foundation?.delivery;
-  const plan = delivery?.plan;
+  const plan = buildBlocker(delivery?.build) ? undefined : delivery?.plan;
   const release = connected && plan?.current && plan.previous ? plan.previous : undefined;
   const needsPreview =
     !release || delivery?.blocked || delivery?.error || state.ssh.error || state.discovery.error;

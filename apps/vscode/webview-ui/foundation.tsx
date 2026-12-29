@@ -3,6 +3,7 @@ import { DeviceExplorer } from "./explorer.tsx";
 import { DependencyList, DependencyStatus } from "./environment.tsx";
 import type { FoundationView, ProjectDeliveryView, ViewMessage, ViewState } from "../src/protocol.ts";
 import { ProjectProcesses } from "./project-process.tsx";
+import { buildBlocker, ProjectBuild } from "./project-build.tsx";
 import { Chevron, fileSize } from "./ui.tsx";
 
 type Files = NonNullable<FoundationView["files"]>;
@@ -196,7 +197,9 @@ function ProjectDelivery({
   const { host } = ssh;
   const connected = ssh.connected && !!host;
   const { busy } = discovery;
-  const blocked = delivery.blocked ?? (dirty ? "Save jetanvil.yaml before previewing changes." : undefined);
+  const blocked =
+    delivery.blocked ??
+    (dirty ? "Save jetanvil.yaml before previewing changes." : buildBlocker(delivery.build));
   const error = delivery.error ?? ssh.error ?? discovery.error;
   const plan = connected && !error && !blocked && !busy ? delivery.plan : undefined;
   const active = busy === "project" || busy === "connect";
@@ -557,6 +560,14 @@ export function Foundation({ state, view, send }: { state: ViewState; view: Foun
           )}
           {!error && (
             <>
+              {view.delivery?.build && (
+                <ProjectBuild
+                  key={[view.projectId, environment, view.profile].join("/")}
+                  state={state}
+                  build={view.delivery.build}
+                  send={send}
+                />
+              )}
               {view.delivery && <ProjectDelivery state={state} delivery={view.delivery} send={send} />}
               {view.process && <ProjectProcesses state={state} process={view.process} send={send} />}
               <Dependencies view={view} />

@@ -65,6 +65,7 @@ async function prepareSmoke() {
   mkdirSync(dir("workspace"));
   let counts;
   const services = process.env.JETANVIL_SERVICE_TEST;
+  const builds = process.env.JETANVIL_BUILD_TEST === "1";
   const echoPort = Number(process.env.JETANVIL_FILE_ECHO) || undefined;
   const diagnostics = process.env.JETANVIL_DIAGNOSTIC_TEST === "1";
   const groupPort = services && Number(process.env.JETANVIL_GROUP_PORT);
@@ -76,12 +77,18 @@ async function prepareSmoke() {
     counts = await prepareProjects(
       dir("workspace"),
       process.env.JETANVIL_LOOPBACK_HOME,
-      roots.length ? roots : ["dashboard", "metrics"].map((name) => join(root, "examples/workspace", name)),
+      roots.length
+        ? roots
+        : builds
+          ? ["reporter", "native"].map((name) => join(root, "examples/builds", name))
+          : ["dashboard", "metrics"].map((name) => join(root, "examples/workspace", name)),
       processes,
       services && JSON.parse(services),
       groupPort,
       diagnostics,
+      builds,
     );
+    if (builds) copyFileSync(new URL("./builds.cjs", import.meta.url), dir("driver/builds.cjs"));
     if (echoPort)
       copyFileSync(new URL("./remote-files.cjs", import.meta.url), dir("driver/remote-files.cjs"));
     if (diagnostics)
@@ -117,6 +124,7 @@ async function prepareSmoke() {
     version,
     restricted,
     counts,
+    builds,
     services: !!services,
     echoPort,
     diagnostics,
@@ -177,6 +185,8 @@ try {
   const env = {
     ...process.env,
     HOME: dir("home"),
+    // A failed or forcibly terminated driver may skip extension deactivation.
+    ...(process.env.JETANVIL_BUILD_TEST === "1" && { TMPDIR: dir("home") }),
     XDG_CACHE_HOME: dir("home/.cache"),
     XDG_CONFIG_HOME: dir("home/.config"),
     XDG_DATA_HOME: dir("home/.local/share"),

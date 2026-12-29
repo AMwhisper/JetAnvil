@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-Version 0.2.28 adds project file browsing, verified uploads and downloads, and TCP port forwarding to Device Explorer. Check host load, clocks, temperature and power without running inference. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
+Version 0.2.29 adds Python wheel, CMake and custom builds for Project v2. Build on the Linux extension host, then preview and publish sources and artifacts together over SSH. Device Explorer provides file browsing, verified uploads and downloads, and TCP port forwarding. Check host load, clocks, temperature and power without running inference. Compare deployed and running releases across projects on one SSH host, pin logs and switch terminals without changing the active project. Each v2 project and environment has its own release directory, application process group and interactive shell. Existing v1 configurations retain the remote build and deployment workflow for YOLOv8 ONNX and TensorRT FP16. The extension bundles a JetPack 6.2.1 registry snapshot, Debian package facts and an Orin Nano 8GB example. Desktop VS Code 1.150 or later in the 1.x series provides the runtime for planning and rehearsal.
 
 ## Choose a workspace
 
@@ -10,6 +10,7 @@ Open the repository root in a trusted VS Code window and run **JetAnvil: Open Je
 
 | Goal | Workspace manifest | Environment |
 | --- | --- | --- |
+| [Build Python, CMake and custom projects](#build-a-project) | `examples/builds/jetanvil.workspace.yaml` | Use `development` for a wheel and an executable, then `archive` for a ZIP file |
 | [Diagnose service faults](#diagnose-application-health) | `examples/diagnostics/jetanvil.workspace.yaml` | The `development` profile uses a local HTTP server and a heartbeat from its consumer |
 | [Deploy, run and debug two Python programs](#run-and-debug-project-v2-applications) | `examples/processes/jetanvil.workspace.yaml` | `clock` and `counter` both use `default` |
 | [Review interfaces, dependencies and deployment files](#preview-a-multi-project-workspace) | `examples/workspace/jetanvil.workspace.yaml` | Start with the `development` profile. These projects have no application entry points |
@@ -28,6 +29,17 @@ If a workspace root or the folder containing the VS Code workspace file already 
 Run **JetAnvil: Import Existing Projects** and select one or more project roots. The extension inspects source files and manifests without running project scripts. Python and ROS 2 metadata inspection uses the host's `/usr/bin/python3` 3.10 or later. Review warnings and dependency evidence in **Output → JetAnvil** and inspect the proposed YAML in a read-only editor.
 
 Choose **Create File** for each file you want to save. For multiple projects, choose a directory for the workspace manifest and review it separately. Canceling a later prompt keeps any files you have already approved. Existing v2 files are reused. Existing v1 files get an upgrade preview only. Preserve the original v1 file to keep using its inference workflow.
+
+## Build a project
+
+1. Use **JetAnvil: Open JetAnvil Workspace** and choose `examples/builds/jetanvil.workspace.yaml`. In `development`, select `reporter` and review **Project build**. Check the file selection and the build scripts. **Build Project** runs code with your extension host account's permissions after you confirm. No SSH connection is needed for this step.
+2. Inspect **Build log**, **Build artifacts** and the SHA-256 digests. The Python adapter uses `python3 -m pip wheel` with no dependency resolution, package index or isolated backend installation. Install Python, pip, setuptools and wheel on the extension host beforehand. Files go under `wheels/` in this example. Deployment does not install the wheel.
+3. Select `native` and build the C++ sample. The CMake adapter configures `build.source`, compiles and runs the project's install rules into a temporary prefix. The sample selects `artifacts/bin/status`. For the `archive` profile the custom adapter runs `python3 package_sources.py` and requires `sources.zip` under `JETANVIL_OUTPUT_DIR`. Custom commands use a literal argument array. Scripts can use `JETANVIL_BUILD_DIR` for intermediate files.
+4. Choose **Connect via SSH → Preview changes → Deploy Files** for each member you want to publish. Review the destination before confirming. Changes to selected inputs require a new build. Changing members keeps the last build for each environment in the session. Reopening VS Code requires rebuilding.
+
+With Remote SSH, the extension host is the machine running the extension. The selected SSH deployment target may be different. For Jetson, use an ARM64 build host or a suitable cross-toolchain. JetAnvil blocks a detected amd64/arm64 ELF mismatch against the SSH host. Check libraries, wheel compatibility and the target ABI separately. `colcon` and `location: target` support source-only deployment in this version.
+
+The [build guide](https://github.com/AMwhisper/JetAnvil/blob/main/docs/vscode/builds.md) covers environment variables, output selection, limits and troubleshooting. Run `npm run vscode:builds` after packaging the VSIX for the Ubuntu loopback test.
 
 ## Deploy Project v2 files over SSH
 
@@ -141,7 +153,7 @@ Press Enter in `counter` to increment the count. Choose **Restart** to reset it.
 
 After **Deploy Files** succeeds, open **Remote processes**. If you switched back to a project or reconnected, select **Preview changes** first. Check for **Up to date** to confirm the files under `current` match the project. Review and publish any intended changes before launching a new session.
 
-Try **Open remote terminal** with `dashboard`, then switch to `metrics`, verify its release and open its own terminal. Each opens Bash in that release directory without an application entry. **Terminal commands and applications execute on the selected host with the SSH account’s permissions.** Check the host, directory and release ID before confirming a launch or restart. Python requirements may prompt for installation before a terminal opens. Prepare native dependencies, v2 builds and ROS 2 nodes separately.
+Try **Open remote terminal** with `dashboard`, then switch to `metrics`, verify its release and open its own terminal. Each opens Bash in that release directory without an application entry. **Terminal commands and applications execute on the selected host with the SSH account’s permissions.** Check the host, directory and release ID before confirming a launch or restart. Python requirements may prompt for installation before a terminal opens. Prepare native dependencies and ROS 2 workspaces separately.
 
 For your own project, add a relative entry path to the single-environment configuration, `defaults` or a specific environment. Include the file in the deployment and use its path in the published layout. To run a prebuilt executable, set `runtime.type` to `binary` and select a file with execute permission.
 

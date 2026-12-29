@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.15)
+project(status LANGUAGES CXX)
+option(SHOW_VERSION "Print the sample version" OFF)
+add_executable(status main.cpp)
+if(SHOW_VERSION)
+  target_compile_definitions(status PRIVATE SHOW_VERSION)
+endif()
+install(TARGETS status RUNTIME DESTINATION bin)
