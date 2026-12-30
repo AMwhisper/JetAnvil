@@ -449,11 +449,20 @@ export class NativeViews {
   #legacy = false;
   #lastTarget?: string;
   #action?: vscode.Command;
-  readonly #contexts = new Map<string, boolean>();
-  private setContext(name: string, active: boolean) {
-    if (this.#contexts.get(name) === active) return;
-    this.#contexts.set(name, active);
-    void vscode.commands.executeCommand("setContext", "jetanvil." + name, active);
+  #entry?: string;
+  #launchable = false;
+  readonly #contexts = new Map<string, string>();
+  private setContext(name: string, value: boolean | string[]) {
+    const key = JSON.stringify(value);
+    if (this.#contexts.get(name) === key) return;
+    this.#contexts.set(name, key);
+    void vscode.commands.executeCommand("setContext", "jetanvil." + name, value);
+  }
+
+  /** Offer editor actions on one source file only. VS Code compares the path for each editor group. */
+  setEntry(path?: string) {
+    this.#entry = path;
+    this.setContext("runEntry", path && this.#launchable ? [path] : []);
   }
 
   titles() {
@@ -539,12 +548,14 @@ export class NativeViews {
         sessions.some((s) => s.lane === lane && ["running", "starting"].includes(s.view.status)),
       );
     if (!state || this.#legacy) this.#lastTarget = undefined;
+    this.#launchable = false;
     if (state && this.#legacy) {
       for (const view of Object.keys(legacy) as (keyof typeof legacy)[])
         this.#roots.set(view, legacy[view](state));
     }
     if (state && f && !invalid) {
       const { projects, action, active } = projectTree(state, f);
+      this.#launchable = !!f.delivery && !state.loading && action.idle;
       this.#roots.set("project", projects);
       this.#roots.set("sessions", sessionTree(state, sessions, action.flags.includes("processRestart")));
       this.#roots.set("target", deviceTree(state));
@@ -591,6 +602,7 @@ export class NativeViews {
       this.#roots.set("sessions", sessionTree(state, sessions, false));
       this.#roots.set("target", deviceTree(state));
     }
+    this.setEntry(this.#entry);
     const remember = (row: SidebarNode) => {
       this.#issued.add(row);
       this.#current.add(row);

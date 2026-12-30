@@ -17,11 +17,12 @@ const host = vi.hoisted(() => ({
   resolve: vi.fn(),
   open: vi.fn(),
   copy: vi.fn(),
+  commands: vi.fn(),
 }));
 vi.mock("vscode", () => ({
   workspace: { isTrusted: true },
   window: { showWarningMessage: host.warning, showQuickPick: host.pick },
-  commands: { executeCommand: host.open },
+  commands: { executeCommand: host.open, getCommands: host.commands },
   env: { openExternal: host.external, asExternalUri: host.resolve, clipboard: { writeText: host.copy } },
   ViewColumn: { Beside: 2 },
   Uri: { parse: (s: string) => s },
@@ -105,6 +106,7 @@ beforeEach(() => {
   host.pick.mockImplementation(async (list) => list[0]);
   host.resolve.mockResolvedValue({ scheme: "https", toString: () => "https://forward.test/workspace" });
   host.external.mockResolvedValue(true);
+  host.commands.mockResolvedValue([]);
 });
 
 it("only accepts revision-bound host lookups, ignores supplied URLs and PIDs", () => {
@@ -149,10 +151,20 @@ it("allocates on approved launch, reuses for declared routes and tears down at e
   row.app!.status = "exited";
   refresh();
   expect(forwards.stop).toHaveBeenCalledWith(15000);
-  // The same synchronous render must publish an empty Device Explorer port list.
+  // The same synchronous render must publish an empty port list.
   expect(forwards.ports).toEqual([]);
   expect(row.webApps?.[0]?.local).toBeUndefined();
   expect(row.webApps?.[0]?.preferred).toBe(15000);
+});
+it("keeps the integrated browser beside the source and reuses the tab of an open page", async () => {
+  const { manager, start } = setup();
+  await start();
+  const browser = "workbench.action.browser.open";
+  const url = "https://forward.test/workspace";
+  host.commands.mockResolvedValue([browser]);
+  await manager.execute({ ...request, action: "vscode" });
+  expect(host.open).toHaveBeenLastCalledWith(browser, { url, reuseUrlFilter: url, openToSide: true });
+  expect(host.open).not.toHaveBeenCalledWith("simpleBrowser.api.open", expect.anything(), expect.anything());
 });
 it("invalidates a pending probe on session replacement and a pending picker on disconnect", async () => {
   const { start, manager, forwards, refresh, row, probe } = setup();

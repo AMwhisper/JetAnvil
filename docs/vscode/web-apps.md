@@ -1,10 +1,12 @@
 # Web application access over SSH
 
-JetAnvil 0.2.42 connects an existing HTTP or HTTPS service to a trusted VS Code Project v2 workspace. The application owns the UI, authentication and interaction protocol. No display server, desktop session or JetAnvil library is required for a headless Web service. A program that only creates a native window still needs a Web output.
+From version 0.2.42, JetAnvil connects an existing HTTP or HTTPS service to a trusted VS Code Project v2 workspace. The application owns the UI, authentication and interaction protocol. No display server, desktop session or JetAnvil library is required for a headless Web service. A program that only creates a native window still needs a Web output.
 
 ## Try an existing service
 
-Open [the clock project](../../examples/diagnostics/clock/jetanvil.yaml) and connect over SSH. In **Projects**, choose **Preview Changes**, confirm **Deploy Files** if needed and select **Run Project**. In **Compare Projects**, select the clock row, open **Session → Web applications** and click **Check service**. Choose **Open in Browser** and approve forwarding. The main page returns device time as JSON. Choose **Open in VS Code → health** for the readiness endpoint. Both pages use the same SSH forward. **Copy URL** resolves a fresh address.
+[The clock project](../../examples/diagnostics/clock/jetanvil.yaml) is configured as a supervised background service, so it needs an SSH host with systemd user services. Open its folder and connect over SSH. In **Projects**, choose **Preview Changes** and confirm **Deploy Files** if needed. In **Compare Projects**, select the clock row, open **Service**, choose **Install service** and then **Start service**. Open **Session → Web applications** and click **Check service**. Choose **Open in Browser** and approve forwarding. The main page returns device time as JSON. Choose **Open in VS Code → health** for the readiness endpoint. Both pages use the same SSH forward. **Copy URL** resolves a fresh address.
+
+For a program that runs in a terminal, keep `runtime.restart: never` and start it with **Run Project** instead.
 
 For your own project, right-click the active project in **Projects** and choose **Add Web Application**, or run **JetAnvil: Add Web Application**. Review the source location or enter the port manually. Static discovery looks for selected Python, Node and Compose patterns with literal ports. It does not run project code. Dynamic configuration may require manual entry. Confirm the protocol and entry path before saving.
 
@@ -50,14 +52,33 @@ JetAnvil tries available ports from 15000 to 19999 and remembers the first succe
 
 With Remote SSH the local listener runs on the extension host. VS Code resolves the client-facing address, which can change. Reopen or copy the address after reconnecting. An external browser may work better for login flows or pages that block embedding. Use relative links and same-origin asset URLs to avoid hard-coded device addresses.
 
-- Selecting another member for inspection keeps other active forwards open. In **Projects**, right-click the active project to choose **Open Web Application**. In **Compare Projects**, the **Web applications** controls apply to the project and environment marked **Inspecting**.
+- Selecting another member for inspection keeps other active forwards open. **Device → Web Applications** and the active project's menu in **Projects** open the active target. The menu of a running application in **Sessions** opens that application's own project. In **Compare Projects**, the **Web applications** controls apply to the project and environment marked **Inspecting**.
+- From 0.2.43, **Open in VS Code** places pages beside the source editor. Pages share one editor group and reopening the same address reuses its tab.
+- Switching to a profile that excludes a member, or selects another environment for it, closes that member's forward because the page belongs to the previous environment. The profile review lists the affected members. The program stays available under **Sessions**.
 - **Stop forwarding** closes the tunnel and leaves the program running. Ending or replacing its managed session retires that application's forward. Disconnecting closes all listeners. Remembered ports do not reconnect on their own.
 - A manually started or persistent service can be opened separately. When the runner can identify a managed process, it checks the Linux listener against that PID and its descendants. A mismatched listener blocks access. Automatic launch requires verified ownership. Without a managed PID, manual access to an unverified listener requires additional confirmation.
 - **Check service** refreshes the last probe. Port ownership is checked at access time, not continuously. If the app starts slowly or pauses at a breakpoint, retry after it starts listening. If SSH refuses direct TCP channels, check server policy. A binary that needs a graphical session may still fail before it starts a server.
 
 Open **Device → Headless Environment** or **Compare Projects → Device → Headless environment** and choose **Check headless environment**. The equivalent command, **JetAnvil: Check Headless Environment**, reports connected display evidence, SSH session display variables, common virtual display processes, boot target and user service availability. It makes no changes. An unknown session or a disconnected connector cannot establish whether a different machine will boot after power loss.
 
+## Test on a workstation
+
+Run `npm run vsix`, then `npm run vscode:web`. The test installs the VSIX in a temporary VS Code profile and starts one standard-library page from each of two project copies over loopback SSH. The test server forwards only those two ports. It checks launches from the editor toolbar, process ownership, a live stream that ends with its forward, a forward reopened on the same port, a profile switch, **Run Deployed Release** and cleanup after disconnecting.
+
 ## Hardware validation
+
+### Version 0.2.43
+
+The packaged 0.2.43 VSIX repeated the replay on the same Orin Nano Super after the Web features joined the new Projects, Sessions and Device views. Fresh copies of Autoaim_2026 and comm_node used new project UUIDs. Two VS Code windows ran in parallel, so four projects were deployed and running on one device.
+
+- **Run Project** in the editor toolbar and **Device → Web Applications** were pressed with real mouse events. Each page had its own forward, and both windows received different local ports.
+- The integrated browser showed the 640×426 video beside the source editor. The first picture arrived about 5 seconds after opening the page over the bastion, then kept changing. Upload and page load times depend on that link.
+- Closing one forward left both programs and the other page running. The port was free in between and reopened with the same number.
+- With one changed file, the running page kept release #001 while #002 was deployed. **Restart** loaded #002. A rollback followed by **Run Deployed Release** returned to #001. The other project kept its PID and forward throughout.
+- Both Python programs paused at breakpoints together. Stepping or stopping one left the other paused. A page served by a debugged program passed the ownership check.
+- Disconnecting ended both programs and released their ports. After the copies were uninstalled, the device's 10 earlier deployments, package list and processes matched the baseline taken before the test.
+
+### Version 0.2.42
 
 A packaged 0.2.42 VSIX on Ubuntu connected over SSH through a bastion to an Orin Nano Super running Ubuntu 24.04 ARM64. The device reported no connected display. Two isolated replay copies used the same device and separate project IDs.
 

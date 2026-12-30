@@ -25,6 +25,14 @@
 4. 选中工程行后按需打开 **Releases**、**Environment**、**Files** 或 **Service**，查看该工程环境的历史、依赖、文件或后台服务。设备监控、系统包、端口和 SSH 用户会话从 **Device** 按需打开，作用范围为当前主机或账号。
 5. 若要把所选成员用于下一次部署或启动，选 **Set Active Target**，再核对 **Projects** 和状态栏。若只需复查远端，又想保留源码编辑器，可在 **Device** 标题栏选 **Refresh Device**。
 
+## 编辑器入口与已部署版本
+
+打开活动工程的 Python 入口文件时，编辑器右上角显示 **Run Project**，**…** 菜单提供 **Debug in VS Code** 和发布审查。扩展按文件路径核对，只认当前活动工程和环境的 `runtime.entry`。切换目标后旧按钮立即失效，不会启动另一个工程。C++ 与 ROS 2 工程没有可靠的入口源码映射，请从 **Projects** 启动。
+
+若缺少连接、构建或预览，按钮只提示与 **Projects** 相同的下一步，由你决定是否继续。每一步保留各自的确认。
+
+**More Run Options → Run Deployed Release** 启动设备上已校验的当前版本，使用本地已保存的 `runtime`，不上传本地改动。它先打开 **Releases** 显示版本，再请求确认。本地构建未完成或尚未预览时同样可用。有应用、服务或其他会话占用该环境时不显示。
+
 ## Release Review
 
 从活动工程菜单打开 **Release Review**。即使在对照页检查了别的成员，审查仍针对 **Target**。核对 SSH 主机、工程、环境和部署目录。

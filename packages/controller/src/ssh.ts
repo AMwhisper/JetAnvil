@@ -247,7 +247,7 @@ const rpcReasons: Record<number, string> = {
   [-32064]:
     "Could not store, verify or load private debugpy. Check the SSH home directory and Python interpreter.",
   [-32065]:
-    "Project link unavailable. Check ~/JetAnvil permissions or choose another name in Advanced → Project Link Name. Existing files are never overwritten.",
+    "Project link unavailable. Check ~/JetAnvil permissions or choose another name in Release Settings → Set Project Link Name. Existing files are never overwritten.",
   [-32066]:
     "Release protected or deployment metadata conflict. Refresh deployment history and check the current release, stable markers and installed services.",
   [-32067]: "Text comparison unavailable. Choose a changed UTF-8 text file up to 256 KiB per version.",
@@ -527,7 +527,7 @@ function interruptedWrite(method: Method | undefined, job: JobKind | "project" |
   if (method === "files.commit")
     return "File transfer state is unknown. Check the destination before retrying.";
   if (method === "session.control")
-    return "SSH user session state is unknown. Refresh Device Explorer before retrying.";
+    return "SSH user session state is unknown. Refresh Compare Projects before retrying.";
   if (method === "service.install" || method === "service.control")
     return "Remote service state is unknown. Refresh the service status before retrying.";
   if (method === "environment.install")

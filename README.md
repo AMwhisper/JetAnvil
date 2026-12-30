@@ -4,9 +4,9 @@
 
 **JetAnvil 是面向 NVIDIA Jetson 的开源远程开发平台。** 在 Ubuntu 工作站上，你可以在 VS Code 中检查设备依赖、构建工程、通过 SSH 增量发布多个工程，并用编辑器断点调试 Python 和 C++，或让 systemd 在后台运行它们。普通 Python 工程和预编译程序无需 AI 模型。
 
-**VS Code 扩展 0.2.42** · [访问 Web 应用](#访问设备上的-web-应用) · [在 Jetson 上构建](#在-jetson-上构建两个工程) · [Git 状态与本机时间](#查看和回滚部署版本) · [卸载远端工程](#卸载远端工程)
+**VS Code 扩展 0.2.43** · [新版侧栏与编辑器入口](#从侧栏操作工程) · [访问 Web 应用](#访问设备上的-web-应用) · [在 Jetson 上构建](#在-jetson-上构建两个工程) · [Git 状态与本机时间](#查看和回滚部署版本) · [卸载远端工程](#卸载远端工程)
 
-**[开发路线](#开发路线)中的 12 个主里程碑已交付 9 个**。P2.33 通过 SSH 访问各工程已有的 Web 页面，可在 VS Code 或浏览器中查看视频和状态。
+**[开发路线](#开发路线)中的 12 个主里程碑已交付 9 个**。P2.33 通过 SSH 访问各工程已有的 Web 页面，可在 VS Code 或浏览器中查看视频和状态。0.2.43 将它与三视图侧栏、多工程对照和发布审查合并为同一套界面。
 
 [离线安装](#在-vs-code-里离线试用) · [从侧栏操作工程](#从侧栏操作工程) · [SSH 登录与工程短路径](#ssh-登录与工程短路径) · [Orin Nano Super 真机推理](#在-orin-nano-super-上运行-yolov8n) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
 
@@ -43,7 +43,7 @@
 
 新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
-| 目标 | 0.2.42 已支持 |
+| 目标 | 0.2.43 已支持 |
 | --- | --- |
 | 访问 Web 应用 | 按工程和环境管理页面，验证端口归属，记住本机端口，检查无显示器环境 |
 | 导入已有工程 | 静态检查源码和清单，预览 v2 配置，确认后创建新文件。已有 v1 文件保持原样 |
@@ -126,8 +126,8 @@ npm run demo -- --project examples/cuda-tool/jetanvil.yaml --why cuda-cudart-12-
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。已有 VSIX 时，使用 **Extensions → … → Install from VSIX…** 选择安装包，或使用下面的校验和安装命令。若从源码构建，先在仓库根目录用 Node.js 24 或 26 运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.42.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.42.vsix
+(cd dist && sha256sum -c jetanvil-0.2.43.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.43.vsix
 ```
 
 ### 从侧栏操作工程
@@ -135,10 +135,14 @@ code --install-extension ./dist/jetanvil-0.2.42.vsix
 在受信任的 VS Code 窗口中执行 **JetAnvil: Open JetAnvil Workspace**，选择 [clock 和 counter 工作区](examples/processes/jetanvil.workspace.yaml)。在 **Projects** 选中 `clock`，右键选择 **Open Local Entry**，在 `main.py` 中选中几行。点 `counter` 后，状态栏的活动目标变为 `counter`，编辑器仍保留 `clock` 的文件、光标和选区。切换编辑器标签不会改变目标。
 
 - **Projects** 选择构建、发布和启动的目标。点箭头展开多环境工程。标有 **Via Profile** 的环境需切换 Profile，确认前可核对成员变化。右键活动工程或按 **Shift+F10** 打开菜单，可查看 **Release Review**、检查依赖和[设置部署目录](#将两个工程发布到同一台-ssh-主机)。
-- **Sessions** 按会话列出应用、调试器和工程 Shell。直接在对应行 **Show**、**Stop** 或 **Close Shell**，不必切换目标。切换 Profile 后，被排除的活跃会话标为 **Session only**，仍可查看或结束。
-- **Device** 管理 SSH、登录终端和端口转发。从 **Projects** 标题栏打开 [Compare Projects](#对照多个工程并审查发布) 查看监控、服务和发布历史。在工程菜单点 **View Details** 或选中对照页中的工程行只改变查看对象。选择 **Set Active Target** 才会切换目标。
+- **Sessions** 按会话列出应用、调试器和工程 Shell。直接在对应行 **Show**、**Stop** 或 **Close Shell**，不必切换目标。右键正在运行的应用，可用 **Open Web Application** 打开它自己的页面。切换 Profile 后，被排除的活跃会话标为 **Session only**，仍可查看或结束。
+- **Device** 管理 SSH、登录终端和端口转发。活动工程声明了 Web 应用时，点 **Web Applications** 即可打开页面。从 **Projects** 标题栏打开 [Compare Projects](#对照多个工程并审查发布) 查看监控、服务和发布历史。在工程菜单点 **View Details** 或选中对照页中的工程行只改变查看对象。选择 **Set Active Target** 才会切换目标。
 
 保存改动后，在活动工程行按需 **Build**，再执行 **Preview Changes**。有差异时核对 **Deploy Files** 或 **Update Project Link**。核验通过后按入口类型选择 **Run Project** 或 **Debug in VS Code**。切换目标或重连后需重新预览。构建和传输日志在 **Output → JetAnvil**。
+
+打开活动工程的 Python 入口文件时，编辑器右上角会出现 **Run Project**，旁边的 **…** 菜单提供 **Debug in VS Code** 和发布审查。其他工程的文件和二进制工程不显示这些按钮，应用或后台服务运行期间也会隐藏。若还没有连接、构建或预览，点击后会提示下一步，每一步仍单独确认。
+
+想启动设备上已部署的版本，又不上传本地改动，可右键活动工程，选择 **More Run Options → Run Deployed Release**。扩展会先打开 **Releases** 显示版本，再请求确认。
 
 点击状态栏中的目标可切换工程或环境。显示 **Configuration error** 时点击可打开 YAML。任务进度单独显示，点击可请求取消。需要下一步操作按钮时，在设置中启用 `jetanvil.showProjectAction`，默认关闭。
 
@@ -237,13 +241,13 @@ code --install-extension ./dist/jetanvil-0.2.42.vsix
 
 ### 访问设备上的 Web 应用
 
-已有 Web 服务的工程可以直接接入。用 [clock 示例](examples/diagnostics/clock/jetanvil.yaml) 试用时，打开该工程，连接 SSH，在 **Projects** 中依次执行 **Preview Changes → Deploy Files → Run Project**。若预览显示版本已就绪，可直接 **Run Project**。
+已有 Web 服务的工程可以直接接入。[clock 示例](examples/diagnostics/clock/jetanvil.yaml)按后台服务配置，需要支持 systemd 用户服务的 SSH 主机。打开该工程并连接 SSH，在 **Projects** 中执行 **Preview Changes → Deploy Files**，再到 **Compare Projects → Service** 依次选择 **Install service** 和 **Start service**。自己的工程若在终端中运行，保持 `restart: never`，核验后直接点 **Run Project**。
 
 1. 在 **Compare Projects** 选择工程，打开 **Session → Web applications**。示例已声明设备端口 `18766`。自己的服务可用 **Add Web Application…** 确认源码建议或手动填写端口、协议和路径。**Save Locally** 保留在当前工作区，**Save to Project** 写入 `jetanvil.yaml`。
 2. 点 **Check service**，再选 **Open in VS Code**、**Open in Browser** 或 **Copy URL**。确认 SSH 转发，选择 **Main page** 查看 `/time`，或选 **health** 查看 `/health`。两个页面共用一个端口。
 3. **Change port…** 可指定本机端口。**Stop forwarding** 只关闭访问通道。切换到另一工程时，已运行工程的页面仍可使用。需要随启动转发时，在应用声明中设置 `forward: onRun`，并在启动确认框核对端口。
 
-在 **Projects** 中右键点击活动工程，可直接选择 **Open Web Application** 或 **Add Web Application**。对照页中的操作作用于 **Inspecting** 标出的工程和环境。
+打开页面的入口各有明确的作用对象。**Device → Web Applications** 和 **Projects** 右键菜单针对活动工程，**Sessions** 右键菜单针对该行应用所属的工程，对照页中的操作针对 **Inspecting** 标出的工程和环境。切换 Profile 时，若某个成员被移出或更换环境，它的转发会关闭，确认前会列出受影响的页面，程序继续运行。
 
 无显示器时，可从 **Device → Headless Environment** 或 **Compare Projects → Device → Headless environment** 进入检查，也可运行 **JetAnvil: Check Headless Environment**。只读检查会显示 SSH 会话与显示器状态。服务仍需自行提供 HTTP 或 HTTPS 页面。见 [Web 应用配置与真机验收](docs/vscode/web-apps.md)。
 
@@ -340,7 +344,7 @@ code --install-extension ./dist/jetanvil-0.2.42.vsix
 1. 如果 Project v2 工程声明了 Python 依赖，先应用锁并确认目标机环境就绪。通过 **Projects → Preview Changes → Deploy Files** 发布。修改源码或锁后再发布一次。只改锁时会复用全部文件，上传量为零。
 2. 在 **Compare Projects** 选中工程和环境，进入 **Releases**。对照 **Current**（当前部署）和 **Running**（正在运行），展开版本查看完整 ID 和锁摘要。列表最多显示这个部署目录的 50 个版本。
 3. 在旧版本上选择 **Preview rollback**，核对回滚将新增、删除、修改的文件、可执行权限变化及目标依赖。点 **Compare** 打开 VS Code 只读差异视图，左侧是设备当前版本，右侧是回滚目标。支持两侧各不超过 256 KiB 的 UTF-8 文本。模型等二进制文件可查看变更列表。选择 **Roll back deployment** 并确认主机与目录后，设备会再次校验目标文件、虚拟环境和当前版本 ID，再切换 `current`。
-4. 已有进程继续运行原版本。需要切换交互式进程时，先用 **Set Active Target** 激活对应工程，再到 **Compare Projects → Releases** 选择 **Restart deployed** 或 **Start deployed**。启动使用**本地已保存**的 Python 或二进制入口、参数和工作目录，请确认它们与旧版文件兼容。
+4. 已有进程继续运行原版本。需要切换交互式进程时，先用 **Set Active Target** 激活对应工程，再到 **Compare Projects → Releases** 选择 **Restart deployed** 或 **Start deployed**。没有应用在运行时，也可用 **More Run Options → Run Deployed Release**。启动使用**本地已保存**的 Python 或二进制入口、参数和工作目录，请确认它们与旧版文件兼容。
 
 **清理旧版本。** 用 **Mark stable** 保护验收过的版本。**Delete release…** 每次只删除一个旧部署，默认选中 **Cancel**。确认后无法撤销。当前版本、稳定版、JetAnvil 会话或服务占用的版本，以及当前 VS Code 工作区检查点引用的版本均受保护。请自行确认其他工作区和完整 SSH 终端里手动启动的程序已不再使用它。删除会保留本地文件、共享目录和 Python 环境。
 
@@ -472,12 +476,13 @@ runtime:
 
 P2.25–P2.33 已交付，P2.34–P2.36 待开发。9/12 按主里程碑计数，增补版本不重复计算。P2.33 聚焦已有 Web 服务，内置远程桌面已移出路线。为普通 Python 和 C++ 工程提供图像与交互接口留待后续阶段。
 
-**为什么扩展已到 0.2.42，路线在 P2.33？** 版本号按交付顺序递增。[0.2.26](docs/vscode/orchestration.md) 和 [0.2.27](docs/vscode/diagnostics.md) 先交付了服务编排和应用健康检查。0.2.34 完成工作区编排，0.2.35–0.2.41 是在此基础上的增补。
+**为什么扩展已到 0.2.43，路线在 P2.33？** 版本号按交付顺序递增。[0.2.26](docs/vscode/orchestration.md) 和 [0.2.27](docs/vscode/diagnostics.md) 先交付了服务编排和应用健康检查。0.2.34 完成工作区编排，0.2.35–0.2.41 是在此基础上的增补。
 
 ### 已验证的范围
 
 | 环境与版本 | 已验证 | 仍需验证 |
 | --- | --- | --- |
+| [Orin Nano Super，0.2.43](docs/vscode/web-apps.md#hardware-validation) | 新版界面与 Web 访问合并后的复测。同一台设备同时部署、运行四个独立的回放工程，首次部署、单文件更新、回滚、Run Deployed Release、断线清理和卸载均通过。两个 Python 工程同时停在断点，单步和停止互不影响。视频在 VS Code 中持续更新，85 帧摘要一致。设备原有的 10 个部署和系统包清单未变 | 完整应用、相机、串口、控制链路、设备上的 C++ 调试和远程断电重启 |
 | [Orin Nano Super，0.2.42](docs/vscode/web-apps.md) | Autoaim_2026 和 comm_node 回放副本各自通过 SSH 转发，两个入口均返回 HTTP 200。解码了三张不同的 640×426 视频帧，首轮 85 帧摘要一致。VS Code 与 Chrome 均打开回执页，停止后两个端口均可重新绑定 | 完整应用、相机、串口、控制链路和远程断电重启 |
 | [Orin Nano Super，0.2.41](#在-jetson-上构建两个工程) | Ubuntu 24.04 ARM64，安装 Jazzy，在设备构建 comm_node 的接口和 Autoaim_2026 回放子集的 wheel。独立虚拟环境分别使用 `packaging` 24.2 和 25.0，两个进程均通过本地消息序列化和 85 帧回放回执检查 | 完整业务依赖、ROS 2 节点通信、相机、串口与控制链路 |
 | [Ubuntu 工作站，0.2.40](#验收安装版扩展) | 安装 VSIX，通过回环 SSH 部署 Autoaim_2026 和 comm_node 的副本，核对 Git 状态与卸载范围。诊断程序验证了双进程、断点与回滚 | 两个原工程的业务入口在同一台 Jetson 上联合运行和调试，相机与串口联调 |
@@ -511,6 +516,7 @@ P2.25–P2.33 已交付，P2.34–P2.36 待开发。9/12 按主里程碑计数�
 | P2.32.2 增补 | Remote Project Uninstall | Git 状态预览与历史、本机时间、跨环境卸载预览与逐项确认 | 0.2.40 |
 | P2.32.3 | Jetson 双工程真机验收 | 记住 Python 包来源，管理 Jazzy 安装，在设备上构建并验证双工程回放 | 0.2.41 |
 | P2.33 | Web Application Access | 已有 Web 服务接入、固定端口、按工程转发、浏览器与 VS Code 访问、无显示器诊断 | 0.2.42 |
+| P2.33 增补 | Unified Workspace UI | 三视图侧栏、多工程对照、发布审查和编辑器入口，与 Web 应用访问合并 | 0.2.43 |
 | P2.34 | Container Deployment | Docker、Compose 和容器隔离。当前支持原生部署与 Python 虚拟环境 | 待开发 |
 | P2.35 | Universal AI Runtime | 将现有 YOLOv8 ONNX 与 TensorRT 流程扩展到更多模型类型及推理后端 | 待开发 |
 | P2.36 | Stability & Release Preparation | 稳定性、资源清理、安装向导与发布准备 | 待开发 |
@@ -626,6 +632,10 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 
 在 Ubuntu 图形会话中准备桌面版 VS Code、OpenSSH 客户端和系统 Python 的 `python3-paramiko`。从仓库根目录执行 `npm run vsix`，再按需要选一项测试。进程和服务验收还需系统 Python 的 `venv` 模块和 `python3-pip`。每项测试都会在独立的临时 VS Code 配置中安装 VSIX，无需开启系统 sshd 或连接 Jetson。
 
+0.2.43 在 Ubuntu 上跑完了下表的全部套件，包括 Python 与 C++ 双调试器和新增的 `npm run vscode:web`。另用 Autoaim_2026 和 comm_node 的视频回放副本，在回环 SSH 和租赁的 Orin Nano Super 上执行同一套流程。副本使用新的工程 UUID，测试结束后已从设备卸载。未运行原工程的完整业务，也未启动相机、串口或控制链路。
+
+每个套件会打开一个 VS Code 窗口。并行运行时建议不超过三个，Linux 常见的 128 个 inotify 实例上限会让更多窗口收不到文件变更事件。调试套件需要 LLDB，可用 `JETANVIL_TEST_LLDB` 指定未安装到系统的版本，见[调试指南](docs/vscode/debug.md)。
+
 0.2.40 在 Ubuntu 临时 VS Code 配置中安装 VSIX，通过回环 SSH 部署 Autoaim_2026 和 comm_node 的副本。测试覆盖四种 Git 状态、仅提交时保留原记录、部分勾选取消卸载、确认后移除 comm_node 的远端自定义目录与软链接，并校验其本机文件和 Autoaim_2026 部署仍在。诊断程序还验证了双进程、断点、稳定标记和回滚。另用临时 Runner 目录验证跨环境清理、共享数据变化、服务占用和异常中断。未运行原工程业务入口，也未连接租赁设备。
 
 0.2.39 在 Ubuntu 的临时 VS Code 配置中通过回环 SSH 测试。Autoaim_2026 和 comm_node 的副本分别保留了三个和一个编号版本。通过诊断程序验证了 Git 关联、只读差异编辑器、稳定标记跨重连保留、锁定环境与源码联合回滚，以及取消和确认删除。未运行原工程的业务入口，也未连接 Jetson。
@@ -646,6 +656,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 | `npm run vscode:ros2` | [ROS 2 Humble 验收](docs/vscode/ros2.md#工作站验收)，验证多包排序、colcon、两个工程的部署、并发消息编解码、终端路径与接口变更保护 |
 | `npm run vscode:builds` | 在 Ubuntu 构建 wheel、原生 ELF 和自定义 ZIP，验证分工程部署、摘要、切换环境、重复预览与过期构建拦截 |
 | `npm run vscode:remote-files` | 验证侧栏文件与端口入口、两个工程的远程浏览、分块传输、同名保护、OpenSSH 回环转发、端口占用、通道拒绝与断线清理 |
+| `npm run vscode:web` | 两个工程各自提供页面，验证编辑器入口启动、监听进程归属、单独关闭与恢复转发、切换 Profile、Run Deployed Release 和断线清理 |
 | `npm run vscode:diagnostics` | 用两个临时 systemd 用户服务验证 HTTP 200 业务异常、告警确认、后台轮询、断线时心跳超时、独立重启和重连后的诊断时间线 |
 | `npm run vscode:orchestration` | 使用两个临时 systemd 用户服务验证 TCP 就绪、进程存活、依赖顺序、断开 SSH 后的故障恢复、日志和逆序停止。需要可用的用户管理器及本机空闲端口 |
 | `npm run vscode:services` | 在真实 systemd 用户管理器中创建、启用并清理两个临时诊断服务。验证自启动链接、崩溃恢复、日志隔离、固定版本、重连及卸载。需要可用的用户管理器，不修改 lingering、不重启工作站 |

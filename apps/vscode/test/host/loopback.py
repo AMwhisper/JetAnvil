@@ -3,7 +3,8 @@
 The server executes one fixed command and one byte-for-byte expected program.
 The process test answers PTY + shell requests with a fixed sentinel only,
 never launching a host shell. The remote files test also permits one
-direct-tcpip destination owned by its temporary echo server.
+direct-tcpip destination owned by its temporary echo server. The Web test
+permits two, one for each project's fixed page.
 Only the test harness needs python3-paramiko. No system sshd changes.
 """
 import argparse
@@ -73,12 +74,31 @@ class Echo(socketserver.StreamRequestHandler):
                 self.request.sendall(block)
 
 
+def relay(chan, address):
+    """Copy one page connection, including a stream that ends only when the client leaves."""
+    with chan, suppress(OSError, EOFError), socket.create_connection(address, timeout=10) as peer:
+        peer.settimeout(None)
+
+        def upload():
+            with suppress(OSError, EOFError):
+                while data := chan.recv(65536):
+                    peer.sendall(data)
+            with suppress(OSError):
+                peer.shutdown(socket.SHUT_RDWR)
+
+        threading.Thread(target=upload, daemon=True).start()
+        while data := peer.recv(65536):
+            chan.sendall(data)
+
+
 class RestrictedServer(paramiko.ServerInterface):
-    def __init__(self, client_key, command, echo, allow_login):
+    def __init__(self, client_key, command, echo, allow_login, pages=()):
         self.allow_login = allow_login
         self.pty = False
         self.login = False
         self.echo = echo
+        self.pages = pages
+        self.page = None
         self.direct = False
         self.key = client_key
         self.command = command
@@ -100,6 +120,9 @@ class RestrictedServer(paramiko.ServerInterface):
     def check_channel_direct_tcpip_request(self, chanid, origin, destination):
         if self.echo and destination == self.echo and chanid == 0:
             self.direct = True
+            return paramiko.OPEN_SUCCEEDED
+        if destination in self.pages and chanid == 0:
+            self.page = self.pages[self.pages.index(destination)]
             return paramiko.OPEN_SUCCEEDED
         return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
@@ -173,7 +196,7 @@ def registry_observation(root, result):
 
 
 def serve(connection, host_key, client_key, remote, resources, trace, services, echo, registry, private_apt,
-          allow_login=False):
+          allow_login=False, pages=()):
     bootstrap, command, expected, *isolated = resources
     def video_event(*fields):
         # The driver checks independent byte counts and hashes. Keep RGB data,
@@ -183,12 +206,14 @@ def serve(connection, host_key, client_key, remote, resources, trace, services, 
 
     with paramiko.Transport(connection) as transport:
         transport.add_server_key(host_key)
-        server = RestrictedServer(client_key, command, echo, allow_login)
+        server = RestrictedServer(client_key, command, echo, allow_login, pages)
         try:
             transport.start_server(server=server)
         except (EOFError, OSError, paramiko.SSHException):
             return  # a client rejecting the host key never opens a channel
         chan = transport.accept(12)
+        if chan and server.page:
+            return relay(chan, server.page)
         if chan and server.direct:
             # No destination from the client is passed on to the TCP stack.
             with chan, socket.create_connection(echo, timeout=10) as peer, suppress(OSError, EOFError):
@@ -315,7 +340,7 @@ def key(root, name):
     return paramiko.Ed25519Key.from_private_key_file(str(path))
 
 
-def run_driver(listener, host, client, remote, resources, env, video, echo=None):
+def run_driver(listener, host, client, remote, resources, env, video, echo=None, pages=()):
     command = ["node", str(HERE / ("smoke.mjs" if video or "JETANVIL_PROJECT_TEST" in env else "ssh-check.mjs"))]
     if video:
         command.extend(sys.argv[1:])
@@ -333,7 +358,7 @@ def run_driver(listener, host, client, remote, resources, env, video, echo=None)
                                                                  "JETANVIL_REGISTRY_TEST" in env,
                                                                  env.get("JETANVIL_APT_TEST") == "private",
                                                                  "JETANVIL_PROCESS_TEST" in env and
-                                                                 "JETANVIL_SERVICE_TEST" not in env),
+                                                                 "JETANVIL_SERVICE_TEST" not in env, pages),
                                       daemon=True)
             workers = [(sock, thread) for sock, thread in workers if thread.is_alive()]
             workers.append((conn, worker))
@@ -439,11 +464,15 @@ def main():
     parser.add_argument("--ros2", action="store_true", help="build a trusted Python client and ROS 2 workspace")
     parser.add_argument("--builds", action="store_true", help="run trusted Python and CMake builds in project copies")
     parser.add_argument("--remote-files", action="store_true", help="test file transfers and loopback forwarding")
+    parser.add_argument("--web", action="store_true", help="open a Web page from each of two running projects")
     parser.add_argument("--diagnostics", action="store_true", help="exercise application health and alerts")
     parser.add_argument("--workspace-rollback", action="store_true", help="restore two orchestrated releases together")
     parser.add_argument("--orchestration", action="store_true", help="exercise service health and dependency recovery")
     parser.add_argument("--services", action="store_true", help="test two temporary systemd user units with --projects")
     args = parser.parse_args()
+    if args.web and (args.projects is None or args.debug or args.registry or args.apt or args.apt_check or
+                     args.ros2 or args.builds or args.processes or args.services or args.remote_files):
+        parser.error("--web requires --projects and cannot use other project tests")
     if args.debug and (args.projects is None or args.registry or args.apt or args.apt_check or args.ros2 or
                        args.builds or args.processes or args.services or args.remote_files):
         parser.error("--debug requires --projects and cannot use other project tests")
@@ -522,6 +551,7 @@ Host ja-loopback ja-untrusted
         env.pop("JETANVIL_APT_TEST", None)
         env.pop("JETANVIL_REGISTRY_TEST", None)
         env.pop("JETANVIL_DEBUG_TEST", None)
+        env.pop("JETANVIL_WEB_TEST", None)
         if args.debug:
             sys.path.insert(0, str(HERE))
             import debug_fixture
@@ -575,6 +605,15 @@ Host ja-loopback ja-untrusted
                 finally:
                     echo.shutdown()
                     thread.join()
+        if args.web:
+            # Reserve both ports together so they differ. Each page must bind its own port,
+            # so a collision after this point fails the test.
+            with socket.socket() as first, socket.socket() as second:
+                for reservation in (first, second):
+                    reservation.bind(("127.0.0.1", 0))
+                pages = [reservation.getsockname() for reservation in (first, second)]
+            env["JETANVIL_WEB_TEST"] = json.dumps([port for _, port in pages])
+            return run_driver(listener, host, client, remote, resources, env, False, pages=pages)
         if args.services:
             signal.signal(signal.SIGTERM, interrupted)
             return run_services(listener, host, client, remote, resources, env, args.orchestration)

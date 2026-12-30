@@ -19,6 +19,7 @@ export async function prepareProjects(
   apt,
   registry,
   debug,
+  web,
 ) {
   if (roots.length !== 2 || !/\/jetanvil-loopback-[^/]+\/remote-home$/.test(remote))
     throw Error("Use the isolated SSH test with exactly two project roots.");
@@ -112,6 +113,10 @@ export async function prepareProjects(
       configureDebug(config, dir, index);
       counts[key] += index ? 3 : 1;
     }
+    if (web) {
+      configureWeb(config, dir, key, web[index]);
+      counts[key]++;
+    }
     writeFileSync(join(dir, "jetanvil.yaml"), JSON.stringify(config));
     if (processes && !serviceIds && !index) {
       // Only this disposable copy has a repository. Never stage the imported project files.
@@ -163,6 +168,7 @@ export async function prepareProjects(
           !ros2 && {
             archive: { device: "edge", members: { first: "orin-nano-dev", second: "archive" } },
           }),
+        ...(web && { solo: { device: "edge", members: { second: "orin-nano-dev" } } }),
         development: {
           device: "edge",
           services,
@@ -194,6 +200,30 @@ function configureDebug(config, dir, index) {
     copyFileSync(new URL("worker/src/" + path, example), join(probe, path));
   config.build = { system: "cmake", source: cwd, profile: "Debug", outputs: ["bin/probe"] };
   config.runtime = { type: "binary", entry: "artifacts/bin/probe", cwd };
+}
+
+// One fixed standard-library page per project. Never start a server from the imported sources.
+function configureWeb(config, dir, key, port) {
+  delete config.dependencies;
+  mkdirSync(join(dir, "ja-web"));
+  copyFileSync(new URL("./web-probe.py", import.meta.url), join(dir, "ja-web/server.py"));
+  config.runtime = {
+    type: "python",
+    entry: "ja-web/server.py",
+    args: [key, String(port)],
+    restart: "never",
+  };
+  config.web = {
+    apps: {
+      page: {
+        name: key + " page",
+        port,
+        readiness: "http",
+        forward: "onRun",
+        routes: { status: "/status" },
+      },
+    },
+  };
 }
 
 // Review-only SDK declarations for the copied sources. Never run project code.

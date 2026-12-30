@@ -45,6 +45,25 @@ it("opens only selected Python entries and maps flattened release names back to 
   await expect(delivery("main.py", "binary").localEntry()).rejects.toThrow(/Python/);
 });
 
+it("never claims the entry of a project nested inside another member", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ja-nested-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, "member"));
+  for (const file of ["main.py", "member/start.py", "member/jetanvil.yaml"])
+    await writeFile(join(root, file), "");
+  const delivery = (entry: string) => {
+    const text = JSON.stringify({
+      ...JSON.parse(yaml),
+      files: { groups: { code: { include: ["**/*.py"] } } },
+      runtime: { type: "python", entry },
+    });
+    const file = join(root, "jetanvil.yaml");
+    return new ProjectDelivery(file, text, parseProjectV2(text), "dev", undefined, "Not created");
+  };
+  expect(await delivery("main.py").localEntry()).toBe(join(root, "main.py"));
+  await expect(delivery("member/start.py").localEntry()).rejects.toThrow(/selection/);
+});
+
 it("lists omissions and changed files in the native review without exposing dependency contents", () => {
   const rows = deliveryReview({
     directory: "test",

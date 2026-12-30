@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import type * as vscode from "vscode";
 import { expect, it, vi } from "vitest";
 import { lifecycleGraph, parseProject, planLifecycle } from "@jetanvil/core";
-import { scenarioLabels, type ViewState } from "../src/protocol.ts";
+import { scenarioLabels, type FoundationView, type ViewState } from "../src/protocol.ts";
 import type { SidebarNode } from "../src/sidebar.ts";
 import type { SessionSnapshot } from "../src/processes.ts";
 import { NativeViews, pickEnvironment } from "../src/views.ts";
@@ -266,7 +266,7 @@ function workspaceState() {
 
 const confirmed = { current: true, previous: "d".repeat(64), needed: [], removed: [], files: [] };
 
-it("keeps the active target independent of the project inspected in Device Explorer", () => {
+it("keeps the active target independent of the project inspected in Compare Projects", () => {
   const { views, nodes, rows, projects } = setup();
   const { current, f } = workspaceState();
   f.explorer!.rows[1]!.releaseId = confirmed.previous;
@@ -361,18 +361,18 @@ it("keeps host actions and resources separate from the verified project shell", 
   expect(
     rows("target", nodes("target")[0]).every((r) => r.command?.command === "jetanvil.openResource"),
   ).toBe(true);
+  // VS Code would keep a known row collapsed after connecting, which hides every resource.
+  expect(device.collapsibleState).toBe(2);
+  const connected = device.id;
   views.update({ ...current, ssh: { connected: false, host: "super-test" } });
+  expect(rows("target")[0]!.id).not.toBe(connected);
   expect(menu("target", rows("target")[0]!, false)).toContain("sshReconnect");
   expect(nodes("target", nodes("target")[0])).toEqual([]);
   expect(menu("project", projects()[0]!, false)).not.toContain("processShell");
 });
 
-it("scopes web application commands to the active project and display checks to the SSH device", () => {
-  const { views, rows, nodes, projects } = setup();
-  const { current, f } = workspaceState();
-  const explorer = f.explorer!;
-  explorer.headless = {};
-  for (const row of explorer.rows)
+function withWebApps(rows: NonNullable<FoundationView["explorer"]>["rows"]) {
+  for (const row of rows)
     row.webApps = [
       {
         id: "demo",
@@ -385,6 +385,14 @@ it("scopes web application commands to the active project and display checks to 
         onRun: false,
       },
     ];
+}
+
+it("scopes web application commands to the active project and display checks to the SSH device", () => {
+  const { views, rows, nodes, projects } = setup();
+  const { current, f } = workspaceState();
+  const explorer = f.explorer!;
+  explorer.headless = {};
+  withWebApps(explorer.rows);
   views.update(current);
   const actions = (index: number) =>
     menu("project", projects()[index]!, false).filter((action) => action.endsWith("WebApp"));
@@ -397,6 +405,136 @@ it("scopes web application commands to the active project and display checks to 
   expect(actions(0)).toEqual(["addWebApp"]);
   views.update({ ...current, ssh: { connected: false } });
   expect(actions(0)).toEqual([]);
+});
+
+it("shows the active target's pages under Device and opens a session's own page from Sessions", () => {
+  const { views, rows, nodes } = setup();
+  const { current, f } = workspaceState();
+  const explorer = f.explorer!;
+  const page = () => rows("target", nodes("target")[0]).find((row) => row.label === "Web Applications");
+  views.update(current);
+  expect(page()).toBeUndefined();
+  withWebApps(explorer.rows);
+  explorer.rows[1]!.webApps![0]!.local = 15001;
+  views.update(current);
+  // The other project's forward never counts toward the active target.
+  expect(page()).toMatchObject({
+    description: "autoaim · 0 of 1",
+    command: { command: "jetanvil.openWebApp" },
+  });
+  expect(menu("target", page()!, false)).toEqual(["openWebApp", "addWebApp", "viewDetails"]);
+  explorer.rows[0]!.webApps![0]!.local = 15000;
+  views.update(current);
+  expect(page()?.description).toBe("autoaim · 1 of 1");
+  const other = session("b/default");
+  const actions = (s: SessionSnapshot) => {
+    views.update(current, [s]);
+    return menu("sessions", rows("sessions")[0]!, false);
+  };
+  expect(actions(other)).toContain("openWebApp");
+  expect(nodes("sessions")[0]!.session?.key).toBe("b/default");
+  expect(actions({ ...other, view: { ...other.view, status: "stopping" } })).not.toContain("openWebApp");
+  expect(actions(session("b/default", "shell"))).not.toContain("openWebApp");
+  explorer.rows[1]!.webApps = [];
+  expect(actions(other)).not.toContain("openWebApp");
+  current.dirty = true;
+  views.update(current);
+  expect(page()?.command).toBeUndefined();
+  expect(menu("target", page()!, false)).toEqual(["viewDetails"]);
+});
+
+it("offers the verified deployed release without a local build or preview, only while the target is idle", () => {
+  const { views, projects } = setup();
+  const { current, f, delivery, process } = workspaceState();
+  const row = f.explorer!.rows[0]!;
+  const offered = () => {
+    views.update(current);
+    const item = projects()[0]!;
+    const flag = item.contextValue!.includes(":runDeployed:");
+    expect(menu("project", item, false).includes("runOptions")).toBe(flag);
+    return flag;
+  };
+  expect(offered()).toBe(false);
+  row.releaseId = confirmed.previous;
+  row.integrity = "verified";
+  expect(offered()).toBe(true);
+  delivery.build = {
+    status: "ready",
+    system: "cmake",
+    location: "local",
+    host: "ubuntu",
+    source: ".",
+    directory: "build",
+    commands: [["cmake", "--build", "build"]],
+    log: [],
+  };
+  process.type = "binary";
+  expect(offered()).toBe(true);
+  expect(menu("project", projects()[0]!)).toEqual(["projectBuild"]);
+  delete delivery.build;
+  row.integrity = "changed";
+  expect(offered()).toBe(false);
+  row.integrity = "verified";
+  row.busy = true;
+  expect(offered()).toBe(false);
+  row.busy = false;
+  process.app = session().view;
+  expect(offered()).toBe(false);
+  delete process.app;
+  delivery.blocked = "Frozen lock mismatch";
+  expect(offered()).toBe(false);
+  delete delivery.blocked;
+  current.dirty = true;
+  expect(offered()).toBe(false);
+  current.dirty = false;
+  current.ssh = { connected: false };
+  expect(offered()).toBe(false);
+  // The submenu lists the action itself under the same condition.
+  const options: Menu[] = manifest.contributes.menus["jetanvil.runOptions"];
+  expect(options.find((item) => item.command === "jetanvil.runDeployed")?.when).toContain("/:runDeployed:/");
+});
+
+it("limits editor actions to one mapped source and hides them while the target is in use", () => {
+  const { views } = setup();
+  const { current, process } = workspaceState();
+  const entry = "/work/autoaim/RV_Autoaim_2026/start.py";
+  const mapped = () =>
+    host.execute.mock.calls.findLast(([, key]) => key === "jetanvil.runEntry")?.[2] as string[];
+  const items: Menu[] = manifest.contributes.menus["editor/title"];
+  expect(items.map((item) => item.command)).toEqual([
+    "jetanvil.processStart",
+    "jetanvil.nativeDebug",
+    "jetanvil.plan",
+  ]);
+  expect(items.filter((item) => item.group.startsWith("navigation"))).toHaveLength(1);
+  for (const { when } of items) {
+    expect(when).toContain("isWorkspaceTrusted");
+    expect(when).toContain("resourcePath in jetanvil.runEntry");
+  }
+  views.update(current);
+  expect(mapped()).toEqual([]);
+  views.setEntry(entry);
+  expect(mapped()).toEqual([entry]);
+  // A missing connection or preview keeps the action. The host explains the next step.
+  views.update({ ...current, ssh: { connected: false } });
+  expect(mapped()).toEqual([entry]);
+  process.app = session().view;
+  views.update(current);
+  expect(mapped()).toEqual([]);
+  process.app = { ...session().view, status: "exited" };
+  views.update(current);
+  expect(mapped()).toEqual([entry]);
+  views.update({ ...current, loading: true });
+  expect(mapped()).toEqual([]);
+  views.update({ ...current, foundation: undefined, issues: [{ code: "x", path: "", message: "Invalid" }] });
+  expect(mapped()).toEqual([]);
+  views.update(current);
+  expect(mapped()).toEqual([entry]);
+  views.setEntry();
+  expect(mapped()).toEqual([]);
+  views.setEntry(entry);
+  views.update(undefined);
+  expect(mapped()).toEqual([]);
 });
 
 it("rejects forged and obsolete tree elements even after a same-revision refresh", () => {
@@ -484,6 +622,28 @@ it("shares build, preview, deploy, link, run and debug gates with the optional s
   expectActions("processStart");
   process.debugpy = { status: "ready", provider: "private" };
   expectActions("processStart", "nativeDebug");
+});
+
+it("puts the state ahead of the version, which narrow sidebars cut first", () => {
+  const { views, projects } = setup();
+  const { current, f, delivery, process } = workspaceState();
+  const row = f.explorer!.rows[0]!;
+  row.releaseId = confirmed.previous;
+  row.labels = [
+    { releaseId: confirmed.previous, number: 8, createdAt: 1, files: 1, bytes: 1, kind: "source" },
+    { releaseId: "e".repeat(64), number: 9, createdAt: 2, files: 1, bytes: 1, kind: "source" },
+  ];
+  delivery.plan = confirmed;
+  const description = () => {
+    views.update(current);
+    return projects()[0]!.description;
+  };
+  expect(description()).toBe("default · Target · Ready · #008");
+  row.app = process.app = session().view;
+  expect(description()).toBe("default · Target · Running · #008");
+  row.releaseId = "e".repeat(64);
+  delete delivery.plan;
+  expect(description()).toBe("default · Target · Running · #008 · Deployed #009 · Preview");
 });
 
 it("requires SSH for target builds and permits local builds offline", () => {
@@ -706,6 +866,9 @@ it("keeps menu contributions resolvable and the palette scoped to the workflow",
     }
   const palette = new Map(menus.commandPalette.map((m: Menu) => [m.command, m.when]));
   expect(palette.get("jetanvil.run")).toBe("jetanvil.legacy");
-  expect(palette.get("jetanvil.processStart")).toContain("jetanvil.projectV2");
+  // Run and Debug guide a missing connection. Every other remote action needs one.
+  expect(palette.get("jetanvil.processStart")).toBe("jetanvil.projectV2");
+  expect(palette.get("jetanvil.nativeDebug")).toBe("jetanvil.projectV2");
+  expect(palette.get("jetanvil.runDeployed")).toContain("jetanvil.sshConnected");
   expect(palette.get("jetanvil.stopSession")).toBe("false");
 });

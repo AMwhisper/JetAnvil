@@ -23,7 +23,7 @@ const pinFields = ["projectId", "environment", "directory", "releaseId", "lockDi
 const memberFields = [...pinFields, "expected", "expectedCurrent", "state"];
 
 export function recoveryRequest(method: RecoveryMethod, input: WorkspaceMember[]) {
-  const invalid = () => Error("Invalid workspace checkpoint selection. Refresh Device Explorer.");
+  const invalid = () => Error("Invalid workspace checkpoint selection. Refresh Compare Projects.");
   if (!Array.isArray(input) || input.length < 1 || input.length > 32) throw invalid();
   const members: WorkspaceMember[] = [];
   const units = new Set<string>();

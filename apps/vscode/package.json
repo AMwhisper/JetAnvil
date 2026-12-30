@@ -3,7 +3,7 @@
   "license": "MIT",
   "displayName": "JetAnvil",
   "description": "Edit local sources, build, deploy and debug Python and C++ on Jetson over SSH. Manage services, health and rollback in Compare Projects.",
-  "version": "0.2.42",
+  "version": "0.2.43",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -538,7 +538,7 @@
         "command": "jetanvil.processStart",
         "title": "Run Project",
         "icon": "$(play)",
-        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.projectV2"
       },
       {
         "category": "JetAnvil",
@@ -558,7 +558,7 @@
         "command": "jetanvil.nativeDebug",
         "title": "Debug Project in VS Code",
         "icon": "$(debug-alt)",
-        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.projectV2",
         "shortTitle": "Debug in VS Code"
       },
       {
@@ -568,6 +568,13 @@
         "icon": "$(debug-alt)",
         "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2",
         "shortTitle": "Debug with pdb"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.runDeployed",
+        "title": "Run Deployed Release",
+        "icon": "$(debug-start)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
       },
       {
         "category": "JetAnvil",
@@ -816,6 +823,23 @@
       }
     ],
     "menus": {
+      "editor/title": [
+        {
+          "command": "jetanvil.processStart",
+          "when": "isWorkspaceTrusted && jetanvil.projectV2 && resourcePath in jetanvil.runEntry",
+          "group": "navigation@1"
+        },
+        {
+          "command": "jetanvil.nativeDebug",
+          "when": "isWorkspaceTrusted && jetanvil.projectV2 && resourcePath in jetanvil.runEntry",
+          "group": "1_jetanvil@1"
+        },
+        {
+          "command": "jetanvil.plan",
+          "when": "isWorkspaceTrusted && jetanvil.projectV2 && resourcePath in jetanvil.runEntry",
+          "group": "1_jetanvil@2"
+        }
+      ],
       "view/title": [
         {
           "command": "jetanvil.plan",
@@ -1136,7 +1160,7 @@
         },
         {
           "submenu": "jetanvil.runOptions",
-          "when": "view == jetanvil.project && viewItem =~ /:(processDebug|checkDebugpy):/",
+          "when": "view == jetanvil.project && viewItem =~ /:(processDebug|checkDebugpy|runDeployed):/",
           "group": "3_session@6"
         },
         {
@@ -1215,6 +1239,11 @@
           "group": "1_view@4"
         },
         {
+          "command": "jetanvil.openWebApp",
+          "when": "view == jetanvil.sessions && viewItem =~ /:openWebApp:/",
+          "group": "1_view@5"
+        },
+        {
           "command": "jetanvil.processRestart",
           "when": "view == jetanvil.sessions && viewItem =~ /:processRestart:/",
           "group": "2_run@1"
@@ -1258,6 +1287,21 @@
           "command": "jetanvil.sshDisconnect",
           "when": "view == jetanvil.target && viewItem =~ /:connected:/",
           "group": "9_connection@1"
+        },
+        {
+          "command": "jetanvil.openWebApp",
+          "when": "view == jetanvil.target && viewItem =~ /:web:openWebApp:/",
+          "group": "1_view@1"
+        },
+        {
+          "command": "jetanvil.addWebApp",
+          "when": "view == jetanvil.target && viewItem =~ /:web:openWebApp:/",
+          "group": "1_view@2"
+        },
+        {
+          "command": "jetanvil.viewDetails",
+          "when": "view == jetanvil.target && viewItem =~ /:web:/",
+          "group": "1_view@3"
         },
         {
           "command": "jetanvil.openResource",
@@ -1330,11 +1374,12 @@
         { "command": "jetanvil.portForwarding", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
         { "command": "jetanvil.projectPreview", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
         { "command": "jetanvil.projectDeploy", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
-        { "command": "jetanvil.processStart", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
+        { "command": "jetanvil.processStart", "when": "jetanvil.projectV2" },
         { "command": "jetanvil.checkDebugpy", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
         { "command": "jetanvil.installDebugpy", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
-        { "command": "jetanvil.nativeDebug", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
+        { "command": "jetanvil.nativeDebug", "when": "jetanvil.projectV2" },
         { "command": "jetanvil.processDebug", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
+        { "command": "jetanvil.runDeployed", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
         { "command": "jetanvil.processRestart", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
         { "command": "jetanvil.processFocus", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
         { "command": "jetanvil.processShell", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
@@ -1452,6 +1497,11 @@
           "command": "jetanvil.checkDebugpy",
           "when": "view == jetanvil.project && viewItem =~ /:checkDebugpy:/",
           "group": "1_run@2"
+        },
+        {
+          "command": "jetanvil.runDeployed",
+          "when": "view == jetanvil.project && viewItem =~ /:runDeployed:/",
+          "group": "2_deployed@1"
         }
       ],
       "jetanvil.releaseSettings": [

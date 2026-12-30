@@ -359,8 +359,12 @@ export function releaseLabel(id: string, release?: ReleaseSummary) {
   return release?.number ? "#" + String(release.number).padStart(3, "0") : id.slice(0, 12);
 }
 
+export function knownRelease(row: ExplorerRow | undefined, id: string) {
+  return (row?.history?.releases ?? row?.labels)?.find((r) => r.releaseId === id);
+}
+
 export function deployedLabel(row: ExplorerRow, id: string) {
-  const item = row.history?.releases.find((r) => r.releaseId === id);
+  const item = knownRelease(row, id);
   return releaseLabel(id, item) + (item?.metadata?.name ? " · " + item.metadata.name : "");
 }
 
@@ -523,6 +527,8 @@ export type ExplorerRow = {
   webApps?: WebApplicationView[];
   service?: ServiceView;
   history?: ReleaseHistoryView;
+  /** Numbers and names of releases seen before the history expired. Display only, never an approval. */
+  labels?: ReleaseSummary[];
   dependencies?: EnvironmentView;
   key: string;
   projectId: string;

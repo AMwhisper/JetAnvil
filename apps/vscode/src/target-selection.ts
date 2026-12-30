@@ -47,12 +47,19 @@ export async function reviewProfile(view: FoundationView, catalog: Catalog, host
     if (!replaced && before?.environment === after?.environment.name) continue;
     const from = before?.environment ?? "Added";
     const to = after?.environment.name ?? "Excluded";
+    // The session survives the switch. Its page needs the old environment, so the forward does not.
+    const forwards = view.explorer?.rows
+      .find((row) => row.member && row.alias === alias && row.environment === before?.environment)
+      ?.webApps?.filter((app) => app.local).length;
+    const effects = [
+      before?.status && before.status + " · existing session remains available in Sessions",
+      forwards &&
+        "Stops forwarding " + forwards + (forwards === 1 ? " Web application" : " Web applications"),
+    ].filter(Boolean);
     changes.push({
       label: alias + " · " + from + " → " + to,
       description: replaced ? "Different project UUID" : undefined,
-      detail: before?.status
-        ? before.status + " · existing session remains available in Sessions"
-        : undefined,
+      detail: effects.join(" · ") || undefined,
       alwaysShow: true,
     });
   }

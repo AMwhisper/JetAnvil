@@ -31,6 +31,19 @@ export function webLaunchSummary(apps: ResolvedWebApp[]) {
   );
 }
 
+/** Keep pages beside the source. The integrated browser replaces Simple Browser but drops its column.
+ * Its own side group is reused, so several projects' pages share one split. */
+async function openPage(uri: vscode.Uri) {
+  const browser = "workbench.action.browser.open";
+  if (!(await vscode.commands.getCommands(true)).includes(browser))
+    return vscode.commands.executeCommand("simpleBrowser.api.open", uri, {
+      viewColumn: vscode.ViewColumn.Beside,
+      preserveFocus: true,
+    });
+  const url = uri.toString(true);
+  return vscode.commands.executeCommand(browser, { url, reuseUrlFilter: url, openToSide: true });
+}
+
 /** Application and route identifiers are resolved on the host. The page never supplies a URL or port. */
 export class WebApplications {
   private projects = new Map<string, WebProject>();
@@ -386,11 +399,7 @@ export class WebApplications {
         if (!["https", "http"].includes(resolved.scheme))
           throw Error("VS Code did not return a Web address.");
         if (action === "copy") await vscode.env.clipboard.writeText(resolved.toString(true));
-        else
-          await vscode.commands.executeCommand("simpleBrowser.api.open", resolved, {
-            viewColumn: vscode.ViewColumn.Beside,
-            preserveFocus: true,
-          });
+        else await openPage(resolved);
       }
       return true;
     } catch (error) {

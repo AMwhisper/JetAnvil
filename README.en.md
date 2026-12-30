@@ -4,9 +4,9 @@
 
 **JetAnvil is an open-source remote development platform for NVIDIA Jetson.** From VS Code on an Ubuntu workstation, inspect device dependencies, build projects, deploy changed files over SSH and debug Python and C++ side by side. Run projects in separate terminals or as systemd user services. Python scripts and prebuilt programs can run without an AI model.
 
-**VS Code extension 0.2.42** · [Web applications](#access-a-web-application-on-the-device) · [Build on Jetson](#build-two-projects-on-jetson) · [Git status and local time](#restore-a-deployment) · [Uninstall a remote project](#uninstall-a-remote-project)
+**VS Code extension 0.2.43** · [Sidebar and editor actions](#work-from-the-sidebar) · [Web applications](#access-a-web-application-on-the-device) · [Build on Jetson](#build-two-projects-on-jetson) · [Git status and local time](#restore-a-deployment) · [Uninstall a remote project](#uninstall-a-remote-project)
 
-**9 of 12 [roadmap milestones](#roadmap) have shipped**. P2.33 brings existing Web applications to VS Code or a browser over SSH, including live video and status pages for multiple projects.
+**9 of 12 [roadmap milestones](#roadmap) have shipped**. P2.33 brings existing Web applications to VS Code or a browser over SSH, including live video and status pages for multiple projects. Version 0.2.43 combines it with the three-view sidebar, project comparison and release review in a single interface.
 
 [Offline installation](#try-the-vs-code-extension-offline) · [Work from the sidebar](#work-from-the-sidebar) · [SSH login and project paths](#ssh-login-and-project-paths) · [Orin Nano Super inference](#run-yolov8n-on-orin-nano-super) · [Tests](#run-the-tests) · [Documentation](#documentation)
 
@@ -43,7 +43,7 @@
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in 0.2.42 |
+| Goal | Available in 0.2.43 |
 | --- | --- |
 | Access Web applications | Manage pages per project and environment, check port ownership, remember local ports and inspect headless devices |
 | Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
@@ -126,8 +126,8 @@ Projects that declare only capabilities support configuration checks and depende
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. To build from source, use Node.js 24 or 26 and run `npm ci` and `npm run vsix` from the repository root. Git does not include the generated `dist/` directory. If you already have the VSIX, use **Extensions → … → Install from VSIX…** or verify and install it from the command line.
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.42.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.42.vsix
+(cd dist && sha256sum -c jetanvil-0.2.43.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.43.vsix
 ```
 
 ### Work from the sidebar
@@ -135,10 +135,14 @@ code --install-extension ./dist/jetanvil-0.2.42.vsix
 In a trusted VS Code window, run **JetAnvil: Open JetAnvil Workspace** and select the [clock and counter workspace](examples/processes/jetanvil.workspace.yaml). In **Projects**, select `clock`, right-click it and choose **Open Local Entry**. Select a few lines in `main.py`, then click `counter`. The status bar now targets `counter`. The editor keeps the `clock` file, cursor and selection. Switching editor tabs leaves the target unchanged.
 
 - **Projects** sets the target for builds, deployments and launches. Expand a project to see its environments. Select an environment marked **Via Profile** to choose a profile and review the member changes. Right-click a node or press **Shift+F10** to open its menu. From the active project, open **Release Review**, inspect dependencies or [change the deployment directory](#publish-two-projects-to-the-same-ssh-host).
-- **Sessions** lists applications, debuggers and project shells. Choose **Show**, **Stop** or **Close Shell** on a session without switching targets. Sessions excluded by a new profile are marked **Session only**. You can still show or end them.
-- **Device** manages SSH, the login terminal and forwarded ports. Open [Compare Projects](#compare-projects-and-review-a-release) from the **Projects** toolbar for monitoring, services and deployment history. Choosing **View Details** on a project or selecting a row in **Compare Projects** changes only what you inspect. Choose **Set Active Target** to change the target.
+- **Sessions** lists applications, debuggers and project shells. Choose **Show**, **Stop** or **Close Shell** on a session without switching targets. Right-click a running application and choose **Open Web Application** for its own page. Sessions excluded by a new profile are marked **Session only**. You can still show or end them.
+- **Device** manages SSH, the login terminal and forwarded ports. If the active project declares Web applications, choose **Web Applications** to open a page. Open [Compare Projects](#compare-projects-and-review-a-release) from the **Projects** toolbar for monitoring, services and deployment history. Choosing **View Details** on a project or selecting a row in **Compare Projects** changes only what you inspect. Choose **Set Active Target** to change the target.
 
 Save your changes. On the active project row, choose **Build** if required, then **Preview Changes**. Review **Deploy Files** or **Update Project Link** when changes are pending. After verification, choose **Run Project** or **Debug in VS Code** for a supported entry point. Preview again after switching targets or reconnecting. Follow builds and transfers in **Output → JetAnvil**.
+
+Open the active project's Python entry file to see **Run Project** in the editor toolbar. Its **…** menu adds **Debug in VS Code** and the release review. Files from other projects and binary projects show no buttons, and they stay hidden while an application or service is running. Without a connection, build or preview, the button names the next step. Each step keeps its own confirmation.
+
+To start the release already on the device without uploading local changes, right-click the active project and choose **More Run Options → Run Deployed Release**. JetAnvil opens **Releases** to show the version, then asks for confirmation.
 
 Click the target in the status bar to switch projects or environments. If it shows **Configuration error**, click to open the YAML. Click the separate progress indicator to request cancellation. Enable `jetanvil.showProjectAction` in Settings for an optional next-action shortcut. It is off by default.
 
@@ -237,13 +241,13 @@ The default `build.location: local` uses the Linux extension host. That is the w
 
 ### Access a Web application on the device
 
-An existing HTTP service can use its current application code. To try the [clock example](examples/diagnostics/clock/jetanvil.yaml), open its folder, connect over SSH and choose **Preview Changes → Deploy Files → Run Project** in **Projects**. Skip deployment if the preview already shows a verified current release.
+An existing HTTP service can use its current application code. The [clock example](examples/diagnostics/clock/jetanvil.yaml) runs as a background service and needs an SSH host with systemd user services. Open its folder, connect over SSH and choose **Preview Changes → Deploy Files** in **Projects**. Then choose **Install service** and **Start service** in **Compare Projects → Service**. For your own terminal program, keep `restart: never` and choose **Run Project** after verification.
 
 1. Select a project in **Compare Projects** and open **Session → Web applications**. The example declares device port `18766`. For your own service, use **Add Web Application…** to review a source suggestion or enter a port, protocol and path. **Save Locally** keeps the entry in this workspace. **Save to Project** updates `jetanvil.yaml`.
 2. Choose **Check service**, then **Open in VS Code**, **Open in Browser** or **Copy URL**. Approve SSH forwarding and pick **Main page** for `/time` or **health** for `/health`. Both pages share a port.
 3. Set a preferred local port with **Change port…**. **Stop forwarding** leaves the program running. Switching projects keeps other running members accessible. To forward on launch, set `forward: onRun` for the app and review the ports in the launch confirmation.
 
-In **Projects**, right-click the active project to choose **Open Web Application** or **Add Web Application**. The controls in **Compare Projects** apply to the project and environment marked **Inspecting**.
+Each entry point has a fixed scope. **Device → Web Applications** and the **Projects** menu use the active project. The **Sessions** menu uses the project that owns that application. The controls in **Compare Projects** use the project and environment marked **Inspecting**. If a profile switch removes a member or changes its environment, its forward closes and the program keeps running. The review lists affected pages before you confirm.
 
 For a device without a monitor, open **Device → Headless Environment** or **Compare Projects → Device → Headless environment**. You can also run **JetAnvil: Check Headless Environment** to inspect the SSH session and display status. The application must provide its own HTTP or HTTPS service. See [Web application configuration and hardware validation](docs/vscode/web-apps.md).
 
@@ -340,7 +344,7 @@ A failed Git check displays **Status unavailable**. A Git commit alone never rew
 1. For a Project v2 application with Python dependencies, apply a lock and verify the environment on the SSH host. Publish with **Projects → Preview Changes → Deploy Files**. Publish again after changing a file or the lock. A lock-only update reuses every file with zero uploads.
 2. In **Compare Projects**, select the project and environment. Under **Releases**, compare **Current** with **Running**. Expand a version to see its full ID and lock digest. The list shows up to 50 retained releases for that destination.
 3. Choose **Preview rollback** to review additions, removals, edits, executable-bit changes and the target packages. **Compare** opens a read-only VS Code diff with the current device release on the left and the restore target on the right. Each side supports up to 256 KiB of UTF-8 text. Binary models still appear in the change list. Confirm **Roll back deployment** for the intended host and directory. The device rechecks the target files, environment and active release ID before switching `current`.
-4. The running application stays on its original version. Use **Set Active Target** if needed, then open **Compare Projects → Releases** and choose **Restart deployed** or **Start deployed** to run the current release with the **saved local** Python or binary entry, arguments and working directory. Check that these settings still fit the older files.
+4. The running application stays on its original version. Use **Set Active Target** if needed, then open **Compare Projects → Releases** and choose **Restart deployed**, or **Start deployed** (also **More Run Options → Run Deployed Release**), to run the current release with the **saved local** Python or binary entry, arguments and working directory. Check that these settings still fit the older files.
 
 **Cleaning up old releases.** Choose **Mark stable** to protect a known good release. **Delete release…** permanently removes one old deployment after explicit confirmation. The default is **Cancel**. Current, stable, in-use, service-pinned and locally checkpointed releases are protected. Check other workspaces and processes you launched in a full SSH terminal yourself. Deletion preserves local files, shared data and Python environments.
 
@@ -472,12 +476,13 @@ Select **Change input → Release packages installed** and choose **Run + Verify
 
 P2.25–P2.33 have shipped. P2.34–P2.36 are planned. The 9/12 count excludes follow-up releases. P2.33 covers existing Web services. An embedded remote desktop is out of scope. Image and interaction helpers for Python and C++ are future work.
 
-**Why is the extension at 0.2.42 while the roadmap is at P2.33?** Extension versions follow release order. Versions [0.2.26](docs/vscode/orchestration.md) and [0.2.27](docs/vscode/diagnostics.md) introduced service ordering and application health checks. Version 0.2.34 delivered workspace orchestration. Versions 0.2.35–0.2.41 built on that milestone.
+**Why is the extension at 0.2.43 while the roadmap is at P2.33?** Extension versions follow release order. Versions [0.2.26](docs/vscode/orchestration.md) and [0.2.27](docs/vscode/diagnostics.md) introduced service ordering and application health checks. Version 0.2.34 delivered workspace orchestration. Versions 0.2.35–0.2.41 built on that milestone.
 
 ### Validation coverage
 
 | Platform and version | Verified | Still to verify |
 | --- | --- | --- |
+| [Orin Nano Super, 0.2.43](docs/vscode/web-apps.md#hardware-validation) | Repeated after combining the new interface with Web access. One device ran four separate replay projects at once. First deployment, a one-file update, rollback, Run Deployed Release, cleanup after disconnecting and uninstall all passed. Two Python projects paused at breakpoints together and stepped or stopped independently. Video kept updating inside VS Code and the 85-frame digest matched. The device's 10 earlier deployments and package list were unchanged | Full applications, cameras, serial devices, control paths, C++ debugging on the device and remote power cycling |
 | [Orin Nano Super, 0.2.42](docs/vscode/web-apps.md) | Separate Web forwards for Autoaim_2026 and comm_node replay copies. Both pages returned HTTP 200. Three distinct 640×426 frames decoded and the first 85-frame digest matched. VS Code and Chrome opened the receipts page. Both ports could be rebound after stop | Full applications, camera, serial and control paths, power cycling |
 | [Orin Nano Super, 0.2.41](#build-two-projects-on-jetson) | Installed Jazzy on Ubuntu 24.04 ARM64. Built the comm_node interface and a wheel for the Autoaim_2026 replay subset on the device. Separate environments used `packaging` 24.2 and 25.0. Both processes passed local message serialization and the 85-frame replay receipt check | Full application dependencies, ROS 2 node communication, camera, serial and control paths |
 | [Ubuntu workstation, 0.2.40](#test-the-packaged-extension) | Installed the VSIX and deployed copies of Autoaim_2026 and comm_node over loopback SSH. Checked Git status and uninstall scope. Diagnostic programs exercised concurrent processes, breakpoints and rollback | Running and debugging both original applications together on one Jetson with camera and serial hardware |
@@ -511,6 +516,7 @@ P2.25–P2.33 have shipped. P2.34–P2.36 are planned. The 9/12 count excludes f
 | P2.32.2 follow-up | Remote Project Uninstall | Git status in preview and history, local time and itemized cross-environment removal | 0.2.40 |
 | P2.32.3 | Two-project Jetson validation | Saved Python package sources, managed Jazzy installation, on-device builds and replay | 0.2.41 |
 | P2.33 | Web Application Access | Existing services, stable ports, per-project SSH forwarding, browser and VS Code access, headless diagnostics | 0.2.42 |
+| P2.33 follow-up | Unified Workspace UI | Three-view sidebar, project comparison, release review and editor actions, combined with Web application access | 0.2.43 |
 | P2.34 | Container Deployment | Docker, Compose and container isolation. Current deployments run natively and support Python virtual environments | Planned |
 | P2.35 | Universal AI Runtime | Extend the YOLOv8 ONNX and TensorRT workflow to other model types and inference backends | Planned |
 | P2.36 | Stability & Release Preparation | Reliability, resource cleanup, setup wizard and release preparation | Planned |
@@ -634,6 +640,10 @@ Without `python3-apt`, run `.venv/bin/python -m pytest -q python/registry/tests 
 
 Use an Ubuntu graphical session with desktop VS Code, the OpenSSH client and `python3-paramiko` for the system Python. Run `npm run vsix` from the repository root, then choose a test below. The process and service tests also need the system Python `venv` module and `python3-pip`. Each test installs the VSIX in a temporary VS Code profile. No system sshd or Jetson is required.
 
+Version 0.2.43 passed every suite in the table below on Ubuntu, including concurrent Python and C++ debugging and the new `npm run vscode:web`. Video replay copies of Autoaim_2026 and comm_node then ran the same scenario over loopback SSH and on a leased Orin Nano Super. The copies used new project UUIDs and were uninstalled from the device afterwards. These tests did not run the full applications or start a camera, serial device or control path.
+
+Each suite opens a VS Code window. Run at most three at once. Linux often limits a user to 128 inotify instances, and further windows then miss file changes. The debug suite needs LLDB. Set `JETANVIL_TEST_LLDB` to use a copy outside the system folders, as described in the [debugging guide](docs/vscode/debug.md).
+
 The 0.2.40 Ubuntu tests installed the VSIX in a disposable VS Code profile and deployed copies of Autoaim_2026 and comm_node over loopback SSH. They exercised four Git states and checked that a commit alone left earlier releases unchanged. Partial selection canceled the uninstall. Full confirmation removed the remote comm_node directory and shortcut while preserving its local files and the Autoaim_2026 deployment. Diagnostic applications also exercised concurrent sessions, breakpoints, stable marks and rollback. Separate Runner tests covered multiple environments, changed shared data, service references and interrupted removal. These tests used neither the original application entry points nor a rented device.
 
 The 0.2.39 Ubuntu loopback tests installed the VSIX in a temporary VS Code profile. Copies of Autoaim_2026 and comm_node retained three and one numbered deployments respectively. Diagnostic applications exercised Git provenance, the read-only diff editor, stable marks across reconnects, rollback of source and its locked environment, and both canceling and confirming deletion. These tests used no Jetson hardware or original application entry points.
@@ -654,6 +664,7 @@ Run `npm run vscode:smoke` without SSH to check both v1 and v2 sidebar layouts a
 | `npm run vscode:ros2` | [ROS 2 Humble smoke test](docs/vscode/ros2.md#工作站验收) covering package order, colcon, two deployments, concurrent message serialization, terminal paths and provider drift |
 | `npm run vscode:builds` | Build a wheel, a native ELF and a custom ZIP on Ubuntu. Check independent deployments, file hashes, profile switching, unchanged previews and stale input rejection |
 | `npm run vscode:remote-files` | Test sidebar shortcuts for files and ports, file browsing on two deployments, chunked uploads and downloads, overwrite protection, OpenSSH loopback forwarding, occupied ports, refused channels and cleanup on disconnect |
+| `npm run vscode:web` | Serve a page from each of two projects. Check editor toolbar launches, listener ownership, separate forwards, a profile switch, Run Deployed Release and cleanup after disconnecting |
 | `npm run vscode:diagnostics` | Two temporary systemd user units test HTTP 200 with an unexpected JSON value, alert acknowledgment, background polling, heartbeat expiry while disconnected, an isolated restart and diagnostic history after reconnecting |
 | `npm run vscode:orchestration` | Two temporary user units test TCP and process readiness, ordering, recovery with SSH disconnected, persistent logs and reverse shutdown. Requires a systemd user manager and a free loopback port |
 | `npm run vscode:services` | Creates, enables and removes two temporary diagnostic units in the real systemd user manager. Checks autostart links, crash recovery, separate logs, release pins, reconnects and removal. Requires a user manager. Leaves lingering unchanged and skips reboot |

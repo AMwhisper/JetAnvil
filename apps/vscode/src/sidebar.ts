@@ -2,6 +2,7 @@ import type { SessionRef, SessionSnapshot } from "./processes.ts";
 import {
   deployedLabel,
   gitStatusLabel,
+  knownRelease,
   processPhases,
   releaseLabel,
   serviceBadge,
@@ -15,7 +16,7 @@ import {
 type Target = { key: string; alias?: string; environment: string };
 export type SidebarNode = {
   readonly id: string;
-  readonly kind: "workspace" | "project" | "environment" | "session" | "host" | "resource" | "error";
+  readonly kind: "workspace" | "project" | "environment" | "session" | "host" | "resource" | "web" | "error";
   readonly label: string;
   readonly icon: string;
   readonly description?: string;
@@ -72,15 +73,29 @@ export function projectState(state: ViewState, foundation: FoundationView, row?:
   const running = app?.status === "running";
   const unconfirmed = app?.status === "lost" && !!app.pid;
   const busy = !!state.discovery?.busy;
+  const service = serviceRunning(row?.service?.status);
+  const locked = service || !!row?.busy || app?.status === "starting" || app?.status === "stopping";
+  const idle = !locked && !running && !unconfirmed;
   const result = (status: string, next?: Action, detail?: string) => {
     if (next && !busy) flags.push("next-" + next);
-    return { status, next: busy ? undefined : next, flags, detail };
+    return { status, next: busy ? undefined : next, flags, detail, idle };
   };
   if (state.loading) return result("Checking…");
   if (!delivery || state.discovery?.allowed === false) return result("Read-only");
   if (process?.type === "python" && process.entry) flags.push("openEntry");
   flags.push("settings");
   if (state.dirty) return result("Save YAML", undefined, "Save jetanvil.yaml first.");
+  // The release on the device can start while local changes still wait for a build or review.
+  if (
+    online &&
+    idle &&
+    process?.entry &&
+    !delivery.blocked &&
+    row?.releaseId &&
+    row.integrity === "verified" &&
+    !row.error
+  )
+    flags.push("runDeployed");
   const targetBuild = build?.location === "target";
   if (build?.commands.length && (online || !targetBuild)) flags.push("projectBuild");
   if (build && build.status !== "built") {
@@ -107,8 +122,6 @@ export function projectState(state: ViewState, foundation: FoundationView, row?:
   }
   if (!plan.previous) return result("Preview", "projectPreview");
   if (plan.linkPending && !plan.linkUpdated) flags.push("updateProjectLink");
-  const service = serviceRunning(row?.service?.status);
-  const locked = service || !!row?.busy || app?.status === "starting" || app?.status === "stopping";
   if (process) {
     if (!process.shellBlocked && !["starting", "stopping"].includes(process.shell?.status ?? ""))
       flags.push("processShell");
@@ -227,7 +240,10 @@ export function projectTree(state: ViewState, f: FoundationView) {
       children,
       click: "setActiveTarget",
       icon: selected ? "target" : status ? "circle-filled" : "project",
-      description: [m.environment, selected && "Target", status, release, next].filter(Boolean).join(" · "),
+      // Narrow sidebars cut the end. Keep the state ahead of the version.
+      description: [m.environment, selected && "Target", status ?? next, release, status && next]
+        .filter(Boolean)
+        .join(" · "),
       tooltip: [
         selected ? "Active target" : "Set active target",
         m.name,
@@ -266,11 +282,7 @@ export function sessionTree(state: ViewState, sessions: SessionSnapshot[], resta
     const kind = lane === "shell" ? "Shell" : view.native ? "Debug" : view.mode === "debug" ? "pdb" : "App";
     const name = row ? [row.alias ?? row.name, row.environment, kind].join(" · ") : label;
     const deployed = row?.releaseId;
-    const version = (id: string) =>
-      releaseLabel(
-        id,
-        row?.history?.releases.find((r) => r.releaseId === id),
-      );
+    const version = (id: string) => releaseLabel(id, knownRelease(row, id));
     const description = [
       row && !row.member && "Session only",
       phase(view),
@@ -285,6 +297,8 @@ export function sessionTree(state: ViewState, sessions: SessionSnapshot[], resta
     if (row?.member && live) {
       flags.push("inspect");
       if (row.active && lane === "app" && restart) flags.push("processRestart");
+      if (lane === "app" && view.status === "running" && row.webApps?.length && !state.dirty)
+        flags.push("openWebApp");
       if (explorer && lane === "app" && (!explorer.pinned || explorer.logKey === key)) {
         flags.push("logs");
         if (view.mode === "run" && view.status === "running" && view.sessionId)
@@ -355,6 +369,25 @@ export function deviceTree(state: ViewState): SidebarNode[] {
     else resource("service", "Services / Health", "server-process", f?.alias ?? state.project);
     if (explorer.forwarding)
       resource("ports", "Forwarded Ports", "plug", String(explorer.forwarding.ports.length));
+    const apps = explorer.rows.find((row) => row.active)?.webApps;
+    if (apps?.length) {
+      const target = f?.alias ?? state.project;
+      const forwarded = apps.filter((app) => app.local).length + " of " + apps.length;
+      children.push({
+        id: "webApps",
+        kind: "web",
+        label: "Web Applications",
+        icon: "globe",
+        description: target + " · " + forwarded,
+        tooltip: [
+          "Open a page of the active target · " + target,
+          forwarded + " forwarded",
+          ...apps.map((app) => app.name),
+        ].join("\n"),
+        flags: state.dirty ? [] : ["openWebApp"],
+        click: state.dirty ? undefined : "openWebApp",
+      });
+    }
     if (explorer.apt) resource("packages", "System Packages", "package", explorer.apt.status);
     if (explorer.rosInstall) resource("ros", "ROS 2", "symbol-namespace", explorer.rosInstall.distribution);
     resource("manager", "SSH User Session", "account", explorer.userManager?.state);
@@ -363,7 +396,8 @@ export function deviceTree(state: ViewState): SidebarNode[] {
   return [
     {
       kind: "host",
-      id: "ssh",
+      // VS Code keeps the collapsed state of a known ID. A new connection should show its resources.
+      id: online ? "ssh:connected" : "ssh:offline",
       label: host ?? "SSH",
       icon: online ? "remote" : "debug-disconnect",
       description: [online ? "Connected" : "Offline", f?.device && "Logical target · " + f.device]

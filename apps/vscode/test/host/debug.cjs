@@ -199,6 +199,11 @@ module.exports = async function ({
     vscode.debug.removeBreakpoints(breakpoints);
     tracker.dispose();
     termination.dispose();
-    await command("sshDisconnect");
+    // A failed step can leave a session behind. Accept that prompt so the original error is reported.
+    const closing = command("sshDisconnect");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await vscode.commands.executeCommand("workbench.action.quickOpenSelectNext");
+    await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+    await closing;
   }
 };

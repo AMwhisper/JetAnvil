@@ -75,6 +75,7 @@ async function prepareSmoke() {
   const workspaceRollback = process.env.JETANVIL_WORKSPACE_ROLLBACK_TEST === "1";
   const groupPort = services && Number(process.env.JETANVIL_GROUP_PORT);
   const processes = !!process.env.JETANVIL_PROCESS_TEST;
+  const web = process.env.JETANVIL_WEB_TEST && JSON.parse(process.env.JETANVIL_WEB_TEST);
   if (projects) {
     if (!sshConfig || restricted) throw Error("Use the trusted SSH loopback fixture.");
     const { prepareProjects } = await import("./projects.mjs");
@@ -98,7 +99,9 @@ async function prepareSmoke() {
       apt,
       registry,
       debug,
+      web,
     );
+    if (web) copyFileSync(new URL("./web.cjs", import.meta.url), dir("driver/web.cjs"));
     if (debug) copyFileSync(new URL("./debug.cjs", import.meta.url), dir("driver/debug.cjs"));
     if (apt) copyFileSync(new URL("./apt.cjs", import.meta.url), dir("driver/apt.cjs"));
     if (registry) copyFileSync(new URL("./registry.cjs", import.meta.url), dir("driver/registry.cjs"));
@@ -151,6 +154,7 @@ async function prepareSmoke() {
     apt,
     registry,
     debug,
+    web,
     services: !!services,
     echoPort,
     diagnostics,

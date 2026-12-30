@@ -48,7 +48,7 @@
 | --- | --- | --- |
 | 恢复线上文件和当时的 Python 环境 | **Deployment history → Preview rollback → Roll back deployment** | 只切换所选远端部署目录的 `current`。保留本地源码与锁 |
 | 恢复本地依赖选择 | **Python environment → Previous locks → Preview rollback → Roll back** | 校验旧环境后更新本地 `jetanvil.lock` 的一个分区。需要单独发布才会改变部署 |
-| 让进程加载当前部署 | **Start deployed** 或 **Restart deployed** | 使用远端文件和该版本绑定的环境，按本地已保存的 `runtime` 启动 |
+| 让进程加载当前部署 | **Start deployed** 或 **Restart deployed**，侧栏入口为 **More Run Options → Run Deployed Release** | 使用远端文件和该版本绑定的环境，按本地已保存的 `runtime` 启动 |
 | 发布当前工作副本 | **Preview changes → Deploy Files** | 发布选中的本地文件与当前环境选择，保留旧版本和运行中的进程 |
 
 **Current** 标识 `current` 指向的版本。**Running** 标识本连接启动应用时使用的版本。两者不同很常见。另一个工程、已有 Bash 终端和应用进程都不会被回滚操作停止。应用自行打开带 `current/` 的路径时会读到切换后的文件。请将运行日志、数据库和可变数据放在发布目录之外。

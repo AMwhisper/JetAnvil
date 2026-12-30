@@ -30,7 +30,7 @@ function status(app: WebApplicationView) {
 export function WebApplications({ row, send, disabled }: Props & { row: ExplorerRow }) {
   const apps = row.webApps ?? [];
   return (
-    <details className="web-access" key={row.key}>
+    <details className="web-access" key={row.key} open={apps.length > 0}>
       <summary className="row">
         <strong>
           <Chevron /> Web applications

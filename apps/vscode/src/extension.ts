@@ -104,7 +104,7 @@ import type {
   ViewState,
 } from "./protocol.ts";
 import { pickProfile, retainedProfileAlias, reviewProfile, selectTarget } from "./target-selection.ts";
-import type { SidebarNode } from "./sidebar.ts";
+import { projectState, shortcut, type SidebarNode } from "./sidebar.ts";
 import { NativeViews, pickEnvironment } from "./views.ts";
 
 const { workspace, window, commands } = vscode;
@@ -153,6 +153,8 @@ class Workspace {
   private readonly rosInstallation = new RosInstallation();
   private readonly releaseDiff: ReleaseDiffDocuments;
   private delivery?: ProjectDelivery;
+  /** Local source of the active Python entry. Other runtimes have no reliable source file. */
+  private entry?: string;
   private readonly debugpy = new DebugpySetup();
   private confirming = false;
   private readonly wizard: ImportWizard;
@@ -345,6 +347,11 @@ class Workspace {
             if (!node) return;
             return this.safe(() => this.sidebarAction(id, node, handler));
           }
+          // The editor toolbar passes its file. Never start another project after the target changes.
+          if (arg instanceof vscode.Uri && ["processStart", "nativeDebug", "plan"].includes(id)) {
+            if (arg.scheme !== "file" || arg.fsPath !== this.entry) return;
+            return this.safe(() => handler());
+          }
           return this.safe(() => handler(arg, stamp));
         }),
       );
@@ -413,15 +420,7 @@ class Workspace {
     });
     scoped("remoteFiles", () => this.explorerAction({ type: "explorer", action: "open" }, "files"));
     scoped("portForwarding", () => this.explorerAction({ type: "explorer", action: "open" }, "ports"));
-    const webTarget = () =>
-      workspace.isTrusted &&
-      this.remote.connected &&
-      !this.confirming &&
-      !this.probe &&
-      this.current?.revision === this.revision &&
-      !this.current.loading &&
-      !this.current.dirty &&
-      this.delivery?.key;
+    const webTarget = () => this.webReady() && this.delivery?.key;
     scoped("openWebApp", () => {
       const key = webTarget();
       if (key) return this.web.open(key);
@@ -497,6 +496,7 @@ class Workspace {
     for (const action of ["checkDebugpy", "installDebugpy"] as const)
       scoped(action, () => this.projectAction(action));
     scoped("nativeDebug", () => this.projectAction("native"));
+    scoped("runDeployed", () => this.runDeployed());
     register("processList", () => {
       if (workspace.isTrusted && this.remote.connected) return this.sessions.manage(this.remote.label);
     });
@@ -563,6 +563,7 @@ class Workspace {
       if (id === "viewDetails" && flags?.includes("inspect"))
         return this.inspectMember(session.key, "project");
       if (id === "viewLogs" && flags?.includes("logs")) return this.inspectMember(session.key, "logs");
+      if (id === "openWebApp" && flags?.includes(id) && this.webReady()) return this.web.open(session.key);
       if (id === "unfollowSession" && flags?.includes("unfollow"))
         return this.explorerAction({ type: "explorer", action: "unfollow", key: session.key });
       if (id === "followSession" && flags?.includes("follow")) {
@@ -592,6 +593,8 @@ class Workspace {
       return this.explorerAction({ type: "explorer", action: "open" }, "group");
     if (id === "viewDetails" && target && flags?.includes("inspect"))
       return this.inspectMember(target.key, "project");
+    if (id === "viewDetails" && node.kind === "web" && this.delivery)
+      return this.inspectMember(this.delivery.key, "project");
     if (id === "openYaml" && target && flags?.includes("inactive") && target.alias) {
       const selection = this.selection;
       if (!selection || !workspace.isTrusted) return;
@@ -943,6 +946,8 @@ class Workspace {
     this.explorer.leave();
     this.monitoring.bind(this.remote.client, false);
     this.delivery = undefined;
+    this.entry = undefined;
+    this.views.setEntry();
     this.debugpy.clear();
     this.artifacts.clear();
     this.engines.clear();
@@ -3235,6 +3240,18 @@ class Workspace {
     return reply?.result;
   }
 
+  private webReady() {
+    return (
+      workspace.isTrusted &&
+      this.remote.connected &&
+      !this.confirming &&
+      !this.probe &&
+      this.current?.revision === this.revision &&
+      !this.current.loading &&
+      !this.current.dirty
+    );
+  }
+
   private webAction(intent: Extract<ViewMessage, { type: "webApp" }>) {
     const state = this.current;
     if (!state || !this.accessAvailable(state.revision) || state.dirty) return;
@@ -3522,26 +3539,55 @@ class Workspace {
     return reply?.result;
   }
 
+  /** Offer the same next step as Projects. Each step keeps its own review and confirmation. */
   private explainLaunch(state: ViewState, delivery: ProjectDelivery) {
-    const problem = state.dirty ? "Save jetanvil.yaml first." : delivery.view.blocked;
+    const foundation = state.foundation!;
+    const row = foundation.explorer?.rows.find((r) => r.active);
+    const { next, status, detail } = projectState(state, foundation, row);
+    const problem = (!state.dirty && delivery.view.blocked) || (next ? undefined : (detail ?? status));
+    if (problem || !next) {
+      void window.showWarningMessage("JetAnvil · " + problem);
+      return;
+    }
+    const reason =
+      next === "projectBuild"
+        ? "Build the current sources first."
+        : next === "sshConnect"
+          ? "Connect to the device first."
+          : next === "projectDeploy"
+            ? "Deployment changes need review."
+            : "Verify the active release first.";
+    const { title, command } = shortcut(next);
+    void window
+      .showInformationMessage("JetAnvil · " + state.project + " · " + reason, title)
+      .then((choice) => {
+        if (choice && state.revision === this.revision && delivery === this.delivery)
+          void commands.executeCommand(command, String(state.revision));
+      });
+  }
+
+  /** Start the release already on the device. Show its history first so the version is visible. */
+  private async runDeployed() {
+    const key = this.delivery?.key;
+    if (!key || !this.remote.connected || !(await this.inspectMember(key, "history"))) return;
+    if (!this.explorer.history(key)) await this.refreshExplorer();
+    const history = this.explorer.history(key);
+    const row = this.current?.foundation?.explorer?.rows.find((r) => r.key === key);
+    const releaseId = row?.history?.current;
+    const problem =
+      row?.error ??
+      row?.history?.error ??
+      row?.history?.launchBlocked ??
+      (!releaseId
+        ? "No deployed release to run. Preview changes and deploy first."
+        : history?.select("launch", releaseId)
+          ? undefined
+          : "This release has no Python lock. Use Run Project with the current environment.");
     if (problem) {
       void window.showWarningMessage("JetAnvil · " + problem);
       return;
     }
-    const pending = delivery.pending;
-    const action = pending ? "Deploy Files" : "Preview Changes";
-    const reason = pending ? "Deployment changes need review." : "Verify the active release first.";
-    void window
-      .showInformationMessage("JetAnvil · " + state.project + " · " + reason, action)
-      .then((choice) => {
-        if (
-          choice &&
-          state.revision === this.revision &&
-          delivery === this.delivery &&
-          pending === delivery.pending
-        )
-          void this.safe(() => this.publishFiles(!!pending));
-      });
+    return this.releaseAction({ type: "releaseAction", action: "launch", key, releaseId: releaseId! });
   }
 
   private async projectAction(action: ProcessAction) {
@@ -3553,8 +3599,6 @@ class Workspace {
       !workspace.isTrusted ||
       !state?.foundation ||
       !delivery ||
-      !client ||
-      !host ||
       this.probe ||
       this.stopped ||
       this.confirming ||
@@ -3562,6 +3606,10 @@ class Workspace {
       state.revision !== this.revision
     )
       return;
+    if (!client || !host) {
+      if (["start", "debug", "native", "shell"].includes(action)) this.explainLaunch(state, delivery);
+      return;
+    }
     const shell = action === "shell" || action === "closeShell";
     if (action === "checkDebugpy" || action === "installDebugpy")
       return this.debugpyAction(action === "installDebugpy");
@@ -4016,6 +4064,7 @@ class Workspace {
           throw Error("SSH session changed. Preview changes again.");
       }
       this.explorer.record(result, write && linkOnly ? "link" : write);
+      if (write && !linkOnly) await this.explorer.label(client, delivery.key, signal);
       if (!write && (!result.current || result.linkPending)) {
         for (const row of deliveryReview(result))
           this.output.appendLine("  " + row.label + " · " + row.description);
@@ -4714,6 +4763,7 @@ class Workspace {
           loading: false,
           foundation,
         });
+        void this.mapEntry();
         return;
       }
       const project = parseProject(yaml);
@@ -4884,6 +4934,15 @@ class Workspace {
       return this.setSource(undefined, tasks);
     this.panel.show();
     return this.refresh(tasks, state.environment, "plan");
+  }
+
+  /** The scanner skips nested projects, so a selected source starts at most one member. */
+  private async mapEntry() {
+    const delivery = this.delivery;
+    const path = await delivery?.localEntry().catch(() => undefined);
+    if (!path || delivery !== this.delivery || this.stopped) return;
+    this.entry = path;
+    this.views.setEntry(path);
   }
 
   private async openEntry() {

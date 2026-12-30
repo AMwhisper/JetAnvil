@@ -49,7 +49,7 @@ python3 examples/yolov8-tensorrt/native/prepare_yolov8n.py /path/to/yolov8n.onnx
 
 ### 临时用户会话
 
-使用独立的 Project v2 工作区，在 **Device Explorer → SSH user session** 确认开启 25 分钟限时会话。部署[心跳示例](../../examples/services/heartbeat.py)，通过扩展安装并启动用户服务。服务运行时，提前结束会话被拒绝。断开后再次连接，管理器倒计时继续，PID 一致，设备日志有心跳。停止并移除服务，再刷新、结束临时会话。独立检查确认服务 unit 已移除、运行目录已释放、用户管理器和临时单元均为 `inactive`，没有开启 lingering。
+使用独立的 Project v2 工作区，在 **Device → SSH User Session** 确认开启 25 分钟限时会话。部署[心跳示例](../../examples/services/heartbeat.py)，通过扩展安装并启动用户服务。服务运行时，提前结束会话被拒绝。断开后再次连接，管理器倒计时继续，PID 一致，设备日志有心跳。停止并移除服务，再刷新、结束临时会话。独立检查确认服务 unit 已移除、运行目录已释放、用户管理器和临时单元均为 `inactive`，没有开启 lingering。
 
 设备的用户管理器自身会占用 `init.scope`。手动结束时只排除该项，其余活跃服务和 scope 继续阻止关闭。未等待自动到期，也未测试重启或断电恢复。长期使用仍需正常的 systemd 用户登录配置。详见[操作说明](services.md#jetson-上的用户会话)。
 
@@ -65,7 +65,7 @@ python3 examples/yolov8-tensorrt/native/prepare_yolov8n.py /path/to/yolov8n.onnx
 | --- | --- |
 | 文件部署 | 两个工程各含 Python 入口和版本标记。第一次各上传 2 个文件，设备上独立计算的 SHA-256 与预览一致。重复预览无待传文件，第二版每个工程只上传 1 个标记文件 |
 | 远程终端 | VS Code 中打开交互式 Bash。标准输入输出均为 PTY，架构为 `aarch64`，实际目录与选定发布的 `releases/<id>/files` 一致，关闭后终端进程退出 |
-| 设备监控 | Device Explorer 按 1 秒间隔采集 5 帧，暂停及恢复后时间戳继续前进。读到 CPU 和 GPU 利用率、729.6 MHz CPU、306 MHz GPU、7422 MiB 可见内存、45.8–46.1 °C GPU 温度及 3.39–3.63 W 的 VDD_IN 功耗。数据来自低负载采样，不能用来估计推理功耗 |
+| 设备监控 | 设备页按 1 秒间隔采集 5 帧，暂停及恢复后时间戳继续前进。读到 CPU 和 GPU 利用率、729.6 MHz CPU、306 MHz GPU、7422 MiB 可见内存、45.8–46.1 °C GPU 温度及 3.39–3.63 W 的 VDD_IN 功耗。数据来自低负载采样，不能用来估计推理功耗 |
 | CUDA | 驱动 API 13.2，nvcc 13.2.86，计算能力 8.7。8 个 FP32 数值完成主机到设备再返回的校验，PTX 内核逐元素乘二结果正确 |
 | TensorRT | Python 绑定 11.4.1.31 和 `/usr/bin/trtexec` 11.4.1。通过 Python API 构建、序列化、重新加载并执行 `ReLU(-x)`，另用 CLI 分别构建 FP32 和显式 FP16 的合成 ONNX 网络并从 Engine 推理。三次均逐元素比对 8 个输出 |
 | 应用层协作 | `clock` 在回环端口提供 UTC 时间，`reader` 解析有效时间后才向 `JETANVIL_HEARTBEAT_FD` 写入 `ok`。关闭 VS Code 后独立核对服务 PID、日志和端口输出，两个服务均持续运行 |
@@ -82,7 +82,7 @@ python3 examples/yolov8-tensorrt/native/prepare_yolov8n.py /path/to/yolov8n.onnx
 
 ## 0.2.34 工作区恢复记录
 
-先在 **Device Explorer → Workspace orchestration** 按依赖关系启动服务，确认下游日志中出现新的时钟数据，再用 **Check health → Save checkpoint** 保存第一组发布。关闭窗口后用相同的 VS Code 用户配置和本地工作区重新打开，再发布第二版。版本号为发布摘要前 12 位。
+先在 **Projects → Workspace Orchestration** 按依赖关系启动服务，确认下游日志中出现新的时钟数据，再用 **Check health → Save checkpoint** 保存第一组发布。关闭窗口后用相同的 VS Code 用户配置和本地工作区重新打开，再发布第二版。版本号为发布摘要前 12 位。
 
 | 成员 | 第一次部署 | 第二次部署 | 联合回滚后 |
 | --- | --- | --- | --- |

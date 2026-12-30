@@ -2,23 +2,27 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-**0.2.42 · Web applications over SSH**
+**0.2.43 · One workspace UI for projects, sessions and Web applications**
 
 Open a Project v2 folder or workspace in VS Code and select the JetAnvil icon. Right-click a row or press **Shift+F10** for its menu. The v1 example keeps its task plan and original view names.
 
 - **Projects** sets the active project and environment. Expand a project to see multiple environments. Select an environment marked **Via Profile** to choose a profile and review member changes. Choosing another target keeps your editor, cursor and selection in place. Opening a file leaves the target unchanged. **Open Local Entry** maps a published Python path back to the selected source.
-- **Sessions** lists applications, debuggers and project shells on this SSH connection. Use **Show**, **Stop** or **Close Shell** on a specific row without changing targets. Sessions excluded by a new profile are marked **Session only**. You can still show or end them.
-- **Device** manages SSH, the login terminal and port forwarding. Choose [Compare Projects](#compare-projects-and-review-a-release) on the **Projects** toolbar to inspect sessions, deployment history and services. Choosing **View Details** on a project or selecting a row in **Compare Projects** changes only what you inspect. Choose **Set Active Target** to make it the target.
+- **Sessions** lists applications, debuggers and project shells on this SSH connection. Use **Show**, **Stop** or **Close Shell** on a specific row without changing targets. Right-click a running application and choose **Open Web Application** for its own page. Sessions excluded by a new profile are marked **Session only**. You can still show or end them.
+- **Device** manages SSH, the login terminal and port forwarding. **Web Applications** opens a page of the active project when it declares one. Choose [Compare Projects](#compare-projects-and-review-a-release) on the **Projects** toolbar to inspect sessions, deployment history and services. Choosing **View Details** on a project or selecting a row in **Compare Projects** changes only what you inspect. Choose **Set Active Target** to make it the target.
 
 Choose **Connect via SSH** in **Device**. On the active project row, choose **Build** if configured, then **Preview Changes**. Review the destination, uploads and omissions before confirming **Deploy Files**. A preview alone does not publish files. See **Output → JetAnvil** for build logs and transfer summaries. Open **Release Review** from the project menu for the full review.
 
 After verification, choose **Run Project**, **Open Project Shell** or **Debug in VS Code**. Application terminals open in the bottom panel. A breakpoint reveals the mapped source. Switching targets, reconnecting or saving a source under the active project requires a fresh preview before a new launch. Existing processes keep running when you switch targets.
 
+Open the active project's Python entry file to see **Run Project** in the editor toolbar. Its **…** menu adds **Debug in VS Code** and the release review. Files that do not start the active project, binaries and projects already in use show no buttons. If a connection, build or preview is missing, the button names the next step and starts nothing by itself.
+
 The status bar shows the host, active project, environment and state. Click to select a target. If it shows **Configuration error**, click to open the YAML. Click the separate progress indicator to request cancellation. Enable `jetanvil.showProjectAction` in Settings to show the optional next-action shortcut.
 
 ### Open a Web application
 
-Connect to the device. In **Projects**, right-click the active project and choose **Open Web Application** or **Add Web Application**. To inspect another member, select it in **Compare Projects** and open **Session → Web applications**. These controls apply to the project and environment marked **Inspecting**.
+Connect to the device. For the active project, choose **Device → Web Applications**, or right-click the project in **Projects** and choose **Open Web Application** or **Add Web Application**. For any running application, right-click its row in **Sessions**. In **Compare Projects**, select a member and open **Session → Web applications**. These controls apply to the project and environment marked **Inspecting**.
+
+**Open in VS Code** keeps pages beside your source. Pages from several projects share one editor group, and reopening a page reuses its tab. Switching to a profile that removes a member or changes its environment closes that member's forward. Its program keeps running under **Sessions**.
 
 Use **Add Web Application…** to review a suggested device port or enter one manually. **Save Locally** leaves your project files untouched. **Save to Project** writes the selected environment in `jetanvil.yaml`. The project must already provide the Web service.
 
@@ -300,6 +304,7 @@ Save your changes and verify the release again. Each project and environment can
 | **Sessions → Close Shell** | **JetAnvil: Close Project Shell** | End the shell session |
 | **Run Project** | **JetAnvil: Run Project** | Launch the configured Python script or binary |
 | **Debug in VS Code** | **JetAnvil: Debug Project in VS Code** | Start a new Python or C++ session in Run and Debug |
+| **More Run Options → Run Deployed Release** | **JetAnvil: Run Deployed Release** | Show the release history, then start the verified release on the device with the saved local runtime. Local changes stay on this host |
 | **More Run Options → Debug with pdb** | **JetAnvil: Debug Project with Python pdb** | Launch Python under `pdb`. Stop a running application first. Enter `help` at the `(Pdb)` prompt |
 | **Sessions → Show** | **JetAnvil: Manage Remote Sessions** | Return to an application, debugger or shell |
 | **Restart…** | **JetAnvil: Restart Project** | Restart in the same mode using the currently verified release |

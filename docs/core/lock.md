@@ -46,7 +46,7 @@ npm run --silent inspect -- --project examples/cuda-tool-v2/jetanvil.yaml --chec
 
 ### P2.23 的 Python 分区
 
-**Device Explorer** 可以独立创建 [Python 锁](../vscode/python-lock.md)。可选字段 `python[environment]` 保存归一化要求、隔离模式、解析来源、Python 版本、Linux 平台和全部 wheel 的名称、精确版本与 SHA-256。分区摘要包含工程 UUID 和环境名。只有 Python 依赖的锁保留空的原生表。更新一个环境时保留其他环境以及已有原生分区。省略 `python` 的原生锁仍按原协议校验。
+**Compare Projects → Environment** 可以独立创建 [Python 锁](../vscode/python-lock.md)。可选字段 `python[environment]` 保存归一化要求、隔离模式、解析来源、Python 版本、Linux 平台和全部 wheel 的名称、精确版本与 SHA-256。分区摘要包含工程 UUID 和环境名。只有 Python 依赖的锁保留空的原生表。更新一个环境时保留其他环境以及已有原生分区。省略 `python` 的原生锁仍按原协议校验。
 
 `checkPythonLock` 单独核对 Python 声明。若仍有原生包、接口或能力未锁定，`checkLock` 会报告缺少证据。原生 CLI 不在本机代替目标主机解析 Python wheel。历史选择保存在 VS Code 工作区状态中。锁文件本身不包含主机路径或历史记录。
 

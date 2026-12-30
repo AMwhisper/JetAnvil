@@ -7,7 +7,7 @@ import type { ProjectInspection, ProjectPlan, ProjectTarget, SSHConnection } fro
 import { parseMessage } from "../src/bridge.ts";
 import { DeviceExplorer } from "../src/device-explorer.ts";
 import type { ProjectSessions } from "../src/processes.ts";
-import { explorerActions, type ProcessView } from "../src/protocol.ts";
+import { deployedLabel, explorerActions, type ProcessView } from "../src/protocol.ts";
 import { SessionLogs } from "../src/session-logs.ts";
 
 const catalog = await inspectWorkspace(
@@ -237,6 +237,47 @@ it("keeps the running release and terminal separate from a new deployment and di
   explorer.invalidate(key);
   expect(row().releaseId).toBeUndefined();
   expect(row().app?.pid).toBe(19);
+});
+
+it("keeps release numbers as labels after a preview without keeping the history or its approvals", async () => {
+  const { explorer, inspect, peer, row, view } = fixture();
+  const release = { releaseId, number: 8, createdAt: 1, files: 2, bytes: 41, kind: "source" as const };
+  const projectHistory = vi.fn<SSHConnection["projectHistory"]>(async (target) => ({
+    ...target,
+    current: releaseId,
+    releases: target.projectId === main.projectId ? [release] : [{ ...release, number: 3 }],
+    skipped: 0,
+  }));
+  Object.assign(peer, { projectHistory });
+  await inspect();
+  expect(row().history?.releases).toEqual([release]);
+  expect(row().labels).toBeUndefined();
+  explorer.record(plan, false);
+  expect(row().history).toBeUndefined();
+  expect(explorer.history(key)).toBeUndefined();
+  expect(deployedLabel(row(), releaseId)).toBe("#008");
+  explorer.configure(counter.project, "default", catalog, new Map());
+  expect(deployedLabel(row(), releaseId)).toBe("#008");
+  // A new release starts with its ID. A failed read must not remove the numbers already known.
+  const next = "c".repeat(64);
+  explorer.record({ ...plan, previous: next }, true);
+  const client = peer as unknown as SSHConnection;
+  const signal = new AbortController().signal;
+  projectHistory.mockRejectedValueOnce(Error("Connection lost"));
+  await explorer.label(client, key, signal);
+  expect(deployedLabel(row(), next)).toBe("c".repeat(12));
+  expect(deployedLabel(row(), releaseId)).toBe("#008");
+  projectHistory.mockResolvedValueOnce({
+    ...main,
+    current: next,
+    releases: [{ ...release, releaseId: next, number: 9 }, release],
+    skipped: 0,
+  });
+  await explorer.label(client, key, signal);
+  expect(deployedLabel(row(), next)).toBe("#009");
+  expect(row().history).toBeUndefined();
+  explorer.reset();
+  expect(view().rows.every((r) => !r.labels && !r.history)).toBe(true);
 });
 
 it("isolates member failures, clears stale releases and reports changes without duplicating events", async () => {

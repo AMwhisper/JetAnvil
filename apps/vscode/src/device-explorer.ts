@@ -4,7 +4,13 @@ import { serviceRunning } from "./protocol.ts";
 import { ReleaseHistory } from "./release-history.ts";
 import { destination } from "@jetanvil/discovery/deployment";
 import type { ProjectDocument } from "@jetanvil/core";
-import type { ManagerStatus, ProjectPlan, SSHConnection, VerifiedRelease } from "@jetanvil/controller";
+import type {
+  ManagerStatus,
+  ProjectPlan,
+  ReleaseSummary,
+  SSHConnection,
+  VerifiedRelease,
+} from "@jetanvil/controller";
 import type { Catalog } from "./foundation.ts";
 import type { ProjectSessions } from "./processes.ts";
 import type { ExplorerRow, ExplorerView } from "./protocol.ts";
@@ -18,6 +24,7 @@ type Project = Pick<
   "key" | "projectId" | "name" | "alias" | "environment" | "directory" | "target" | "member" | "active"
 > & {
   history?: ReleaseHistory;
+  labels?: ReleaseSummary[];
   service?: BackgroundService;
   issue?: string;
   observed?: Observation;
@@ -68,6 +75,7 @@ export class DeviceExplorer {
         const prior = this.projects.get(key);
         if (prior?.directory === item.directory) {
           item.observed = prior.observed;
+          item.labels = prior.labels;
           item.service = prior.service;
           item.service?.clearLogs();
         }
@@ -104,7 +112,10 @@ export class DeviceExplorer {
     this.projects = new Map(
       [...this.projects]
         .filter(([, p]) => p.member)
-        .map(([key, p]) => [key, { ...p, observed: undefined, history: undefined, service: undefined }]),
+        .map(([key, p]) => [
+          key,
+          { ...p, observed: undefined, history: undefined, labels: undefined, service: undefined },
+        ]),
     );
     this.selected = this.activeKey();
   }
@@ -189,6 +200,7 @@ export class DeviceExplorer {
       const before = project.observed;
       project.observed = observed;
       project.history = histories.get(project);
+      if (project.history && !project.history.view.error) project.labels = project.history.view.releases;
       project.service = services.get(project);
       if (
         project.history &&
@@ -322,6 +334,16 @@ export class DeviceExplorer {
     }
   }
 
+  /** Read the number of a release just published. Its ID stays as the label if this check fails. */
+  async label(client: SSHConnection, key: string, signal: AbortSignal) {
+    const project = this.projects.get(key);
+    if (!project?.directory) return;
+    const { projectId, environment, directory } = project;
+    const history = new ReleaseHistory({ projectId, environment, directory });
+    await history.read(client, signal).catch(() => {});
+    if (history.view.releases.length) project.labels = history.view.releases;
+  }
+
   invalidate(key: string, reason = "Deployment interrupted or rejected · Refresh to verify") {
     const project = this.projects.get(key);
     if (project) {
@@ -333,7 +355,7 @@ export class DeviceExplorer {
 
   view(connected: boolean, architecture?: string): ExplorerView {
     const rows: ExplorerRow[] = [];
-    for (const { issue, observed, history, service, ...project } of this.projects.values()) {
+    for (const { issue, observed, history, labels, service, ...project } of this.projects.values()) {
       const row: ExplorerRow = { ...project, ...(connected && observed) };
       if (issue) row.error = issue;
       if (connected) {
@@ -343,6 +365,7 @@ export class DeviceExplorer {
           if (this.selected !== row.key) delete row.service.logs;
         }
         if (history) row.history = { ...history.view };
+        else if (labels) row.labels = labels;
         const app = this.sessions.get(row.key, "app")?.view;
         const shell = this.sessions.get(row.key, "shell")?.view;
         if (app) row.app = { ...app };

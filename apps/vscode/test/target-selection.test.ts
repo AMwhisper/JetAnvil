@@ -105,3 +105,34 @@ it("requires an explicit replacement even with one remaining member and ignores 
   expect(running.alias).toBe("dashboard");
   expect(running.profile).toBe("development");
 });
+
+it("discloses only the Web forwards that a profile switch closes", async () => {
+  const app = {
+    name: "Page",
+    protocol: "http" as const,
+    path: "/",
+    routes: [],
+    localOnly: false,
+    onRun: false,
+  };
+  const rows = view.members.map((m) => ({
+    key: m.projectId + "/" + m.environment,
+    projectId: m.projectId!,
+    name: m.name,
+    alias: m.alias,
+    environment: m.environment,
+    active: m.alias === view.alias,
+    member: true,
+    webApps: [
+      { ...app, id: "open", devicePort: 8000, local: 15000 },
+      { ...app, id: "closed", devicePort: 8001 },
+    ],
+  }));
+  const explorer = { rows, selected: rows[0]!.key, logKey: rows[0]!.key, events: [], pinned: false };
+  await reviewProfile({ ...view, explorer }, release, "orin-lab");
+  const items = pick.mock.lastCall![0];
+  // The other member keeps its environment, so its forward stays open and is not listed.
+  expect(
+    items.filter((item) => item.detail?.includes("forwarding")).map((item) => [item.label, item.detail]),
+  ).toEqual([["dashboard · " + dev + " → " + prod, "Stops forwarding 1 Web application"]]);
+});

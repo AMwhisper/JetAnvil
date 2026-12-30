@@ -283,6 +283,8 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
       preview,
       confirm,
     });
+  if (expected.web)
+    return require("./web.cjs")({ api, command, checks, waitFor, expected, confirm, preview, workspace });
   if (expected.echoPort)
     return require("./remote-files.cjs")({
       api,
