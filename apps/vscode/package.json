@@ -3,7 +3,7 @@
   "license": "MIT",
   "displayName": "JetAnvil",
   "description": "Edit local sources, build, deploy and debug Python and C++ on Jetson over SSH. Manage services, health and rollback in Compare Projects.",
-  "version": "0.2.45",
+  "version": "0.2.46",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -816,38 +816,32 @@
     "keybindings": [
       {
         "command": "jetanvil.nextStep",
-        "key": "ctrl+alt+j n",
-        "mac": "cmd+alt+j n",
+        "key": "ctrl+alt+w n",
         "when": "jetanvil.projectV2"
       },
       {
         "command": "jetanvil.processStart",
-        "key": "ctrl+alt+j r",
-        "mac": "cmd+alt+j r",
+        "key": "ctrl+alt+w r",
         "when": "jetanvil.projectV2"
       },
       {
         "command": "jetanvil.nativeDebug",
-        "key": "ctrl+alt+j d",
-        "mac": "cmd+alt+j d",
+        "key": "ctrl+alt+w d",
         "when": "jetanvil.projectV2"
       },
       {
         "command": "jetanvil.openWebApp",
-        "key": "ctrl+alt+j w",
-        "mac": "cmd+alt+j w",
+        "key": "ctrl+alt+w w",
         "when": "jetanvil.projectV2 && jetanvil.sshConnected"
       },
       {
         "command": "jetanvil.remoteTerminal",
-        "key": "ctrl+alt+j t",
-        "mac": "cmd+alt+j t",
+        "key": "ctrl+alt+w t",
         "when": "jetanvil.sshConnected"
       },
       {
         "command": "jetanvil.deviceExplorer",
-        "key": "ctrl+alt+j c",
-        "mac": "cmd+alt+j c",
+        "key": "ctrl+alt+w c",
         "when": "jetanvil.projectV2"
       }
     ],

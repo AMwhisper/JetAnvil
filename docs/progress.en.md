@@ -2,7 +2,7 @@
 
 [简体中文](progress.md) · [Back to README](../README.en.md) · [User guide](guide.en.md) · [Development](development.en.md)
 
-Updated 2026-12-29. The current version is **0.2.45**. **9 of 12** main roadmap milestones have shipped.
+Updated 2026-12-30. The current version is **0.2.46**. **9 of 12** main roadmap milestones have shipped.
 
 | Status | Scope |
 | --- | --- |
@@ -10,7 +10,11 @@ Updated 2026-12-29. The current version is **0.2.45**. **9 of 12** main roadmap 
 | Planned | P2.34 container deployment, P2.35 universal AI runtime, P2.36 stability and release preparation |
 | Not verified yet | Full applications, cameras, serial devices, control paths, C++ debugging on the device and remote power cycling |
 
-## Latest two versions
+## Recent versions
+
+**0.2.46 · Shortcut prefix**
+
+- Shortcuts now begin with Ctrl+Alt+W on every system. Code Runner and LaTeX Workshop already use the earlier Ctrl+Alt+J.
 
 **0.2.45 · Interface cleanup**
 
@@ -21,7 +25,7 @@ Updated 2026-12-29. The current version is **0.2.45**. **9 of 12** main roadmap 
 - **Files** loads on its own. While a program is paused at a breakpoint, the page explains why its Web page does not answer.
 - Opening the same Web page again reuses its tab instead of adding another one.
 - Release numbers and folders are readable in the high contrast light theme.
-- A getting started walkthrough and shortcuts that begin with Ctrl+Alt+J are new.
+- A getting started walkthrough and a set of shortcuts are new.
 - The README is now an illustrated guide. Detailed steps moved to the [user guide](guide.en.md), and the [quickstart example](../examples/quickstart/jetanvil.workspace.yaml) lets you follow along.
 
 **0.2.44 · Field trial fixes**
@@ -53,7 +57,7 @@ Updated 2026-12-29. The current version is **0.2.45**. **9 of 12** main roadmap 
 | P2.33 | Web Application Access | Existing services, stable ports, per-project SSH forwarding, browser and VS Code access, headless diagnostics | 0.2.42 |
 | P2.33 follow-up | Unified Workspace UI | Three-view sidebar, project comparison, release review and editor actions, combined with Web application access | 0.2.43 |
 | P2.33 follow-up | Field Trial Fixes | Device terminal on its own row, one name and icon per action, quieter review notices, support for overlayfs roots | 0.2.44 |
-| P2.33 follow-up | Interface Cleanup | One next step everywhere, Web pages below their session, reviews that name the change, leaner workspace pages, shortcuts and a walkthrough | 0.2.45 |
+| P2.33 follow-up | Interface Cleanup | One next step everywhere, Web pages below their session, reviews that name the change, leaner workspace pages, shortcuts and a walkthrough | 0.2.45–0.2.46 |
 | P2.34 | Container Deployment | Docker, Compose and container isolation. Current deployments run natively and support Python virtual environments | Planned |
 | P2.35 | Universal AI Runtime | Extend the YOLOv8 ONNX and TensorRT workflow to other model types and inference backends | Planned |
 | P2.36 | Stability & Release Preparation | Reliability, resource cleanup, setup wizard and release preparation | Planned |
@@ -81,6 +85,7 @@ See [test the packaged extension](development.en.md#test-the-packaged-extension)
 
 | Version | Checked | Not covered |
 | --- | --- | --- |
+| 0.2.46 | Only the shortcuts changed. The program files are byte for byte the same as in 0.2.45. All six shortcuts in the README were pressed over loopback SSH in an isolated window next to Code Runner and LaTeX Workshop, and those extensions still answer Ctrl+Alt+J. Every window suite passed again | No device was connected, and the keys were not pressed on Windows or macOS |
 | 0.2.45 | Every window suite. The public [quickstart example](../examples/quickstart/jetanvil.workspace.yaml) followed every README step in an isolated window: deploy, run, open the page, update, breakpoints, comparison, rollback and files. The pictures come from that scenario. The walkthrough, pages during a breakpoint and both high contrast themes were checked too. Video replay copies of Autoaim_2026 and comm_node passed the two-project and two-debugger scenarios over loopback SSH | No project program was started on the device. The quickstart example has not run on a Jetson yet |
 | 0.2.44 | Every window suite. Menu names, the run icon and the device terminal were also checked with mouse clicks in an isolated window that had the Python extension and Code Runner installed. A Runner test mounts overlayfs in a user namespace to reproduce different device numbers for folders and files. It needs no administrator rights | No project program was started on the device |
 | 0.2.43 | Every window suite, including concurrent Python and C++ debugging and the new `npm run vscode:web`. Video replay copies of Autoaim_2026 and comm_node ran the same scenario over loopback SSH and on a leased Orin Nano Super. The copies used new project UUIDs and were uninstalled afterwards | The full applications, cameras, serial devices and control paths |

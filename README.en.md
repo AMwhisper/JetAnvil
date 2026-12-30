@@ -6,7 +6,7 @@
 
 ![Projects and sessions on the left, source code and program output in the middle, a Web page served by the program on the device on the right](docs/images/page.png)
 
-Current version **0.2.45** · [Features](#features) · [Install](#install) · [Illustrated guide](#illustrated-guide) · [Your own project](#your-own-project) · [User guide](docs/guide.en.md) · [Progress report](docs/progress.en.md)
+Current version **0.2.46** · [Features](#features) · [Install](#install) · [Illustrated guide](#illustrated-guide) · [Your own project](#your-own-project) · [User guide](docs/guide.en.md) · [Progress report](docs/progress.en.md)
 
 ## Features
 
@@ -38,7 +38,7 @@ Build and install the extension from the repository root with Node.js 24 or 26:
 ```sh
 npm ci
 npm run vsix
-code --install-extension ./dist/jetanvil-0.2.45.vsix
+code --install-extension ./dist/jetanvil-0.2.46.vsix
 ```
 
 If you already have the package, choose **Extensions → … → Install from VSIX…** in VS Code. JetAnvil needs no installation on the device.
@@ -92,7 +92,7 @@ Click **Deploy Files** to deploy the new release. The old program keeps running 
 
 ### 5. Debug with breakpoints
 
-Stop `worker` in **Sessions**. Set a breakpoint on the line `count += 10`, press **Ctrl+Alt+J** and then **D**. If the device has no debugpy yet, click **Install debugpy** on the project row first.
+Stop `worker` in **Sessions**. Set a breakpoint on the line `count += 10`, press **Ctrl+Alt+W** and then **D**. If the device has no debugpy yet, click **Install debugpy** on the project row first.
 
 ![The program is paused at a breakpoint, with variables and the call stack on the left and the number on the page standing still](docs/images/debug.png)
 
@@ -124,7 +124,7 @@ Open **Releases** and click **Preview rollback** on an earlier release to see th
 
 ### Keyboard shortcuts
 
-Press **Ctrl+Alt+J** (Cmd+Alt+J on macOS), release it, then press:
+Press **Ctrl+Alt+W**, release it, then press:
 
 | Key | Action |
 | --- | --- |

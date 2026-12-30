@@ -1025,10 +1025,18 @@ it("keeps menu contributions resolvable and the palette scoped to the workflow",
   // Shortcuts and the first-run guide may only point to commands that exist.
   const { keybindings, walkthroughs } = manifest.contributes;
   expect(new Set(keybindings.map((k: { key: string }) => k.key)).size).toBe(keybindings.length);
-  for (const { command, key, when } of keybindings) {
+  for (const { command, key, when, ...rest } of keybindings) {
     expect(ids.has(command), command).toBe(true);
-    expect(key).toMatch(/^ctrl\+alt\+j [a-z]$/);
+    // The first key hides the same key of other extensions. Code Runner and LaTeX Workshop use Ctrl+Alt+J,
+    // PlatformIO and Arduino upload firmware with Ctrl+Alt+U. Check popular extensions before changing it.
+    expect(key).toMatch(/^ctrl\+alt\+w [a-z]$/);
     expect(when).toMatch(/^jetanvil\./);
+    // Cmd+Alt+W toggles whole words in the find widget on macOS, so no platform has its own key.
+    expect(rest).toEqual({});
+  }
+  for (const path of ["../README.md", "../../../README.md", "../../../README.en.md"]) {
+    const text = readFileSync(new URL(path, import.meta.url), "utf8");
+    expect(new Set(text.match(/(?:Ctrl|Cmd)\+Alt\+[A-Z]/g)), path).toEqual(new Set(["Ctrl+Alt+W"]));
   }
   const steps: { description: string; media: { svg: string } }[] = walkthroughs[0].steps;
   expect(steps).toHaveLength(4);
