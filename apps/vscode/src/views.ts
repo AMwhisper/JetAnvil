@@ -393,6 +393,11 @@ function targetRows(state: ViewState) {
         ),
       );
       if (state.ssh?.connected) {
+        const apps = f.explorer.rows.find((r) => r.active)?.webApps;
+        if (apps?.length)
+          rows.push(
+            item("webApps", "Open Web Application", "globe", String(apps.length), "openWebApp", stamp),
+          );
         rows.push(item("remoteFiles", "Remote Files", "files", "", "remoteFiles", stamp));
         rows.push(item("forwarding", "Port Forwarding", "plug", "", "portForwarding", stamp));
       }

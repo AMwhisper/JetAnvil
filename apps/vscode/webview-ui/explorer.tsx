@@ -8,6 +8,7 @@ import { SystemPackages } from "./apt.tsx";
 import { JetPackCompatibility } from "./jetpack.tsx";
 import { PythonEnvironment } from "./environment.tsx";
 import { PortForwarding } from "./forwarding.tsx";
+import { WebApplications, Headless } from "./web-apps.tsx";
 import { LocalTime } from "./local-time.tsx";
 import { DeviceMonitor } from "./monitor.tsx";
 import { UserManager } from "./user-manager.tsx";
@@ -325,6 +326,9 @@ function Deployment({
           </div>
         )}
       </details>
+      {connected && row.member && row.webApps && (
+        <WebApplications row={row} disabled={disabled || !!state.dirty} send={send} />
+      )}
       {row.target && <div className="explorer-target muted">Configured target · {row.target}</div>}
       {connected && row.member && directory && (
         <>
@@ -674,6 +678,9 @@ export function DeviceExplorer({
             disabled={disabled || state.dirty}
             send={send}
           />
+        )}
+        {connected && explorer.headless && (
+          <Headless view={explorer.headless} disabled={disabled || !!state.dirty} send={send} />
         )}
         {connected && explorer.forwarding && (
           <PortForwarding

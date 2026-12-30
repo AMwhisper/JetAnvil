@@ -14,7 +14,7 @@ export {
 } from "./ssh.ts";
 export type { ArtifactRole, Artifact, ArtifactPlan } from "./artifacts.ts";
 export { FileTransport, type ArtifactSource, type TransferProgress } from "./transport.ts";
-export { PortForwards, type ForwardedPort } from "./forward.ts";
+export { PortForwards, LocalPortBusy, type ForwardedPort } from "./forward.ts";
 export {
   validateRemotePath,
   type RemoteFileTarget,
@@ -91,3 +91,4 @@ export type {
 } from "./services.ts";
 export type { ManagerControl, ManagerStatus } from "./user-manager.ts";
 export type { WorkspacePin, WorkspaceMember } from "./workspace-recovery.ts";
+export type { WebProbeRequest, WebProbeResult, HeadlessDiagnostics } from "./web-probe.ts";

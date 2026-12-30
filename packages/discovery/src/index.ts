@@ -8,11 +8,13 @@ import type {
   SingleProjectV2,
 } from "@jetanvil/contracts";
 import { inspectMetadata } from "./metadata.ts";
+import { webSuggestions, type WebAppSuggestion } from "./web.ts";
 import { scan, type FilePreview } from "./files.ts";
 import { resolveRosWorkspace, RosWorkspaceError, type RosWorkspace } from "./ros.ts";
 
 export { previewFiles, type FilePreview, type DiscoveryIssue } from "./files.ts";
 export { inspectRosWorkspace, type RosWorkspace } from "./ros.ts";
+export { detectWebApps, type WebAppSuggestion } from "./web.ts";
 
 export interface DependencyEvidence extends PackageRequirement {
   source: string;
@@ -28,6 +30,7 @@ export interface DiscoveryReport {
   rosWorkspace?: RosWorkspace;
   models: { path: string; format: NonNullable<ModelResource["format"]> }[];
   dependencies: DependencyEvidence[];
+  webApps: WebAppSuggestion[];
   interfaces: (InterfaceSpec & { role: "requires" | "provides"; source: string })[];
   issues: FilePreview["issues"];
   files: FilePreview;
@@ -55,6 +58,7 @@ export async function discoverProject(root: string): Promise<DiscoveryReport> {
     packages: [],
     models: [],
     dependencies: [],
+    webApps: [],
     interfaces: [],
   };
   const adapters = new Set<keyof Adapters>();
@@ -102,6 +106,7 @@ export async function discoverProject(root: string): Promise<DiscoveryReport> {
     try {
       const parsed = await inspectMetadata(sources, [...local]);
       report.dependencies.push(...parsed.dependencies);
+      report.webApps = parsed.webApps;
       report.packages = parsed.packages;
       report.interfaces = parsed.interfaces;
       report.issues.push(...parsed.issues);
@@ -122,6 +127,7 @@ export async function discoverProject(root: string): Promise<DiscoveryReport> {
       });
     }
   }
+  report.webApps = await webSuggestions(root, files, report.webApps);
   if (report.dependencies.some((d) => d.kind === "ros2")) adapters.add("ros2");
   const packages = new Map<string, string>();
   for (const pkg of report.packages) {

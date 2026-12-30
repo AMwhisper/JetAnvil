@@ -6,6 +6,7 @@ const loopback = "127.0.0.1";
 const maxListeners = 8;
 const maxConnections = 8;
 const channelFailure = "Connection failed. Check the device listener and SSH forwarding policy.";
+export class LocalPortBusy extends Error {}
 export type ForwardedPort = {
   localPort: number;
   remotePort: number;
@@ -43,11 +44,27 @@ export class PortForwards {
       .map(({ port }) => ({ ...port }));
   }
 
+  /** Reserve the port by binding the real listener. A separate availability
+   * check would race other workspaces and simultaneous project starts. */
+  async startAvailable(remotePort: number, exclude: ReadonlySet<number> = new Set()) {
+    checkPort(remotePort, 1);
+    if (this.#closed) throw new Error("SSH session closed.");
+    for (let port = 15000; port <= 19999; port++) {
+      if (exclude.has(port) || this.#listeners.has(port)) continue;
+      try {
+        return await this.start(port, remotePort);
+      } catch (error) {
+        if (!(error instanceof LocalPortBusy)) throw error;
+      }
+    }
+    throw new LocalPortBusy("No local port available in 15000–19999. Choose a local port.");
+  }
+
   async start(localPort: number, remotePort: number) {
     checkPort(localPort, 1024);
     checkPort(remotePort, 1);
     if (this.#closed) throw new Error("SSH session closed.");
-    if (this.#listeners.has(localPort)) throw new Error("This local port is already forwarded.");
+    if (this.#listeners.has(localPort)) throw new LocalPortBusy("This local port is already forwarded.");
     if (this.#listeners.size >= maxListeners) throw new Error("Stop a forward before adding another.");
     const server = createServer({ allowHalfOpen: true });
     const cancel = new AbortController();
@@ -61,7 +78,10 @@ export class PortForwards {
     server.on("connection", (socket) => this.#accept(item, socket));
     try {
       await new Promise<void>((resolve, reject) => {
-        const failed = () => reject(new Error("Local port unavailable. Choose another local port."));
+        const failed = (error: NodeJS.ErrnoException) => {
+          const message = "Local port unavailable. Choose another local port.";
+          reject(error.code === "EADDRINUSE" ? new LocalPortBusy(message) : new Error(message));
+        };
         server.once("error", failed);
         server.once("close", () => reject(new Error("Port forwarding canceled.")));
         server.listen({ host: loopback, port: localPort, exclusive: true, signal: cancel.signal }, () => {

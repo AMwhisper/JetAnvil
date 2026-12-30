@@ -13,7 +13,7 @@ except ImportError:
     tomllib = None
 
 data = json.load(sys.stdin)
-out = dict(dependencies=[], packages=[], interfaces=[], issues=[], rosIssues=[])
+out = dict(dependencies=[], packages=[], interfaces=[], issues=[], rosIssues=[], webApps=[])
 def issue(message):
     out["issues"].append(dict(path=path, message=message))
 
@@ -35,8 +35,65 @@ def requirement(raw, line, phase="run"):
     else:
         issue("Review unsupported Python requirement at line " + str(line))
 
+# These hints are never executable defaults. Only read literal call arguments
+# and simple self.port assignments in the class that owns the web server.
+def web_hints(tree, modules):
+    def label(expr):
+        return getattr(expr, "id", getattr(expr, "attr", None))
+    def suggest(name, number, node):
+        if type(number) is int and 1 <= number <= 65535 and len(out["webApps"]) < 128:
+            out["webApps"].append(dict(name=name, port=number, path="/", source=path, line=node.lineno))
+    if "streamlit" in modules:
+        suggest("Streamlit (default)", 8501, tree.body[0])
+    if "django.core.management" in modules and path.rsplit("/", 1)[-1] == "manage.py":
+        suggest("Django (default)", 8000, tree.body[0])
+    if not modules.intersection(("flask", "uvicorn", "gradio", "http.server")):
+        return
+    flask = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and label(node.value.func) == "Flask":
+            flask.update(label(target) for target in node.targets)
+    def self_port(node):
+        return isinstance(node, ast.Attribute) and node.attr == "port" and label(node.value) == "self"
+    def constructor_port(cls):
+        for init in cls.body:
+            if not isinstance(init, ast.FunctionDef) or init.name != "__init__":
+                continue
+            defaults = dict(zip((arg.arg for arg in reversed(init.args.args)), reversed(init.args.defaults)))
+            for stmt in init.body:
+                if isinstance(stmt, ast.Assign) and any(map(self_port, stmt.targets)):
+                    value = defaults.get(stmt.value.id) if isinstance(stmt.value, ast.Name) else stmt.value
+                    return value.value if isinstance(value, ast.Constant) else None
+    class Calls(ast.NodeVisitor):
+        port = None
+        def visit_ClassDef(self, node):
+            previous, self.port = self.port, constructor_port(node)
+            self.generic_visit(node)
+            self.port = previous
+        def visit_Call(self, node):
+            self.generic_visit(node)
+            if any(kw.arg is None for kw in node.keywords):
+                return
+            fields = {kw.arg:kw.value for kw in node.keywords}
+            method = label(node.func)
+            receiver = label(getattr(node.func, "value", None))
+            if method == "run" and receiver in flask and "flask" in modules:
+                port = fields.get("port", node.args[1] if len(node.args)>1 else None)
+                number = self.port if self_port(port) else getattr(port,"value",None)
+                suggest("Flask", 5000 if port is None else number, node)
+            elif method == "run" and receiver == "uvicorn" and "uvicorn" in modules:
+                suggest("Uvicorn", getattr(fields["port"],"value",None) if "port" in fields else 8000, node)
+            elif method == "launch" and "gradio" in modules:
+                suggest("Gradio", getattr(fields["server_port"],"value",None) if "server_port" in fields else 7860, node)
+            elif method in ("HTTPServer", "ThreadingHTTPServer") and "http.server" in modules and node.args:
+                host = node.args[0]
+                if isinstance(host, ast.Tuple) and len(host.elts) == 2:
+                    suggest("Python HTTP", getattr(host.elts[1],"value",None), node)
+    Calls().visit(tree)
+
 def python_file(text):
     tree = ast.parse(text)
+    modules = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and path.endswith("setup.py") and getattr(node.func,"id",getattr(node.func,"attr","")) == "setup":
             for kw in node.keywords:
@@ -61,12 +118,14 @@ def python_file(text):
                         out["interfaces"].append(dict(role="requires",kind="ros2",name=node.module+"."+symbol.name,source=path))
         else:
             continue
+        modules.update(imports)
         for mod in imports:
             name = mod.split(".")[0]
             if name in sys.stdlib_module_names or name in local:
                 continue
             kind = "ros2" if name=="rclpy" or mod.endswith((".msg",".srv",".action")) else "python"
             dependency(kind, name, "run", node.lineno, "detected")
+    web_hints(tree, modules)
 
 def manifest(text):
     # Only UTF-8 text reaches this helper. Never expand DTDs, include files or load remote schemas.
@@ -152,7 +211,7 @@ print(json.dumps(out))
 `;
 
 export function inspectMetadata(files: Record<string, string>, local: string[]) {
-  type Evidence = Pick<DiscoveryReport, "dependencies" | "packages" | "interfaces" | "issues"> & {
+  type Evidence = Pick<DiscoveryReport, "dependencies" | "packages" | "interfaces" | "issues" | "webApps"> & {
     rosIssues: DiscoveryReport["issues"];
   };
   return new Promise<Evidence>((resolve, reject) => {

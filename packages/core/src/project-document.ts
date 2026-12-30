@@ -11,6 +11,7 @@ import { managedRosVariable, projectBuildPlan, rosDistributionName } from "./bui
 import { freeze, readonlyIndex } from "./immutable.ts";
 import { expandProjectV1, parseProject, selectEnvironment, type ProjectEnvironment } from "./project.ts";
 import { taskNames } from "./task-graph.ts";
+import { webApps } from "./web.ts";
 import { readYaml, ProjectConfigError } from "./yaml.ts";
 
 export interface ExpandedEnvironment {
@@ -154,6 +155,7 @@ function assess(config: ProjectV2, name: string, layer: Layer, report: Fail): Ex
   checkTasks(settings, fail);
   // Validate both hosts after inheritance, before any connection or build approval.
   try {
+    webApps(settings);
     projectBuildPlan(settings);
   } catch (error) {
     const issue = error instanceof ProjectConfigError && error.issues[0];

@@ -17,6 +17,10 @@ export type CapabilityKey = string;
 export type CapabilityList = CapabilitySpec[];
 export type BuildValue = string;
 export type DeploymentPath = string;
+/**
+ * Origin-relative entry path without traversal, host, query, fragment or escapes.
+ */
+export type WebPath = string;
 
 export interface SingleProjectV2 {
   version: 2;
@@ -33,6 +37,7 @@ export interface SingleProjectV2 {
   build?: BuildOptions;
   deployment?: DeploymentOptions;
   runtime?: RuntimeOptions;
+  web?: WebOptions;
   debug?: DebugOptions;
   tasks?: ProjectTasks;
   isolation?: IsolationPolicy;
@@ -184,6 +189,29 @@ export interface RuntimeOptions {
   terminal?: boolean;
   restart?: "never" | "on-failure" | "always";
 }
+export interface WebOptions {
+  apps: {
+    [k: string]: WebApp;
+  };
+}
+export interface WebApp {
+  enabled?: boolean;
+  name?: TextValue;
+  description?: TextValue;
+  type?: "existing";
+  protocol?: "http" | "https";
+  /**
+   * Device port. Required for enabled applications after inheritance.
+   */
+  port?: number;
+  path?: WebPath;
+  routes?: {
+    [k: string]: WebPath;
+  };
+  forward?: "manual" | "onRun";
+  open?: "manual" | "browser" | "vscode";
+  readiness?: "tcp" | "http";
+}
 export interface DebugOptions {
   type?: TextValue;
   mode?: "launch" | "attach";
@@ -249,6 +277,7 @@ export interface EnvironmentPatchV2 {
   build?: BuildOptions;
   deployment?: DeploymentOptions;
   runtime?: RuntimeOptions;
+  web?: WebOptions;
   debug?: DebugOptions;
   tasks?: ProjectTasks;
   isolation?: IsolationPolicy;
@@ -265,6 +294,7 @@ export interface NamedEnvironmentV2 {
   build?: BuildOptions;
   deployment?: DeploymentOptions;
   runtime?: RuntimeOptions;
+  web?: WebOptions;
   debug?: DebugOptions;
   tasks?: ProjectTasks;
   isolation?: IsolationPolicy;

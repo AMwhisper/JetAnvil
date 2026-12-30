@@ -257,7 +257,23 @@ export class ImportWizard {
       const evidence = report.dependencies.map((d) =>
         [d.name, d.version, d.confidence, d.source + ":" + d.line].filter(Boolean).join(" · "),
       );
-      const notes = [summary, ...report.issues.map((x) => x.path + " · " + x.message), ...evidence]
+      const suggestions = (report.webApps ?? []).map(
+        (a) =>
+          a.name +
+          " · Possible Web app on port " +
+          a.port +
+          " · " +
+          a.source +
+          ":" +
+          a.line +
+          " · Review with Add Web Application",
+      );
+      const notes = [
+        summary,
+        ...suggestions,
+        ...report.issues.map((x) => x.path + " · " + x.message),
+        ...evidence,
+      ]
         .map((s) => s.replace(/[\r\n\x00-\x1f\x7f\u0085\u2028\u2029]/g, " "))
         .join("\n");
       // Keep observations out of the shared manifest. Only reviewed YAML is written.

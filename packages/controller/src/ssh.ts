@@ -1,3 +1,4 @@
+import { headlessDiagnostics, webProbeRequest, webProbeResult, type WebProbeRequest } from "./web-probe.ts";
 import { rosInstall, type RosInstallRequest } from "./ros-install.ts";
 import type { ProjectBuildPlan } from "@jetanvil/core";
 import { executeTargetBuild } from "./target-build.ts";
@@ -162,6 +163,8 @@ type Method =
   | "device.discover"
   | "device.inspect"
   | "device.sample"
+  | "device.headless"
+  | "web.probe"
   | "project.inspect"
   | (typeof artifactMethods)[number]
   | JobMethod;
@@ -432,6 +435,7 @@ function handshake(value: unknown) {
     releases: new Set([...releaseMethods, ...releaseActions].filter((method) => methods.includes(method))),
     inspection: methods.includes("project.inspect"),
     monitoring: methods.includes("device.sample"),
+    web: methods.includes("web.probe") && methods.includes("device.headless"),
     environments: methods.includes("environment.inspect") && methods.includes("environment.install"),
     apt: methods.includes("apt.inspect") && methods.includes("apt.install"),
     pythonLocks: methods.includes("environment.resolve"),
@@ -580,6 +584,7 @@ export class SSHConnection {
   >();
   #inspection = false;
   #monitoring = false;
+  #web = false;
   #environments = false;
   #apt = false;
   #aptApproval?: AptApproval;
@@ -630,6 +635,7 @@ export class SSHConnection {
     this.#releases = capabilities.releases;
     this.#inspection = capabilities.inspection;
     this.#monitoring = capabilities.monitoring;
+    this.#web = capabilities.web;
     this.#environments = capabilities.environments;
     this.#apt = capabilities.apt;
     this.#pythonLocks = capabilities.pythonLocks;
@@ -657,6 +663,21 @@ export class SSHConnection {
       },
       signal,
     );
+  }
+
+  async inspectHeadless(signal?: AbortSignal) {
+    if (!this.#web) throw Error("SSH Runner lacks headless diagnostics.");
+    const result = await this.#request("device.headless", {}, headlessDiagnostics, signal);
+    if (signal?.aborted) throw canceled();
+    return result;
+  }
+
+  async probeWebApp(input: WebProbeRequest, signal?: AbortSignal) {
+    if (!this.#web) throw Error("SSH Runner lacks Web application probes.");
+    const params = webProbeRequest(input);
+    const result = await this.#request("web.probe", params, (value) => webProbeResult(value, params), signal);
+    if (signal?.aborted) throw canceled();
+    return result;
   }
 
   /** Keep the CPU counter baseline on a dedicated Runner across samples. The
@@ -1473,6 +1494,8 @@ export class SSHConnection {
             method === "project.history" ||
             method === "service.status" ||
             method === "session.status" ||
+            method === "device.headless" ||
+            method === "web.probe" ||
             (this.#sessions.size && method.startsWith("project."))
           )
             return;
