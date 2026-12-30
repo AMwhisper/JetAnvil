@@ -6,7 +6,7 @@
 
 ## 在 Ubuntu 上验证两个环境
 
-在 Ubuntu 桌面版 VS Code 1.150 或更高的 1.x 版本中安装 [本地构建的扩展](../../README.md#安装)，重载窗口。以下命令在仓库根目录执行。
+在 Ubuntu 桌面版 VS Code 1.150 或更高的 1.x 版本中安装 [本地构建的扩展](../../README.zh-CN.md#安装)，重载窗口。以下命令在仓库根目录执行。
 
 ```sh
 (cd dist && sha256sum -c jetanvil-0.2.12.vsix.sha256)

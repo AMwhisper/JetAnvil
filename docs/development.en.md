@@ -1,6 +1,6 @@
 # Development
 
-[简体中文](development.md) · [Back to README](../README.en.md) · [User guide](guide.en.md) · [Progress report](progress.en.md)
+[简体中文](development.md) · [Back to README](../README.md) · [User guide](guide.en.md) · [Progress report](progress.en.md)
 
 Source layout, command line tools, Registry snapshots and tests. You do not need this page to use the extension.
 

@@ -1176,7 +1176,7 @@ it("keeps menu contributions resolvable and the palette scoped to the workflow",
     // Cmd+Alt+W toggles whole words in the find widget on macOS, so no platform has its own key.
     expect(rest).toEqual({});
   }
-  for (const path of ["../README.md", "../../../README.md", "../../../README.en.md"]) {
+  for (const path of ["../README.md", "../../../README.md", "../../../README.zh-CN.md"]) {
     const text = readFileSync(new URL(path, import.meta.url), "utf8");
     expect(new Set(text.match(/(?:Ctrl|Cmd)\+Alt\+[A-Z]/g)), path).toEqual(new Set(["Ctrl+Alt+W"]));
   }

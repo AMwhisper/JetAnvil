@@ -1,39 +1,39 @@
 # JetAnvil
 
-**简体中文** · [English](README.en.md) · [MIT 许可证](LICENSE)
+**English** · [简体中文](README.zh-CN.md) · [MIT License](LICENSE)
 
-**在 VS Code 里开发 NVIDIA Jetson 上的程序。** 源码留在工作站上编辑，JetAnvil 通过 SSH 把改动部署到设备，再帮你运行、调试、打开网页和回滚。一台 Jetson 可以同时放多个互不影响的工程。普通 Python、C++ 和 ROS 2 工程都能用，不需要 AI 模型。
+**Develop programs for NVIDIA Jetson from VS Code.** Your source stays on your workstation. JetAnvil deploys the changes over SSH, then helps you run, debug, open Web pages and roll back. One Jetson can hold several independent projects. Ordinary Python, C++ and ROS 2 projects work without an AI model.
 
-![左侧是工程和会话，中间是正在编辑的源码和程序输出，右侧是设备上的程序提供的网页](docs/images/page.png)
+![Projects and sessions on the left, source code and program output in the middle, a Web page served by the program on the device on the right](docs/images/page.png)
 
-当前版本 **0.2.48** · [功能](#功能) · [安装](#安装) · [图解操作](#图解操作) · [接入自己的工程](#接入自己的工程) · [操作手册](docs/guide.md) · [进度报告](docs/progress.md)
+Current version **0.2.48** · [Features](#features) · [Install](#install) · [Illustrated guide](#illustrated-guide) · [Your own project](#your-own-project) · [User guide](docs/guide.en.md) · [Progress report](docs/progress.en.md)
 
-## 功能
+## Features
 
-| 功能 | 能做什么 | 详细步骤 |
+| Feature | What you can do | Steps |
 | --- | --- | --- |
-| 增量部署 | 保存后自动和设备比较，只上传改过的部分。改完代码，确认一次就部署并重启 | [部署](docs/guide.md#将两个工程发布到同一台-ssh-主机) |
-| 版本与回滚 | 每次部署都有编号、名称和 Git 记录。对比差异后，可以回到保留的旧版本 | [部署版本](docs/guide.md#查看和回滚部署版本) |
-| 运行与终端 | 几个程序同时运行，各用各的终端。启动时可以换一组参数，启动失败会说明原因。另有完整的设备登录终端 | [运行](docs/guide.md#在-vs-code-终端运行和调试工程) · [终端](docs/guide.md#ssh-登录与工程短路径) |
-| 断点调试 | 在本地源码打断点，单步调试设备上的 Python 和 C++ | [调试](docs/guide.md#在编辑器里并行调试两个工程) |
-| 打开网页 | 程序提供的网页直接在 VS Code 或浏览器里打开，端口自动转发 | [Web 应用](docs/guide.md#访问设备上的-web-应用) |
-| 多工程对照 | 一页看清每个工程部署了哪个版本、正在运行哪个版本 | [对照](docs/guide.md#对照多个工程并审查发布) |
-| 设备监控与文件 | 查看 CPU、GPU、内存、温度和功耗，浏览、上传和下载文件 | [监控](docs/guide.md#实时查看设备负载和功耗) · [文件](docs/guide.md#浏览远程文件与转发端口) |
-| 构建 | 用 Python wheel、CMake、colcon 或自定义命令，在工作站或 Jetson 上构建 | [构建](docs/guide.md#构建并发布工程) · [在 Jetson 上构建](docs/guide.md#在-jetson-上构建两个工程) · [ROS 2](docs/guide.md#构建并共享-ros-2-接口) |
-| 依赖管理 | 检查 JetPack、APT 和 Python 的版本冲突。每个工程有自己的虚拟环境，可以锁定和回滚 | [JetPack](docs/guide.md#检查-jetpack-兼容性) · [APT](docs/guide.md#管理设备上的-apt-依赖) · [Python](docs/guide.md#隔离两个工程的-python-依赖) |
-| 后台服务 | 断开 SSH 后继续运行，崩溃后自动重启。几个服务可以按顺序启动、一起回滚 | [服务](docs/guide.md#后台服务与开机自启动) · [编排](docs/guide.md#编排服务与检查健康状态) · [一起回滚](docs/guide.md#联合回滚工作区) |
-| AI 推理 | 从 ONNX 构建 TensorRT Engine，用图片、视频、摄像头或 RTSP 查看 YOLOv8 检测结果 | [YOLOv8n](docs/guide.md#在-orin-nano-super-上运行-yolov8n) · [实时流](docs/guide.md#在工作站体验实时流) |
+| Incremental deployment | Files are compared with the device after every save, and only changed ones are uploaded. After an edit, one confirmation deploys and restarts the program | [Deploy](docs/guide.en.md#publish-two-projects-to-the-same-ssh-host) |
+| Releases and rollback | Every deployment has a number, a name and its Git state. Compare the differences and return to an earlier release that is still kept | [Deployed versions](docs/guide.en.md#restore-a-deployment) |
+| Running and terminals | Run several programs at once, each in its own terminal. Choose other arguments for a start, and see the reason when one fails. A full login terminal for the device is separate | [Run](docs/guide.en.md#run-and-debug-projects-in-vs-code-terminals) · [Terminal](docs/guide.en.md#ssh-login-and-project-paths) |
+| Breakpoints | Set breakpoints in local source and step through Python and C++ on the device | [Debug](docs/guide.en.md#debug-two-projects-in-the-editor) |
+| Web pages | Open a page served by your program in VS Code or a browser. Ports are forwarded for you | [Web applications](docs/guide.en.md#access-a-web-application-on-the-device) |
+| Several projects | See on one page which release each project has deployed and which one is running | [Compare](docs/guide.en.md#compare-projects-and-review-a-release) |
+| Device and files | Watch CPU, GPU, memory, temperature and power. Browse, upload and download files | [Monitor](docs/guide.en.md#monitor-device-load-and-power) · [Files](docs/guide.en.md#browse-remote-files-and-forward-ports) |
+| Builds | Build with Python wheels, CMake, colcon or your own command, on the workstation or on the Jetson | [Build](docs/guide.en.md#build-and-deploy-projects) · [On Jetson](docs/guide.en.md#build-two-projects-on-jetson) · [ROS 2](docs/guide.en.md#build-and-share-ros-2-interfaces) |
+| Dependencies | Find version conflicts in JetPack, APT and Python. Each project has its own virtual environment that you can lock and roll back | [JetPack](docs/guide.en.md#check-jetpack-compatibility) · [APT](docs/guide.en.md#manage-shared-apt-packages) · [Python](docs/guide.en.md#isolate-python-dependencies) |
+| Background services | Keep programs running after SSH disconnects and restart them after a crash. Start several services in order and roll them back together | [Service](docs/guide.en.md#run-a-background-service) · [Order](docs/guide.en.md#orchestrate-services-and-check-health) · [Joint rollback](docs/guide.en.md#roll-back-a-workspace) |
+| AI inference | Build a TensorRT engine from ONNX and view YOLOv8 detections on images, video, cameras or RTSP | [YOLOv8n](docs/guide.en.md#run-yolov8n-on-orin-nano-super) · [Live stream](docs/guide.en.md#try-a-live-stream-on-the-workstation) |
 
-更细的清单见[操作手册](docs/guide.md#当前可以做什么)。
+The [user guide](docs/guide.en.md#what-works-today) has a more detailed list.
 
-## 安装
+## Install
 
-| 位置 | 需要什么 |
+| Where | What you need |
 | --- | --- |
-| 工作站 | Ubuntu，桌面版 VS Code 1.150 或更新的 1.x 版本，OpenSSH 客户端 |
-| 设备 | Jetson 或其他 Linux 主机，`/usr/bin/python3` 3.10 以上，能用公钥或 SSH agent 登录 |
+| Workstation | Ubuntu, desktop VS Code 1.150 or later in the 1.x series, and an OpenSSH client |
+| Device | A Jetson or another Linux host with `/usr/bin/python3` 3.10 or later that accepts a public key or SSH agent |
 
-在仓库根目录用 Node.js 24 或 26 构建并安装扩展：
+Build and install the extension from the repository root with Node.js 24 or 26:
 
 ```sh
 npm ci
@@ -41,115 +41,115 @@ npm run vsix
 code --install-extension ./dist/jetanvil-0.2.48.vsix
 ```
 
-已有安装包时，在 VS Code 选择 **Extensions → … → Install from VSIX…**。设备上不用预先安装 JetAnvil。
+If you already have the package, choose **Extensions → … → Install from VSIX…** in VS Code. JetAnvil needs no installation on the device.
 
-## 图解操作
+## Illustrated guide
 
-下面跟着自带的 [quickstart 示例](examples/quickstart/jetanvil.workspace.yaml)走一遍。它有两个小程序，`board` 提供一张网页，`worker` 每秒加一，并把数字发给 `board`。没有 Jetson 时，任何一台能用 SSH 登录的 Linux 主机都可以。截图中的 `my-device` 是一台 Ubuntu 主机。
+These steps follow the bundled [quickstart example](examples/quickstart/jetanvil.workspace.yaml). It has two small programs. `board` serves a Web page. `worker` counts once a second and sends the number to `board`. Without a Jetson, use any Linux host you can reach over SSH. The device called `my-device` in the pictures is an Ubuntu host.
 
-**不确定下一步做什么，就看状态栏左侧。** 那里始终写着当前工程和它的下一步，点一下就能执行。每次写入设备或启动程序前都会先请你确认。
+**If you are not sure what to do next, look at the left end of the status bar.** It always names the current project and its next step. Click the step to run it. JetAnvil asks before it writes to the device or starts a program.
 
-### 1. 打开工作区，连接设备
+### 1. Open the workspace and connect
 
-<img src="docs/images/connect.png" width="308" alt="未连接时的 JetAnvil 侧栏，标出了工程行和 Connect via SSH">
+<img src="docs/images/connect.png" width="308" alt="The JetAnvil sidebar before connecting, with a project row and Connect via SSH marked">
 
-用 VS Code 打开 `examples/quickstart` 文件夹，再点活动栏中的 JetAnvil 图标。
+Open the `examples/quickstart` folder in VS Code and click the JetAnvil icon in the activity bar.
 
-1. **Projects** 列出两个工程。带靶心图标的是当前目标，点另一行可以切换。
-2. 点 **Connect via SSH**，输入 `~/.ssh/config` 中的主机别名，或 `user@host`。连接新设备前，请先在终端用 `ssh` 登录一次，核对并保存主机密钥。
+1. **Projects** lists both projects. The one with the target icon is active. Click the other row to switch.
+2. Click **Connect via SSH** and enter an alias from `~/.ssh/config` or `user@host`. For a new device, log in once with `ssh` in a terminal first to check and save its host key.
 
-### 2. 部署并运行
+### 2. Deploy and run
 
-连接后，JetAnvil 会自动比较文件。这一步只读，不写入设备。选中 `board`，点状态栏的 **Deploy and Run**。
+After connecting, JetAnvil compares the files by itself. This only reads and writes nothing. Select `board` and click **Deploy and Run** in the status bar.
 
-<img src="docs/images/deploy.png" width="560" alt="部署确认框，标题写着工程和设备，下面列出要上传的文件">
+<img src="docs/images/deploy.png" width="560" alt="The deployment prompt names the project and device and lists the files to upload">
 
-第一次部署会问两次。先核对要写入的文件夹 `~/JetAnvil/board` 和文件清单，再确认启动。然后切换到 `worker`，同样操作一遍。
+The first deployment asks twice. Check the folder `~/JetAnvil/board` and the file list, then confirm the start. Switch to `worker` and do the same.
 
-程序使用你的 SSH 账号权限运行，请只部署信任的代码。
+Programs run with the permissions of your SSH account, so only deploy code you trust.
 
-### 3. 打开程序的网页
+### 3. Open the program's Web page
 
-<img src="docs/images/running.png" width="308" alt="两个工程运行时的侧栏，标出了工程行、网页行和 Remote Terminal">
+<img src="docs/images/running.png" width="308" alt="The sidebar with both projects running, with a project row, a Web page and Remote Terminal marked">
 
-1. 工程行写着状态和版本。
-2. 程序的网页列在 **Sessions** 里，点一下就在 VS Code 中打开。首次打开时确认端口转发即可。
-3. **Remote Terminal** 打开设备的登录终端，和直接用 `ssh` 登录一样。
+1. A project row shows its state and release.
+2. The Web pages of a program are listed in **Sessions**. Click one to open it in VS Code. Approve the port forward the first time.
+3. **Remote Terminal** opens a login terminal on the device, just like running `ssh` yourself.
 
-### 4. 改代码，确认一次就更新
+### 4. Change the code and confirm once
 
-把 `worker.py` 中的 `count += 1` 改成 `count += 10` 并保存。工程行末尾出现 **1**，表示有一个文件等待部署。点编辑器右上角的运行图标，或状态栏的 **Deploy and Restart**。
+In `worker.py`, change `count += 1` to `count += 10` and save. A **1** at the end of the project row means that one file waits to be deployed. Click the run icon at the top right of the editor, or **Deploy and Restart** in the status bar.
 
-<img src="docs/images/restart.png" width="560" alt="重启确认框，标出了部署并重启、启动参数和对比文件三行">
+<img src="docs/images/restart.png" width="560" alt="The restart prompt with the rows for deploy and restart, arguments and compare marked">
 
-1. 按回车，JetAnvil 会依次上传、核对、停掉旧程序、启动新程序。核对完成前旧程序照常运行，点状态栏的进度可以取消。
-2. 启动参数，选中这一行就能修改。
-3. **Compare** 对比设备上的版本和本地文件。
+1. Press Enter. JetAnvil uploads and verifies the file, stops the old program and starts the new one. The old program keeps running until the files are verified. Click the progress in the status bar to cancel.
+2. The arguments of this start. Select the row to change them.
+3. **Compare** shows the version on the device beside your local file.
 
-网页地址不变，数字变成每次加 10。如果新程序一启动就退出，JetAnvil 会给出原因，并可一键退回上一个能用的版本。
+The page keeps its address, and the number goes up in steps of 10. If a new program stops right after its start, JetAnvil shows the reason and offers one click back to the last release that worked.
 
-想先看完整清单，可以在工程行的右键菜单打开 [**Release Review**](docs/guide.md#对照多个工程并审查发布)。
+To see the whole list first, right-click the project row and open [**Release Review**](docs/guide.en.md#compare-projects-and-review-a-release).
 
-### 5. 换一组参数启动
+### 5. Start with other arguments
 
-`worker` 用 `--every` 决定隔几秒发一个数字。点运行图标旁的小箭头，选 **Run with Arguments…**。
+`worker` takes `--every` for the seconds between two numbers. Click the small arrow beside the run icon and choose **Run with Arguments…**.
 
-<img src="docs/images/arguments.png" width="560" alt="启动参数输入框，标出了输入的参数和名为 fast 的预设">
+<img src="docs/images/arguments.png" width="560" alt="The arguments box with the typed arguments and the preset called fast marked">
 
-1. 直接改输入框里的文字。含空格的内容加引号，写法和终端一样。点右侧的星号可以存成预设。
-2. 或者选一组预设。`fast` 写在 `worker/jetanvil.yaml` 里，可以随 Git 共享。
+1. Edit the text. Put quotes around anything with spaces, as in a terminal. The star on the right saves it as a preset.
+2. Or choose a preset. `fast` is written in `worker/jetanvil.yaml`, so Git can share it.
 
-选 `fast`，网页上的数字会变快。之后重启会沿用这组参数，停掉再启动则回到工程默认。
+Choose `fast` and the number on the page changes faster. A restart keeps these arguments. After a stop, the next start returns to the project default.
 
-### 6. 断点调试
+### 6. Debug with breakpoints
 
-在 `count += 10` 这一行打上断点，按 **Ctrl+Alt+W**，然后按 **D**。正在运行的 `worker` 会先结束，再由调试器启动。设备上没有 debugpy 时，先点工程行上的 **Install debugpy**。
+Set a breakpoint on the line `count += 10`, press **Ctrl+Alt+W** and then **D**. The running `worker` ends and the debugger starts it again. If the device has no debugpy yet, click **Install debugpy** on the project row first.
 
-![程序停在断点，左侧显示变量和调用栈，右侧网页上的数字停住](docs/images/debug.png)
+![The program is paused at a breakpoint, with variables and the call stack on the left and the number on the page standing still](docs/images/debug.png)
 
-程序停在断点时，网页上的数字也停住。按 F5 继续，按 F10 单步。`board` 一直在运行，不受影响。
+While the program is paused, the number on the page stands still. Press F5 to continue or F10 to step. `board` keeps running the whole time.
 
-### 7. 对照几个工程
+### 7. Compare projects
 
-点 **Projects** 标题栏的表格图标，打开 **Compare Projects**。
+Click the table icon in the **Projects** title bar to open **Compare Projects**.
 
-<img src="docs/images/compare.png" width="830" alt="Compare Projects 页面，worker 正在运行 #001，已部署 #002">
+<img src="docs/images/compare.png" width="830" alt="Compare Projects shows worker running #001 while #002 is deployed">
 
-1. **Running** 是正在运行的版本。
-2. **Deployed** 是设备上已部署的版本。图中的 `worker` 只部署了新版本，重启后才会用上。
-3. 下方标签页显示所选工程的会话、版本、环境、文件、日志和服务。
+1. **Running** is the release that is running now.
+2. **Deployed** is the release on the device. Here the new release of `worker` is deployed but not running yet. Restart to use it.
+3. The tabs below show the session, releases, environment, files, logs and service of the selected project.
 
-在这里查看别的工程不会改变当前目标。
+Looking at another project here never changes the active one.
 
-### 8. 回到旧版本
+### 8. Return to an earlier release
 
-打开 **Releases**，在旧版本上点 **Preview rollback** 查看差异，确认无误后点 **Roll back deployment**，再点 **Restart deployed** 重启程序。没有列出版本时，先点 **View history**。
+Open **Releases** and click **Preview rollback** on an earlier release to see the differences. If they look right, click **Roll back deployment**, then **Restart deployed** to restart the program. If no releases are listed, click **View history** first.
 
-<img src="docs/images/rollback.png" width="830" alt="回滚预览，列出会改变的文件">
+<img src="docs/images/rollback.png" width="830" alt="The rollback preview lists the files that would change">
 
-### 9. 查看和传输文件
+### 9. View and transfer files
 
-**Files** 列出设备上当前版本的文件，可以下载。需要长期保存的数据请放进 **Shared files**，更新和回滚都不会动它。
+**Files** lists the current release on the device, and you can download from it. Keep long-lived data in **Shared files**. Updates and rollbacks never touch it.
 
-<img src="docs/images/files.png" width="830" alt="Files 标签页，列出 board 当前版本的文件">
+<img src="docs/images/files.png" width="830" alt="The Files tab with the current release of board">
 
-### 快捷键
+### Keyboard shortcuts
 
-先按 **Ctrl+Alt+W**，松开后再按：
+Press **Ctrl+Alt+W**, release it, then press:
 
-| 按键 | 作用 |
+| Key | Action |
 | --- | --- |
-| **N** | 执行下一步 |
-| **R** | 运行或重启工程 |
-| **A** | 换参数运行 |
-| **D** | 断点调试 |
-| **W** | 打开程序的网页 |
-| **T** | 打开设备终端 |
-| **C** | 对照工程 |
+| **N** | Run the next step |
+| **R** | Run or restart the project |
+| **A** | Run with other arguments |
+| **D** | Debug with breakpoints |
+| **W** | Open the program's Web page |
+| **T** | Open the device terminal |
+| **C** | Compare projects |
 
-## 接入自己的工程
+## Your own project
 
-执行 **JetAnvil: Import Existing Projects** 并选择工程文件夹。JetAnvil 会分析源码，给出配置草案，点 **Create File** 才会写入文件。也可以在工程根目录自己写 `jetanvil.yaml`：
+Run **JetAnvil: Import Existing Projects** and choose your project folder. JetAnvil reads the source and proposes a configuration. Nothing is written until you click **Create File**. You can also write `jetanvil.yaml` in the project folder yourself:
 
 ```yaml
 version: 2
@@ -174,17 +174,17 @@ web:  # Only when the program serves a page.
       port: 8080
 ```
 
-要一起管理几个工程，在上一级文件夹加一个 `jetanvil.workspace.yaml`，写法见 [quickstart 示例](examples/quickstart/jetanvil.workspace.yaml)。其他字段见[启动入口](docs/guide.md#为自己的工程配置启动入口)、[工程与工作区](docs/core/workspace.md)和 [Web 应用](docs/vscode/web-apps.md)。
+To manage several projects together, add a `jetanvil.workspace.yaml` in the folder above them, as in the [quickstart example](examples/quickstart/jetanvil.workspace.yaml). For other fields see [application entry points](docs/guide.en.md#configure-an-application-entry-point), [projects and workspaces](docs/core/workspace.md) (Chinese) and [Web applications](docs/vscode/web-apps.md).
 
-## 更多文档
+## More documentation
 
-- [操作手册](docs/guide.md)：每项功能的完整步骤，包括构建、依赖、后台服务和卸载
-- [进度报告](docs/progress.md)：里程碑、各版本内容、已验证的范围和限制
-- [开发与测试](docs/development.md)：源码结构、命令行工具、测试方法和设计文档
-- [扩展说明（英文）](apps/vscode/README.md)：随安装包提供的说明
+- [User guide](docs/guide.en.md): complete steps for every feature, including builds, dependencies, background services and uninstalling
+- [Progress report](docs/progress.en.md): milestones, what each version contains, what has been verified and known limits
+- [Development](docs/development.en.md): source layout, command line tools, tests and design notes
+- [Extension guide](apps/vscode/README.md): the description that ships with the package
 
-## 许可证
+## License
 
-JetAnvil 的原创代码和文档采用 [MIT 许可证](LICENSE)。Copyright © 2026 AMwhisper and JetAnvil contributors.
+JetAnvil's original code and documentation are available under the [MIT License](LICENSE). Copyright © 2026 AMwhisper and JetAnvil contributors.
 
-第三方软件、厂商资料和示例素材保留各自的许可条款。示例照片由 Rachel Michetti 拍摄，经 [scikit-image](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.coffee) 以 CC0 提供。示例短片由该照片制作。VSIX 内的 `dist/THIRD_PARTY_NOTICES.txt` 收录了打包依赖和素材的许可说明。
+Third-party software, vendor materials and sample assets retain their respective terms. The sample photograph by Rachel Michetti is available under CC0 via [scikit-image](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.coffee). The video sample is derived from that photograph. The VSIX includes `dist/THIRD_PARTY_NOTICES.txt` with notices for bundled dependencies and sample media.

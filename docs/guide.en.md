@@ -1,8 +1,8 @@
 # User guide
 
-[简体中文](guide.md) · [Back to README](../README.en.md) · [Progress report](progress.en.md) · [Development](development.en.md)
+[简体中文](guide.md) · [Back to README](../README.md) · [Progress report](progress.en.md) · [Development](development.en.md)
 
-Each section covers one task. If you are new here, follow the [illustrated guide](../README.en.md#illustrated-guide) in the README first.
+Each section covers one task. If you are new here, follow the [illustrated guide](../README.md#illustrated-guide) in the README first.
 
 - **Start here** · [Choose an example](#choose-an-example) · [What works today](#what-works-today) · [Try the VS Code extension offline](#try-the-vs-code-extension-offline)
 - **Everyday work** · [Work from the sidebar](#work-from-the-sidebar) · [SSH login and project paths](#ssh-login-and-project-paths) · [Run and debug projects in VS Code terminals](#run-and-debug-projects-in-vs-code-terminals) · [Debug two projects in the editor](#debug-two-projects-in-the-editor) · [Access a Web application on the device](#access-a-web-application-on-the-device) · [Browse remote files and forward ports](#browse-remote-files-and-forward-ports) · [Monitor device load and power](#monitor-device-load-and-power) · [Compare projects and review a release](#compare-projects-and-review-a-release)
@@ -18,7 +18,7 @@ Each section covers one task. If you are new here, follow the [illustrated guide
 
 | Goal | Start here | Requirements |
 | --- | --- | --- |
-| Deploy, run, open a page, debug and roll back, step by step with pictures | [Illustrated guide](../README.en.md#illustrated-guide) | Any Linux host you can reach over SSH, a Jetson or an ordinary Ubuntu machine |
+| Deploy, run, open a page, debug and roll back, step by step with pictures | [Illustrated guide](../README.md#illustrated-guide) | Any Linux host you can reach over SSH, a Jetson or an ordinary Ubuntu machine |
 | Manage one project while editing another | [Work from the sidebar](#work-from-the-sidebar) | A Project v2 workspace in VS Code. Open a local entry point without SSH |
 | Deploy YOLOv8n to Orin Nano Super | [Run hardware inference](#run-yolov8n-on-orin-nano-super) | L4T 39.2.2, TensorRT 11.4.1, an explicitly typed FP16 model and an ARM64 executable |
 | Restore two dependent services together | [Save and restore a healthy set](#roll-back-a-workspace) | One SSH host with systemd user services and retained releases and environments |
@@ -103,7 +103,7 @@ Unsaved files of the project are saved before a start, as VS Code does before de
 
 To start the release already on the device without uploading local changes, right-click the active project and choose **More Run Options → Run Deployed Release**. JetAnvil opens **Releases** to show the version, then asks for confirmation.
 
-Click the target in the status bar to switch projects or environments. If it shows **Configuration error**, click to open the YAML. Click the separate progress indicator to request cancellation. The button beside the target is the next step of the active project. The project row and the top of **Release Review** suggest the same step. Turn off `jetanvil.showProjectAction` in Settings to hide it. Common actions also have [keyboard shortcuts](../README.en.md#keyboard-shortcuts).
+Click the target in the status bar to switch projects or environments. If it shows **Configuration error**, click to open the YAML. Click the separate progress indicator to request cancellation. The button beside the target is the next step of the active project. The project row and the top of **Release Review** suggest the same step. Turn off `jetanvil.showProjectAction` in Settings to hide it. Common actions also have [keyboard shortcuts](../README.md#keyboard-shortcuts).
 
 **Open Local Entry** finds the Python `runtime.entry` in the project’s selected source files before deployment. For binaries, open the source from the VS Code file explorer. Local windows use files on your workstation. In a Remote SSH window the files live on the extension host. JetAnvil connects separately to the deployment target. See [SSH settings](vscode/ssh.md).
 

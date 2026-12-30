@@ -1,6 +1,6 @@
 # 开发与测试
 
-[English](development.en.md) · [返回 README](../README.md) · [操作手册](guide.md) · [进度报告](progress.md)
+[English](development.en.md) · [返回 README](../README.zh-CN.md) · [操作手册](guide.md) · [进度报告](progress.md)
 
 源码结构、命令行工具、Registry 快照和测试方法都在这里。只使用扩展时不需要读这一页。
 

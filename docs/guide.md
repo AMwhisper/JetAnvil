@@ -1,8 +1,8 @@
 # 操作手册
 
-[English](guide.en.md) · [返回 README](../README.md) · [进度报告](progress.md) · [开发与测试](development.md)
+[English](guide.en.md) · [返回 README](../README.zh-CN.md) · [进度报告](progress.md) · [开发与测试](development.md)
 
-每一节讲一件事，按需要查找。第一次使用，请先跟着 README 的[图解操作](../README.md#图解操作)走一遍。界面文字保留英文，与 VS Code 中显示的一致。
+每一节讲一件事，按需要查找。第一次使用，请先跟着 README 的[图解操作](../README.zh-CN.md#图解操作)走一遍。界面文字保留英文，与 VS Code 中显示的一致。
 
 - **从这里开始** · [选择一个示例](#选择一个示例) · [当前可以做什么](#当前可以做什么) · [在 VS Code 里离线试用](#在-vs-code-里离线试用)
 - **日常操作** · [从侧栏操作工程](#从侧栏操作工程) · [SSH 登录与工程短路径](#ssh-登录与工程短路径) · [在 VS Code 终端运行和调试工程](#在-vs-code-终端运行和调试工程) · [在编辑器里并行调试两个工程](#在编辑器里并行调试两个工程) · [访问设备上的 Web 应用](#访问设备上的-web-应用) · [浏览远程文件与转发端口](#浏览远程文件与转发端口) · [实时查看设备负载和功耗](#实时查看设备负载和功耗) · [对照多个工程并审查发布](#对照多个工程并审查发布)
@@ -18,7 +18,7 @@
 
 | 想体验什么 | 从哪里开始 | 需要什么 |
 | --- | --- | --- |
-| 看着图走完部署、运行、网页、调试和回滚 | [图解操作](../README.md#图解操作) | 一台能用 SSH 登录的 Linux 主机，Jetson 或普通 Ubuntu 均可 |
+| 看着图走完部署、运行、网页、调试和回滚 | [图解操作](../README.zh-CN.md#图解操作) | 一台能用 SSH 登录的 Linux 主机，Jetson 或普通 Ubuntu 均可 |
 | 编辑一个工程时管理另一个工程 | [从侧栏操作工程](#从侧栏操作工程) | 在 VS Code 中打开一个 Project v2 工作区，查看本地入口无需 SSH |
 | 在 Orin Nano Super 上部署 YOLOv8n | [真机配置与验证步骤](#在-orin-nano-super-上运行-yolov8n) | L4T 39.2.2、TensorRT 11.4.1、显式 FP16 模型和 ARM64 应用 |
 | 一起回滚相互依赖的两个服务 | [保存并恢复健康版本](#联合回滚工作区) | 同一台支持 systemd 用户服务的 SSH 主机，设备保留历史版本和对应环境 |
@@ -103,7 +103,7 @@ code --install-extension ./dist/jetanvil-0.2.48.vsix
 
 想启动设备上已部署的版本，又不上传本地改动，可右键活动工程，选择 **More Run Options → Run Deployed Release**。扩展会先打开 **Releases** 显示版本，再请求确认。
 
-点击状态栏中的目标可切换工程或环境。显示 **Configuration error** 时点击可打开 YAML。任务进度单独显示，点击可请求取消。目标旁边的按钮是活动工程的下一步，与工程行和 **Release Review** 顶部的提示一致。不需要时可在设置中关闭 `jetanvil.showProjectAction`。常用操作还有[快捷键](../README.md#快捷键)。
+点击状态栏中的目标可切换工程或环境。显示 **Configuration error** 时点击可打开 YAML。任务进度单独显示，点击可请求取消。目标旁边的按钮是活动工程的下一步，与工程行和 **Release Review** 顶部的提示一致。不需要时可在设置中关闭 `jetanvil.showProjectAction`。常用操作还有[快捷键](../README.zh-CN.md#快捷键)。
 
 **Open Local Entry** 从当前工程的文件清单查找 Python 的 `runtime.entry`，无需部署。二进制工程可用 VS Code 的文件浏览器打开源码。普通窗口中的源码位于本机，使用 Remote SSH 时位于扩展宿主机。JetAnvil 单独连接部署目标，详见 [SSH 设置](vscode/ssh.md)。
 
