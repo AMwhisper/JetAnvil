@@ -57,7 +57,7 @@ function DependencyChecks({ items, ready }: { items: Assessments; ready: boolean
         These checks compare declared requirements.
         {ready && " See Environment details for installed versions."}
         {items.some(({ key }) => !key.startsWith("python:")) &&
-          " Check system and ROS 2 packages separately in Device Explorer."}
+          " Check system and ROS 2 packages separately in Compare Projects."}
       </div>
       <DependencyList items={items} />
     </details>

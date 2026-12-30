@@ -25,11 +25,15 @@ export class ReleaseDiffDocuments implements vscode.TextDocumentContentProvider 
 
   provideTextDocumentContent(uri: vscode.Uri) {
     const text = this.documents.get(uri.toString());
-    if (text === undefined) throw Error("Comparison expired. Preview the rollback again.");
+    if (text === undefined) throw Error("Comparison expired. Open a new preview.");
     return text;
   }
 
-  async open(result: ReleaseFileComparison, title: string) {
+  async open(
+    result: Pick<ReleaseFileComparison, "path" | "before" | "after">,
+    title: string,
+    destination: "restore" | "preview" = "restore",
+  ) {
     const key = randomUUID();
     const file = basename(result.path).replace(/[^a-zA-Z0-9._-]/g, "_");
     const side = (id: string, text: string | null) => {
@@ -38,7 +42,7 @@ export class ReleaseDiffDocuments implements vscode.TextDocumentContentProvider 
       return uri;
     };
     const before = side("current", result.before);
-    const after = side("restore", result.after);
+    const after = side(destination, result.after);
     try {
       await vscode.commands.executeCommand("vscode.diff", before, after, result.path + " · " + title, {
         preview: true,

@@ -44,7 +44,7 @@ function Install({ row, status, dirty, disabled, send }: InstallProps) {
   );
   const release = row.history?.releases.find((r) => r.releaseId === row.history?.current);
   const blocked = !row.active
-    ? "Open this project to " + (installed ? "update" : "install") + " its service."
+    ? "Set this project as the active target to " + (installed ? "update" : "install") + " its service."
     : dirty
       ? "Save the project configuration before installing a service."
       : active(row.app) || row.busy
@@ -53,7 +53,7 @@ function Install({ row, status, dirty, disabled, send }: InstallProps) {
   if (blocked) return <div className="muted">{blocked}</div>;
   if (!release || release.releaseId !== row.releaseId || row.integrity !== "verified")
     return (
-      <div className="muted">Deploy a verified release and refresh Device Explorer to set up a service.</div>
+      <div className="muted">Deploy a verified release and refresh Compare Projects to set up a service.</div>
     );
   if (release.kind !== "source" && release.kind !== "locked")
     return (

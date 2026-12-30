@@ -1,6 +1,6 @@
 # P2.23 · Python 依赖锁定、更新与回滚
 
-在一台主机上运行多个 Project v2 工程时，可以先为其中一个工程准备新环境，保留两个工程的旧进程，再选择何时切换。**Device Explorer** 在每个工程的 **Python environment** 下显示锁状态。锁文件跟随工程，虚拟环境保存在 SSH 主机，回滚记录保存在当前 VS Code 工作区。
+在一台主机上运行多个 Project v2 工程时，可以先为其中一个工程准备新环境，保留两个工程的旧进程，再选择何时切换。在 **Compare Projects** 选择工程，打开 **Environment** 查看锁状态。锁文件跟随工程，虚拟环境保存在 SSH 主机，回滚记录保存在当前 VS Code 工作区。
 
 想同时恢复远端文件和对应的环境，使用 [Deployment history](releases.md)。该操作不会改写本地锁。
 
@@ -11,7 +11,7 @@
 1. **首次锁定**。连接 SSH，选中 `dashboard`，点击 **Preview lock**。扩展按目标主机的解释器与平台临时解析 `packaging>=23,<24`。展开 **Proposed lock**，检查名称、版本、平台、来源和 SHA-256。选择 **Apply lock** 并确认。看到 **Locked** 和 **Ready** 后，展开 **Current lock** 核对 23.1。
 2. **查看运行版本**。按[文件发布指南](projects.md)发布文件，再打开 **Projects → Open Project Shell**。用 `python -c "print(__import__('packaging').__version__)"` 查看该终端加载的版本。这个示例没有应用入口，可以用 Bash 验证。
 3. **更新**。向同一目录添加可信的 23.2 wheel。选择 **Check for updates**，预期差异为 `23.1 → 23.2`。确认 **Apply update** 后，在原终端检查，仍应得到 23.1。执行 **Preview changes → Deploy Files** 发布新的锁绑定。关闭并重新打开 Bash 后应得到 23.2。如无可用新版本，扩展会提示已是最新选择。也可用 **Discard preview** 放弃本次预览。
-4. **回滚**。展开 **Previous locks**，找到 23.1，选择 **Preview rollback → Roll back**。主机会重新读取并验证先前的环境。回到工程页，预览并发布这次变更，再重新打开 Bash，应再次得到 23.1。保留完整旧环境时，回滚不需要原 wheel 或网络。
+4. **回滚**。展开 **Previous locks**，找到 23.1，选择 **Preview rollback → Roll back**。主机会重新读取并验证先前的环境。回到 **Release Review**，预览并发布这次变更，再重新打开 Bash，应再次得到 23.1。保留完整旧环境时，回滚不需要原 wheel 或网络。
 5. **核对另一个工程**。切到 `metrics`，它仍使用自己的要求和目录。对于有 Python 入口的应用，按需选择 **Restart…** 让该进程切换版本。若刚切换工程或重连过 SSH，请先执行 **Preview changes** 核对当前发布。
 
 ## 哪些内容会改变

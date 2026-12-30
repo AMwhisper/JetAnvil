@@ -371,7 +371,7 @@ export function manageableRelease(release: ReleaseSummary) {
   );
 }
 
-/** Shared by the Device Explorer controls and the host before requesting deletion. */
+/** Shared by the Compare Projects controls and the host before requesting deletion. */
 export function releaseDeleteProtection(row: ExplorerRow, release: ReleaseSummary): string | undefined {
   const { releaseId } = release;
   if (!row.history?.current) return "No current deployment";
@@ -400,7 +400,7 @@ export const serviceStates = {
   failed: ["Failed", "failed"],
 } as const;
 
-// Keep the native Projects tree and Device Explorer in sync.
+// Keep the native Projects tree and Compare Projects in sync.
 export function serviceBadge(row: ExplorerRow) {
   const status = row.service?.status;
   if (!row.member || !status?.revision || (row.busy && !serviceRunning(status))) return;
@@ -617,9 +617,30 @@ export const explorerActions = [
   "follow",
   "unfollow",
 ] as const;
+// Navigation is read-only. A destination never carries a command or an approval.
+export const projectSections = [
+  "project",
+  "history",
+  "environment",
+  "files",
+  "logs",
+  "service",
+  "uninstall",
+] as const;
+export const deviceSections = ["monitor", "jetpack", "packages", "ros", "ports", "manager", "group"] as const;
+export type ProjectSection = (typeof projectSections)[number];
+export type DeviceSection = (typeof deviceSections)[number];
 export type ExplorerMessage =
-  | { type: "explorer"; action: "open" | "back" | "refresh" }
-  | { type: "explorer"; action: (typeof explorerActions)[number]; key: string };
+  | { type: "explorer"; action: "open"; section?: DeviceSection }
+  | { type: "explorer"; action: "back" | "refresh" }
+  | { type: "explorer"; action: "select"; key: string; section?: ProjectSection }
+  | { type: "explorer"; action: Exclude<(typeof explorerActions)[number], "select">; key: string };
+export type RowSessionMessage = {
+  type: "rowSession";
+  key: string;
+  lane: "app" | "shell";
+  action: "show" | "stop";
+};
 export type FoundationView = {
   explorer?: ExplorerView;
   process?: ProjectProcessView;
@@ -656,21 +677,8 @@ export type FoundationView = {
 };
 export type ViewState = {
   foundation?: FoundationView;
-  deviceSection?:
-    | "files"
-    | "ports"
-    | "monitor"
-    | "jetpack"
-    | "packages"
-    | "ros"
-    | "manager"
-    | "group"
-    | "service"
-    | "history"
-    | "environment"
-    | "logs"
-    | "project"
-    | "uninstall";
+  deviceSection?: ProjectSection | DeviceSection;
+  reviewRequest?: number;
   /** A sidebar request stays stable across monitor, file and service updates. */
   deviceSectionRequest?: number;
   revision: number;
@@ -717,6 +725,8 @@ export type HostMessage =
       state: Pick<ViewState, "revision" | "execution" | "canExecute" | "executionHint" | "ssh">;
     };
 export type ViewMessage =
+  | { type: "selectTarget" | "releaseDetails" }
+  | RowSessionMessage
   | { type: "projectUninstall"; key: string }
   | RemoteFilesMessage
   | ForwardPortMessage
@@ -745,6 +755,7 @@ export type ViewMessage =
   | { type: "sshDisconnect" }
   | { type: "process"; action: ProcessAction }
   | { type: "projectDirectory" | "projectLinkName" | "projectBuild" | "projectPreview" | "projectDeploy" }
+  | { type: "projectDiff"; index: number }
   | { type: "workspaceStatus" }
   | { type: "workspacePrepare" }
   | { type: "artifactSelect"; role: ArtifactRole }

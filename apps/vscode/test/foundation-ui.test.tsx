@@ -1,7 +1,14 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import type { FoundationView, ProjectBuildView, ProjectDeliveryView, ViewState } from "../src/protocol.ts";
+import type {
+  ExplorerRow,
+  FoundationView,
+  ProjectBuildView,
+  ProjectDeliveryView,
+  ViewState,
+} from "../src/protocol.ts";
 import { Workspace } from "../webview-ui/workspace.tsx";
+import { ReviewReleases } from "../webview-ui/review-sections.tsx";
 
 const view: FoundationView = {
   projectId: "9b94dc8d-0553-4bc9-870a-7c0a0010e41b",
@@ -63,15 +70,17 @@ function render(foundation: FoundationView, overrides: Partial<ViewState> = {}) 
   );
 }
 
-it("selects a profile and member while keeping the environment bound to the profile", () => {
+it("shows only the active review target and keeps its environment bound to the profile", () => {
   const html = render(view);
   expect(html).toContain("Metrics lab");
   expect(html).toContain('aria-label="Workspace profile"');
   expect(html).toContain('<option value="development" selected="">');
-  expect(html).toContain('aria-pressed="true"><strong>sample-dashboard');
-  expect(html).toContain('aria-pressed="false"><strong>metrics');
+  expect(html).toContain("Release Review");
+  expect(html).toContain("dashboard · dev");
+  expect(html).toContain("sample-dashboard");
+  expect(html).not.toMatch(/foundation-members|>metrics<|Workspace projects/);
   expect(html).not.toContain('aria-label="Environment"');
-  expect(html).toContain("Device · edge");
+  expect(html).toContain("Logical target · edge");
   expect(html).toContain("Open YAML");
   expect(html).toContain("Refresh preview");
 });
@@ -97,7 +106,12 @@ it("permits switching environments in an independent project and keeps v1 action
 });
 
 it("distinguishes policy, dependency status, pending evidence and file selection", () => {
-  const html = render(view);
+  const changes = render(view);
+  const dependencies = render(view, { tab: "dependencies" });
+  expect(changes).toContain('aria-current="page">Changes');
+  expect(changes).not.toContain("Workspace dependencies");
+  expect(dependencies).toContain('aria-current="page">Dependencies');
+  expect(dependencies).not.toContain("src/dashboard.py");
   for (const text of [
     "Python · isolated",
     "Lock · Not created",
@@ -107,16 +121,16 @@ it("distinguishes policy, dependency status, pending evidence and file selection
     "Isolated",
     "dashboard · run · &gt;=23,&lt;24",
     "metrics · verify · &gt;=24",
-    "src/dashboard.py",
-    "Generated files",
-    "1 selected · 1 excluded · 512 B",
   ])
-    expect(html).toContain(text);
+    expect(dependencies).toContain(text);
+  for (const text of ["src/dashboard.py", "Generated files", "1 selected · 1 excluded · 512 B"])
+    expect(changes).toContain(text);
 });
 
 it("keeps keyboard focus targets for Advanced within the project overview", () => {
   const files = render(view, { tab: "configuration" });
   expect(files).toContain('id="files-title" tabindex="-1">File preview');
+  expect(files).toMatch(/<details class="review-group" open="">.*File selection/);
   const review = render(view, { tab: "dependencies" });
   expect(review).toContain('id="isolation-title" tabindex="-1">Isolation plan');
   expect(review).toContain("Interface bindings");
@@ -133,18 +147,21 @@ it("labels truncated file previews with their true totals", () => {
   expect(html).toContain("Showing the first 1 selected");
   expect(html).toContain("Showing the first 1 excluded");
   expect(html).toContain('aria-label="Filter preview by path"');
+  expect(html).toContain('aria-describedby="preview-limit"');
+  expect(html).toContain("Filtering searches only the paths shown here.");
 });
 
 it("escapes untrusted names, file paths, evidence, candidates and diagnostics", () => {
   const bad = "<script>throw 42</script>";
-  const html = render({
+  const unsafe = {
     ...view,
     workspace: bad,
     pending: [bad],
     bindings: [{ consumer: "dashboard.metric", candidates: [bad], status: "candidate" }],
     dependencies: [{ key: bad, reason: bad, requirements: [bad], status: bad }],
     files: { ...view.files!, selected: [{ path: bad, size: 5, groups: [bad] }] },
-  });
+  };
+  const html = render(unsafe) + render(unsafe, { tab: "dependencies" });
   expect(html).not.toContain("<script>");
   expect(html).toContain("Candidates · &lt;script&gt;");
   expect(html).toContain("Unbound");
@@ -191,7 +208,8 @@ function deployPage(patch: Partial<ProjectDeliveryView> = {}, state: Partial<Vie
 it("scopes file deployment to the selected project, environment and SSH host", () => {
   const html = deployPage();
   expect(html).toContain("Project deployment");
-  expect(html).toContain("dashboard · sample-dashboard · dev");
+  expect(html).toContain("dashboard · dev");
+  expect(html).toContain("sample-dashboard");
   expect(html).toContain("lab@edge:2222");
   expect(html).toContain("~/" + delivery.directory + "/current");
   expect(html).toContain("Change directory");
@@ -238,6 +256,33 @@ it("shows the exact upload, reuse and omission sets before confirmation, includi
   expect(removal).toContain("To reuse · 2");
   expect(removal).not.toContain("To upload");
   expect(removal).toContain("Deploy Files");
+});
+
+it("offers a read-only comparison only for small visible uploads with a current baseline", () => {
+  const file = plan.files[1]!;
+  const pending = {
+    ...plan,
+    files: [
+      plan.files[0]!,
+      { ...file, size: 256 * 1024 },
+      { ...file, path: ".env" },
+      { ...file, path: "src/.hidden/secret.txt" },
+      { ...file, path: "large.txt", size: 256 * 1024 + 1 },
+    ],
+    needed: [1, 2, 3, 4],
+  };
+  const html = deployPage({ plan: pending });
+  expect(html.match(/aria-label="Compare [^"]+"/g)).toEqual(['aria-label="Compare config/values.ini"']);
+  expect(html).toContain("UTF-8 text up to 256 KiB per side");
+  for (const page of [
+    deployPage({ plan: { ...pending, previous: null } }),
+    deployPage({ plan: { ...pending, current: true, uploaded: [1] } }),
+    deployPage({ plan: pending }, { dirty: true }),
+    deployPage({ plan: pending }, { discovery: { ...discovery, busy: "explorer" } }),
+    deployPage({ plan: pending }, { ssh: { ...ssh, connected: false } }),
+    deployPage({ plan: pending }, { discovery: { ...discovery, allowed: false } }),
+  ])
+    expect(page).not.toContain('aria-label="Compare ');
 });
 
 it("distinguishes an unchanged target from a completed upload", () => {
@@ -300,7 +345,8 @@ it("locks project and destination controls during transfers and offers cancellat
   expect(html).toContain('value="1" max="40"');
   expect(html).toContain("Cancel");
   expect(html).toMatch(/aria-label="Workspace profile" disabled/);
-  expect(html).toMatch(/aria-pressed="false" disabled/);
+  expect(html).toContain('disabled="">Open YAML');
+  expect(html).toContain('disabled="">Edit release details…');
   expect(html).toMatch(/disabled="">Change directory/);
   expect(html).not.toMatch(/Deploy Files|Preview changes|config\/old.ini/);
 });
@@ -473,6 +519,17 @@ const running = {
   releaseId: "b".repeat(64),
   sessionId: "3".repeat(32),
 };
+it("tracks the active target's next action without turning workflow steps into approvals", () => {
+  const step = (html: string) => html.match(/aria-current="step">([^<]+)/)?.[1];
+  expect(step(deployPage({ build }))).toBe("Build");
+  expect(step(deployPage())).toBe("Preview");
+  expect(step(deployPage({ plan }))).toBe("Deploy");
+  expect(step(processPage({}))).toBe("Run");
+  expect(step(processPage({}, { dirty: true }))).toBeUndefined();
+  expect(step(deployPage({ plan }, { ssh: undefined }))).toBeUndefined();
+  expect(step(deployPage({ plan }, { discovery: { ...discovery, busy: "explorer" } }))).toBeUndefined();
+});
+
 function processPage(
   process: NonNullable<FoundationView["process"]>,
   state: Partial<ViewState> = {},
@@ -498,7 +555,7 @@ it("requires a fresh build before using a stale deployment plan for a new proces
   expect(live).toContain('class="stop">Stop');
 });
 
-it("distinguishes workspace member status, shell and application identities, and release drift", () => {
+it("isolates the target's shell, application and release drift from another member's status", () => {
   const shell = {
     ...running,
     mode: "shell" as const,
@@ -507,15 +564,16 @@ it("distinguishes workspace member status, shell and application identities, and
     sessionId: "4".repeat(32),
   };
   const html = processPage({ app: running, shell });
-  expect(html).toMatch(/<strong>sample-dashboard<\/strong>[^]*?member-process">Running/);
-  expect(html).toMatch(/<strong>metrics<\/strong>[^]*?member-process">Debugging/);
+  expect(html).toContain("dashboard · dev");
+  expect(html).toContain("Different release");
+  expect(html).not.toMatch(/member-process|Debugging/);
   expect(html).toContain("Remote processes");
   expect(html).toContain("PID 4312");
   expect(html).toContain("PID 4387");
   expect(html).toContain(running.sessionId);
   expect(html).toContain(shell.sessionId);
   expect(html).toContain(running.releaseId);
-  expect(html.match(/using an earlier release/g)).toHaveLength(1);
+  expect(html.match(/using a different release/g)).toHaveLength(1);
   for (const label of ["Show terminal", "Restart", "Stop", "Show project shell", "Close shell"])
     expect(html).toContain(">" + label + "</button>");
   expect(html).not.toMatch(/>Start<|>Debug<|>Open project shell</);
@@ -622,7 +680,7 @@ it("shows the reviewed ROS package order offline and the verified provider relea
         },
       },
     },
-    { ssh: undefined },
+    { ssh: undefined, tab: "dependencies" },
   );
   for (const label of [
     "Package build order",
@@ -636,13 +694,13 @@ it("shows the reviewed ROS package order offline and the verified provider relea
   ])
     expect(html).toContain(label);
   const client = { ...ros, provider: "sensors", releaseId: "c".repeat(64) };
-  const dashboard = deployPage({ ros: client });
+  const dashboard = deployPage({ ros: client }, { tab: "dependencies" });
   expect(dashboard).toContain("ROS 2 client");
   expect(dashboard).toContain("sensors");
   expect(dashboard).toContain(client.releaseId);
-  expect(deployPage({ ros: client }, { discovery: { ...discovery, allowed: false } })).not.toMatch(
-    /ROS 2 client|sensors/,
-  );
+  expect(
+    deployPage({ ros: client }, { tab: "dependencies", discovery: { ...discovery, allowed: false } }),
+  ).not.toMatch(/ROS 2 client|sensors/);
 });
 
 it("separates VS Code debugging and terminal debugging", () => {
@@ -661,8 +719,201 @@ it("offers link-only updates on previously verified deployments", () => {
   expect(link).toContain("~/JetAnvil/comm_node");
   expect(link).toContain("Change link name");
   expect(link).toContain("Update Project Link");
+  expect(link).toContain("No new deployment will be created.");
   expect(link).not.toContain("Deploy Files");
   expect(deployPage({ plan: { ...current, linkUpdated: true, uploaded: [] } })).toContain(
     "Project link updated",
   );
+});
+
+const target: ExplorerRow = {
+  name: "sample-dashboard",
+  projectId: view.projectId,
+  key: view.projectId + "/dev",
+  environment: "dev",
+  directory: delivery.directory,
+  active: true,
+  member: true,
+  integrity: "verified",
+  releaseId: plan.previous!,
+  app: running,
+  history: {
+    current: plan.previous,
+    skipped: 0,
+    releases: [plan.previous!, running.releaseId].map((releaseId, index) => ({
+      releaseId,
+      number: 13 - index,
+      kind: "source",
+      files: 2,
+      bytes: 512,
+      createdAt: 1,
+      stable: index ? true : undefined,
+      metadata: {
+        name: index ? "old build" : "current build",
+        notes: "review <notes>",
+        commit: "1".repeat(40),
+      },
+    })),
+  },
+  dependencies: {
+    status: "missing",
+    mode: "isolated",
+    requirements: ["demo-util==1"],
+    source: "wheelhouse",
+    assessments: [],
+  },
+};
+const other: ExplorerRow = {
+  ...target,
+  key: view.projectId + "/release",
+  environment: "release",
+  active: false,
+  app: undefined,
+  history: undefined,
+  releaseId: "e".repeat(64),
+  dependencies: { ...target.dependencies!, source: "pypi", requirements: ["secret"] },
+};
+const reviewView: FoundationView = {
+  ...view,
+  delivery: { ...delivery, plan },
+  explorer: {
+    rows: [other, target],
+    selected: other.key,
+    pinned: true,
+    logKey: other.key,
+    events: ["private output"],
+    apt: {
+      declarations: [{ name: "cmake", owner: "metrics", phase: "build", allowChanges: false }],
+      status: "blocked",
+      installBlocked: "Check package conflicts",
+    },
+  },
+};
+
+it("anchors the review to the active project, environment and directory, independent of inspection and pinned logs", () => {
+  const page = render(reviewView, { ssh, discovery });
+  expect(page).toContain("Compare Projects");
+  expect(page).toContain("Release Review");
+  expect(page).toContain("Running <code");
+  expect(page).toContain("#012 · old build");
+  expect(page).toContain("#013 · current build");
+  expect(page).toContain("Different release");
+  expect(page).toContain("Offline wheels");
+  expect(page).toContain("Python environment");
+  expect(page).not.toMatch(/private output|secret|PyPI|eeeeeeeeeeee|Open history and rollback preview/);
+  for (const current of [
+    { ...target, directory: "other" },
+    { ...target, member: false },
+    { ...other, active: true },
+  ]) {
+    const stale = render(
+      { ...reviewView, explorer: { ...reviewView.explorer!, rows: [current] } },
+      { ssh, discovery },
+    );
+    expect(stale).not.toMatch(/#012|#013|Python environment|Running <code|eeeeeeeeeeee/);
+  }
+});
+
+it("makes file and version effects explicit, including a zero-upload deployment and escaped release notes", () => {
+  const page = deployPage({
+    plan: { ...plan, needed: [], removed: [], metadata: { name: "<release>", notes: "<notes>" } },
+  });
+  for (const text of [
+    "0 to upload",
+    "2 to reuse",
+    "0 to omit",
+    "1 excluded",
+    "New deployment version",
+    "Existing sessions keep",
+    "&lt;release&gt;",
+    "&lt;notes&gt;",
+    "Edit release details…",
+    "Deploy Files",
+  ])
+    expect(page).toContain(text);
+  expect(page).not.toMatch(/<release>|<notes>|Update Project Link/);
+  const updated = deployPage({
+    plan: { ...plan, current: true, linkPending: true, linkUpdated: true, uploaded: [] },
+  });
+  expect(updated).toContain("Project link updated");
+  expect(updated).not.toMatch(/Update Project Link|Deploy Files/);
+});
+
+it("separates workspace and device checks from the active environment without exposing write controls", () => {
+  const page = render(reviewView, { ssh, discovery, tab: "dependencies" });
+  for (const text of [
+    "demo-util==1",
+    "Device dependencies",
+    "Shared APT",
+    "System packages",
+    "Check package conflicts",
+    "extension host requirements",
+    "Workspace dependencies",
+    "Python environment",
+  ])
+    expect(page).toContain(text);
+  expect(page).not.toMatch(
+    /secret|PyPI|Deploy Files|Install dependencies|Install system packages|config\/values.ini/,
+  );
+  const restricted = render(reviewView, {
+    ssh,
+    discovery: { ...discovery, allowed: false },
+    tab: "dependencies",
+  });
+  expect(restricted).not.toMatch(
+    /demo-util==1|System packages|Check package conflicts|Python environment|#012|#013|lab@edge/,
+  );
+  expect(restricted).toContain("Workspace dependencies");
+});
+
+it("shows a read-only history summary and sends users to the guarded rollback workflow", () => {
+  const state: ViewState = {
+    revision: 1,
+    tab: "plan",
+    project: target.name,
+    environment: "dev",
+    environments: ["dev"],
+    source: { kind: "none" },
+    dirty: false,
+    loading: false,
+    available: [],
+    requested: [],
+    ssh,
+    discovery,
+    foundation: reviewView,
+  };
+  const releases = (next: Partial<ViewState> = {}, disabled = false) =>
+    renderToStaticMarkup(
+      <ReviewReleases
+        state={{ ...state, ...next }}
+        row={target}
+        view={reviewView}
+        send={() => {
+          throw Error("Unexpected request");
+        }}
+        disabled={disabled}
+      />,
+    );
+  const history = releases();
+  for (const text of [
+    "Open history and rollback preview",
+    "Stable",
+    "Deployed",
+    "In use by application",
+    "Deletion blocked · Current deployment",
+    "Deletion blocked · Unmark stable before deleting",
+    "#012",
+    "#013",
+    "Git · 111111111111",
+    "review &lt;notes&gt;",
+    "verified preview and confirmation",
+  ])
+    expect(history).toContain(text);
+  expect(history).not.toMatch(/<notes>|Delete release|Mark stable|Roll back deployment|Deploy Files/);
+  expect(releases({}, true)).toContain('disabled="">Open history and rollback preview');
+  for (const hidden of [
+    releases({ ssh: { connected: false } }),
+    releases({ discovery: { ...discovery, allowed: false } }),
+  ])
+    expect(hidden).not.toMatch(/#012|#013|111111111111|Open history and rollback preview/);
 });

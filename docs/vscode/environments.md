@@ -1,6 +1,6 @@
 # P2.22 · 依赖管理与 Python 环境隔离
 
-同一台 Jetson 可以为不同工程保留不同版本的 Python 包。以 [dashboard 和 metrics](../../examples/workspace/jetanvil.workspace.yaml) 的 `development` Profile 为例，前者要求 `packaging>=23,<24`，后者要求 `packaging>=24`。在 **Device Explorer** 中各选择一行，查看 **Python environment**。**Dependency checks** 比较清单中的声明，**Environment details** 显示 SSH 主机上实际校验过的环境。
+同一台 Jetson 可以为不同工程保留不同版本的 Python 包。以 [dashboard 和 metrics](../../examples/workspace/jetanvil.workspace.yaml) 的 `development` Profile 为例，前者要求 `packaging>=23,<24`，后者要求 `packaging>=24`。在 **Compare Projects** 中依次选择两行，查看各自的 **Environment**。**Dependency checks** 比较清单中的声明，**Environment details** 显示 SSH 主机上实际校验过的环境。
 
 ## 声明与冲突
 
@@ -40,7 +40,7 @@ dependencies:
 
 从 0.2.41 开始，VS Code 在当前工作区按 SSH 目标、工程 UUID 和环境名记录 **Package source**。在 **PyPI** 和 **Offline wheels** 之间切换即可更新偏好。首次使用、换到新目标或保存的值无效时，默认使用离线 wheel。旧版本没有保存来源，升级后需要为原先使用 PyPI 的环境选择一次 **PyPI**，再点击 **Check environment**。
 
-扩展按连接时使用的 SSH 别名或地址、端口、配置文件路径和跳板划分目标。若 SSH 别名改指另一台机器且这些设置保持不变，先检查来源。打开 Device Explorer 会重新检查实际环境，重连不会自动下载或安装依赖。偏好只保存在 VS Code 工作区状态中，项目配置和锁文件都不能自行打开联网下载。
+扩展按连接时使用的 SSH 别名或地址、端口、配置文件路径和跳板划分目标。若 SSH 别名改指另一台机器且这些设置保持不变，先检查来源。打开 **Compare Projects** 会重新检查实际环境，重连不会自动下载或安装依赖。偏好只保存在 VS Code 工作区状态中，项目配置和锁文件都不能自行打开联网下载。
 
 ## 复用、更新与失败处理
 

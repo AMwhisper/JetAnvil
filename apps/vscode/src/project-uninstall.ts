@@ -29,7 +29,7 @@ export class DirectRoots {
   }
 
   request(project: ProjectDocument, overrides: ReadonlyMap<string, string>): ProjectUninstallRequest {
-    if (project.id !== this.projectId) throw Error("The selected project changed. Reopen Device Explorer.");
+    if (project.id !== this.projectId) throw Error("The selected project changed. Reopen Compare Projects.");
     const targets: Targets = [];
     const add = (environment: string, directory: string) => {
       if (!targets.some((t) => t.environment === environment && t.directory === directory))

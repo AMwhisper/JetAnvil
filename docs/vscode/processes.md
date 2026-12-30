@@ -78,7 +78,7 @@ debug:
 - 发布新版本只切换 `current`。已启动的进程仍使用原来的入口和工作目录，界面会提示版本不同。应用若自行访问 `current` 会读到新版本。请把运行日志和缓存写到发布目录之外，否则下一次校验可能要求重新发布。
 - **Stop** 和关闭终端都只结束对应会话。Runner 会回收它启动的子进程，包括后台任务。正常退出时终端保留输出和退出码，可按 Enter 关闭。**Disconnect SSH**、关闭工作区或扩展退出会结束关联会话。意外断网后，清理由远端检测到断开时触发。若 **Sessions** 显示 **Unknown** 或终端提示 **Connection lost**，请在主机上检查进程状态，再手动重连和启动。
 - 在 **Sessions** 右键运行中的普通应用，选择 **Follow Output…**，确认后才会显示后续输出。若其他工程已固定日志，请先取消固定。可用 **Stop Following** 停止跟随，应用会继续运行。
-- Webview 只发送操作意图。设备登录终端由 OpenSSH 直接连接目标账号。工程终端默认只在 VS Code 原生终端和 Runner 之间传输内容。从 P2.20 起，在 [Device Explorer](explorer.md) 中确认 **Follow output** 后，普通应用的新输出也会显示在 Webview 中，可能包含终端回显。Shell 和调试器内容仍只在原生终端显示。**Output → JetAnvil** 记录操作状态和错误。受限模式不能启动远程会话。
+- Webview 只发送操作意图。设备登录终端由 OpenSSH 直接连接目标账号。工程终端默认只在 VS Code 原生终端和 Runner 之间传输内容。从 P2.20 起，在 [Compare Projects → Logs](explorer.md) 中确认 **Follow output** 后，普通应用的新输出也会显示在 Webview 中，可能包含终端回显。Shell 和调试器内容仍只在原生终端显示。**Output → JetAnvil** 记录操作状态和错误。受限模式不能启动远程会话。
 
 ## Ubuntu 回环验收
 

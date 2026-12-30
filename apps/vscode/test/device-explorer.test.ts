@@ -366,3 +366,62 @@ it("rejects unrecognized actions and malformed or ambiguous project identities",
     expect(parseMessage({ ...request, key, action }, 7)).toBeUndefined();
   }
 });
+
+it("accepts only read-only destinations for the requested scope and revision", () => {
+  const request = { type: "explorer", revision: 10, key, confirmed: true, host: "ignored", path: "/etc" };
+  for (const section of ["project", "history", "files", "logs", "environment", "service", "uninstall"]) {
+    const raw = { ...request, action: "select", section };
+    expect(parseMessage(raw, 10)).toEqual({ type: "explorer", action: "select", key, section });
+    expect(parseMessage(raw, 11)).toBeUndefined();
+    expect(parseMessage({ ...raw, key: "clock" }, 10)).toBeUndefined();
+    expect(parseMessage({ ...raw, action: "open" }, 10)).toBeUndefined();
+    expect(parseMessage({ ...raw, action: "stop" }, 10)).toBeUndefined();
+  }
+  for (const section of ["monitor", "jetpack", "packages", "ros", "ports", "manager", "group"]) {
+    expect(parseMessage({ ...request, action: "open", section }, 10)).toEqual({
+      type: "explorer",
+      action: "open",
+      section,
+    });
+    expect(parseMessage({ ...request, action: "select", section }, 10)).toBeUndefined();
+  }
+  for (const section of ["rollback", "start", "projectDeploy", "__proto__", ["files"], null])
+    expect(parseMessage({ ...request, action: "select", section }, 10)).toBeUndefined();
+  for (const type of ["selectTarget", "releaseDetails"]) {
+    expect(parseMessage({ ...request, type }, 10)).toEqual({ type });
+    expect(parseMessage({ ...request, type }, 11)).toBeUndefined();
+  }
+});
+
+it("accepts only a preview index for native text comparison", () => {
+  const request = { type: "projectDiff", revision: 42, path: "../../other", key, index: 3, approved: true };
+  expect(parseMessage(request, 42)).toEqual({ type: "projectDiff", index: 3 });
+  expect(parseMessage(request, 43)).toBeUndefined();
+  for (const index of [-1, 0.5, 2000, NaN, "0", true, undefined])
+    expect(parseMessage({ ...request, index }, 42)).toBeUndefined();
+});
+
+it("routes table controls by project and lane without accepting a PID, token, terminal or launch intent", () => {
+  const raw = {
+    type: "rowSession",
+    revision: 12,
+    key,
+    lane: "app",
+    action: "stop",
+    sessionId: "spoofed",
+    pid: 42,
+    command: "ignored",
+    token: "ignored",
+  };
+  for (const action of ["show", "stop"])
+    for (const lane of ["app", "shell"])
+      expect(parseMessage({ ...raw, action, lane }, 12)).toEqual({ type: "rowSession", key, action, lane });
+  expect(parseMessage(raw, 11)).toBeUndefined();
+  for (const patch of [
+    { key: "clock" },
+    { key: other + "/shell" },
+    { lane: "service" },
+    { action: "restart" },
+  ])
+    expect(parseMessage({ ...raw, ...patch }, 12)).toBeUndefined();
+});

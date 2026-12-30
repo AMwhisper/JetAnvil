@@ -26,7 +26,7 @@ code --install-extension ./dist/jetanvil-0.2.8.vsix
 3. 点击 **Run rehearsal**，或执行 **JetAnvil: Run Local Rehearsal**。进入 **Execution** 后检查步骤顺序和退出状态。开发环境先构建模拟 Engine，再暂存应用和 Engine。Run 和 Verify 都依赖 Deploy，两者共用同一次部署。
 4. 在左侧 **Project and Environments** 选择 `orin-nano-release`。保留同一场景和任务，再次点击 **Run rehearsal**。Prepare 应为 **Skipped**，任务列表中没有 Build。Verify 检查的是 39 个包和两个文件。
 5. 选择 **Repeat deployment** 重试，然后分别在两套环境选择 **Model changed**。开发环境会重建。发布环境的 Plan 会报告 Engine 不兼容，并阻止执行。切回其他场景即可继续。
-6. 调试中可点 **Cancel** 或执行 **JetAnvil: Cancel Rehearsal**。任务很快结束时，请使用下方的自动验收复现运行中取消。演练期间可以浏览各个页签。若关闭工作区面板，可用 **JetAnvil: Open Task Plan** 重新打开，再切回 **Execution**。
+6. 调试中可点 **Cancel** 或执行 **JetAnvil: Cancel Rehearsal**。任务很快结束时，请使用下方的自动验收复现运行中取消。演练期间可以浏览各个页签。若关闭工作区面板，可用 **JetAnvil: Open Release Review or Task Plan** 重新打开，再切回 **Execution**。
 
 | 场景 | orin-nano-dev | orin-nano-release |
 | --- | --- | --- |

@@ -4,7 +4,7 @@ import { link, lstat, open, unlink, type FileHandle } from "node:fs/promises";
 import { maxChunk, maxFile } from "./artifacts.ts";
 import { digest, fields, id } from "./jobs.ts";
 import { checkInputs, stream, verifyProjectRoot } from "./local-input.ts";
-import { destination, filePath, type ProjectTarget } from "./project.ts";
+import { destination, filePath, maxComparisonBytes, type ProjectTarget } from "./project.ts";
 
 export type RemoteFileTarget = ProjectTarget & {
   releaseId: string;
@@ -239,6 +239,56 @@ async function verifyDownload(
   return before;
 }
 
+async function downloadChunks(
+  { token, size }: Transaction,
+  rpc: RemoteFileRequest,
+  signal: AbortSignal,
+  write: (data: Buffer) => void | Promise<void>,
+  progress?: Progress,
+) {
+  let offset = 0;
+  while (offset < size) {
+    signal.throwIfAborted();
+    const length = Math.min(maxChunk, size - offset);
+    const data = await rpc("files.chunk", { token, offset }, (v) => {
+      if (
+        !fields(v, ["token", "offset", "data"]) ||
+        v.token !== token ||
+        v.offset !== offset + length ||
+        typeof v.data !== "string" ||
+        v.data.length !== Math.ceil(length / 3) * 4
+      )
+        throw invalid();
+      const data = Buffer.from(v.data, "base64");
+      if (data.length !== length || data.toString("base64") !== v.data) throw invalid();
+      return data;
+    });
+    signal.throwIfAborted();
+    await write(data);
+    offset += data.length;
+    progress?.({ phase: "download", bytes: offset, total: size });
+  }
+}
+
+/** A review reads one bounded file into memory, never into a local destination. */
+export async function readCurrentText(target: RemoteFileTarget, rpc: RemoteFileRequest, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const chunks: Buffer[] = [];
+  const result = await transaction(target, rpc, async (tx) => {
+    if (tx.size > maxComparisonBytes) throw Error("Text comparison is limited to 256 KiB per file.");
+    await downloadChunks(tx, rpc, signal, (data) => {
+      chunks.push(data);
+    });
+    signal.throwIfAborted();
+  });
+  signal.throwIfAborted();
+  const bytes = Buffer.concat(chunks);
+  if (bytes.length !== result.size || createHash("sha256").update(bytes).digest("hex") !== result.sha256)
+    throw Error("Download SHA-256 mismatch.");
+  if (bytes.includes(0)) throw Error("Cannot compare binary files.");
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+}
+
 async function downloadFile(
   target: RemoteFileTarget,
   local: string,
@@ -261,29 +311,9 @@ async function downloadFile(
       throw exists();
     const file = await open(temporary, fs.O_CREAT | fs.O_EXCL | fs.O_RDWR | fs.O_NOFOLLOW, 0o600);
     try {
-      const result = await transaction(target, rpc, async ({ token, size }) => {
-        let offset = 0;
-        while (offset < size) {
-          const length = Math.min(maxChunk, size - offset);
-          const data = await rpc("files.chunk", { token, offset }, (v) => {
-            if (
-              !fields(v, ["token", "offset", "data"]) ||
-              v.token !== token ||
-              v.offset !== offset + length ||
-              typeof v.data !== "string" ||
-              v.data.length !== Math.ceil(length / 3) * 4
-            )
-              throw invalid();
-            const data = Buffer.from(v.data, "base64");
-            if (data.length !== length || data.toString("base64") !== v.data) throw invalid();
-            return data;
-          });
-          signal.throwIfAborted();
-          await file.writeFile(data);
-          offset += data.length;
-          progress?.({ phase: "download", bytes: offset, total: size });
-        }
-      });
+      const result = await transaction(target, rpc, (tx) =>
+        downloadChunks(tx, rpc, signal, (data) => file.writeFile(data), progress),
+      );
       const verified = await verifyDownload(file, result, signal, progress);
       const current = await directory(parts);
       try {

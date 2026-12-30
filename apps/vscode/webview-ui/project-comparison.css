@@ -1,0 +1,41 @@
+.project-comparison {
+  --cell: clamp(6px, 1vw, 12px);
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.project-comparison > .row { padding: 10px var(--inset) 4px; }
+.project-comparison input { width: 26ch; }
+.project-comparison > p { padding-inline: var(--inset); }
+.project-comparison table { width: 100%; border-collapse: collapse; text-align: start; }
+.project-comparison th, .project-comparison td {
+  text-align: start; padding: 7px var(--cell); font-weight: 400; line-height: 1.45;
+}
+.project-comparison th:first-child { padding-inline-start: var(--inset); }
+.project-comparison thead th { color: var(--muted); font-size: .93em; }
+.project-comparison tbody tr { border-top: 1px solid var(--line); }
+.project-comparison tbody tr:has(button:enabled) { cursor: pointer; }
+.project-comparison tbody tr:has(button:enabled):hover { background: var(--hover); }
+.project-comparison tr.inspecting { box-shadow: inset 3px 0 var(--link); background: var(--tint); }
+.project-comparison button[data-project-key] {
+  display: grid; gap: 1px; text-align: start; padding: 2px 4px; margin-inline-start: -4px;
+}
+.project-comparison button[data-project-key] .muted { font-size: .94em; }
+.comparison-actions { display: flex; gap: 4px; }
+.comparison-actions button, .comparison-actions button.stop { white-space: nowrap; padding: 2px 6px; }
+.comparison-actions button:first-child { color: var(--link); }
+
+@media (max-width: 760px) {
+  .project-comparison table, .project-comparison tbody { display: block; }
+  .project-comparison thead {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .project-comparison tbody tr {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center; gap: 6px 10px; padding: 9px var(--inset);
+  }
+  .project-comparison tbody th:first-child, .project-comparison td { padding: 0; }
+  .project-comparison td[data-column]::before {
+    content: attr(data-column); display: block; font-size: .9em; color: var(--muted);
+  }
+  .comparison-actions { flex-wrap: wrap; }
+}

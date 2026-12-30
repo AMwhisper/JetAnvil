@@ -259,12 +259,29 @@ module.exports = async function processes({
     assert.equal(member.files, expected.counts[key]);
     assert(member.bytes > 0 && member.checkedAt && !member.busy);
   }
+  const rowControl = (alias, lane, action) => ({
+    type: "rowSession",
+    key: row(alias).key,
+    lane,
+    action,
+    revision: api.getState().revision,
+  });
   const stale = intent("stop", "second");
+  const staleRow = rowControl("first", "app", "stop");
   assert.equal(await act("select", "first"), true);
+  assert.equal(api.getState().deviceSection, "project");
+  assert(api.getState().deviceSectionRequest);
   assert.equal(current().alias, "second");
   assert(row("second").active && !row("first").active);
   assert.equal(await command("deviceExplorer", stale), undefined);
   assert.equal(await act("stop", "second"), undefined);
+  assert.equal(await command("deviceExplorer", staleRow), undefined);
+  assert.equal(await command("deviceExplorer", rowControl("second", "shell", "stop")), undefined);
+  assert.equal(await command("deviceExplorer", rowControl("second", "app", "show")), true);
+  assert.equal(explorer().selected, row("first").key);
+  assert.equal(current().alias, "second");
+  assert.equal(await command("deviceExplorer", { ...intent("select", "first"), section: "logs" }), true);
+  assert.equal(api.getState().deviceSection, "logs");
   const hasEvent = (key) => explorer().events.some((e) => e.includes("PID " + runs[key].pid + " ·"));
   assert(hasEvent("first") && !hasEvent("second"));
   assert.equal(explorer().output, undefined);
@@ -272,6 +289,7 @@ module.exports = async function processes({
   assert.equal(await act("pin", "first"), true);
   assert.equal(await act("select", "second"), true);
   assert.equal(explorer().logKey, row("first").key);
+  assert.equal(api.getState().deviceSection, "logs");
   assert(explorer().pinned && hasEvent("first") && !hasEvent("second"));
   runs.first.term.sendText("ping");
   await phase("first", runs.first.pid, "pong");
@@ -281,6 +299,10 @@ module.exports = async function processes({
   await samples(3);
   assert.equal(monitoring().samples[0].at, restarted[0].at);
   assert.equal(new Set(wire()).size, earlier + 2);
+  assert.equal(await command("deviceExplorer", { ...intent("select", "second"), section: "files" }), true);
+  assert.equal(api.getState().deviceSection, "files");
+  assert.equal(explorer().output, undefined);
+  assert.equal(explorer().logKey, row("first").key);
   assert.equal(await act("pin", "first"), true);
   assert.equal(explorer().output, undefined);
   assert(hasEvent("second") && !hasEvent("first"));
@@ -583,7 +605,13 @@ module.exports = async function processes({
     assert(alive(runs[other].pid));
     if (key === "first") {
       await open();
-      assert.equal(await act("stop", key), true);
+      assert.equal(await act("select", other), true);
+      assert.equal(await command("deviceExplorer", staleRow), undefined);
+      assert(alive(next.pid));
+      assert.equal(await command("deviceExplorer", rowControl(key, "app", "stop")), true);
+      assert.equal(explorer().selected, row(other).key);
+      assert.equal(current().alias, key);
+      checks.push("Comparison row stopped the exact replacement session without changing inspection or target");
       assert.equal(row(key).app.status, "stopped");
       assert.equal(row(other).app.status, "running");
       assert.equal(await act("back"), true);

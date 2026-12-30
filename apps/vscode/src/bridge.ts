@@ -4,6 +4,8 @@ import {
   processActions,
   orchestrationActions,
   explorerActions,
+  projectSections,
+  deviceSections,
   scenarioLabels,
   type Scenario,
   type ViewMessage,
@@ -55,6 +57,8 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
     case "projectBuild":
     case "projectPreview":
     case "projectDeploy":
+    case "releaseDetails":
+    case "selectTarget":
     case "projectDirectory":
     case "projectLinkName":
     case "workspaceStatus":
@@ -111,6 +115,12 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
         action === "clearLogs"
       )
         return { type, key, action };
+      break;
+    }
+    case "projectDiff": {
+      const { index } = raw as Record<string, unknown>;
+      if (typeof index === "number" && Number.isInteger(index) && index >= 0 && index < 2000)
+        return { type, index };
       break;
     }
     case "projectUninstall": {
@@ -211,8 +221,29 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
         return { type, action, localPort, remotePort };
       break;
     }
+    case "rowSession": {
+      const { action, key, lane } = raw as Record<string, unknown>;
+      if (
+        isProjectKey(key) &&
+        (lane === "app" || lane === "shell") &&
+        (action === "show" || action === "stop")
+      )
+        return { type, action, key, lane };
+      break;
+    }
     case "explorer": {
-      const { action, key } = raw as Record<string, unknown>;
+      const { action, key, section } = raw as Record<string, unknown>;
+      if (section !== undefined) {
+        if (action === "open") {
+          const resource = deviceSections.find((item) => item === section);
+          if (resource) return { type, action, section: resource };
+        }
+        if (action === "select" && isProjectKey(key)) {
+          const detail = projectSections.find((item) => item === section);
+          if (detail) return { type, action, key, section: detail };
+        }
+        return;
+      }
       if (action === "open" || action === "back" || action === "refresh") return { type, action };
       const known = explorerActions.find((item) => item === action);
       if (known && isProjectKey(key)) return { type, action: known, key };

@@ -15,6 +15,8 @@ import type { DeploymentBinding } from "./releases.ts";
 
 export const maxProjectFiles = 2000;
 export const maxManifestBytes = 480 * 1024;
+// Match MAX_COMPARE_BYTES in the Runner for both deployment and rollback reviews.
+export const maxComparisonBytes = 256 * 1024;
 
 export type ProjectTarget = { projectId: string; environment: string; directory: string };
 export type ReleaseMetadata = {
@@ -464,6 +466,49 @@ export async function transferProject(
 export class ProjectTransport {
   readonly #client: SSHConnection;
   readonly #root: string;
+
+  /** Inspect one pending upload without consuming its approval or accepting paths from the UI. */
+  static async comparePreview(client: SSHConnection, plan: ProjectPlan, index: number, signal: AbortSignal) {
+    const saved = previews.get(plan);
+    if (!saved || saved.client !== client || !isDeepStrictEqual(saved.snapshot, plan))
+      throw Error("Preview changes again on this connection.");
+    const { snapshot, root, sources } = saved;
+    const file = snapshot.files[index];
+    const source = sources[index];
+    if (!snapshot.previous || snapshot.current || !snapshot.needed.includes(index) || !file || !source)
+      throw Error("Select a pending upload with a current release.");
+    if (file.size > maxComparisonBytes) throw Error("Text comparison is limited to 256 KiB per file.");
+    const bytes = Buffer.alloc(file.size);
+    let offset = 0;
+    const local = await stream(root, source, signal, undefined, undefined, true, async (part) => {
+      // The source may have grown since preview. Never retain more than the approved length.
+      if (offset + part.length > bytes.length) throw Error("Local file changed. Preview changes again.");
+      offset += part.copy(bytes, offset);
+    });
+    if (
+      local.file.sha256 !== file.sha256 ||
+      local.file.size !== file.size ||
+      !!(local.stat.mode & 0o111n) !== file.executable
+    )
+      throw Error("Local file changed. Preview changes again.");
+    if (bytes.includes(0)) throw Error("Cannot compare binary files.");
+    const after = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    const before = await client.readCurrentText(
+      {
+        ...destination(snapshot),
+        root: "current",
+        releaseId: snapshot.previous,
+        path: file.path,
+      },
+      signal,
+    );
+    await checkInputs(root, [local], signal);
+    signal.throwIfAborted();
+    if (previews.get(plan) !== saved || !isDeepStrictEqual(snapshot, plan))
+      throw Error("The preview changed during comparison.");
+    return { path: file.path, before, after };
+  }
+
   constructor(client: SSHConnection, root: string) {
     verifyProjectRoot(root);
     this.#client = client;

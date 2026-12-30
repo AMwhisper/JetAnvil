@@ -72,7 +72,7 @@ it("pins a verified active member by alias, identity, environment and directory,
   ]) {
     ros.observe([{ ...row, ...patch }]);
     expect(ros.view.releaseId).toBeUndefined();
-    expect(() => ros.runtime()).toThrow(/refresh Device Explorer/);
+    expect(() => ros.runtime()).toThrow(/refresh Compare Projects/);
   }
   ros.recheck(catalog, overrides);
   expect(() => ros.recheck(catalog, new Map())).toThrow(/provider changed/);

@@ -32,6 +32,7 @@ import {
   remoteFileMethods,
   remoteFileTarget,
   listRemoteFiles,
+  readCurrentText,
   transferRemoteFile,
   type RemoteFileMethod,
   type RemoteFileTarget,
@@ -800,6 +801,16 @@ export class SSHConnection {
   async listFiles(input: RemoteFileTarget, signal?: AbortSignal) {
     const target = remoteFileTarget(input, true);
     return this.#fileSession(target, signal, (rpc) => listRemoteFiles(target, rpc));
+  }
+
+  async readCurrentText(input: RemoteFileTarget, signal: AbortSignal): Promise<string> {
+    const target = remoteFileTarget(input);
+    if (target.root !== "current") throw Error("Only files in the current release can be compared.");
+    const text = await this.#fileSession(target, signal, (rpc, lifetime) =>
+      readCurrentText(target, rpc, lifetime),
+    );
+    signal.throwIfAborted();
+    return text;
   }
 
   async downloadFile(

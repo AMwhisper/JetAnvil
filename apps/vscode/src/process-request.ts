@@ -31,7 +31,7 @@ export function processRequest(
   )
     throw Error("Package source changed. Preview changes to verify the selected environment.");
   if (python?.view.status === "changed")
-    throw Error("Review the changed Python environment in Device Explorer.");
+    throw Error("Review the changed Python environment in Compare Projects.");
   if (mode === "native") {
     const { runtime, debug } = settings;
     const isPython = runtime?.type === "python";
@@ -70,7 +70,7 @@ export function deployedProcessRequest(delivery: ProjectDelivery, release: Verif
     delivery.key !== release.projectId + "/" + release.environment ||
     release.directory !== view.directory
   )
-    throw Error("The deployed release changed. Refresh Device Explorer.");
+    throw Error("The deployed release changed. Refresh Compare Projects.");
   const { binding } = release;
   if (
     settings.lock?.mode === "frozen" &&
@@ -111,12 +111,10 @@ function buildRequest(
     throw Error("Set runtime.type to python, binary or ros2 and provide runtime.entry in jetanvil.yaml.");
   if (!service && mode !== "native" && runtime.restart && runtime.restart !== "never")
     throw Error(
-      "Use Device Explorer → Background service for automatic restarts. For a terminal, set runtime.restart to never.",
+      "Use Compare Projects → Service for automatic restarts. For a terminal, set runtime.restart to never.",
     );
   if (!service && mode !== "native" && runtime.terminal === false)
-    throw Error(
-      "Use Device Explorer → Background service or enable runtime.terminal for an interactive launch.",
-    );
+    throw Error("Use Compare Projects → Service or enable runtime.terminal for an interactive launch.");
   if (
     mode === "debug" &&
     (runtime.type !== "python" ||

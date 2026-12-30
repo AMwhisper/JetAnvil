@@ -11,7 +11,7 @@ JetAnvil 0.2.18 可以把一组经过选择和校验的文件发布到一台 SSH
 1. 用 Ubuntu 桌面版 VS Code 1.150 或更高的 1.x 版本安装 [JetAnvil VSIX](../../README.md)。在受信任的窗口中执行 **JetAnvil: Open JetAnvil Workspace**，选择[示例工作区](../../examples/workspace/jetanvil.workspace.yaml)，切换至 `development`。如需导入自己的目录，先使用 **JetAnvil: Import Existing Projects**，审阅后分别保存。详见[工程与工作区](../core/workspace.md)。
 2. 选择 `dashboard`，在 **Device** 中点 **Connect via SSH**。填入已验证的 OpenSSH 主机别名或 `[user@]host[:port]`。需使用密钥或 SSH agent，主机密钥应已核验。目标 Linux 主机需提供 `/usr/bin/python3` 3.10+，本地和远程均需可访问 `/proc/self/fd`，目标文件系统应支持文件锁、私有权限、符号链接和原子重命名。参见 [SSH 连接说明](ssh.md)。
 3. 核对工程、环境、SSH 主机和 **Release path**。右键点击 **Projects** 中的活动工程，选择 **Release Settings → Set Project Deployment Directory** 临时修改根目录，或保留本页的默认值。清空输入并确认即可恢复 YAML 配置。覆盖值仅在本次扩展会话内按工程 UUID 与环境保存，不修改仓库。连接其他主机前请重新核对该值。
-4. 保存编辑后点 **Projects → Preview Changes**，在 **Output → JetAnvil** 查看摘要。需要完整清单时打开 **Project Overview**，核对 **To upload**、**To reuse** 和 **Omit from next release**，展开文件可查看 SHA-256。预览发送目标和清单元数据，不发送文件内容，也不会创建目标目录。界面中的本地 **File preview** 最多显示各 200 项，部署计划单独读取完整清单。
+4. 保存编辑后点 **Projects → Preview Changes**，在 **Output → JetAnvil** 查看摘要。需要完整清单时打开 **Release Review**，核对 **To upload**、**To reuse** 和 **Omit from next release**，展开文件可查看 SHA-256。预览发送目标和清单元数据，不发送文件内容，也不会创建目标目录。界面中的本地 **File preview** 最多显示各 200 项，部署计划单独读取完整清单。
 5. 点 **Deploy Files** 并在 VS Code 的确认列表中复核实际主机、目录和数量。选 **Cancel** 可放弃，选 **Deploy Files** 才写入。上传期间可取消。收到 **Files deployed** 后再次预览，应显示 **Up to date**。在命令面板也可以执行 **JetAnvil: Preview Project Deployment** 和 **JetAnvil: Deploy Project Files**。
 6. 保持当前 SSH 连接，切换到 `metrics`。使用另一个专属目录重复上述操作。重新选中 `dashboard` 后需要重新预览。两个工程各自选择何时发布，接口关联不触发联动发布。
 
@@ -67,7 +67,7 @@ deployment:
 
 [文件筛选](../../packages/discovery/src/deployment.ts)和[传输器](../../packages/controller/src/project.ts)分开运行。预览、确认各扫描一次，按目标相对路径、大小、可执行位和 SHA-256 对照。变更的文件整份传输，每块最多 256 KiB。未变更文件从远程当前版本复制，减少网络流量。仅移除文件时可以上传零字节并切换版本。预览后源文件、成员、远端版本或差异集合发生变化时需要再次确认。
 
-[Runner](../../python/runner/runner.py)在目标目录记录 `.jetanvil-project.json`。每次发布都在单独的 `releases/<release-id>/files/` 中准备完整副本，逐文件核对内容、权限和清单，最后原子替换 `current` 链接。旧版本仍保留。运行时数据和日志应存放在发布目录之外，当前版本中的未跟踪内容不会自动合入新版本。每次变更都需要容纳一整套新文件的磁盘空间。从 0.2.24 起，发布清单还记录部署时间及 Python 环境绑定。仅更换锁也会创建新版本。从 0.2.39 起，扩展还会记录部署编号、可选名称和备注、能读取的 Git 提交与改动状态。可在 Device Explorer 中[保护稳定版本、比较回滚差异和手动清理旧版本](releases.md)。从 0.2.40 起，**Preview Changes** 显示本机 Git 状态，历史按本机时区显示发布时的记录。也可在 [Device Explorer 卸载整个远端工程](releases.md#卸载远端工程)。当前没有自动清理，显式 `deployment.retention` 会提示不支持。
+[Runner](../../python/runner/runner.py)在目标目录记录 `.jetanvil-project.json`。每次发布都在单独的 `releases/<release-id>/files/` 中准备完整副本，逐文件核对内容、权限和清单，最后原子替换 `current` 链接。旧版本仍保留。运行时数据和日志应存放在发布目录之外，当前版本中的未跟踪内容不会自动合入新版本。每次变更都需要容纳一整套新文件的磁盘空间。从 0.2.24 起，发布清单还记录部署时间及 Python 环境绑定。仅更换锁也会创建新版本。从 0.2.39 起，扩展还会记录部署编号、可选名称和备注、能读取的 Git 提交与改动状态。可在 **Compare Projects → Releases** 中[保护稳定版本、比较回滚差异和手动清理旧版本](releases.md)。从 0.2.40 起，**Preview Changes** 显示本机 Git 状态，历史按本机时区显示发布时的记录。也可在 [Projects 菜单卸载整个远端工程](releases.md#卸载远端工程)。当前没有自动清理，显式 `deployment.retention` 会提示不支持。
 
 遇到失败时，先看 **Output → JetAnvil**。切换前的校验失败不会替换 `current`。若提交时断连或取消，客户端可能无法确定切换是否已经发生。重新连接并预览，检查活动版本和摘要，勿直接重复提交。强制终止或掉电可能留下未激活的草稿。目录冲突时应改用新的专属目录，不要删除其他工程的归属标记。
 

@@ -131,6 +131,6 @@ function blockReason(report: JetPackReport) {
     (check
       ? check.alias + " · " + check.name + " · " + check.message + " "
       : (report.diagnostics[0] ?? "") + " ") +
-    "Review Device Explorer → JetPack compatibility."
+    "Review Compare Projects → Device → JetPack compatibility."
   );
 }

@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   Controller,
   FileTransport,
+  ProjectTransport,
   localRehearsal,
   type AptPlan,
   type ArtifactRole,
@@ -29,7 +30,13 @@ import { WorkspaceApt } from "./apt.ts";
 import { WorkspaceJetPack } from "./jetpack.ts";
 import { ProjectEnvironments, type ProjectEnvironment } from "./environments.ts";
 import { allowedServiceAction, serviceInstallBlock, servicePrompt } from "./service.ts";
-import { gitStatusLabel, manageableRelease, releaseDeleteProtection, serviceRunning } from "./protocol.ts";
+import {
+  gitStatusLabel,
+  manageableRelease,
+  projectSections,
+  releaseDeleteProtection,
+  serviceRunning,
+} from "./protocol.ts";
 import { ReleaseDiffDocuments } from "./release-diff.ts";
 import { plainLabel } from "./release-metadata.ts";
 import { DirectRoots, uninstallReview, confirmUninstall } from "./project-uninstall.ts";
@@ -76,6 +83,7 @@ import type {
   Discovery,
   ExplorerMessage,
   ExplorerRow,
+  RowSessionMessage,
   ReleaseMessage,
   ServiceMessage,
   OrchestrationMessage,
@@ -150,6 +158,7 @@ class Workspace {
   private yaml?: string;
   private inputs = new Inputs();
   private revision = 0;
+  private reviewRequest = 0;
   private timer?: NodeJS.Timeout;
   private current?: ViewState;
   private readonly controller = new Controller();
@@ -163,7 +172,11 @@ class Workspace {
   private enabled?: boolean;
   private readonly devices: DiscoveryService;
   private candidates: Discovery["devices"] = [];
-  private probe?: { abort: AbortController; kind: NonNullable<Discovery["busy"]> };
+  private probe?: {
+    abort: AbortController;
+    kind: NonNullable<Discovery["busy"]>;
+    sourceChanged?: ProjectDelivery;
+  };
   private probeError?: string;
   private pendingProbe?: Promise<unknown>;
   private readonly remote: RemoteSession;
@@ -408,11 +421,13 @@ class Workspace {
       if (intent?.type === "orchestrationAction") return this.groupAction(intent);
       if (intent?.type === "serviceAction") return this.serviceAction(intent);
       if (intent?.type === "releaseAction") return this.releaseAction(intent);
+      if (intent?.type === "projectDiff") return this.comparePreview(intent.index);
       if (intent?.type === "projectUninstall") return this.uninstallProject(intent.key);
       if (intent?.type === "rosInstall") return this.manageRos(intent);
       if (intent?.type === "aptAction") return this.aptAction(intent);
       if (intent?.type === "registryAction") return this.registryAction(intent);
       if (intent?.type === "environmentAction") return this.environmentAction(intent);
+      if (intent?.type === "rowSession") return this.rowSession(intent);
       if (intent?.type === "explorer") return this.explorerAction(intent);
     });
     register("refreshDeviceExplorer", () => this.explorerAction({ type: "explorer", action: "refresh" }));
@@ -607,7 +622,7 @@ class Workspace {
     if (!explorer?.rows.some((r) => r.member && r.key === key)) return;
     if (section === "logs" && explorer.pinned && explorer.logKey !== key) {
       void window.showInformationMessage(
-        "JetAnvil · Unpin logs in Device Explorer before switching the log source.",
+        "JetAnvil · Unpin logs in Compare Projects before switching the log source.",
       );
       return;
     }
@@ -1189,6 +1204,13 @@ class Workspace {
           });
     } finally {
       if (this.probe?.abort === abort) {
+        // A save can race a comparison refresh or the creation of a new plan.
+        // Let the operation finish, then discard approval for that target only.
+        const changed = this.probe.sourceChanged;
+        if (changed && changed === this.delivery && changed.view.plan) {
+          changed.clear("Source files changed. Preview changes again.");
+          this.debugpy.clear();
+        }
         this.probe = undefined;
         this.pendingProbe = undefined;
         if (!this.stopped) {
@@ -1536,10 +1558,17 @@ class Workspace {
               .catch(() => signal.throwIfAborted());
         }
         const delivery = this.delivery;
-        if (client !== this.remote.client || !delivery?.release) return;
+        const plan = delivery?.release ?? delivery?.pending;
+        if (client !== this.remote.client || !delivery || !plan) return;
         const row = this.explorer.view(true).rows.find((r) => r.key === delivery.key);
-        if (row?.integrity !== "verified" || row.releaseId !== delivery.release.previous)
-          delivery.clear("Could not confirm the approved release. Preview changes again.");
+        if (
+          !row ||
+          row.error ||
+          row.directory !== plan.directory ||
+          (row.releaseId ?? null) !== plan.previous ||
+          (plan.current && row.integrity !== "verified")
+        )
+          delivery.clear("Could not confirm the release baseline. Preview changes again.");
       },
       false,
     );
@@ -1575,7 +1604,7 @@ class Workspace {
         destination(project, deployment.environment, this.directories.get(entry.key)).directory !==
           deployment.directory
       )
-        throw Error("Deployment settings changed. Refresh Device Explorer.");
+        throw Error("Deployment settings changed. Refresh Compare Projects.");
       if (project.environments.get(deployment.environment)?.settings.lock?.mode === "frozen") {
         const root = member ? catalog!.roots.get(member.alias)! : dirname(file);
         const path = join(root, "jetanvil.lock");
@@ -1778,7 +1807,7 @@ class Workspace {
       async (signal) => {
         await this.validateRequirements(signal);
         if (registry !== this.environments.registry || client !== this.remote.client)
-          throw Error("Device changed. Refresh Device Explorer.");
+          throw Error("Device changed. Refresh Compare Projects.");
         this.explorer.error = undefined;
         if (action === "ssh") return registry.inspect(client!, action, signal);
         return this.devices.checkHost(registry, action, workspace.isTrusted, signal);
@@ -1958,14 +1987,15 @@ class Workspace {
     const { error, status } = apt.view;
     if (!plan || status === "blocked")
       throw Error(
-        (error ?? "Workspace APT requirements conflict.") + " Check Device Explorer → System packages.",
+        (error ?? "Workspace APT requirements conflict.") +
+          " Check Compare Projects → Device → System packages.",
       );
     if (status === "ready") return;
     // Do not install unrelated packages when this member's phase is already satisfied.
     const needed = apt.definition.declarations.filter((d) => d.owner === key && d.phase === phase);
     if (needed.every((d) => plan.packages.some((p) => p.name === d.name && p.status === "installed"))) return;
     if (!(await this.approveApt(apt, plan.digest, signal)))
-      throw Error("System package installation canceled. Review System packages in Device Explorer.");
+      throw Error("System package installation canceled. Review System packages in Compare Projects.");
   }
 
   private async rememberPythonSource(entry: ProjectEnvironment) {
@@ -2134,7 +2164,7 @@ class Workspace {
           selected === action &&
           client === this.remote.client &&
           this.explorer.service(key)?.view.status?.revision === revision &&
-          (await this.explorerAction({ type: "explorer", action: "select", key })) &&
+          (await this.explorerAction({ type: "explorer", action: "select", key, section: "service" })) &&
           client === this.remote.client &&
           this.current?.tab === "device" &&
           this.current.foundation?.explorer?.selected === key
@@ -2247,7 +2277,7 @@ class Workspace {
         const guard = () => {
           signal.throwIfAborted();
           if (!live() || this.probe?.abort.signal !== signal)
-            throw Error("Workspace or SSH connection changed. Refresh Device Explorer.");
+            throw Error("Workspace or SSH connection changed. Refresh Compare Projects.");
         };
         const update = () => this.publish(this.current!, false);
         const event = (text: string) => {
@@ -2826,7 +2856,7 @@ class Workspace {
       async (signal) => {
         const guard = () => {
           signal.throwIfAborted();
-          if (!live()) throw Error("The workspace or SSH session changed. Refresh Device Explorer.");
+          if (!live()) throw Error("The workspace or SSH session changed. Refresh Compare Projects.");
         };
         let switching = false;
         this.explorer.error = undefined;
@@ -3202,6 +3232,35 @@ class Workspace {
     }
   }
 
+  /** Resolve a comparison row against the same host-owned session as the Sessions tree. */
+  private async rowSession({ key, lane, action }: RowSessionMessage) {
+    const state = this.current;
+    if (
+      !workspace.isTrusted ||
+      !this.remote.connected ||
+      this.stopped ||
+      this.confirming ||
+      this.probe ||
+      this.controller.activeId ||
+      state?.tab !== "device" ||
+      state.loading ||
+      state.revision !== this.revision
+    )
+      return;
+    const shown = state.foundation?.explorer?.rows.find((row) => row.key === key)?.[lane];
+    if (!shown?.sessionId || shown.status !== "running") return;
+    const session = this.sessions.list().find((s) => s.key === key && s.lane === lane);
+    if (
+      !session ||
+      session.view.sessionId !== shown.sessionId ||
+      session.view.releaseId !== shown.releaseId ||
+      session.view.status !== "running"
+    )
+      return;
+    if (action === "show") return this.sessions.show(session);
+    if (await this.sessions.stop(session)) return true;
+  }
+
   private async explorerAction(intent: ExplorerMessage, section?: ViewState["deviceSection"]) {
     const state = this.current;
     const view = state?.foundation?.explorer;
@@ -3221,24 +3280,41 @@ class Workspace {
     const { action } = intent;
     if (action === "open" || action === "refresh" || action === "select") {
       const entering = state.tab !== "device";
+      section ??= "section" in intent ? intent.section : undefined;
+      // Never transfer an uninstall review or a host tool to another project.
+      if (action === "select" && !section) {
+        const row = view.rows.find((r) => r.key === intent.key);
+        const prior = projectSections.find((s) => s === state.deviceSection);
+        section =
+          !entering &&
+          prior &&
+          prior !== "uninstall" &&
+          (row?.member || prior === "logs") &&
+          (prior !== "environment" || row?.dependencies)
+            ? prior
+            : "project";
+      }
+      if (action === "refresh" && !entering) section = state.deviceSection;
       if (action === "select" && !this.explorer.select(intent.key)) return;
-      if (action === "open" && (entering || section === "files")) this.explorer.select();
+      if (action === "open" && section === "files") this.explorer.select();
+      if (state.deviceSection === "logs" && section !== "logs") this.sessions.logs.unfollow();
+      if (state.deviceSection === "service" && section !== "service") this.explorer.clearServiceLogs();
       const revision = ++this.revision;
       this.panel.show();
       this.publish({
         ...state,
         tab: "device",
         revision,
-        deviceSection: undefined,
-        deviceSectionRequest: undefined,
+        deviceSection: section,
+        deviceSectionRequest: state.deviceSectionRequest,
       });
-      if (entering || action !== "select") {
+      if (entering || action === "refresh" || (action === "open" && !section)) {
         const refresh = this.refreshExplorer();
         const stamp = this.revision;
         await refresh;
         if (this.revision !== stamp) return;
       }
-      if (section && this.current?.tab === "device")
+      if (section && action !== "refresh" && this.current?.tab === "device")
         this.publish({ ...this.current, deviceSection: section, deviceSectionRequest: revision }, false);
       return true;
     }
@@ -3255,7 +3331,7 @@ class Workspace {
     if (action === "project") {
       if (!row.member) return;
       if (row.active) this.show("plan");
-      else if (row.alias) await this.chooseMember(row.alias);
+      else if (row.alias) await this.chooseMember(row.alias, row.environment);
       return true;
     }
     if (!this.remote.connected) return;
@@ -3291,20 +3367,12 @@ class Workspace {
         this.confirming = false;
       }
     } else {
-      // Only control a specific session owned by this connection. Never take a
-      // terminal command, PID, path or remote session ID from the Webview.
-      const shell = action === "shell" || action === "closeShell";
-      const session = this.sessions.get(key, shell ? "shell" : "app");
-      const shown = shell ? row.shell : row.app;
-      if (
-        !shown?.sessionId ||
-        session?.view.sessionId !== shown.sessionId ||
-        session.view.status !== "running"
-      )
-        return;
-      if (action === "stop" || action === "closeShell") await session.stop();
-      else session.focus();
-      return true;
+      return this.rowSession({
+        type: "rowSession",
+        key,
+        lane: action === "shell" || action === "closeShell" ? "shell" : "app",
+        action: action === "stop" || action === "closeShell" ? "stop" : "show",
+      });
     }
     this.publish({ ...state, revision: ++this.revision });
     return true;
@@ -3453,7 +3521,7 @@ class Workspace {
       return;
     }
     if (!shell && serviceRunning(this.explorer.service(delivery.key)?.view.status)) {
-      void window.showWarningMessage("JetAnvil · Stop the background service in Device Explorer first.");
+      void window.showWarningMessage("JetAnvil · Stop the background service in Compare Projects first.");
       return;
     }
     const restart = action === "restart";
@@ -3561,7 +3629,7 @@ class Workspace {
           if (this.remote.client !== client || this.environments.get(delivery.key) !== python)
             throw Error("SSH connection changed.");
           if (result.status !== "ready")
-            throw Error("Python environment is no longer ready. Review dependencies in Device Explorer.");
+            throw Error("Python environment is no longer ready. Review dependencies in Compare Projects.");
           this.sessions.logs.event(
             delivery.key,
             "Python environment · " + (!install || result.reused ? "reused" : "ready"),
@@ -3706,6 +3774,62 @@ class Workspace {
       return build.view.fingerprint;
     });
     if (reply?.revision === this.revision) return reply.result;
+  }
+
+  private async comparePreview(index: number) {
+    const state = this.current;
+    const delivery = this.delivery;
+    const plan = delivery?.pending;
+    const client = this.remote.client;
+    if (
+      !workspace.isTrusted ||
+      !state?.foundation ||
+      state.tab === "device" ||
+      !this.panel.visible ||
+      !delivery ||
+      !client ||
+      !this.remote.connected ||
+      this.confirming ||
+      state.dirty ||
+      !plan?.previous ||
+      plan.current ||
+      !plan.needed.includes(index)
+    )
+      return;
+    const selection = this.selection;
+    const title = [this.remote.label, state.project, state.environment, "current → preview"].join(" · ");
+    const reply = await this.deviceOperation(
+      "files",
+      async (signal) => {
+        try {
+          await this.checkMember(delivery, selection);
+          await delivery.checkSaved();
+          const comparison = await ProjectTransport.comparePreview(client, plan, index, signal);
+          signal.throwIfAborted();
+          if (
+            this.probe?.sourceChanged ||
+            !workspace.isTrusted ||
+            !this.panel.visible ||
+            this.remote.client !== client ||
+            this.delivery !== delivery ||
+            delivery.pending !== plan ||
+            this.current?.dirty ||
+            this.current?.tab === "device"
+          )
+            return;
+          await this.releaseDiff.open(comparison, title, "preview");
+          return true;
+        } catch (error) {
+          signal.throwIfAborted();
+          // An added, binary or oversized file can still be reviewed by its manifest.
+          void window.showWarningMessage(
+            "JetAnvil · Compare requires a UTF-8 text file in both versions. " + message(error),
+          );
+        }
+      },
+      false,
+    );
+    return reply?.result;
   }
 
   private async publishFiles(write: boolean) {
@@ -4377,13 +4501,16 @@ class Workspace {
       !delivery ||
       !state?.foundation ||
       state.loading ||
-      this.probe ||
       uri.scheme !== "file" ||
       !uri.fsPath.startsWith(delivery.root + "/") ||
-      !delivery.view.plan ||
       uri.fsPath === join(delivery.root, "jetanvil.lock")
     )
       return;
+    if (this.probe) {
+      if (delivery.view.plan || this.probe.kind === "project") this.probe.sourceChanged = delivery;
+      return;
+    }
+    if (!delivery.view.plan) return;
     // A new source file can enter the selection too. Invalidate only the active
     // member's approval and keep running processes pinned to their releases.
     delivery.clear();
@@ -4602,7 +4729,13 @@ class Workspace {
       this.explorer.leave();
     }
     this.panel.show();
-    this.publish({ ...this.current, tab, deviceSection: undefined, deviceSectionRequest: undefined });
+    this.publish({
+      ...this.current,
+      tab,
+      deviceSection: undefined,
+      deviceSectionRequest: undefined,
+      ...(this.current.foundation && { reviewRequest: ++this.reviewRequest }),
+    });
     return this.current.preview?.plan;
   }
 
@@ -4725,12 +4858,17 @@ class Workspace {
     if (m.type === "orchestrationAction") return this.groupAction(m);
     if (m.type === "serviceAction") return this.serviceAction(m);
     if (m.type === "releaseAction") return this.releaseAction(m);
+    if (m.type === "projectDiff") return this.comparePreview(m.index);
     if (m.type === "projectUninstall") return this.uninstallProject(m.key);
     if (m.type === "rosInstall") return this.manageRos(m);
     if (m.type === "aptAction") return this.aptAction(m);
     if (m.type === "registryAction") return this.registryAction(m);
     if (m.type === "environmentAction") return this.environmentAction(m);
     if (m.type === "explorer") return this.explorerAction(m);
+    if (m.type === "rowSession") return this.rowSession(m);
+    if (m.type === "selectTarget") return this.pickTarget();
+    if (m.type === "releaseDetails" && this.current.foundation && this.current.tab !== "device")
+      return this.chooseReleaseDetails();
     if (m.type === "process") return this.projectAction(m.action);
     if (m.type === "member") return this.chooseMember(m.name);
     if (m.type === "profile") return this.switchProfile(m.name, true);

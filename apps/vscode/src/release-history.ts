@@ -84,7 +84,7 @@ export class ReleaseHistory {
           release.pythonVersion !== binding.pythonEnvironment.lock.pythonVersion ||
           release.packageCount !== binding.pythonEnvironment.lock.packages.length))
     )
-      throw Error("The release differs from its history. Refresh Device Explorer.");
+      throw Error("The release differs from its history. Refresh Compare Projects.");
     if (action === "verify") {
       const python = binding.kind === "locked" ? binding.pythonEnvironment : undefined;
       this.approval = selection;

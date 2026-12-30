@@ -34,7 +34,7 @@ export class NativeDebugger implements vscode.DebugAdapterDescriptorFactory {
     const { ticket } = session.configuration;
     const adapter = this.pending.get(ticket);
     if (!vscode.workspace.isTrusted || !adapter || adapter.view.status !== "starting")
-      throw Error("JetAnvil debug launch expired. Start again from Device Explorer.");
+      throw Error("JetAnvil debug launch expired. Start again from Compare Projects.");
     this.pending.delete(ticket);
     return new vscode.DebugAdapterInlineImplementation(adapter);
   }

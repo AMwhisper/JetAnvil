@@ -36,7 +36,7 @@ npm run --silent inspect -- --discover examples/ros2/workspace
 1. 选择 [sensors](../../examples/ros2/workspace/jetanvil.yaml)。检查 **File preview**、**Project build** 和脚本，再点击 **Projects → Build**。脚本使用扩展宿主机账号的权限。构建使用选中源码的临时副本，不要求先连接 SSH。
 2. 查看 **Build log** 和 **Build artifacts**。colcon 仅选择已检查的包目录和包名，使用 `--merge-install` 和 `--executor sequential`。安装树需要包含每个包的 ament 索引和 `share/<包名>/package.xml`。扩展会排除生成的安装入口脚本和 Python 缓存，拒绝包含构建临时目录的产物。依赖自行编写的环境钩子或固定路径的包需要单独适配。
 3. 选择 **Connect via SSH → Preview Changes → Deploy Files**。检查发布目标、源码、安装树、可执行权限和 SHA-256。`sensors` 的 **Run Project** 从 `ros/lib/telemetry_reader/check_reading` 启动示例。预期输出含 `Decoded telemetry_interfaces.msg.Reading(value=12.5)`，随后进程退出。
-4. 选择 [dashboard](../../examples/ros2/client/jetanvil.yaml)，构建 wheel 并发布到同一台主机的独立目录。此处直接运行源码，部署不会自动安装 wheel。刷新 **Device Explorer** 并在 **ROS 2 client** 核对 `Workspace provider` 的版本。点击 **Run Project**，查看消息所在路径和读数。如果设备安装了 ROS 2 命令行工具，可打开 **Projects → Open Project Shell**，执行 `ros2 pkg prefix telemetry_interfaces` 核对同一条路径。
+4. 选择 [dashboard](../../examples/ros2/client/jetanvil.yaml)，构建 wheel 并发布到同一台主机的独立目录。此处直接运行源码，部署不会自动安装 wheel。刷新 **Compare Projects** 并在 **ROS 2 client** 核对 `Workspace provider` 的版本。点击 **Run Project**，查看消息所在路径和读数。如果设备安装了 ROS 2 命令行工具，可打开 **Projects → Open Project Shell**，执行 `ros2 pkg prefix telemetry_interfaces` 核对同一条路径。
 
 **在 ARM64 设备上生成消息接口。** amd64 上的 ROS 消息生成会产生本机原生库。要直接在设备上编译，请在 `sensors` 原有的 `build` 中增加 `location: target`，保留 `system: colcon`，先连接设备再按[设备构建流程](builds.md#在-arm64-设备上构建)操作。扩展仍在本地检查包图，设备使用所选发行版和可用的私有 colcon 工具构建。产物回传并通过验证后，仍需预览和部署。`dashboard` 可使用这份已发布的 overlay。若使用 Jazzy，两个工程的 `target.rosDistribution` 都要改为 `jazzy`。架构相同也要检查 Python 和系统 ABI、外部库版本及设备权限。
 
@@ -64,7 +64,7 @@ npm run --silent inspect -- --discover examples/ros2/workspace
 
 Runner 在启动前复核工程 UUID、环境、目录、发布 ID、文件摘要和 ament 索引。它按本工程安装树、显式提供方、系统 ROS 的顺序构造 `AMENT_PREFIX_PATH`、`COLCON_PREFIX_PATH`、`CMAKE_PREFIX_PATH`、库和 Python 查找路径。应用、Python 调试、远程终端和后台服务使用同样的规则。无需手动执行 `source setup.bash`。不要在 `runtime.env` 中覆盖这些受管变量。
 
-- **Not verified**。先检查工作区当前 Profile、发行版和 SSH 目标。部署提供方并刷新 **Device Explorer**。如果已发布文件被改动，核对差异并修复后重新验证。
+- **Not verified**。先检查工作区当前 Profile、发行版和 SSH 目标。部署提供方并刷新 **Compare Projects**。如果已发布文件被改动，核对差异并修复后重新验证。
 - **更换接口版本**。预览并部署提供方，刷新后确认新版本，再重启客户端。运行中的会话继续引用原路径。安装服务时固定提供方版本，服务重启仍使用原版本。更换时先停止并更新服务，再启动。服务需要可验证的纯源码或已锁定发布版本。
 - **找不到包或原生库**。检查终端中 `ros2 pkg prefix <包名>` 的结果、目标机上的系统依赖、Python 版本和原生架构。包的特殊启动脚本、DDS 网络与实际外设需另行验收。
 

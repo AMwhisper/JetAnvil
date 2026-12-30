@@ -14,7 +14,7 @@
 
 1. 选择成员，保存工程和工作区文件。核对 **File preview**、**Project build**、工程内构建脚本和工具链。选择 **Build Project** 并确认。导入项目、打开页面和连接 SSH 都不会启动构建。
 2. 在 **Build log** 追踪进度，点 **Open Output** 查看更多日志，或用 **Cancel build** 中止。成功后核对 **Build artifacts** 每个文件的大小和 SHA-256，展开 **Fingerprint** 查看本次构建指纹。
-3. 在 **Connect via SSH** 连接已验证的 Linux 主机，使用 **Preview changes** 核对要上传、复用或移出的文件。选择 **Deploy Files** 并确认目标。重复预览应显示 **Up to date**。选择 **Device Explorer → Remote files → Current release** 可以浏览实际文件。
+3. 在 **Connect via SSH** 连接已验证的 Linux 主机，使用 **Preview changes** 核对要上传、复用或移出的文件。选择 **Deploy Files** 并确认目标。重复预览应显示 **Up to date**。选择 **Compare Projects → Files → Current release** 可以浏览实际文件。
 4. 为另一个成员重复以上步骤。切换 Profile 时，工程和环境各自拥有一份构建结果及部署目录。切回已有构建时仍须重新预览后才能部署。发布新版本不会重启服务或进程。
 
 **仅构建可信项目。** 本地构建使用扩展宿主机账号，设备构建使用 SSH 登录账号。临时源码副本可以避免常见构建过程污染原目录，脚本仍能访问账号可读写的文件和网络。请检查脚本、环境变量和外部依赖。不要把凭据写入工程清单、参数、日志或待发布文件。

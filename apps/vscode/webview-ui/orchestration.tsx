@@ -308,7 +308,7 @@ export function ServiceGroup({
                 aria-pressed={explorer.selected === row.key}
                 disabled={disabled || !!busy}
                 title={"Inspect " + row.name + " · " + row.environment}
-                onClick={() => send({ type: "explorer", action: "select", key: row.key })}
+                onClick={() => send({ type: "explorer", action: "select", key: row.key, section: "service" })}
               >
                 <span className="group-index">{index + 1}</span>
                 <strong>{row.alias ?? row.name}</strong>
@@ -323,7 +323,7 @@ export function ServiceGroup({
         })}
       </ol>
       {order.length > 0 && <WorkspaceReleases explorer={explorer} blocked={blocked} send={send} />}
-      {incomplete && <div className="warning">Refresh Device Explorer to check missing services.</div>}
+      {incomplete && <div className="warning">Refresh Compare Projects to check missing services.</div>}
       {dirty && <div className="warning">Save the project configuration before managing the group.</div>}
       {busy ? (
         <div role="status" className="planned">

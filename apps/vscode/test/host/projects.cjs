@@ -9,6 +9,7 @@ const {
   writeFileSync,
   unlinkSync,
   readlinkSync,
+  symlinkSync,
 } = require("node:fs");
 const { createHash } = require("node:crypto");
 const { dirname, join } = require("node:path");
@@ -251,8 +252,11 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
             edit.delete(new vscode.Range(doc.positionAt(text.length), doc.positionAt(doc.getText().length))),
           ),
         );
+        const refresh = command("refreshDevice");
+        await waitFor(() => state().discovery?.busy === "explorer", "refresh during a source save");
         assert(await doc.save());
-        await waitFor(() => !view().plan, "save invalidates a pending plan");
+        await refresh;
+        await waitFor(() => !view().plan, "save during a refresh invalidates a pending plan");
         assert.equal(doc.getText(), text);
         assert.equal((await preview()).current, true);
         kept("Editing and saving a source file");
@@ -340,6 +344,27 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   const changed = await preview();
   assert.equal(changed.needed.length, 1);
   assert.equal(changed.metadata.git, "no-commits");
+  await command("plan");
+  await waitFor(() => api.isPanelReady(), "Release Review panel");
+  const diff = { type: "projectDiff", revision: state().revision, index: changed.needed[0], path: "ignored" };
+  assert.equal(await command("deviceExplorer", { ...diff, revision: diff.revision - 1 }), undefined);
+  assert.equal(await command("deviceExplorer", diff), true);
+  const comparison = await waitFor(() => {
+    const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+    return input instanceof vscode.TabInputTextDiff && input;
+  }, "pending upload diff");
+  for (const [uri, text] of [
+    [comparison.original, readFileSync(join(upstream.first, sample), "utf8")],
+    [comparison.modified, "two"],
+  ]) {
+    assert.equal(uri.scheme, "jetanvil-release");
+    assert.equal((await vscode.workspace.openTextDocument(uri)).getText(), text);
+  }
+  await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+  assert.deepEqual(view().plan.needed, changed.needed);
+  assert.equal(wire(), count);
+  assert.equal(readlinkSync(upstream.first), previous);
+  checks.push("Native pending upload diff displayed current and local text without consuming approval");
   const editDetails = command("projectDeploy");
   for (let step = 0; step < 3; step++) {
     await new Promise((resolve) => setTimeout(resolve, 400));
@@ -369,7 +394,22 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
     assert.equal(omitted.metadata.dirty, true);
     assert.deepEqual(omitted.removed, [sample]);
     assert.deepEqual(omitted.needed, []);
-    await deploy("first", omitted);
+    // Simulate another client changing current after the review, in the disposable SSH home.
+    const pointer = readlinkSync(upstream.first);
+    unlinkSync(upstream.first);
+    symlinkSync(previous, upstream.first);
+    try {
+      await command("refreshDevice");
+      assert.equal(view().plan, undefined);
+      assert.match(view().error, /release baseline/);
+      assert.equal(await command("projectDeploy"), undefined);
+      assert.equal(readlinkSync(upstream.first), previous);
+    } finally {
+      unlinkSync(upstream.first);
+      symlinkSync(pointer, upstream.first);
+    }
+    checks.push("An external release change invalidated a pending zero-upload review");
+    await deploy("first", await preview());
     assert(!existsSync(join(upstream.first, sample)));
   }
   assert.equal(readlinkSync(upstream.second), second);
@@ -385,6 +425,28 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
       key: firstKey,
       revision: state().revision,
     });
+  const beforeNavigation = wire();
+  const active = state().foundation.alias;
+  const approval = view().plan;
+  const inspect = (section) =>
+    command("deviceExplorer", {
+      type: "explorer",
+      action: "select",
+      section,
+      key: firstKey,
+      revision: state().revision,
+    });
+  assert.equal(await inspect("history"), true);
+  assert.equal(state().deviceSection, "history");
+  const requestId = state().deviceSectionRequest;
+  assert.equal(await inspect("projectDeploy"), undefined);
+  assert.equal(await inspect("files"), true);
+  assert.notEqual(state().deviceSectionRequest, requestId);
+  assert.equal(await inspect("history"), true);
+  assert.equal(state().foundation.alias, active);
+  assert.deepEqual(view().plan, approval);
+  assert.equal(wire(), beforeNavigation);
+  checks.push("Section navigation and unknown intents left deployment approval and target untouched");
   const history = () => member("first").history;
   assert.deepEqual(
     history().releases.map((r) => r.number),

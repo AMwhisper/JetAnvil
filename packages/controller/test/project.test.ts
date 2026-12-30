@@ -84,6 +84,30 @@ it("pins a preview to its source mapping, SSH connection, target and exact revie
   await expect(transport.sync(target, sources, plan, signal)).rejects.toThrow(/Local project files changed/);
 });
 
+it("compares only a pending mapped text file and keeps approval bound to the original preview", async () => {
+  const { root, connection, transport } = await fixture();
+  const first = await transport.preview(target, sources, signal);
+  const compare = (plan: typeof first, index: number) =>
+    ProjectTransport.comparePreview(connection, plan, index, signal);
+  await expect(compare(first, 0)).rejects.toThrow(/current release/);
+  await transport.sync(target, sources, first, signal);
+  writeFileSync(join(root, "data"), "更新\n");
+  const plan = await transport.preview(target, sources, signal);
+  expect(plan.needed).toEqual([0]);
+  await expect(compare(plan, 1)).rejects.toThrow(/pending upload/);
+  await expect(compare(structuredClone(plan), 0)).rejects.toThrow(/Preview/);
+  await expect(compare(plan, 0)).resolves.toEqual({ path: "a.cfg", before: "abc", after: "更新\n" });
+  writeFileSync(join(root, "data"), "changed");
+  await expect(compare(plan, 0)).rejects.toThrow(/changed/);
+  writeFileSync(join(root, "data"), "更新\n");
+  await transport.sync(target, sources, plan, signal);
+  await expect(compare(plan, 0)).rejects.toThrow(/Preview/);
+  for (const input of [Buffer.alloc(256 * 1024 + 1), Buffer.from([0]), Buffer.from([0xff])]) {
+    writeFileSync(join(root, "data"), input);
+    await expect(compare(await transport.preview(target, sources, signal), 0)).rejects.toThrow();
+  }
+});
+
 it("checks approval against the locked remote state and aborts before uploading to a stale release", async () => {
   const { transport, connection } = await fixture(
     begin +

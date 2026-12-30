@@ -99,6 +99,40 @@ it("moves multiple chunks and empty files with the bundled Runner, pinning both 
   expect(readdirSync(local).sort()).toEqual(["copy", "empty", "second", "source"]);
 });
 
+it("reads only verified UTF-8 from the selected current release, up to 256 KiB in memory", async () => {
+  const { connection, dir } = setup();
+  await connection.connect();
+  const local = join(dir, "source");
+  mkdirSync(local);
+  const prefix = "\ufeff示例\n";
+  const text = prefix + "x".repeat(256 * 1024 - Buffer.byteLength(prefix));
+  const files = {
+    "test.txt": text,
+    "empty.txt": "",
+    "large.txt": text + "a",
+    "binary.dat": "abc\0",
+    "broken.txt": Buffer.from([0xc0, 0x80]),
+  };
+  const sources = Object.entries(files).map(([path, bytes]) => {
+    writeFileSync(join(local, path), bytes);
+    return { source: path, path };
+  });
+  const transport = new ProjectTransport(connection, local);
+  const plan = await transport.preview(project, sources, signal);
+  const { previous } = await transport.sync(project, sources, plan, signal);
+  const read = (path: string) =>
+    connection.readCurrentText({ ...target, root: "current", releaseId: previous!, path }, signal);
+  await expect(read("test.txt")).resolves.toBe(text);
+  await expect(read("empty.txt")).resolves.toBe("");
+  await expect(read("large.txt")).rejects.toThrow(/256 KiB/);
+  await expect(read("binary.dat")).rejects.toThrow(/binary/);
+  await expect(read("broken.txt")).rejects.toThrow(/utf-8/i);
+  await expect(connection.readCurrentText({ ...target, root: "current" }, signal)).rejects.toThrow(
+    /busy or changed/,
+  );
+  expect(readdirSync(local).sort()).toEqual(Object.keys(files).sort());
+});
+
 it("rejects unsafe paths and release writes before starting a transfer and still supports older peers", async () => {
   const { connection } = setup(session + "send(request['params'],2)\nsys.stdin.read()");
   await connection.connect();
@@ -134,6 +168,8 @@ it("rejects unsafe paths and release writes before starting a transfer and still
     /read-only/,
   );
   await expect(connection.downloadFile({ ...target, path: "" }, "/tmp/file")).rejects.toThrow(/path/);
+  await expect(connection.readCurrentText(target, signal)).rejects.toThrow(/current release/);
+  await expect(connection.readCurrentText({ ...target, root: "current" }, signal)).rejects.toThrow(/lacks/);
   for (const extra of [{ directory: "/etc" }, { releaseId: "xyz" }, { environment: "?" }, { size: 1 }])
     await expect(connection.listFiles({ ...target, ...extra })).rejects.toThrow(/deploy|path|directory/i);
   await expect(connection.listFiles(target)).rejects.toThrow(/lacks/);
@@ -215,6 +251,23 @@ for line in sys.stdin.buffer:
             result=dict(aborted=True)
     send(result,req["id"])
 `;
+
+it("rejects invalid or cancelled current text reads and keeps the SSH connection usable", async () => {
+  const { connection, dir } = setup(transfer);
+  await connection.connect();
+  const read = (path: string, cancel = signal) =>
+    connection.readCurrentText({ ...target, root: "current", path }, cancel);
+  for (const path of ["wrong-release", "base64", "ack", "token", "digest"])
+    await expect(read(path)).rejects.toThrow(path === "digest" ? /SHA-256 mismatch/ : /remote file response/);
+  await expect(read("test", AbortSignal.abort())).rejects.toThrow(/cancel|abort/i);
+  const cancel = new AbortController();
+  const pending = expect(read("pending", cancel.signal)).rejects.toThrow(/cancel|abort/i);
+  await vi.waitFor(() => expect(existsSync(join(dir, "started"))).toBe(true));
+  cancel.abort();
+  await pending;
+  expect(existsSync(join(dir, "cleaned"))).toBe(true);
+  await expect(read("test")).resolves.toBe("x");
+});
 
 it("discards partial downloads on malformed data, bad SHA-256 and lost commit acknowledgements", async () => {
   const { connection, dir } = setup(transfer);

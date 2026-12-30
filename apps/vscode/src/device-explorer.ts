@@ -197,7 +197,7 @@ export class DeviceExplorer {
         !project.history.view.error
       ) {
         project.history = undefined;
-        observed.error = "The deployment changed during inspection. Refresh Device Explorer.";
+        observed.error = "The deployment changed during inspection. Refresh Compare Projects.";
       }
       if (
         before &&

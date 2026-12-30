@@ -9,9 +9,9 @@
 [示例工作区](../../examples/orchestration/jetanvil.workspace.yaml)包含两个只依赖 Python 标准库的工程。[clock](../../examples/orchestration/clock/clock.py) 在设备本机的 TCP 端口提供 UTC 时间。[reader](../../examples/orchestration/reader/reader.py) 每 10 秒读取一次并写入自己的日志。
 
 1. [安装 VSIX](../../README.md#在-vs-code-里离线试用)，在受信任的 VS Code 窗口打开本仓库，执行 **JetAnvil: Open JetAnvil Workspace** 并选择上述清单。用 **Connect via SSH** 连接 Linux 主机，检查账号能使用 `systemctl --user`。目标机的 `127.0.0.1:18765` 应空闲。如果端口已占用，同步修改两个工程的 `runtime.args` 和工作区中 `clock.health.port`。
-2. 在 **Device Explorer → Workspace orchestration** 查看顺序。选中 `clock`，用 **Open project** 切换到该工程。执行 **Preview changes → Deploy Files**。回到设备页，在 **Background service** 选 **On failure**，确认 **Install service**，让它保持 **Stopped**。
+2. 右键 **Projects** 工作区行，选择 **Workspace Orchestration** 查看顺序。在 **Projects** 选择 `clock` 作为活动目标。执行 **Preview changes → Deploy Files**。回到对照页，在该工程的 **Service** 选 **On failure**，确认 **Install service**，让它保持 **Stopped**。
 3. 对 `reader` 重复发布和安装。上游必须已经安装且与工作区声明一致。首次安装两个服务均不会自动开启自启动。
-4. 点 **Start group**，核对主机、Profile、成员环境、版本和顺序。等到两个服务都为 **Healthy**，点 `reader` 并确认 **View service logs**，应看到 `Clock sample` 及时间。**Refresh logs** 重新读取设备端保存的最近输出。
+4. 回到 **Workspace Orchestration**，点 **Start group**，核对主机、Profile、成员环境、版本和顺序。等到两个服务都为 **Healthy**，点 `reader` 并确认 **View service logs**，应看到 `Clock sample` 及时间。**Refresh logs** 重新读取设备端保存的最近输出。
 5. 点 **Stop group**。先停 `reader` 再停 `clock`。只想停止一个程序时优先停止下游。停止上游可能中断其他已安装的使用者。卸载时也先移除 `reader`，再移除 `clock`，已启用自启动的成员需先禁用。
 
 在工作站离线运行 `npm run --silent inspect -- --workspace examples/orchestration/jetanvil.workspace.yaml`。输出的 `services` 给出补全默认值后的启动顺序，实际启动需要另行确认。
@@ -69,7 +69,7 @@ profiles:
 - **On failure** 会在异常退出后由 systemd 等待 2 秒再尝试启动，每 60 秒最多启动 5 次。每次重启都重新验证同一份发布及依赖。若连续失败达到限制，先排查原因，再显式启动。**Never** 在失败后需要手动启动。
 - 下游退出不会重启上游。上游失效时，选择 **On failure** 的下游重新进入依赖等待，只有上游再次健康才能启动。恢复时间取决于检查间隔、启动耗时和重试限制。长期中断可能耗尽自动恢复次数。
 - **Start group** 使用确定的拓扑顺序，在同一阶段按别名排序，串行处理并跳过健康服务。**Stop group** 使用逆序。组操作中断或中途失败时保留已完成的操作，不自动重放命令或撤销上游启动。检查提示和实际状态再继续。
-- **断线后，设备端继续执行已安装服务的检查和恢复。** 尚未发送的组操作需要重连后继续。连接期间，扩展约每 5 秒查询已知的受监督服务。关闭用户设置 `jetanvil.health.notifications` 后仅在设备页可见时轮询。短暂的状态变化可以从 **Health timeline** 和服务日志中追溯。
+- **断线后，设备端继续执行已安装服务的检查和恢复。** 尚未发送的组操作需要重连后继续。连接期间，扩展约每 5 秒查询已知的受监督服务。关闭用户设置 `jetanvil.health.notifications` 后仅在对照页可见时轮询。短暂的状态变化可以从 **Health timeline** 和服务日志中追溯。
 - **停止服务** 时，编排服务采用 `KillMode=mixed`。systemd 通知监督进程，再由它向应用发送终止信号，避免重复通知。应用有约 8 秒时间保存状态和退出，systemd 的整体停止时限为 10 秒。独立服务保留 P2.25 的配置。参见 [systemd.kill](https://manpages.ubuntu.com/manpages/jammy/en/man5/systemd.kill.5.html)。
 - **开机自启需逐个配置。** 为每个必要成员启用 **Enable autostart**。有依赖的 unit 使用 `After=` 声明启动顺序，不会借机启动未经授权的成员。无人登录时的开机运行还需检查账号的 lingering 设置。参见 [systemd.unit](https://manpages.ubuntu.com/manpages/jammy/en/man5/systemd.unit.5.html) 及[后台服务启动策略](services.md#启动策略)。
 

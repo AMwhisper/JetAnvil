@@ -102,16 +102,30 @@ function render(patch: Partial<ExplorerView> = {}, state: Partial<ViewState> = {
   );
 }
 
+// Render the same route requested by the sidebar or the corresponding detail button.
+function section(name: NonNullable<ViewState["deviceSection"]>) {
+  return (patch: Partial<ExplorerView> = {}, state: Partial<ViewState> = {}) =>
+    render(patch, { deviceSection: name, ...state });
+}
+const logsPage = section("logs");
+const monitorPage = section("monitor");
+const historyPage = section("history");
+const environmentPage = section("environment");
+const filesPage = section("files");
+const portsPage = section("ports");
+const packagesPage = section("packages");
+
 it("keeps the project view and explorer distinct, with a route in either direction", () => {
   const project = render({}, { tab: "plan" });
-  expect(project).toContain("Device Explorer");
+  expect(project).toContain("Compare Projects");
   expect(project).toContain("Open YAML");
   expect(project).not.toContain("Project logs");
   const device = render();
-  expect(device).toContain("Back to project");
+  expect(device).toContain("Release Review");
+  expect(device).toContain("Project status comparison");
   expect(device).not.toContain("Open YAML");
   expect(render({}, { discovery: { devices: [], allowed: false } })).not.toMatch(
-    /Device Explorer|demo-host|Project logs|Show terminal/,
+    /Compare Projects|demo-host|Project logs|Show terminal/,
   );
 });
 
@@ -133,20 +147,22 @@ it("separates the observed host, configured target and deployed release for each
     "Debugging",
     "Running",
     second.releaseId!.slice(0, 12),
-    "Verified aaaaaaaaaaaa",
+
     "Show terminal",
-    "Follow output",
-    "Pin logs",
+
     "Disconnecting ends",
   ])
     expect(html).toContain(label);
+  expect(html).not.toMatch(/Verified aaaaaaaaaaaa|Follow output|Pin logs/);
+  const logs = logsPage();
+  for (const item of ["Verified aaaaaaaaaaaa", "Follow output", "Pin logs"]) expect(logs).toContain(item);
   expect(html).not.toContain(second.app!.sessionId);
   expect(html).not.toContain("different release");
 });
 
 it("displays project events in local time without interpreting timestamps in application output", () => {
   const raw = explorer.events[0]!;
-  const page = render({ output: [raw] });
+  const page = logsPage({ output: [raw] });
   const events = page.split('aria-label="Project events"')[1]!.split("<h4>")[0]!;
   expect(page).toContain("Local time");
   expect(events).toContain('dateTime="2026-04-16T12:05:32.123Z"');
@@ -156,8 +172,11 @@ it("displays project events in local time without interpreting timestamps in app
 });
 
 it("manages the inspected project while preserving the pinned source and its output", () => {
-  const html = render({ selected: second.key, pinned: true, output: ["clock ready"] });
-  const [details, logs] = html.split('<section class="explorer-logs"');
+  const selected = { selected: second.key, pinned: true, output: ["clock ready"] };
+  const details = render(selected);
+  const logs = logsPage(selected);
+  expect(details).toContain("Set Active Target");
+  expect(details).not.toContain("clock ready");
   for (const label of [
     "Python debugger",
     "PID 246",
@@ -181,9 +200,10 @@ it("manages the inspected project while preserving the pinned source and its out
 
 it("never mirrors shell or debugger data, even if given stale output", () => {
   for (const app of [undefined, second.app, { ...first.app!, status: "exited" as const, exitCode: 1 }]) {
-    const html = render({ rows: [{ ...first, app, shell: second.shell }], output: ["private output"] });
+    const patch = { rows: [{ ...first, app, shell: second.shell }], output: ["private output"] };
+    const html = logsPage(patch);
     expect(html).not.toMatch(/private output|Follow output|Application output|Stop following/);
-    expect(html).toContain("Show shell");
+    expect(render(patch)).toContain("Show shell");
   }
 });
 
@@ -204,7 +224,7 @@ it("does not offer control of other connections or deployment of a session-only 
   const hidden = render({ rows: [{ ...first, member: false, active: false }] });
   expect(hidden).toContain("Session only");
   expect(hidden).toContain("Show terminal");
-  expect(hidden).not.toContain("Open project");
+  expect(hidden).not.toContain("Set Active Target");
 });
 
 it("hides stale sessions and observations offline, includes reconnect and login controls", () => {
@@ -243,11 +263,11 @@ const python: EnvironmentView = {
 };
 
 function environment(patch: Partial<EnvironmentView>, state: Partial<ViewState> = {}) {
-  return render({ rows: [{ ...first, dependencies: { ...python, ...patch } }] }, state);
+  return environmentPage({ rows: [{ ...first, dependencies: { ...python, ...patch } }] }, state);
 }
 
 it("shows the inspected project's Python requirements independently of editing and pinned logs", () => {
-  const html = render({
+  const html = environmentPage({
     selected: second.key,
     pinned: true,
     rows: [
@@ -271,12 +291,12 @@ it("shows the inspected project's Python requirements independently of editing a
     expect(html).toContain(text);
   expect(html).not.toMatch(/demo-util==1|downloads from PyPI|[\u4e00-\u9fff]/);
   expect(html).toMatch(/Pinned to.*Clock/);
-  expect(render({ rows: [{ ...first, dependencies: python }], selected: "absent" })).not.toContain(
+  expect(environmentPage({ rows: [{ ...first, dependencies: python }], selected: "absent" })).not.toContain(
     "Check environment",
   );
 });
 
-it("directs the active project to Device Explorer for installation separately from deployment", () => {
+it("directs the active project to Compare Projects for installation separately from deployment", () => {
   const project = render(
     {},
     {
@@ -288,7 +308,7 @@ it("directs the active project to Device Explorer for installation separately fr
       },
     },
   );
-  expect(project).toContain("Manage Python packages in Device Explorer.");
+  expect(project).toContain("Python environment");
   expect(project).not.toMatch(/Install dependencies|Check environment/);
 });
 
@@ -324,7 +344,7 @@ it("distinguishes the inspected venv and installed packages from an expected pat
   }
   const stale: EnvironmentView = { ...python, ...observed, status: "ready" };
   const offline = environment(stale, { ssh: { connected: false, host: "last-host" } });
-  const other = render({ rows: [{ ...first, member: false, active: false, dependencies: stale }] });
+  const other = environmentPage({ rows: [{ ...first, member: false, active: false, dependencies: stale }] });
   for (const page of [offline, other]) {
     expect(page).toContain("Dependency checks");
     expect(page).not.toMatch(
@@ -343,7 +363,7 @@ it("keeps static conflicts, system Python and ROS 2 separate from automatic inst
     ],
   });
   expect(blocked).toContain("2 conflicts");
-  expect(blocked).toContain("Check system and ROS 2 packages separately in Device Explorer.");
+  expect(blocked).toContain("Check system and ROS 2 packages separately in Compare Projects.");
   expect(blocked).toContain("Inspect &lt;unsafe&gt; &amp; retry.");
   const system = environment({ mode: "system" });
   expect(system).toContain("System Python · review only");
@@ -385,10 +405,10 @@ it("labels remote downloads and installation failures, and keeps pending actions
 
 it("escapes application output, events and names, and requires a matching log source", () => {
   const text = "<script>alert('unsafe')</script>";
-  const html = render({ rows: [{ ...first, name: text }], output: [text], events: [text] });
+  const html = logsPage({ rows: [{ ...first, name: text }], output: [text], events: [text] });
   expect(html.match(/&lt;script&gt;/g)?.length).toBeGreaterThanOrEqual(4);
   expect(html).not.toContain("<script>");
-  expect(render({ logKey: "removed", output: ["private"], events: ["private"] })).not.toMatch(
+  expect(logsPage({ logKey: "removed", output: ["private"], events: ["private"] })).not.toMatch(
     /private|Project logs/,
   );
 });
@@ -417,7 +437,7 @@ const monitor: MonitorView = {
 };
 
 it("shows one device monitor for all projects, distinct from the pinned source, even during release checks", () => {
-  const html = render(
+  const html = monitorPage(
     { monitor, selected: second.key, pinned: true },
     { discovery: { allowed: true, devices: [], busy: "explorer" } },
   );
@@ -449,7 +469,8 @@ it("shows one device monitor for all projects, distinct from the pinned source, 
     "Checking project releases",
   ])
     expect(html).toContain(text);
-  expect(html).toMatch(/Pinned to.*Clock.*PID 145/);
+  expect(html).toMatch(/Pinned to.*Clock/);
+  expect(html).not.toContain("PID 145");
   expect(html).toMatch(/aria-expanded="true"/);
   expect(html).toMatch(/<button class="secondary">Pause<\/button>/);
   expect(html).toMatch(/<option value="2" selected="">2 s/);
@@ -458,13 +479,13 @@ it("shows one device monitor for all projects, distinct from the pinned source, 
 
 it("keeps a host's metrics out of disconnected, untrusted, unsupported and project views", () => {
   for (const html of [
-    render(),
-    render({ monitor }, { ssh: { connected: false, host: "former-host" } }),
-    render({ monitor }, { discovery: { allowed: false, devices: [] } }),
-    render({ monitor }, { tab: "plan" }),
+    monitorPage(),
+    monitorPage({ monitor }, { ssh: { connected: false, host: "former-host" } }),
+    monitorPage({ monitor }, { discovery: { allowed: false, devices: [] } }),
+    monitorPage({ monitor }, { tab: "plan" }),
   ])
     expect(html).not.toMatch(/Device monitoring|VDD_IN|Sampling interval/);
-  const empty = render({ monitor, rows: [] });
+  const empty = monitorPage({ monitor, rows: [] });
   expect(empty).toContain("VDD_IN");
   expect(empty).toContain("No projects");
 });
@@ -480,10 +501,10 @@ it("distinguishes warming CPU counters, absent sensors and zero readings", () =>
     temperatureC: null,
     sensor: null,
   });
-  const first = render({ monitor: { ...monitor, samples: [missing] } });
+  const first = monitorPage({ monitor: { ...monitor, samples: [missing] } });
   expect(first).toContain("Warming up");
   expect(first.match(/Unavailable/g)).toHaveLength(4);
-  const live = render({ monitor: { ...monitor, samples: [sample(0), missing] } });
+  const live = monitorPage({ monitor: { ...monitor, samples: [sample(0), missing] } });
   expect(live.match(/Unavailable/g)).toHaveLength(5);
   expect(live).not.toMatch(/Warming up|0\.0%|VDD_IN|gpu-thermal|Tegra|NaN|undefined/);
   expect(live.match(/class="monitor-history"/g)).toHaveLength(2);
@@ -491,10 +512,10 @@ it("distinguishes warming CPU counters, absent sensors and zero readings", () =>
 
 it("uses actual timestamps after cadence changes and leaves gaps at missing readings", () => {
   const samples = [sample(0), sample(5), sample(6, { cpuPercent: null }), sample(7), sample(8)];
-  const html = render({ monitor: { ...monitor, interval: 1, samples } });
+  const html = monitorPage({ monitor: { ...monitor, interval: 1, samples } });
   const cpu = html.split('class="monitor-cpu"')[1]!.split("</svg>")[0]!;
   expect(cpu).toMatch(/M20\.00 [\d.]+h0L70\.00 [\d.]+M90\.00 [\d.]+h0L100\.00 /);
-  const delayed = render({ monitor: { ...monitor, samples: [sample(0), sample(12)] } });
+  const delayed = monitorPage({ monitor: { ...monitor, samples: [sample(0), sample(12)] } });
   expect(delayed).toMatch(/M0\.00 [\d.]+h0M100\.00 /);
 });
 
@@ -505,31 +526,31 @@ it("starts a fresh series when changing power domains, thermal zones or GPU sour
     powerW: 250,
     sensor: "x86_pkg_temp",
   } as const;
-  const html = render({ monitor: { ...monitor, samples: [sample(0), sample(2, pc)] } });
+  const html = monitorPage({ monitor: { ...monitor, samples: [sample(0), sample(2, pc)] } });
   expect(html.match(/class="monitor-history"/g)).toHaveLength(3);
   expect(html).toContain("x86_pkg_temp");
   expect(html).toContain("NVIDIA GPU 0");
   expect(html).not.toMatch(/VDD_IN|Tegra|gpu-thermal/);
-  const later = render({
+  const later = monitorPage({
     monitor: { ...monitor, samples: [sample(0), sample(2, pc), sample(4, { ...pc, powerW: 270 })] },
   });
   expect(later).toContain("Power · 2 readings · Min 250.00 W · Max 270.00 W");
 });
 
 it("keeps monitor lifecycle controls independent of release actions and marks stale values", () => {
-  const connecting = render({ monitor: { ...monitor, status: "connecting", samples: [] } });
+  const connecting = monitorPage({ monitor: { ...monitor, status: "connecting", samples: [] } });
   expect(connecting).toContain("Waiting for the first sample");
   expect(connecting).toContain("Pause");
   expect(connecting).not.toContain("Unavailable");
-  const paused = render({ monitor: { ...monitor, status: "paused" } });
+  const paused = monitorPage({ monitor: { ...monitor, status: "paused" } });
   expect(paused).toContain("Paused");
   expect(paused).toContain("Last sample · " + clock(sample(4).at));
   expect(paused).toContain("Resume");
-  const error = render({ monitor: { ...monitor, status: "error", error: "Failed <bad host>" } });
+  const error = monitorPage({ monitor: { ...monitor, status: "error", error: "Failed <bad host>" } });
   expect(error).toContain("Failed &lt;bad host&gt;");
   expect(error).toContain("Retry");
   expect(error).toContain("Last sample · " + clock(sample(4).at));
-  expect(error).toContain("Show terminal");
+  expect(error).toContain("Show · Clock");
 });
 
 const current = {
@@ -644,7 +665,7 @@ it.each(["resolving", "applying", "restoring"] as const)("allows cancellation wh
 
 it("only requests restart for running Python sessions with a different selection", () => {
   const show = (appLock: string | undefined, shellLock: string, status: "running" | "exited" = "running") =>
-    render({
+    environmentPage({
       selected: second.key,
       pinned: true,
       rows: [
@@ -717,17 +738,17 @@ function historyView(
   row: Partial<ExplorerRow> = {},
   state: Partial<ViewState> = {},
 ) {
-  return render({ rows: [{ ...first, history: { ...releases, ...patch }, ...row }, second] }, state);
+  return historyPage({ rows: [{ ...first, history: { ...releases, ...patch }, ...row }, second] }, state);
 }
 
 it("shows deployment history only for a connected workspace member with a release path", () => {
-  expect(render()).toContain("View history");
+  expect(historyPage()).toContain("View history");
   expect(historyView({ current: null, releases: [], skipped: 0 })).toContain("No releases found.");
   for (const html of [
     historyView({}, { member: false }),
     historyView({}, { directory: undefined }),
     historyView({}, {}, { ssh: { connected: false } }),
-    render({ rows: [{ ...first, history: releases }, second], selected: second.key, pinned: true }),
+    historyPage({ rows: [{ ...first, history: releases }, second], selected: second.key, pinned: true }),
   ])
     expect(html).not.toMatch(/Refresh history|Preview rollback|Restart deployed|eeeeeeeeeeee/);
 });
@@ -740,19 +761,19 @@ it("separates uninstall review from release actions and limits it to the active 
     "Review all environments and project data on this device. Local files stay in place.",
   );
   const absent = { ...first, app: undefined, releaseId: undefined, integrity: "missing" as const };
-  expect(render({ rows: [absent] })).toContain('aria-describedby="project-uninstall-scope">' + action);
+  expect(historyPage({ rows: [absent] })).toContain('aria-describedby="project-uninstall-scope">' + action);
   for (const unavailable of [
-    render({ selected: second.key }),
+    historyPage({ selected: second.key }),
     historyView({}, { member: false }),
     historyView({}, { directory: undefined }),
-    render({}, { discovery: { allowed: false, devices: [] } }),
-    render({}, { ssh: { connected: false } }),
+    historyPage({}, { discovery: { allowed: false, devices: [] } }),
+    historyPage({}, { ssh: { connected: false } }),
   ])
     expect(unavailable).not.toContain(action);
   for (const blocked of [
-    render({}, { dirty: true }),
-    render({}, { loading: true }),
-    render({}, { discovery: { allowed: true, devices: [], busy: "explorer" } }),
+    historyPage({}, { dirty: true }),
+    historyPage({}, { loading: true }),
+    historyPage({}, { discovery: { allowed: true, devices: [], busy: "explorer" } }),
   ])
     expect(blocked).toContain('disabled="">' + action);
 });
@@ -772,9 +793,8 @@ it("distinguishes current, running and local versions and leaves legacy and unnu
     "Date unknown",
     "2 files · 1.0 KiB",
     "Python 3.10.12 · 1 package",
-    "Session Python lock",
     "Local project lock",
-    current.digest,
+    current.digest.slice(0, 12),
     prior.digest,
     "Unlocked Python · View only",
     "Legacy release · View only",
@@ -782,6 +802,10 @@ it("distinguishes current, running and local versions and leaves legacy and unnu
     "saved local runtime settings",
   ])
     expect(html).toContain(label);
+  const session = render({ rows: [{ ...first, app: { ...first.app!, pythonLock: prior.digest } }] });
+  expect(session).toContain("Session Python lock");
+  expect(session).toContain(prior.digest);
+  expect(environment({ versions })).toContain(current.digest);
   const list = html.split('aria-label="Remote releases"')[1]!.split("</ol>")[0]!;
   const [deployed, previous, unlocked, legacy] = list.split("</li>");
   expect(deployed).toMatch(/Current.*aaaaaaaaaaaa.*Restart deployed/);
@@ -806,7 +830,7 @@ it("allows retention management for numbered unlocked deployments without granti
 });
 
 it("offers next-deployment details only on the active project, even before history is loaded", () => {
-  expect(render()).toContain("Set release details…");
+  expect(historyPage()).toContain("Set release details…");
   expect(historyView({}, { active: false })).not.toContain("Set release details…");
   for (const html of [
     historyView({ busy: "history" }),
@@ -884,7 +908,7 @@ it("protects current, stable, in-use and checkpoint releases and disables mutati
     ],
     [historyView({}, { app: { ...first.app!, releaseId: stored.releaseId } }), "In use by the application"],
     [historyView({}, { shell: { ...second.shell!, releaseId: stored.releaseId } }), "In use by the terminal"],
-    [serviceView(stopped), "Pinned by the background service"],
+    [historyView({}, { service: { status: stopped } }), "Pinned by the background service"],
     [historyView({}, { busy: true }), "Another session holds the application lock"],
     [
       historyView({ deleteBlocked: { [stored.releaseId]: "Checkpoint <latest>" } }),
@@ -913,6 +937,7 @@ it("separates local environment readiness from the deployed lock after rollback"
   const html = historyView(
     { current: stored.releaseId },
     { dependencies: { ...python, status: "ready", versions } },
+    { deviceSection: "environment" },
   );
   expect(html).toContain("The deployed release and the local project use different Python locks.");
   expect(html).toContain("Ready for deployment");
@@ -1034,7 +1059,7 @@ function serviceView(
   row: Partial<ExplorerRow> = {},
   state: Partial<ViewState> = {},
 ) {
-  return render(
+  return section("service")(
     {
       rows: [{ ...first, app: undefined, history: releases, service: { status, ...patch }, ...row }, second],
       logKey: second.key,
@@ -1119,7 +1144,7 @@ it("updates only stopped services, retains existing policy, and requires disabli
   expect(serviceView(stopped, {}, { app: first.app })).toContain('disabled="">Start service');
   const inactive = serviceView(stopped, {}, { active: false }, { dirty: true });
   expect(inactive).toContain('class="primary">Start service');
-  expect(inactive).toContain("Open this project to update its service.");
+  expect(inactive).toContain("Set this project as the active target to update its service.");
   expect(inactive).not.toContain("Update service");
   expect(serviceView({ ...installed, state: "activating" })).toContain("Stop service");
   const stopping = serviceView({ ...installed, state: "deactivating" });
@@ -1144,7 +1169,8 @@ it("distinguishes user login from boot and explains the account scope of lingeri
 it("isolates persistent log snapshots from pinned terminal output and hides them without a connection", () => {
   const logs = { lines: ["Hello <service>", "line two"], truncated: true };
   const html = serviceView(installed, { logs });
-  const [panel, pinned] = html.split('<section class="explorer-logs"');
+  const panel = html;
+  const pinned = serviceView(installed, { logs }, {}, { deviceSection: "logs" });
   expect(panel).toContain("Service logs · Recent output only");
   expect(panel).toContain("Hello &lt;service&gt;\nline two");
   expect(panel).toContain("Clear view");
@@ -1201,7 +1227,7 @@ function groupView(
   counter: Partial<ServiceView> = {},
   state: Partial<ViewState> = {},
 ) {
-  return render(
+  return section("group")(
     {
       orchestration: { order: [first.key, second.key], ...group },
       rows: [
@@ -1220,6 +1246,7 @@ function groupView(
 
 it("renders startup order independently of project order and explains readiness gates", () => {
   const html = groupView();
+  const service = groupView({}, {}, { deviceSection: "service" });
   const list = html.split('<ol aria-label="Service startup order">')[1]!.split("</ol>")[0]!;
   expect(list.indexOf("Inspect Clock")).toBeLessThan(list.indexOf("Inspect Counter"));
   expect(list).toContain('aria-pressed="true" title="Inspect Counter');
@@ -1238,20 +1265,23 @@ it("renders startup order independently of project order and explains readiness 
     "Stop runs in reverse order",
     'class="primary">Start group',
     'class="stop">Stop group',
+  ])
+    expect(html).toContain(label);
+  for (const label of [
     "Requires healthy services · clock",
     "Startup deadline 25s",
     "check every 3s",
     "Unhealthy after 2 consecutive failures",
     "No check recorded",
   ])
-    expect(html).toContain(label);
+    expect(service).toContain(label);
   const missing = groupView({ startBlocked: "Install Counter first." }, { status: absent });
   expect(missing).toContain("Install required");
   expect(missing).toContain("Install Counter first.");
   expect(missing).toContain('disabled="">Start group');
   expect(missing).toContain('class="stop">Stop group');
   const absentMember = groupView({ order: [first.key, "another member"] });
-  expect(absentMember).toContain("Refresh Device Explorer to check missing services.");
+  expect(absentMember).toContain("Refresh Compare Projects to check missing services.");
   expect(absentMember).toContain('disabled="">Stop group');
 });
 
@@ -1263,9 +1293,11 @@ it("shows the current group step in either direction and disables conflicting ac
     );
     expect(page).toContain('aria-current="step"');
     expect(page).not.toContain("Previous group result");
-    expect(page).toMatch(/<button [^>]*disabled=""[^>]*>Open project/);
-    for (const action of ["Start group", "Stop group", "Start service", "Refresh service"])
-      expect(page).toContain('disabled="">' + action);
+    const service = groupView({ busy }, {}, { deviceSection: "service" });
+    expect(service).toMatch(/<button [^>]*disabled=""[^>]*>Set Active Target/);
+    for (const action of ["Start group", "Stop group"]) expect(page).toContain('disabled="">' + action);
+    for (const action of ["Start service", "Refresh service"])
+      expect(service).toContain('disabled="">' + action);
   }
   const page = groupView({ error: "Failed <service>", stopBlocked: "Stop individually." });
   expect(page).toContain("Failed &lt;service&gt;");
@@ -1314,9 +1346,14 @@ it("previews planned checks before installation and distinguishes them from the 
   ])
     expect(page).toContain(label);
   expect(page).not.toMatch(/Supervisor PID|Checked \d{2}:\d{2}:\d{2}|Consecutive failures/);
-  const changed = groupView({ startBlocked: "Update Counter." }, { status: runningClock, mismatch: true });
-  expect(changed).toContain("1 of 2 ready");
-  expect(changed).toContain("Update required");
+  const changed = groupView(
+    { startBlocked: "Update Counter." },
+    { status: runningClock, mismatch: true },
+    { deviceSection: "service" },
+  );
+  const group = groupView({ startBlocked: "Update Counter." }, { status: runningClock, mismatch: true });
+  expect(group).toContain("1 of 2 ready");
+  expect(group).toContain("Update required");
   expect(changed).toContain("Stop and update the service");
   expect(changed).toContain("Planned health check</strong><span>TCP");
   expect(changed).toContain("Health check</strong><span>Process");
@@ -1377,7 +1414,14 @@ const alarm: ServiceView = {
 it("shows HTTP response requirements and heartbeat deadlines in planned and installed checks", () => {
   const page = groupView({}, { plan: httpPlan, status: { ...idleCounter, orchestration: httpPlan } });
   expect(page).toContain("HTTP 127.0.0.1:8812");
-  for (const html of [page, serviceView(absent, { plan: httpPlan })]) {
+  for (const html of [
+    groupView(
+      {},
+      { plan: httpPlan, status: { ...idleCounter, orchestration: httpPlan } },
+      { deviceSection: "service" },
+    ),
+    serviceView(absent, { plan: httpPlan }),
+  ]) {
     expect(html).toContain("HTTP GET 127.0.0.1:8812/ready");
     expect(html).toContain("Requires HTTP 200");
     expect(html).toContain("top-level JSON field <code>state</code>");
@@ -1468,8 +1512,10 @@ it("targets the active member's file controls or the shared host ports from the 
   for (const deviceSection of ["files", "ports"] as const) {
     const html = render(tools, { deviceSection, deviceSectionRequest: 4 });
     expect(html).toContain('<details id="device-' + deviceSection + '"');
-    expect(html).toContain("Refresh to load this folder.");
-    expect(html).toContain("No active ports");
+    const shown = deviceSection === "files" ? "Refresh to load this folder." : "No active ports";
+    const hidden = deviceSection === "files" ? "No active ports" : "Refresh to load this folder.";
+    expect(html).toContain(shown);
+    expect(html).not.toContain(hidden);
     expect(html).not.toMatch(/Reading folder|Updating ports|notice.*id="device-/);
   }
 });
@@ -1551,7 +1597,7 @@ it("explains unavailable sidebar tools without exposing stale controls or direct
     "Set a deployment directory",
   );
   expect(render({ rows: [{ ...missing, integrity: undefined }] }, files)).toContain(
-    "Refresh Device Explorer",
+    "Refresh Compare Projects",
   );
   expect(render({}, ports)).toContain("Reconnect via SSH to enable port forwarding.");
   for (const request of [files, ports]) {
@@ -1566,7 +1612,7 @@ it("explains unavailable sidebar tools without exposing stale controls or direct
 });
 
 it("browses the current release read-only, even when deployed files changed", () => {
-  const html = render({ rows: [{ ...first, integrity: "changed" }], files: listing }, { dirty: true });
+  const html = filesPage({ rows: [{ ...first, integrity: "changed" }], files: listing }, { dirty: true });
   for (const label of [
     "Remote files",
     "Current release · 3 items",
@@ -1587,11 +1633,14 @@ it("browses the current release read-only, even when deployed files changed", ()
 
 it("offers first upload in a missing shared root and navigates existing folders", () => {
   const files: RemoteFilesView = { key: second.key, root: "shared", path: "", entries: [], exists: false };
-  const start = render({ files, selected: second.key });
+  const start = filesPage({ files, selected: second.key });
   expect(start).toContain("Your first upload creates the shared folder.");
   expect(start).toContain('class="primary">Upload file');
   expect(start).toContain("Persistent across releases");
-  const opened = render({ files: { ...files, exists: true, path: "data/fixtures" }, selected: second.key });
+  const opened = filesPage({
+    files: { ...files, exists: true, path: "data/fixtures" },
+    selected: second.key,
+  });
   expect(opened).toContain("/srv/edge/counter/shared/data/fixtures");
   expect(opened).toContain('class="secondary">Up');
   expect(opened).toContain("This folder is empty.");
@@ -1600,7 +1649,7 @@ it("offers first upload in a missing shared root and navigates existing folders"
 
 it("isolates listings across workspace members and hides files without a deployed SSH target", () => {
   const files: RemoteFilesView = { ...listing, root: "shared", path: "private" };
-  const switched = render({ files, selected: second.key });
+  const switched = filesPage({ files, selected: second.key });
   expect(switched).toContain("Remote files");
   expect(switched).not.toMatch(/record &lt;|archive.tar|private|Upload file/);
   for (const row of [
@@ -1608,11 +1657,11 @@ it("isolates listings across workspace members and hides files without a deploye
     { ...first, directory: undefined },
     { ...first, member: false },
   ])
-    expect(render({ files, rows: [row] })).not.toMatch(/Remote files|private|archive.tar/);
+    expect(filesPage({ files, rows: [row] })).not.toMatch(/Remote files|private|archive.tar/);
 });
 
 it("shows transfer progress and escaped errors and prevents overlapping file requests", () => {
-  const busy = render(
+  const busy = filesPage(
     {
       files: { ...listing, root: "shared", busy: "upload", progress: { done: 512, total: 2048 } },
     },
@@ -1624,15 +1673,15 @@ it("shows transfer progress and escaped errors and prevents overlapping file req
   expect(busy).toContain('aria-label="File transfer progress"');
   for (const label of ["Upload file", "Download", "Refresh", "Shared files"])
     expect(busy).toContain('disabled="">' + label);
-  const failed = render({ files: { ...listing, error: "File <report> exists." } });
+  const failed = filesPage({ files: { ...listing, error: "File <report> exists." } });
   expect(failed).toContain('role="alert">File &lt;report&gt; exists.');
-  expect(render({ files: { ...listing, message: "File saved." } })).toContain('role="status">File saved.');
+  expect(filesPage({ files: { ...listing, message: "File saved." } })).toContain('role="status">File saved.');
 });
 
 const port = { localPort: 8080, remotePort: 8081, connections: 2 };
 it("shares loopback forwarding across projects and rejects a duplicate local port", () => {
   for (const selected of [first.key, second.key]) {
-    const html = render({ selected, forwarding: { ports: [port] } });
+    const html = portsPage({ selected, forwarding: { ports: [port] } });
     for (const value of [
       "Port forwarding",
       "Local port",
@@ -1647,19 +1696,19 @@ it("shares loopback forwarding across projects and rejects a duplicate local por
     ])
       expect(html).toContain(value);
   }
-  expect(render({ forwarding: { ports: [] } })).toContain('class="primary">Start forwarding');
+  expect(portsPage({ forwarding: { ports: [] } })).toContain('class="primary">Start forwarding');
 });
 
 it("keeps listeners stoppable on channel errors, caps forwards and locks pending changes", () => {
   const ports = [{ ...port, error: "Device <offline>" }];
-  const page = render({ forwarding: { ports, error: "Cannot bind <port>." } });
+  const page = portsPage({ forwarding: { ports, error: "Cannot bind <port>." } });
   expect(page).toContain("Device &lt;offline&gt;");
   expect(page).toContain("Cannot bind &lt;port&gt;.");
   expect(page).toContain('title="Stop forwarding local port 8080">Stop');
-  const busy = render({ forwarding: { ports, busy: true } });
+  const busy = portsPage({ forwarding: { ports, busy: true } });
   expect(busy).toContain("Updating ports…");
   expect(busy).toContain('disabled="">Stop');
-  const full = render({
+  const full = portsPage({
     forwarding: { ports: Array.from({ length: 8 }, (_, i) => ({ ...port, localPort: 8100 + i })) },
   });
   expect(full).toContain("All 8 ports are in use.");
@@ -1668,11 +1717,11 @@ it("keeps listeners stoppable on channel errors, caps forwards and locks pending
 
 it("does not expose file or port snapshots in untrusted or disconnected views", () => {
   for (const state of [{ ssh: { connected: false } }, { discovery: { allowed: false, devices: [] } }]) {
-    expect(render({ files: listing, forwarding: { ports: [port] } }, state)).not.toMatch(
+    expect(portsPage({ files: listing, forwarding: { ports: [port] } }, state)).not.toMatch(
       /Remote files|archive.tar|Port forwarding|127.0.0.1:8080/,
     );
   }
-  expect(render()).not.toContain("Port forwarding");
+  expect(portsPage()).not.toContain("Port forwarding");
 });
 
 const aptPreview: NonNullable<ExplorerView["apt"]> = {
@@ -1695,7 +1744,7 @@ const aptPreview: NonNullable<ExplorerView["apt"]> = {
 };
 
 it("shows a single device APT plan with both owners, indirect pins and build host scope", () => {
-  const html = render({ apt: aptPreview });
+  const html = packagesPage({ apt: aptPreview });
   for (const label of [
     "System packages",
     "Shared across active projects",
@@ -1709,25 +1758,27 @@ it("shows a single device APT plan with both owners, indirect pins and build hos
     "Package scripts can run as root",
   ])
     expect(html).toContain(label);
-  expect(html.match(/>System packages</g)).toHaveLength(1);
+  expect(html.match(/id="device-packages"/g)).toHaveLength(1);
   expect(html).not.toContain(aptPreview.plan!.digest);
-  expect(render({ apt: aptPreview }, { discovery: { allowed: false, devices: [] } })).not.toContain(
+  expect(packagesPage({ apt: aptPreview }, { discovery: { allowed: false, devices: [] } })).not.toContain(
     "System packages",
   );
 });
 
 it("keeps device-wide APT installs out of unavailable, busy and read-only states", () => {
-  const policy = render({ apt: { ...aptPreview, installBlocked: "Require both projects to opt in." } });
+  const policy = packagesPage({ apt: { ...aptPreview, installBlocked: "Require both projects to opt in." } });
   expect(policy).toContain("Require both projects to opt in.");
   expect(policy).not.toContain("Install missing");
-  const blocked = render({
+  const blocked = packagesPage({
     apt: { ...aptPreview, status: "blocked", plan: undefined, error: "Conflicting <versions>" },
   });
   expect(blocked).toContain("Conflicting &lt;versions&gt;");
   expect(blocked).not.toContain("Install missing");
-  expect(render({ apt: aptPreview }, { dirty: true })).toContain('disabled="">Install missing');
-  expect(render({ apt: aptPreview }, { ssh: { connected: false } })).toContain('disabled="">Install missing');
-  const busy = render(
+  expect(packagesPage({ apt: aptPreview }, { dirty: true })).toContain('disabled="">Install missing');
+  expect(packagesPage({ apt: aptPreview }, { ssh: { connected: false } })).toContain(
+    'disabled="">Install missing',
+  );
+  const busy = packagesPage(
     { apt: { ...aptPreview, status: "installing" } },
     { discovery: { busy: "apt", allowed: true, devices: [] } },
   );
@@ -1748,7 +1799,12 @@ it("scopes native launches to the active member and shows paused peers independe
           ...foundation,
           process: { type: "python" },
           explorer: { ...explorer, rows, selected },
-          delivery: { plan: { current } } as FoundationView["delivery"],
+          delivery: {
+            directory: first.directory!,
+            mode: "managed",
+            override: false,
+            plan: { current, previous: first.releaseId!, files: [], needed: [], removed: [] },
+          },
         },
       },
     );
@@ -1812,7 +1868,12 @@ it("offers private debugpy installation only on the verified active Python membe
               { ...second, app: undefined },
             ],
           },
-          delivery: { plan: { current } } as FoundationView["delivery"],
+          delivery: {
+            directory: first.directory!,
+            mode: "managed",
+            override: false,
+            plan: { current, previous: first.releaseId!, files: [], needed: [], removed: [] },
+          },
         },
       },
     );
@@ -1820,5 +1881,53 @@ it("offers private debugpy installation only on the verified active Python membe
   expect(ready).toContain(">Install debugpy</button>");
   expect(ready).toContain('disabled="">Debug in VS Code</button>');
   expect(page(first.key, false)).not.toContain("Install debugpy");
-  expect(page(second.key, true)).not.toContain("Install debugpy");
+  expect(page(second.key, true)).not.toContain(">Install debugpy</button>");
+});
+
+it("renders only the requested detail and keeps the inspected project separate from the target and logs", () => {
+  const rows = [first, { ...second, dependencies: python, history: releases }];
+  const patch = {
+    rows,
+    selected: second.key,
+    pinned: true,
+    output: ["private line"],
+    files: { ...listing, key: second.key },
+  };
+  for (const deviceSection of ["project", "history", "files", "logs", "environment", "service"] as const) {
+    const html = render(patch, { deviceSection });
+    expect(html).toContain("Clock · dev");
+    expect(html).toContain("Counter · dev");
+    expect(html).toContain("Set Active Target");
+    expect(html).toContain("Pinned to");
+    expect(html).not.toMatch(/Open Release Review|Uninstall remote project|>Deploy Files</);
+    for (const [id, text] of Object.entries({
+      project: "PID 246",
+      history: 'id="device-history"',
+      files: "archive.tar",
+      logs: "private line",
+      environment: "Check environment",
+      service: "Background service",
+    }))
+      expect(html.includes(text), id).toBe(id === deviceSection);
+  }
+});
+
+it("never offers a stale native debug launch when the observed release changed", () => {
+  const html = render(
+    {},
+    {
+      foundation: {
+        ...foundation,
+        explorer: { ...explorer, rows: [{ ...first, app: undefined }] },
+        delivery: {
+          mode: "managed",
+          directory: first.directory!,
+          override: false,
+          plan: { current: true, previous: second.releaseId!, files: [], needed: [], removed: [] },
+        },
+        process: { type: "python" },
+      },
+    },
+  );
+  expect(html).toContain('disabled="">Debug in VS Code</button>');
 });

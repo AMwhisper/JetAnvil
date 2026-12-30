@@ -63,7 +63,7 @@ function Session({ session, release }: { session?: ProcessView; release?: string
         )}
       </div>
       {live && release && release !== releaseId && (
-        <div className="warning">This session is using an earlier release.</div>
+        <div className="warning">This session is using a different release.</div>
       )}
       {error && (
         <div className="blocked" role="alert">

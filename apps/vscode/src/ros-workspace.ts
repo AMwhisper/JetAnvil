@@ -101,7 +101,7 @@ export class ProjectRos {
       this.view.blocked =
         "Deploy " +
         this.view.provider +
-        " and refresh Device Explorer to verify its ROS 2 overlay before launch.";
+        " and refresh Compare Projects to verify its ROS 2 overlay before launch.";
       return;
     }
     this.observed = { ...provider, releaseId: row.releaseId };

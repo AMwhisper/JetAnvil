@@ -2,7 +2,7 @@
   "name": "jetanvil",
   "license": "MIT",
   "displayName": "JetAnvil",
-  "description": "Edit local sources, build, deploy and debug Python and C++ on Jetson over SSH. Manage services, health and rollback in Device Explorer.",
+  "description": "Edit local sources, build, deploy and debug Python and C++ on Jetson over SSH. Manage services, health and rollback in Compare Projects.",
   "version": "0.2.41",
   "private": true,
   "publisher": "jetanvil",
@@ -114,9 +114,9 @@
       {
         "category": "JetAnvil",
         "command": "jetanvil.plan",
-        "title": "Open Project Overview or Task Plan",
+        "title": "Open Release Review or Task Plan",
         "icon": "$(open-preview)",
-        "shortTitle": "Project Overview"
+        "shortTitle": "Release Review"
       },
       {
         "category": "JetAnvil",
@@ -586,14 +586,14 @@
       {
         "category": "JetAnvil",
         "command": "jetanvil.deviceExplorer",
-        "title": "Open Device Explorer",
-        "icon": "$(server-environment)",
+        "title": "Compare Projects",
+        "icon": "$(table)",
         "enablement": "isWorkspaceTrusted && jetanvil.projectV2 && !jetanvil.busy"
       },
       {
         "category": "JetAnvil",
         "command": "jetanvil.refreshDeviceExplorer",
-        "title": "Refresh Device Explorer",
+        "title": "Refresh Project Status",
         "icon": "$(refresh)",
         "enablement": "isWorkspaceTrusted && jetanvil.projectV2 && jetanvil.sshConnected && !jetanvil.busy"
       },
@@ -1439,7 +1439,7 @@
           "type": "boolean",
           "scope": "machine",
           "default": true,
-          "description": "Watch known supervised services while connected over SSH and notify on faults and recovery. Turn off to check only while Device Explorer is visible and keep alerts in the panel."
+          "description": "Watch known supervised services while connected over SSH and notify on faults and recovery. Turn off to check only while Compare Projects is visible and keep alerts in the panel."
         },
         "jetanvil.ssh.jumpHosts": {
           "type": "object",

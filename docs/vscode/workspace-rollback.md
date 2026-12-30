@@ -1,6 +1,6 @@
 # P2.32 · 工作区编排与联合回滚
 
-从 0.2.34 起，**Device Explorer → Workspace orchestration** 可以保存一组通过健康检查的发布版本。下次升级后，若两个应用各自运行正常却无法协作，可以一起退回这组版本。检查点只覆盖当前 Profile 的 `services` 成员，其他工程继续独立管理。
+从 0.2.34 起，**Projects → Workspace Orchestration** 可以保存一组通过健康检查的发布版本。下次升级后，若两个应用各自运行正常却无法协作，可以一起退回这组版本。检查点只覆盖当前 Profile 的 `services` 成员，其他工程继续独立管理。
 
 ## 设备条件
 

@@ -1,6 +1,16 @@
 import { DebugpyControls, needsDebugpy } from "./debugpy.tsx";
-import { useLayoutEffect, useRef } from "react";
-import type { ExplorerRow, ExplorerView, ProcessView, ViewMessage, ViewState } from "../src/protocol.ts";
+import { useLayoutEffect, useRef, type RefObject } from "react";
+import type {
+  DeviceSection,
+  ProjectSection,
+  ExplorerRow,
+  ExplorerView,
+  ProcessView,
+  ViewMessage,
+  ViewState,
+} from "../src/protocol.ts";
+import { ProjectComparison, application, projectName, releaseLabel } from "./project-comparison.tsx";
+import { WorkspaceHeader } from "./workspace-header.tsx";
 import { DiscoveryControl } from "./device.tsx";
 import { ServiceAlerts } from "./diagnostics.tsx";
 import { RosInstallation } from "./ros-install.tsx";
@@ -12,8 +22,14 @@ import { LocalTime } from "./local-time.tsx";
 import { DeviceMonitor } from "./monitor.tsx";
 import { UserManager } from "./user-manager.tsx";
 import { ServiceGroup } from "./orchestration.tsx";
-import { deployedLabel, processPhases as phases, serviceBadge, serviceRunning } from "../src/protocol.ts";
-import { active, phaseTone, sessionTitle } from "./project-process.tsx";
+import {
+  deployedLabel,
+  processPhases as phases,
+  serviceRunning,
+  projectSections,
+  deviceSections,
+} from "../src/protocol.ts";
+import { active, sessionTitle } from "./project-process.tsx";
 import { BackgroundService } from "./services.tsx";
 import { RemoteFiles } from "./remote-files.tsx";
 import { ReleaseHistory } from "./release-history.tsx";
@@ -22,91 +38,15 @@ import { Chevron, fileSize } from "./ui.tsx";
 type Send = (message: ViewMessage) => void;
 type PanelProps = { disabled: boolean; send: Send };
 
-function application(row: ExplorerRow) {
-  const { app } = row;
-  const service = serviceBadge(row);
-  if (service) return service;
-  if (row.busy && !active(app)) return { tone: "warning", label: "In use elsewhere" };
-  if (!app)
-    return row.busy === false ? { tone: "muted", label: "Idle" } : { tone: "muted", label: "Unknown" };
-  const label =
-    app.status === "running" && app.mode === "debug"
-      ? app.paused
-        ? "Paused"
-        : "Debugging"
-      : phases[app.status];
-  return { tone: phaseTone(app), label };
-}
-
 function Status({ row }: { row: ExplorerRow }) {
   const { tone, label } = application(row);
   return <span className={"status " + tone}>{label}</span>;
 }
 
-function projectName(row: ExplorerRow) {
-  return row.alias && row.alias.toLowerCase() !== row.name.toLowerCase()
-    ? row.name + " · " + row.alias
-    : row.name;
-}
-
-function releaseLabel(row: ExplorerRow) {
-  if (row.error) return "Check failed";
-  if (row.integrity === "missing") return "Not deployed";
-  if (!row.releaseId) return "Not checked";
-  return deployedLabel(row, row.releaseId);
-}
-
-function ProjectList({
-  explorer,
-  connected,
-  disabled,
-  send,
-}: PanelProps & {
-  explorer: ExplorerView;
-  connected: boolean;
-}) {
-  return (
-    <aside className="explorer-list" aria-label="Workspace projects">
-      <div className="row explorer-caption">
-        Projects <span>{explorer.rows.length}</span>
-      </div>
-      {explorer.rows.map((row) => (
-        <button
-          key={row.key}
-          disabled={disabled}
-          aria-pressed={row.key === explorer.selected}
-          title={projectName(row) + " · " + row.environment + " · " + row.projectId}
-          onClick={() => send({ type: "explorer", action: "select", key: row.key })}
-        >
-          <strong>{projectName(row)}</strong>
-          <span className="muted">
-            {row.environment}
-            {row.active ? " · Target" : !row.member && " · Session only"}
-            {connected &&
-              active(row.app) &&
-              row.member &&
-              row.service?.status?.revision &&
-              " · Service installed"}
-            {connected && active(row.shell) && " · Shell"}
-          </span>
-          {connected && (
-            <span className="row explorer-list-state">
-              <Status row={row} />
-              <code className={row.error ? "failed" : row.integrity === "changed" ? "warning" : "muted"}>
-                {releaseLabel(row)}
-              </code>
-            </span>
-          )}
-        </button>
-      ))}
-    </aside>
-  );
-}
-
 function Session({ session, row, disabled, send }: PanelProps & { session: ProcessView; row: ExplorerRow }) {
   const shell = session.mode === "shell";
   const name = sessionTitle(session);
-  const canAct = !disabled && session.status === "running";
+  const canAct = !disabled && session.status === "running" && !!session.sessionId;
   return (
     <div className="explorer-session">
       <div className="row">
@@ -177,7 +117,7 @@ function Session({ session, row, disabled, send }: PanelProps & { session: Proce
 function Deployment({
   row,
   rows,
-  files,
+  section,
   connected,
   state,
   disabled,
@@ -185,154 +125,210 @@ function Deployment({
 }: PanelProps & {
   row: ExplorerRow;
   rows: ExplorerRow[];
-  files?: ExplorerView["files"];
+  section: ProjectSection;
   connected: boolean;
   state: ViewState;
 }) {
   const process = state.foundation?.process;
-  const waiting = state.dirty || !state.foundation?.delivery?.plan?.current || row.integrity !== "verified";
+  const files = state.foundation?.explorer?.files;
+  const plan = state.foundation?.delivery?.plan;
+  const waiting =
+    state.dirty ||
+    !plan?.current ||
+    row.integrity !== "verified" ||
+    (!!plan.previous && plan.previous !== row.releaseId);
   const directory = row.directory && (row.directory.startsWith("/") ? "" : "~/") + row.directory;
   return (
     <section className="explorer-deployment" aria-label="Selected project" id="device-project" tabIndex={-1}>
       <div className="row">
         <div className="controls">
-          <h2>{projectName(row)}</h2>
-          <span className="badge planned">{row.environment}</span>
+          <h2>
+            <span className="muted">Inspecting</span> {projectName(row)} · {row.environment}
+          </h2>
           {connected && <Status row={row} />}
         </div>
-        {row.member && (
+        <div className="controls">
+          {row.member && !row.active && (
+            <button
+              className="secondary"
+              disabled={disabled}
+              title={"Use " + projectName(row) + " · " + row.environment + " for build, deploy and run"}
+              onClick={() => send({ type: "explorer", action: "project", key: row.key })}
+            >
+              Set Active Target
+            </button>
+          )}
+          {row.member && row.active && (
+            <button
+              className="link"
+              disabled={disabled}
+              onClick={() => send({ type: "explorer", action: "project", key: row.key })}
+            >
+              Open Release Review
+            </button>
+          )}
           <button
-            className="secondary"
-            disabled={disabled}
-            title={
-              row.active
-                ? "Open the active project overview"
-                : "Set this project and environment as the active target"
-            }
-            onClick={() => send({ type: "explorer", action: "project", key: row.key })}
+            className="link"
+            onClick={() => {
+              const rows = document.querySelectorAll<HTMLButtonElement>("[data-project-key]");
+              const button = Array.from(rows).find((el) => el.dataset.projectKey === row.key);
+              (button ?? document.querySelector<HTMLInputElement>(".project-comparison input"))?.focus();
+            }}
           >
-            Open project
+            Back to table
           </button>
-        )}
+        </div>
       </div>
-      {!row.member && <p className="muted">This session belongs to another environment or profile.</p>}
-      {connected && (
+      {!row.member && (
+        <p className="muted">
+          Session only · Switch back to this environment or profile to start a new session.
+        </p>
+      )}
+      <nav aria-label="Project details">
+        {projectSections.map((id) => {
+          if (id === "uninstall") return null;
+          if (id === "environment" && !row.dependencies) return null;
+          if (!row.member && id !== "project" && id !== "logs") return null;
+          return (
+            <button
+              key={id}
+              disabled={disabled}
+              aria-current={section === id ? "page" : undefined}
+              onClick={() => send({ type: "explorer", action: "select", key: row.key, section: id })}
+            >
+              {detailTitles[id]}
+            </button>
+          );
+        })}
+      </nav>
+      {section === "project" && (
         <>
-          <dl className="explorer-fields">
-            <div>
-              <dt>Deployed release</dt>
-              <dd>
-                <code>{releaseLabel(row)}</code>
-              </dd>
-            </div>
-            <div>
-              <dt>Integrity</dt>
-              <dd className={row.error ? "failed" : row.integrity === "verified" ? "succeeded" : "warning"}>
-                {row.error
-                  ? "Unavailable"
-                  : row.integrity === "verified"
-                    ? "Verified"
-                    : row.integrity === "changed"
-                      ? "Changed"
-                      : "—"}
-              </dd>
-            </div>
-            <div>
-              <dt>Manifest</dt>
-              <dd>
-                {row.releaseId && row.files !== undefined && row.bytes !== undefined
-                  ? row.files + (row.files === 1 ? " file" : " files") + " · " + fileSize(row.bytes)
-                  : "—"}
-              </dd>
-            </div>
-            <div>
-              <dt>Last checked</dt>
-              <dd>{row.checkedAt ? <LocalTime value={row.checkedAt} format="clock" /> : "—"}</dd>
-            </div>
-          </dl>
-          {row.active &&
-            row.member &&
-            process &&
-            !active(row.app) &&
-            !serviceRunning(row.service?.status) && (
-              <>
-                <div className="controls">
-                  <button
-                    className="secondary"
-                    disabled={
-                      disabled ||
-                      row.busy ||
-                      waiting ||
-                      !!process.nativeBlocked ||
-                      needsDebugpy(process.debugpy)
-                    }
-                    onClick={() => send({ type: "explorer", action: "native", key: row.key })}
-                  >
-                    Debug in VS Code
-                  </button>
-                  <span className="muted">
-                    {waiting
-                      ? "Open project and preview changes before debugging."
-                      : (process.nativeBlocked ??
-                        (process.type === "python" ? "Python · debugpy" : "C++ · LLDB"))}
-                  </span>
+          {connected && (
+            <>
+              {row.app && <Session row={row} session={row.app} disabled={disabled} send={send} />}
+              {row.shell && <Session row={row} session={row.shell} disabled={disabled} send={send} />}
+              <dl className="explorer-fields">
+                <div>
+                  <dt>Deployed release</dt>
+                  <dd>
+                    <code>{releaseLabel(row)}</code>
+                  </dd>
                 </div>
-                {!waiting && (
-                  <DebugpyControls
-                    view={process.debugpy}
-                    disabled={disabled || row.busy || !!process.nativeBlocked}
-                    request={(action) => send({ type: "explorer", action, key: row.key })}
-                  />
+                <div>
+                  <dt>Integrity</dt>
+                  <dd
+                    className={row.error ? "failed" : row.integrity === "verified" ? "succeeded" : "warning"}
+                  >
+                    {row.error
+                      ? "Unavailable"
+                      : row.integrity === "verified"
+                        ? "Verified"
+                        : row.integrity === "changed"
+                          ? "Changed"
+                          : "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Manifest</dt>
+                  <dd>
+                    {row.releaseId && row.files !== undefined && row.bytes !== undefined
+                      ? row.files + (row.files === 1 ? " file" : " files") + " · " + fileSize(row.bytes)
+                      : "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Last checked</dt>
+                  <dd>{row.checkedAt ? <LocalTime value={row.checkedAt} format="clock" /> : "—"}</dd>
+                </div>
+              </dl>
+              {row.active &&
+                row.member &&
+                process &&
+                !active(row.app) &&
+                !serviceRunning(row.service?.status) && (
+                  <>
+                    <div className="controls">
+                      <button
+                        className="secondary"
+                        disabled={
+                          disabled ||
+                          row.busy ||
+                          waiting ||
+                          !!process.nativeBlocked ||
+                          needsDebugpy(process.debugpy)
+                        }
+                        onClick={() => send({ type: "explorer", action: "native", key: row.key })}
+                      >
+                        Debug in VS Code
+                      </button>
+                      <span className="muted">
+                        {waiting
+                          ? "Preview changes in Release Review before debugging."
+                          : (process.nativeBlocked ??
+                            (process.type === "python" ? "Python · debugpy" : "C++ · LLDB"))}
+                      </span>
+                    </div>
+                    {!waiting && (
+                      <DebugpyControls
+                        view={process.debugpy}
+                        disabled={disabled || row.busy || !!process.nativeBlocked}
+                        request={(action) => send({ type: "explorer", action, key: row.key })}
+                      />
+                    )}
+                  </>
                 )}
-              </>
-            )}
-          {row.error && (
-            <div className="blocked" role="alert">
-              {row.error}
+              {row.error && (
+                <div className="blocked" role="alert">
+                  {row.error}
+                </div>
+              )}
+              {row.integrity === "changed" && (
+                <p className="warning">
+                  The remote files differ from the release manifest. Review changes before launching.
+                </p>
+              )}
+              {row.busy && !active(row.app) && !serviceRunning(row.service?.status) && (
+                <p className="warning">
+                  Another session holds this application lock. Manage it from its original connection.
+                </p>
+              )}
+              {row.member &&
+                !row.app &&
+                !row.shell &&
+                !row.busy &&
+                !row.error &&
+                !row.service?.status?.revision && (
+                  <p className="muted">
+                    Use Release Review on the active target to preview changes, deploy files or launch a
+                    session.
+                  </p>
+                )}
+            </>
+          )}
+          {directory && (
+            <div className="explorer-path">
+              <span className="muted">Release path</span> <code>{directory}/current</code>
             </div>
           )}
-          {row.integrity === "changed" && (
-            <p className="warning">
-              The remote files differ from the release manifest. Review changes before launching.
-            </p>
-          )}
-          {row.busy && !active(row.app) && !serviceRunning(row.service?.status) && (
-            <p className="warning">
-              Another session holds this application lock. Manage it from its original connection.
-            </p>
-          )}
-          {row.member &&
-            !row.app &&
-            !row.shell &&
-            !row.busy &&
-            !row.error &&
-            !row.service?.status?.revision && (
-              <p className="muted">Open the project to preview changes, deploy files or launch a session.</p>
+          <details>
+            <summary>
+              <Chevron /> Project and release IDs
+            </summary>
+            <div>
+              Project ID <code>{row.projectId}</code>
+            </div>
+            {connected && row.releaseId && (
+              <div>
+                Release ID <code>{row.releaseId}</code>
+              </div>
             )}
+          </details>
+          {row.target && <div className="explorer-target muted">Configured target · {row.target}</div>}
         </>
       )}
-      {directory && (
-        <div className="explorer-path">
-          <span className="muted">Release path</span> <code>{directory}/current</code>
-        </div>
-      )}
-      <details>
-        <summary>
-          <Chevron /> Project and release IDs
-        </summary>
-        <div>
-          Project ID <code>{row.projectId}</code>
-        </div>
-        {connected && row.releaseId && (
-          <div>
-            Release ID <code>{row.releaseId}</code>
-          </div>
-        )}
-      </details>
-      {row.target && <div className="explorer-target muted">Configured target · {row.target}</div>}
       {connected && row.member && directory && (
         <>
-          {row.releaseId && (
+          {section === "files" && row.releaseId && (
             <RemoteFiles
               key={row.releaseId}
               projectKey={row.key}
@@ -342,34 +338,42 @@ function Deployment({
               send={send}
             />
           )}
-          <BackgroundService row={row} rows={rows} disabled={disabled} dirty={state.dirty} send={send} />
-          <ReleaseHistory row={row} disabled={disabled} dirty={state.dirty} send={send} />
+          {section === "service" && (
+            <BackgroundService row={row} rows={rows} disabled={disabled} dirty={state.dirty} send={send} />
+          )}
+          {section === "history" && (
+            <ReleaseHistory row={row} disabled={disabled} dirty={state.dirty} send={send} />
+          )}
         </>
       )}
-      <PythonEnvironment row={row} state={state} connected={connected} send={send} />
-      {connected && row.app && <Session row={row} session={row.app} disabled={disabled} send={send} />}
-      {connected && row.shell && <Session row={row} session={row.shell} disabled={disabled} send={send} />}
-      {connected && row.active && row.member && directory && (
-        <div
-          className="row project-uninstall"
-          role="group"
-          aria-labelledby="project-uninstall-scope"
-          id="device-uninstall"
-          tabIndex={-1}
-        >
-          <span id="project-uninstall-scope" className="muted">
-            Review all environments and project data on this device. Local files stay in place.
-          </span>
-          <button
-            className="stop"
-            aria-describedby="project-uninstall-scope"
-            disabled={disabled || state.dirty}
-            onClick={() => send({ type: "projectUninstall", key: row.key })}
-          >
-            Uninstall remote project…
-          </button>
-        </div>
+      {section === "environment" && (
+        <PythonEnvironment row={row} state={state} connected={connected} send={send} />
       )}
+      {connected &&
+        row.active &&
+        row.member &&
+        directory &&
+        (section === "uninstall" || section === "history") && (
+          <div
+            className="row project-uninstall"
+            role="group"
+            aria-labelledby="project-uninstall-scope"
+            id="device-uninstall"
+            tabIndex={-1}
+          >
+            <span id="project-uninstall-scope" className="muted">
+              Review all environments and project data on this device. Local files stay in place.
+            </span>
+            <button
+              className="stop"
+              aria-describedby="project-uninstall-scope"
+              disabled={disabled || state.dirty}
+              onClick={() => send({ type: "projectUninstall", key: row.key })}
+            >
+              Uninstall remote project…
+            </button>
+          </div>
+        )}
     </section>
   );
 }
@@ -418,7 +422,7 @@ function Logs({
   send,
 }: PanelProps & { explorer: ExplorerView; source: ExplorerRow }) {
   const { events, output, pinned } = explorer;
-  const canFollow = source.app?.status === "running" && source.app.mode === "run";
+  const canFollow = source.app?.status === "running" && source.app.mode === "run" && !!source.app.sessionId;
   const following = canFollow && !!output;
   return (
     <section className="explorer-logs" aria-label="Project logs" id="device-logs" tabIndex={-1}>
@@ -508,9 +512,9 @@ function sectionHint(
   if (section === "ports")
     return explorer.forwarding ? undefined : "Reconnect via SSH to enable port forwarding.";
   if (section === "monitor")
-    return explorer.monitor ? undefined : "Refresh Device Explorer to check monitoring.";
+    return explorer.monitor ? undefined : "Refresh Compare Projects to check monitoring.";
   if (section === "manager")
-    return explorer.userManager ? undefined : "Refresh Device Explorer to check the SSH user session.";
+    return explorer.userManager ? undefined : "Refresh Compare Projects to check the SSH user session.";
   if (section === "group")
     return explorer.orchestration ? undefined : "Select a workspace profile with a service group.";
   if (section === "ros") return explorer.rosInstall ? undefined : "No ROS 2 installation for this target.";
@@ -529,17 +533,110 @@ function sectionHint(
   if (!selected.releaseId)
     return selected.integrity === "missing"
       ? "Deploy this project before browsing remote files."
-      : "Refresh Device Explorer to check the deployed release before browsing remote files.";
+      : "Refresh Compare Projects to check the deployed release before browsing remote files.";
+}
+
+const detailTitles = {
+  project: "Session",
+  history: "Releases",
+  environment: "Environment",
+  files: "Files",
+  logs: "Logs",
+  service: "Service",
+  uninstall: "Uninstall",
+};
+const deviceTitles = {
+  monitor: "Monitoring",
+  jetpack: "JetPack compatibility",
+  packages: "System packages",
+  ros: "ROS 2",
+  ports: "Forwarded ports",
+  manager: "SSH user session",
+  group: "Workspace orchestration",
+};
+
+function DeviceResource({
+  section,
+  explorer,
+  state,
+  disabled,
+  send,
+}: PanelProps & {
+  section: DeviceSection;
+  explorer: ExplorerView;
+  state: ViewState;
+}) {
+  const { ssh, dirty } = state;
+  const connected = !!(ssh?.connected && ssh.host);
+  switch (section) {
+    case "monitor":
+      return (
+        explorer.monitor && (
+          <DeviceMonitor
+            key={ssh?.host}
+            monitor={explorer.monitor}
+            send={send}
+            revealRequest={state.deviceSectionRequest}
+          />
+        )
+      );
+    case "jetpack":
+      return (
+        explorer.jetpack && (
+          <JetPackCompatibility
+            report={explorer.jetpack}
+            connected={connected}
+            disabled={disabled || dirty}
+            send={send}
+          />
+        )
+      );
+    case "packages":
+      return (
+        explorer.apt && (
+          <SystemPackages apt={explorer.apt} connected={connected} disabled={disabled || dirty} send={send} />
+        )
+      );
+    case "ros":
+      return (
+        explorer.rosInstall && (
+          <RosInstallation
+            view={explorer.rosInstall}
+            disabled={disabled || dirty}
+            busy={state.discovery?.busy === "rosInstall"}
+            send={send}
+          />
+        )
+      );
+    case "ports":
+      return (
+        explorer.forwarding && (
+          <PortForwarding key={ssh?.host} forwarding={explorer.forwarding} disabled={disabled} send={send} />
+        )
+      );
+    case "manager":
+      return (
+        explorer.userManager && <UserManager manager={explorer.userManager} disabled={disabled} send={send} />
+      );
+    case "group":
+      return <ServiceGroup explorer={explorer} disabled={disabled} dirty={dirty} send={send} />;
+  }
 }
 
 export function DeviceExplorer({
   state,
   explorer,
   send,
+  filter,
+  onFilter,
+  scrollPosition,
 }: {
   state: ViewState;
   explorer: ExplorerView;
   send: Send;
+  filter: string;
+  onFilter: (filter: string) => void;
+  scrollPosition: RefObject<number>;
 }) {
   const { ssh, discovery, foundation, deviceSection, deviceSectionRequest } = state;
   const connected = !!(ssh?.connected && ssh.host);
@@ -552,90 +649,169 @@ export function DeviceExplorer({
   ).length;
   const shells = explorer.rows.filter((row) => row.shell?.status === "running").length;
   const error = ssh?.error ?? explorer.error ?? discovery?.error ?? state.error;
+  const resource = deviceSections.find((s) => s === deviceSection);
+  const section = projectSections.find((s) => s === deviceSection) ?? "project";
   const hint = sectionHint(deviceSection, connected, selected, explorer);
+  const tools = deviceSections.filter((id) => !sectionHint(id, connected, selected, explorer));
   useLayoutEffect(() => {
-    if (!deviceSection) return;
-    const section = document.getElementById("device-" + deviceSection);
-    // Reveal the panel itself, not its first nested disclosure or a destructive action.
-    const disclosure = section instanceof HTMLDetailsElement;
-    if (disclosure) section.open = true;
-    const target = disclosure ? section.querySelector("summary") : section;
+    if (!deviceSection) window.scrollTo({ top: scrollPosition.current });
+    return () => {
+      scrollPosition.current = window.scrollY;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!deviceSection || deviceSectionRequest === undefined) return;
+    if (deviceSection === "service" && document.activeElement?.id === "service-diagnostics") return;
+    const panel = document.getElementById("device-" + deviceSection);
+    const disclosure = panel instanceof HTMLDetailsElement;
+    if (disclosure) panel.open = true;
+    // A request can reveal the controls, never invoke a file request or a write.
+    const target = disclosure ? panel.querySelector("summary") : panel;
     target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: disclosure ? "center" : "start" });
-    // Use the sidebar request, not the view revision. Refreshes should leave focus alone.
-  }, [deviceSection, deviceSectionRequest]);
+    (target?.querySelector(":scope > .row") ?? target)?.scrollIntoView({ block: "nearest" });
+    // Refreshes, service polls and live samples should leave keyboard focus alone.
+  }, [deviceSectionRequest]);
+
   return (
     <main className="explorer">
-      <header>
-        <div className="row">
-          <div className="breadcrumb">
-            <button
-              className="link"
-              disabled={disabled}
-              onClick={() => send({ type: "explorer", action: "back" })}
-            >
-              <svg className="brand" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M1 6h9V4h13v6h-4a5 5 0 0 0-5 5v.5l5 2.5v2H5v-2l5-2.5V14H9C5 14 2 11 1 6Z" />
-              </svg>
-              Back to project
-            </button>
-            <span>/</span>
-            <span>
-              {state.project} · {state.environment}
-            </span>
-          </div>
-          <div className="controls muted">
-            {foundation?.workspace}
-            {foundation?.profile && " · " + foundation.profile}
-          </div>
-        </div>
-        <div className="row explorer-title">
-          <h1>Device Explorer</h1>
-          <div className="controls">
-            {discovery?.busy ? (
-              <DiscoveryControl state={state} send={send} />
-            ) : connected ? (
-              <>
+      <WorkspaceHeader state={state} view={foundation!} send={send}>
+        <div className="controls">
+          {discovery?.busy ? (
+            <DiscoveryControl state={state} send={send} />
+          ) : connected ? (
+            <>
+              <button
+                className="secondary"
+                disabled={disabled}
+                title="End interactive sessions and disconnect from the device"
+                onClick={() => send({ type: "sshDisconnect" })}
+              >
+                Disconnect
+              </button>
+              <button
+                className="primary"
+                disabled={disabled}
+                onClick={() => send({ type: "explorer", action: "refresh" })}
+              >
+                Refresh
+              </button>
+            </>
+          ) : (
+            <>
+              {ssh?.host && (
                 <button
                   className="secondary"
                   disabled={disabled}
-                  title="End interactive sessions and disconnect from the device"
-                  onClick={() => send({ type: "sshDisconnect" })}
+                  onClick={() => send({ type: "sshReconnect" })}
                 >
-                  Disconnect
+                  Reconnect
                 </button>
+              )}
+              <button className="primary" disabled={disabled} onClick={() => send({ type: "sshConnect" })}>
+                Connect via SSH
+              </button>
+            </>
+          )}
+        </div>
+      </WorkspaceHeader>
+      {error && (
+        <div className="notice blocked" role="alert">
+          {error}
+        </div>
+      )}
+      <div className="box explorer-view">
+        {(connected || tools.length > 0) && (
+          <div className="row explorer-host">
+            <div className="controls muted">
+              {connected && (
+                <>
+                  <span>
+                    {sessions} running {sessions === 1 ? "application" : "applications"}
+                  </span>
+                  <span>
+                    {shells} open {shells === 1 ? "shell" : "shells"}
+                  </span>
+                  {services > 0 && (
+                    <span>
+                      {services} running {services === 1 ? "service" : "services"}
+                    </span>
+                  )}
+                </>
+              )}
+              {connected && explorer.pinned && source && section !== "logs" && (
                 <button
-                  className="primary discover"
+                  className="link"
                   disabled={disabled}
-                  onClick={() => send({ type: "explorer", action: "refresh" })}
+                  onClick={() =>
+                    send({ type: "explorer", action: "select", key: explorer.selected, section: "logs" })
+                  }
                 >
-                  <svg aria-hidden="true" viewBox="0 0 16 16">
-                    <path d="M14 2v4h-4M14 6a6 6 0 1 0 0 4" />
-                  </svg>
-                  Refresh
+                  Logs · Pinned to {projectName(source)} · {source.environment}
                 </button>
-              </>
-            ) : (
-              <>
-                {ssh?.host && (
-                  <button
-                    className="secondary"
-                    disabled={disabled}
-                    onClick={() => send({ type: "sshReconnect" })}
-                  >
-                    Reconnect
-                  </button>
-                )}
-                <button className="primary" disabled={disabled} onClick={() => send({ type: "sshConnect" })}>
-                  Connect via SSH
-                </button>
-              </>
+              )}
+            </div>
+            {tools.length > 0 && (
+              <label>
+                Device{" "}
+                <select
+                  disabled={disabled}
+                  value={resource ?? ""}
+                  onChange={(event) => {
+                    const section = deviceSections.find((s) => s === event.currentTarget.value);
+                    if (section) send({ type: "explorer", action: "open", section });
+                    else if (selected)
+                      send({ type: "explorer", action: "select", key: selected.key, section: "project" });
+                  }}
+                >
+                  <option value="">Project details</option>
+                  {tools.map((id) => (
+                    <option key={id} value={id}>
+                      {deviceTitles[id]}
+                    </option>
+                  ))}
+                </select>
+              </label>
             )}
           </div>
-        </div>
-        {error && (
-          <div className="notice blocked" role="alert">
-            {error}
+        )}
+        {connected && <ServiceAlerts explorer={explorer} disabled={disabled} send={send} />}
+        <ProjectComparison
+          state={state}
+          explorer={explorer}
+          disabled={disabled}
+          send={send}
+          filter={filter}
+          onFilter={onFilter}
+        />
+        {resource ? (
+          !hint && (
+            <DeviceResource
+              section={resource}
+              explorer={explorer}
+              state={state}
+              disabled={disabled}
+              send={send}
+            />
+          )
+        ) : (
+          <div className="explorer-inspector">
+            {selected ? (
+              <Deployment
+                key={selected.key}
+                row={selected}
+                rows={explorer.rows}
+                section={section}
+                connected={connected}
+                state={state}
+                disabled={disabled}
+                send={send}
+              />
+            ) : (
+              explorer.rows.length > 0 && !hint && <p className="muted">Select a project to inspect.</p>
+            )}
+            {section === "logs" && connected && source && (
+              <Logs key={source.key} explorer={explorer} source={source} disabled={disabled} send={send} />
+            )}
           </div>
         )}
         {hint && (
@@ -643,129 +819,12 @@ export function DeviceExplorer({
             {hint}
           </div>
         )}
-      </header>
-      <div className="box explorer-view">
-        <div className="explorer-host">
-          <div className="row">
-            <div className="controls">
-              <svg aria-hidden="true" viewBox="0 0 16 16">
-                <rect x="3" y="3" width="10" height="10" rx="1" />
-                <path d="M6 1v2m4-2v2m-4 10v2m4-2v2M1 6h2m-2 4h2m10-4h2m-2 4h2M6 6h4v4H6Z" />
-              </svg>
-              <strong>{connected ? ssh.host : "No SSH connection"}</strong>
-              {connected && explorer.architecture && <code>{explorer.architecture}</code>}
-              <span className={"status " + (connected ? "succeeded" : "muted")}>
-                {connected ? "Connected" : "Offline"}
-              </span>
-            </div>
-            {foundation?.device && <span className="muted">Logical target · {foundation.device}</span>}
-          </div>
-          {connected ? (
-            <div className="controls muted">
-              <span>
-                {sessions} running {sessions === 1 ? "application" : "applications"}
-              </span>
-              <span>
-                {shells} open {shells === 1 ? "shell" : "shells"}
-              </span>
-              {services > 0 && (
-                <span>
-                  {services} running {services === 1 ? "service" : "services"}
-                </span>
-              )}
-              {(sessions > 0 || shells > 0 || services > 0) && (
-                <span>
-                  Disconnecting ends interactive sessions. Services stay with the systemd user manager.
-                </span>
-              )}
-            </div>
-          ) : (
-            <div className="muted">
-              {ssh?.host && (
-                <>
-                  Last host · <code>{ssh.host}</code>.{" "}
-                </>
-              )}
-              Connect to check deployments, services and sessions.
-            </div>
-          )}
-        </div>
-        {connected && <ServiceAlerts explorer={explorer} disabled={disabled} send={send} />}
-        {connected && explorer.monitor && (
-          <DeviceMonitor
-            key={ssh.host}
-            monitor={explorer.monitor}
-            send={send}
-            revealRequest={deviceSection === "monitor" ? deviceSectionRequest : undefined}
-          />
-        )}
-        {explorer.jetpack && (
-          <JetPackCompatibility
-            report={explorer.jetpack}
-            connected={connected}
-            disabled={disabled || state.dirty}
-            send={send}
-          />
-        )}
-        {connected && explorer.rosInstall && (
-          <RosInstallation view={explorer.rosInstall} disabled={disabled || !!state.dirty}
-            busy={state.discovery?.busy === "rosInstall"} send={send} />
-        )}
-        {explorer.apt && (
-          <SystemPackages
-            apt={explorer.apt}
-            connected={connected}
-            disabled={disabled || state.dirty}
-            send={send}
-          />
-        )}
-        {connected && explorer.forwarding && (
-          <PortForwarding
-            key={"ports/" + ssh.host}
-            forwarding={explorer.forwarding}
-            disabled={disabled}
-            send={send}
-          />
-        )}
-        {connected && explorer.userManager && (
-          <UserManager manager={explorer.userManager} disabled={disabled} send={send} />
-        )}
-        {connected && (
-          <ServiceGroup explorer={explorer} disabled={disabled} dirty={state.dirty} send={send} />
-        )}
-        <div className="explorer-body">
-          <div className="explorer-sidebar">
-            <ProjectList explorer={explorer} connected={connected} disabled={disabled} send={send} />
-          </div>
-          <div className="explorer-inspector">
-            {selected ? (
-              <Deployment
-                key={"project/" + selected.key}
-                row={selected}
-                rows={explorer.rows}
-                files={explorer.files}
-                connected={connected}
-                state={state}
-                disabled={disabled}
-                send={send}
-              />
-            ) : (
-              <p className="explorer-deployment muted">
-                {explorer.rows.length ? "Select a project to inspect." : "No projects in this workspace."}
-              </p>
-            )}
-            {connected && source && (
-              <Logs
-                key={"logs/" + source.key}
-                explorer={explorer}
-                source={source}
-                disabled={disabled}
-                send={send}
-              />
-            )}
-          </div>
-        </div>
       </div>
+      {connected && (sessions > 0 || shells > 0 || services > 0) && (
+        <p className="scope">
+          Disconnecting ends interactive sessions. Services stay with the systemd user manager.
+        </p>
+      )}
     </main>
   );
 }

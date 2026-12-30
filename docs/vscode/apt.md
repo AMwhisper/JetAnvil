@@ -4,7 +4,7 @@
 
 ## 先检查工作区
 
-在受信任的 VS Code 窗口中运行 **JetAnvil: Open JetAnvil Workspace** 并选择示例。在 **Device → Device Explorer → System packages** 展开共享清单。每条声明保留工程别名、环境、阶段和版本范围。点击左侧 **System Packages** 也能进入设备视图。
+在受信任的 VS Code 窗口中运行 **JetAnvil: Open JetAnvil Workspace** 并选择示例。在 **Compare Projects → Device → System packages** 展开共享清单。每条声明保留工程别名、环境、阶段和版本范围。连接 SSH 后，也可选择 **Device → System Packages**。
 
 1. 选择 `workstation`。[reader](../../examples/apt/reader/jetanvil.yaml) 要求 `python3 >=3.10`，[reporter](../../examples/apt/reporter/jetanvil.yaml) 要求 `python3 >=3.8,<<4`。合并后同一套 Python 3.10 可以满足两者，实际可用性取决于设备。
 2. 切到 `conflict`，第二个工程改为 `python3 <<3.10`。两个范围没有交集，离线就能看到 **Blocked**。Python 虚拟环境无法隔离设备上的 APT 软件包。

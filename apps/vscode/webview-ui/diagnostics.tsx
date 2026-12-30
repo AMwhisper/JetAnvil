@@ -18,7 +18,7 @@ export function ServiceAlerts({ explorer, disabled, send }: Controls & { explore
   useLayoutEffect(() => {
     if (jump.current === explorer.selected) focusDiagnostics();
     jump.current = undefined;
-  }, [explorer.selected]);
+  }, [explorer.selected, explorer.rows]);
   useLayoutEffect(() => {
     if (explorer.focusDiagnostics !== undefined) focusDiagnostics();
   }, [explorer.focusDiagnostics]);
@@ -43,9 +43,10 @@ export function ServiceAlerts({ explorer, disabled, send }: Controls & { explore
               disabled={disabled}
               title={"Show diagnostics for " + row.name + " · " + row.environment}
               onClick={() => {
-                if (explorer.selected === row.key) return focusDiagnostics();
+                if (explorer.selected === row.key && document.getElementById("service-diagnostics"))
+                  return focusDiagnostics();
                 jump.current = row.key;
-                send({ type: "explorer", action: "select", key: row.key });
+                send({ type: "explorer", action: "select", key: row.key, section: "service" });
               }}
             >
               <span className={"status " + severity[alert.severity]}>

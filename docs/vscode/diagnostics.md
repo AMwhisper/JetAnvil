@@ -12,8 +12,8 @@
 | [reader](../../examples/diagnostics/reader/reader.py) | 等待 `clock` 就绪，每次读取并解析时间后间隔约 1 秒再试 | 仅在读取成功时发送心跳。最近一次有效心跳允许距今 5 秒 |
 
 1. 在受信任的 VS Code 窗口打开本仓库，执行 **JetAnvil: Open JetAnvil Workspace**，选择 `examples/diagnostics/jetanvil.workspace.yaml`。通过 **Connect via SSH** 连接目标。端口 18766 应由样例独占。若要更换，同步修改两个工程的 `runtime.args` 和工作区的 `clock.health.port`。
-2. 在 **Device Explorer → Workspace orchestration** 选择 `clock`，用 **Open project** 切换工程。确认 **Preview changes** 只选中 `clock.py`，核对设备和目录，执行 **Deploy Files**。回到设备页，在 **Background service** 选择 **On failure** 并确认 **Install service**，暂时保持停止。
-3. 对 `reader` 重复发布和安装，核对入口为 `reader.py`，检查类型为 **Heartbeat**。使用 **Start group**，等待两个成员都为 **Healthy**。在 `reader` 中用 **View service logs** 确认出现 `Clock sample`。示例只在首次成功、恢复和约每分钟记录一次时间。
+2. 在 **Projects** 选择 `clock` 作为活动目标。确认 **Preview changes** 只选中 `clock.py`，核对设备和目录，执行 **Deploy Files**。打开 **Compare Projects**，在该工程的 **Service** 选择 **On failure** 并确认 **Install service**，暂时保持停止。
+3. 对 `reader` 重复发布和安装，核对入口为 `reader.py`，检查类型为 **Heartbeat**。在 **Projects** 中右键工作区行，选择 **Workspace Orchestration → Start group**，等待两个成员都为 **Healthy**。在 `reader` 中用 **View service logs** 确认出现 `Clock sample`。示例只在首次成功、恢复和约每分钟记录一次时间。
 4. 记录两个服务各自的 **Supervisor PID** 和 **Restarts**。完成以下实验后，先清理自己创建的故障标记，再用 **Stop group** 停止。若要卸载，先移除 `reader`，再移除 `clock`。本实验不需要启用自启动或修改账号的 lingering。
 
 只想查看配置时，安装好仓库依赖后，在工作站仓库根目录运行 `npm run --silent inspect -- --workspace examples/diagnostics/jetanvil.workspace.yaml`。检查 `ok` 为 `true`，`services` 顺序为 `clock`、`reader`。这一步无需联网或连接设备，也不会安装或启动服务。
@@ -75,7 +75,7 @@ def sample_and_report(port):
 ## 告警、断线和历史记录
 
 - **Service alerts** 汇总当前成员的告警。选中一项定位到对应工程，查看原因、建议和本机时间。悬停时间可核对 UTC 偏移和原始时间。**Acknowledge alert** 只在当前 SSH 会话中标记本次告警已读，不会停止、重启或修复应用。故障升级、再次发生或重新连接后，仍可能出现提醒。
-- VS Code 用户设置 `jetanvil.health.notifications` 默认为 `true`。通过 SSH 连接时，扩展可以在设备页隐藏期间继续检查已知的受监督服务，并对故障和恢复发出原生通知。可在通知中选 **Open diagnostics**。关闭设置后，仅在 **Device Explorer** 可见时自动轮询，不发原生通知，面板诊断仍可用。自动查询约每 5 秒一次，设备操作期间可能延后。
+- VS Code 用户设置 `jetanvil.health.notifications` 默认为 `true`。通过 SSH 连接时，扩展可以在对照页隐藏期间继续检查已知的受监督服务，并对故障和恢复发出原生通知。可在通知中选 **Open diagnostics**。关闭设置后，仅在 **Compare Projects** 可见时自动轮询，不发原生通知，面板诊断仍可用。自动查询约每 5 秒一次，设备操作期间可能延后。
 - 断开 SSH 或关闭 VS Code 后，工作站无法即时通知。只要设备的用户管理器仍在运行，已安装服务会继续检查并按策略恢复。最后一个登录会话退出时能否持续运行，见[账号与启动策略](services.md#启动策略)。重连后展开 **Health timeline**，按最新事件在前的顺序查看设备保存的最近 16 条状态或原因变化。设备时钟可能回拨，记录顺序以事件写入顺序为准。
 - 诊断按安装版本保存，包含事件标识、时间、状态、固定原因码、失败计数，以及适用的 HTTP 状态码、退出码或依赖索引。HTTP 正文、心跳内容和自由格式应用输出不进入诊断。路径、字段名和预期值会出现在配置与界面中，请勿包含秘密。**View service logs** 经确认后另行读取应用输出，日志可能包含敏感信息。
 

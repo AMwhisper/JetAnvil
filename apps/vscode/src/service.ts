@@ -18,7 +18,7 @@ type Channel = Pick<
 >;
 
 export function serviceInstallBlock(row: ExplorerRow, delivery: ProjectDelivery) {
-  if (!row.active || row.key !== delivery.key) return "Open this project to install or update a service.";
+  if (!row.active || row.key !== delivery.key) return "Set this project as the active target to install or update a service.";
   if (delivery.view.override)
     return "Save the deployment directory in jetanvil.yaml and clear the temporary override first.";
   if (delivery.view.blocked) return delivery.view.blocked;
@@ -161,7 +161,7 @@ export function servicePrompt(
     case "logs":
       return {
         label: "View service logs",
-        warning: "Show up to 100 recent lines in Device Explorer? Output may contain sensitive data.",
+        warning: "Show up to 100 recent lines in Compare Projects? Output may contain sensitive data.",
       };
     case "start":
       return {

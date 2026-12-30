@@ -5,6 +5,7 @@ import {
   checkFilePaths,
   destination,
   filePath,
+  maxComparisonBytes,
   maxManifestBytes,
   maxProjectFiles,
   validateReleaseMetadata,
@@ -240,7 +241,10 @@ export function comparisonResult(
   const { identity, result } = actionIdentity(request, value, ["path", "before", "after"]);
   const text = (v: unknown): v is string | null =>
     v === null ||
-    (typeof v === "string" && v.isWellFormed() && !v.includes("\0") && Buffer.byteLength(v) <= 256 * 1024);
+    (typeof v === "string" &&
+      v.isWellFormed() &&
+      !v.includes("\0") &&
+      Buffer.byteLength(v) <= maxComparisonBytes);
   if (
     result.path !== request.path ||
     !text(result.before) ||

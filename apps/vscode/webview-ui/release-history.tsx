@@ -425,7 +425,7 @@ export function ReleaseHistory({
               <div className="muted">
                 {launchBlocked ||
                   (!row.active
-                    ? "Open this project to start the deployed release."
+                    ? "Set this project as the active target to start the deployed release."
                     : "Starting the deployed release uses your saved local runtime settings.")}
               </div>
             )}
