@@ -163,6 +163,7 @@ async function prepareSmoke() {
     processes,
     ssh: !!sshConfig,
     loopbackHome: process.env.JETANVIL_LOOPBACK_HOME,
+    logs: dir("profile/logs"),
     after: plans("after-release"),
     combined: plans("after-release", ["run", "verify"]),
     first: plans("first"),

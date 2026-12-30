@@ -6,7 +6,7 @@
 
 ![Projects and sessions on the left, source code and program output in the middle, a Web page served by the program on the device on the right](docs/images/page.png)
 
-Current version **0.2.46** · [Features](#features) · [Install](#install) · [Illustrated guide](#illustrated-guide) · [Your own project](#your-own-project) · [User guide](docs/guide.en.md) · [Progress report](docs/progress.en.md)
+Current version **0.2.47** · [Features](#features) · [Install](#install) · [Illustrated guide](#illustrated-guide) · [Your own project](#your-own-project) · [User guide](docs/guide.en.md) · [Progress report](docs/progress.en.md)
 
 ## Features
 
@@ -38,7 +38,7 @@ Build and install the extension from the repository root with Node.js 24 or 26:
 ```sh
 npm ci
 npm run vsix
-code --install-extension ./dist/jetanvil-0.2.46.vsix
+code --install-extension ./dist/jetanvil-0.2.47.vsix
 ```
 
 If you already have the package, choose **Extensions → … → Install from VSIX…** in VS Code. JetAnvil needs no installation on the device.

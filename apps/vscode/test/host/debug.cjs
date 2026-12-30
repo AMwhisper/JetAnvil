@@ -151,7 +151,8 @@ module.exports = async function ({
       () =>
         record.ended &&
         !existsSync("/proc/" + record.app.pid) &&
-        (row(record.alias).app?.status !== "running" ||
+        // The exit code arrives after "stopping", when the remote adapter has reported its end.
+        (!["running", "stopping"].includes(row(record.alias).app?.status) ||
           row(record.alias).app.sessionId !== record.app.sessionId),
       record.alias + " debug session and remote adapter cleanup",
     );

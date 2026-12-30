@@ -2,7 +2,7 @@
 
 [简体中文](progress.md) · [Back to README](../README.en.md) · [User guide](guide.en.md) · [Development](development.en.md)
 
-Updated 2026-12-30. The current version is **0.2.46**. **9 of 12** main roadmap milestones have shipped.
+Updated 2026-12-30. The current version is **0.2.47**. **9 of 12** main roadmap milestones have shipped.
 
 | Status | Scope |
 | --- | --- |
@@ -28,6 +28,12 @@ From VS Code you can already deploy, run and debug Python and C++ projects on on
 An open trial (Alpha) follows the first three steps.
 
 ## Recent versions
+
+**0.2.47 · Reliable confirmations**
+
+- A confirmed action runs even if another program exits or pauses while the review is open. Earlier versions could drop it.
+- If project files or the connection change during a review, JetAnvil says that nothing was done and asks you to choose the action again.
+- Disconnecting needs no second look when a listed program has ended in the meantime.
 
 **0.2.46 · Shortcut prefix**
 
@@ -75,7 +81,7 @@ An open trial (Alpha) follows the first three steps.
 | P2.33 | Web Application Access | Existing services, stable ports, per-project SSH forwarding, browser and VS Code access, headless diagnostics | 0.2.42 |
 | P2.33 follow-up | Unified Workspace UI | Three-view sidebar, project comparison, release review and editor actions, combined with Web application access | 0.2.43 |
 | P2.33 follow-up | Field Trial Fixes | Device terminal on its own row, one name and icon per action, quieter review notices, support for overlayfs roots | 0.2.44 |
-| P2.33 follow-up | Interface Cleanup | One next step everywhere, Web pages below their session, reviews that name the change, leaner workspace pages, shortcuts and a walkthrough | 0.2.45–0.2.46 |
+| P2.33 follow-up | Interface Cleanup | One next step everywhere, Web pages below their session, reviews that name the change, leaner workspace pages, shortcuts and a walkthrough | 0.2.45–0.2.47 |
 | P2.34 | Container Deployment | Docker, Compose and container isolation. Current deployments run natively and support Python virtual environments | Planned |
 | P2.35 | Universal AI Runtime | Extend the YOLOv8 ONNX and TensorRT workflow to other model types and inference backends | Planned |
 | P2.36 | Stability & Release Preparation | Reliability, resource cleanup, setup wizard and release preparation | Planned |
@@ -104,6 +110,7 @@ See [test the packaged extension](development.en.md#test-the-packaged-extension)
 
 | Version | Checked | Not covered |
 | --- | --- | --- |
+| 0.2.47 | Every window suite, with three new checks. A confirmed start runs when another program exits during the review. Saving the program under review stops the start and explains why. A disconnect goes ahead when a listed program has ended in the meantime. The first check fails on 0.2.46. The two-project replay, two debuggers, all six shortcuts and quickstart recovery after a lost connection passed again, all over loopback SSH | Not repeated on a device |
 | 0.2.46 | Only the shortcuts changed. The program files are byte for byte the same as in 0.2.45. All six shortcuts in the README were pressed over loopback SSH in an isolated window next to Code Runner and LaTeX Workshop, and those extensions still answer Ctrl+Alt+J. Every window suite passed again | The keys were not pressed on Windows or macOS. Device results are in the table above |
 | 0.2.45 | Every window suite. The public [quickstart example](../examples/quickstart/jetanvil.workspace.yaml) followed every README step in an isolated window: deploy, run, open the page, update, breakpoints, comparison, rollback and files. The pictures come from that scenario. The walkthrough, pages during a breakpoint and both high contrast themes were checked too. Video replay copies of Autoaim_2026 and comm_node passed the two-project and two-debugger scenarios over loopback SSH | No project program was started on the device. The quickstart example has not run on a Jetson yet |
 | 0.2.44 | Every window suite. Menu names, the run icon and the device terminal were also checked with mouse clicks in an isolated window that had the Python extension and Code Runner installed. A Runner test mounts overlayfs in a user namespace to reproduce different device numbers for folders and files. It needs no administrator rights | No project program was started on the device |
@@ -118,5 +125,4 @@ See [test the packaged extension](development.en.md#test-the-packaged-extension)
 - Project v2 supports [Python, CMake and custom builds](vscode/builds.md) and [colcon](vscode/ros2.md) on the extension host or the ARM64 SSH device. Scripts run with the selected account’s permissions. The TensorRT example builds its engine on the device.
 - The **[compatibility catalog](registry/compatibility.md)** lists 19 platform combinations. Check the device repositories, package candidates and version conflicts before installation. [APT](vscode/apt.md) adds missing packages only after confirmation.
 - **[Native debugging](vscode/debug.md)** supports launching Python and C++ programs. Attaching by PID is unavailable.
-- **Known issue**: if another session changes while a review is open, for example when a program pauses or exits, the confirmation is dropped without a message. Repeat the action. A later version will fix this.
 - **[Workspace rollback](vscode/workspace-rollback.md)** requires retained releases and environments. It leaves system packages, shared files and databases unchanged.

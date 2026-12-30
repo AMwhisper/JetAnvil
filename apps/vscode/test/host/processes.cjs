@@ -1,6 +1,14 @@
 // Validate the installed VSIX through the public commands and actual VS Code pseudoterminals.
 const assert = require("node:assert/strict");
-const { renameSync, existsSync, readFileSync, realpathSync, unlinkSync, writeFileSync } = require("node:fs");
+const {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} = require("node:fs");
 const { dirname, join } = require("node:path");
 const vscode = require("vscode");
 const sha256 = (text) => require("node:crypto").createHash("sha256").update(text).digest("hex");
@@ -803,6 +811,64 @@ module.exports = async function processes({
   assert.equal(await command("deviceExplorer", envIntent("source", "first", "wheelhouse")), true);
   assert.equal((await command("deviceExplorer", envIntent("check", "first"))).directory, prefixes.first);
   checks.push("Reconnect restored each member's package source and rechecked the locked environment");
+
+  {
+    // Another program may end while a review is open. The confirmation still counts.
+    await select("first");
+    await verify();
+    const ending = await launch("processStart", "run");
+    await select("second");
+    await verify();
+    const review = command("processStart");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    process.kill(ending.pid);
+    await waitFor(() => row("first").app?.status !== "running", "the first program ends during the review");
+    await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+    const kept = await review;
+    assert.equal(kept?.status, "running", "The confirmation was dropped: " + JSON.stringify(current().process));
+    assert(alive(kept.pid));
+    checks.push("A program of another project ended during the review and the confirmed start still ran");
+
+    // Saving the program under review changes what would run. Nothing may start, and JetAnvil says why.
+    await command("processStop", String(api.getState().revision));
+    await waitFor(() => !alive(kept.pid), "the second program stopped");
+    await verify();
+    const written = () =>
+      readdirSync(expected.logs, { recursive: true })
+        .filter((name) => /JetAnvil\.log$/.test(name))
+        .map((name) => readFileSync(join(expected.logs, name), "utf8"))
+        .join("");
+    const explained = () => written().split("Nothing was done because").length - 1;
+    const earlier = explained();
+    const outdated = command("processStart");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const program = await vscode.workspace.openTextDocument(join(__dirname, "../workspace/second/ja-probe/check.py"));
+    const change = new vscode.WorkspaceEdit();
+    change.insert(program.uri, program.positionAt(program.getText().length), "# saved during the review\n");
+    assert(await vscode.workspace.applyEdit(change));
+    assert(await program.save());
+    await waitFor(() => !current().delivery.plan, "the save withdraws the reviewed release");
+    await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+    assert.equal(await outdated, undefined);
+    assert.notEqual(row("second").app?.status, "running");
+    await waitFor(() => explained() === earlier + 1, "an explanation for the dropped confirmation");
+    checks.push("A save during the review withdrew the start and the output says why");
+
+    // A listed program may end while the disconnect review is open. Closing the rest needs no second look.
+    await select("first");
+    await verify();
+    const leaving = await launch("processStart", "run");
+    await command("remoteTerminal");
+    const closing = command("sshDisconnect");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    process.kill(leaving.pid);
+    await waitFor(() => row("first").app?.status !== "running", "the listed program ends during the review");
+    await vscode.commands.executeCommand("workbench.action.quickOpenSelectNext");
+    await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+    assert.equal(await closing, true);
+    assert(!api.getState().ssh.connected);
+    checks.push("A listed program ended during the disconnect review and the connection still closed");
+  }
   await command("sshDisconnect");
   checks.push(
     "Disconnect reaped both applications and cleared logs. Reconnect restored both versions without launch approval.",

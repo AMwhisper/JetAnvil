@@ -195,7 +195,7 @@ class Workspace {
     () => {
       const state = this.current;
       if (this.stopped || !state || state.loading || state.revision !== this.revision) return;
-      this.publish({ ...state, revision: this.probe ? this.revision : ++this.revision });
+      this.publish({ ...state, revision: this.backgroundRevision() });
     },
     (label) => {
       if (this.stopped) return;
@@ -1368,6 +1368,22 @@ class Workspace {
     return structuredClone(this.candidates);
   }
 
+  /** Programs, breakpoints and port forwards change on their own. They make old clicks stale, but must
+   * not cancel a review that is open or discard the result of a running operation. Both check the
+   * project, connection and release again themselves. */
+  private backgroundRevision() {
+    return this.probe || this.confirming ? this.revision : ++this.revision;
+  }
+
+  /** A confirmed action must never end in silence. */
+  private dropped(): undefined {
+    if (this.stopped) return;
+    const text =
+      "Nothing was done because the project or connection changed during the review. Choose the action again.";
+    this.output.appendLine(text);
+    void window.showWarningMessage("JetAnvil · " + text);
+  }
+
   private connectionEffects() {
     return [
       ...this.sessions
@@ -1401,15 +1417,19 @@ class Workspace {
           placeHolder: "Review the connections that will close",
         },
       );
-      return (
-        choice === accept &&
+      if (choice !== accept) return false;
+      // Fewer sessions than reviewed is fine. Anything new needs another look.
+      if (
         !this.stopped &&
         !this.probe &&
         !this.controller.activeId &&
         client === this.remote.client &&
         revision === this.revision &&
-        isDeepStrictEqual(affected, this.connectionEffects())
-      );
+        this.connectionEffects().every((label) => affected.includes(label))
+      )
+        return true;
+      this.dropped();
+      return false;
     } finally {
       this.confirming = false;
     }
@@ -1453,11 +1473,9 @@ class Workspace {
     const review = !!delivery.pending && !delivery.pending.current;
     this.confirming = true;
     try {
-      if (
-        !(await delivery.chooseReleaseDetails((options) => window.showInputBox(options), current)) ||
-        !current()
-      )
-        return;
+      if (!(await delivery.chooseReleaseDetails((options) => window.showInputBox(options), current)))
+        return current() ? undefined : this.dropped();
+      if (!current()) return this.dropped();
     } finally {
       this.confirming = false;
     }
@@ -1480,7 +1498,8 @@ class Workspace {
       placeHolder: "apps/dashboard or /srv/jetson/dashboard",
       validateInput: directoryError,
     });
-    if (value === undefined || this.probe || delivery !== this.delivery || !workspace.isTrusted) return;
+    if (value === undefined) return;
+    if (this.probe || delivery !== this.delivery || !workspace.isTrusted) return this.dropped();
     if (
       value &&
       value !== delivery.view.directory &&
@@ -1581,7 +1600,7 @@ class Workspace {
     } finally {
       this.confirming = false;
     }
-    if (!ready()) return;
+    if (!ready()) return this.dropped();
     const result = await this.deviceOperation(
       "explorer",
       async (signal) => {
@@ -1770,7 +1789,7 @@ class Workspace {
       )
         throw Error("Project or SSH session changed. Review the lock again.");
     };
-    if (state.revision !== this.revision || this.probe) return;
+    if (state.revision !== this.revision || this.probe) return this.dropped();
     guard();
     const reply = await this.deviceOperation(
       "environment",
@@ -2141,7 +2160,7 @@ class Workspace {
         this.probe ||
         this.environments.get(key) !== entry
       )
-        return;
+        return this.dropped();
     }
     const reply = await this.deviceOperation(
       "environment",
@@ -2334,7 +2353,7 @@ class Workspace {
         this.confirming = false;
       }
     }
-    if (!ready()) return;
+    if (!ready()) return this.dropped();
     const reply = await this.deviceOperation(
       "service",
       async (signal) => {
@@ -2476,7 +2495,7 @@ class Workspace {
     } finally {
       this.confirming = false;
     }
-    if (!ready()) return;
+    if (!ready()) return this.dropped();
     const result = await this.deviceOperation(
       "service",
       async (signal) => {
@@ -2606,7 +2625,7 @@ class Workspace {
       this.probe ||
       observed?.revision !== service.view.status?.revision
     )
-      return;
+      return this.dropped();
     const result = await this.deviceOperation(
       "service",
       async (signal) => {
@@ -2769,7 +2788,7 @@ class Workspace {
     } finally {
       this.confirming = false;
     }
-    if (!valid() || !this.accessAvailable(preview.revision)) return;
+    if (!valid() || !this.accessAvailable(preview.revision)) return this.dropped();
     const reply = await this.deviceOperation(
       "explorer",
       async (signal) => {
@@ -2929,7 +2948,7 @@ class Workspace {
       this.probe ||
       history.select(action, releaseId) !== release
     )
-      return;
+      return this.dropped();
 
     const reply = await this.deviceOperation(
       "explorer",
@@ -3101,7 +3120,7 @@ class Workspace {
         this.confirming = false;
       }
     }
-    if (!this.accessAvailable(revision) || !valid()) return;
+    if (!this.accessAvailable(revision) || !valid()) return action === "compare" ? undefined : this.dropped();
     const reply = await this.deviceOperation(
       "explorer",
       async (signal) => {
@@ -3241,8 +3260,9 @@ class Workspace {
                 saveLabel: "Select destination",
                 defaultUri: vscode.Uri.file(join(homedir(), intent.name)),
               }));
-        if (!uri || !workspace.isTrusted || client !== this.remote.client || state.revision !== this.revision)
-          return;
+        if (!uri) return;
+        if (!workspace.isTrusted || client !== this.remote.client || state.revision !== this.revision)
+          return this.dropped();
         if (
           uri.scheme !== "file" ||
           uri.authority ||
@@ -3273,7 +3293,8 @@ class Workspace {
         this.confirming = false;
       }
     }
-    if (!request || !live()) return;
+    if (!request) return;
+    if (!live()) return intent.action === "list" ? undefined : this.dropped();
     const transfer = request;
     if (intent.action === "list") {
       const listed = this.remoteFiles.browse(client, row, transfer);
@@ -3335,7 +3356,7 @@ class Workspace {
       } finally {
         this.confirming = false;
       }
-      if (!this.accessAvailable(state.revision) || forwards !== this.remote.forwards) return;
+      if (!this.accessAvailable(state.revision) || forwards !== this.remote.forwards) return this.dropped();
     }
     this.forwardingBusy = true;
     this.forwardingError = undefined;
@@ -3348,7 +3369,7 @@ class Workspace {
     } finally {
       this.forwardingBusy = false;
       if (forwards === this.remote.forwards && !this.stopped && this.current?.revision === this.revision)
-        this.publish({ ...this.current, revision: ++this.revision });
+        this.publish({ ...this.current, revision: this.backgroundRevision() });
     }
   }
 
@@ -3555,8 +3576,8 @@ class Workspace {
     } finally {
       this.confirming = false;
     }
-    if (!choice || !("source" in choice) || !current() || this.probe || this.revision !== state.revision)
-      return;
+    if (!choice || !("source" in choice)) return;
+    if (!current() || this.probe || this.revision !== state.revision) return this.dropped();
     const { source } = choice;
     const reply = await this.deviceOperation(
       "process",
@@ -3758,7 +3779,7 @@ class Workspace {
       this.probe ||
       delivery.release?.previous !== request.releaseId
     )
-      return;
+      return this.dropped();
     delivery.processError = undefined;
     const reply = await this.deviceOperation(
       "process",
@@ -3900,7 +3921,8 @@ class Workspace {
     } finally {
       this.confirming = false;
     }
-    if (delivery !== this.delivery || state.revision !== this.revision || !workspace.isTrusted) return;
+    if (delivery !== this.delivery || state.revision !== this.revision || !workspace.isTrusted)
+      return this.dropped();
     this.output.show(true);
     const reply = await this.deviceOperation("build", async (signal) => {
       await this.checkMember(delivery, selection);
@@ -4066,7 +4088,7 @@ class Workspace {
       !workspace.isTrusted ||
       plan !== delivery.pending
     )
-      return;
+      return this.dropped();
     if (editDetails) return this.chooseReleaseDetails();
     this.debugpy.clear();
     this.output.show(true);
