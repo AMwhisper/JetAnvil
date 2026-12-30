@@ -403,16 +403,29 @@ const legacyHeadings = {
 type Element = SidebarNode | vscode.TreeItem;
 type Section = keyof typeof legacy | keyof typeof headings;
 
+const badgeScheme = "jetanvil-row";
+/** VS Code draws file badges at the right edge of a row, so a long name or state never hides them. */
+const badges: vscode.FileDecorationProvider = {
+  provideFileDecoration(uri) {
+    if (uri.scheme !== badgeScheme) return;
+    const { text, tooltip } = JSON.parse(uri.query) as NonNullable<SidebarNode["badge"]>;
+    return { badge: text, tooltip };
+  },
+};
+
 function treeItem(node: SidebarNode): vscode.TreeItem {
-  const { id, label, icon, description, tooltip, click, children, flags } = node;
+  const { id, label, icon, description, tooltip, click, children, flags, badge, spoken } = node;
   const row = item(id, label, icon, description ?? "", click, click ? [node] : undefined, tooltip);
+  // Each badge has its own address. A new state needs no change event.
+  if (badge)
+    row.resourceUri = vscode.Uri.from({ scheme: badgeScheme, path: "/" + id, query: JSON.stringify(badge) });
   row.contextValue = ":" + [node.kind, ...(flags ?? [])].join(":") + ":";
   if (children?.length)
     row.collapsibleState =
-      node.kind === "workspace" || node.kind === "host"
+      node.kind === "workspace" || node.kind === "host" || node.kind === "session"
         ? vscode.TreeItemCollapsibleState.Expanded
         : vscode.TreeItemCollapsibleState.Collapsed;
-  row.accessibilityInformation = { label: [label, description].filter(Boolean).join(", ") };
+  row.accessibilityInformation = { label: [label, description, spoken].filter(Boolean).join(", ") };
   return row;
 }
 
@@ -482,6 +495,7 @@ export class NativeViews {
       this.#status,
       this.#shortcut,
       this.#progress,
+      vscode.window.registerFileDecorationProvider(badges),
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (e.affectsConfiguration("jetanvil.showProjectAction")) this.updateShortcut();
       }),
@@ -516,10 +530,15 @@ export class NativeViews {
     if (this.issued(arg) && this.#revision === revision && this.#current.has(arg)) return arg;
   }
 
+  /** The active project's next step. The status bar item and the keyboard shortcut share it. */
+  get action() {
+    return this.#action;
+  }
+
   private updateShortcut() {
     if (
       this.#action &&
-      vscode.workspace.getConfiguration("jetanvil").get<boolean>("showProjectAction", false)
+      vscode.workspace.getConfiguration("jetanvil").get<boolean>("showProjectAction", true)
     ) {
       this.#shortcut.command = this.#action;
       this.#shortcut.show();
@@ -581,7 +600,8 @@ export class NativeViews {
       ]
         .filter(Boolean)
         .join("\n");
-      if (action.next) {
+      // A running program or service needs nothing. The target item already shows its state.
+      if (action.next && action.next !== "processFocus" && action.next !== "viewService") {
         const { text, title, command } = shortcut(action.next);
         this.#shortcut.text = text;
         this.#shortcut.tooltip = [title, host, target].join(" · ");

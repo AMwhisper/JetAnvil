@@ -39,6 +39,29 @@ function render(debugpy: DebugpyView, verified = true) {
   );
 }
 
+it("names the running release by its number and keeps the full ID one click away", () => {
+  const releaseId = request.releaseId;
+  const row = { active: true, history: { releases: [{ releaseId, number: 7 }] } };
+  const app = { mode: "run", status: "running", pid: 41, releaseId, sessionId: "session" };
+  const page = (explorer?: object) =>
+    renderToStaticMarkup(
+      <ProjectProcesses
+        state={
+          {
+            discovery: { allowed: true },
+            ssh: { connected: true, host: "edge" },
+            foundation: { explorer },
+          } as unknown as ViewState
+        }
+        process={{ entry: "main.py", type: "python", app } as never}
+        send={() => {}}
+      />,
+    );
+  expect(page({ rows: [row] })).toMatch(/Release <code>#007<\/code>/);
+  expect(page({ rows: [row] })).toContain(`<code>${releaseId}</code>`);
+  expect(page()).toContain(`Release <code>${releaseId.slice(0, 12)}</code>`);
+});
+
 it("inspects without installing and drops late results from superseded sessions", async () => {
   const tool = new DebugpySetup(),
     a = client(),
@@ -84,7 +107,7 @@ it("keeps Start, pdb and Bash independent of the native adapter", () => {
   const html = render({ status: "missing", provider: null });
   expect(html).toContain(">Install debugpy</button>");
   expect(html).toContain('disabled="">Debug in VS Code</button>');
-  expect(html).toContain('class="primary start">');
+  expect(html).toContain('class="secondary start">');
   for (const action of ["Debug with pdb", "Open project shell"])
     expect(html).toContain('class="secondary">' + action + "</button>");
   expect(render({ status: "damaged", provider: null })).toContain("Reinstall debugpy");

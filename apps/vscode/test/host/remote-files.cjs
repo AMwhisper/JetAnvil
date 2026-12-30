@@ -96,6 +96,11 @@ module.exports = async function ({ api, command, checks, waitFor, expected, conf
     }),
     undefined,
   );
+  const listings = (root) =>
+    readFileSync(join(dirname(expected.loopbackHome), "files-wire"), "utf8")
+      .split("\n")
+      .filter((line) => line === root).length;
+  const before = listings("current");
   for (const alias of ["first", "second"]) {
     await select(alias);
     const member = published[alias];
@@ -108,6 +113,12 @@ module.exports = async function ({ api, command, checks, waitFor, expected, conf
       assert((await list(alias, "current", folder))?.count > 0, JSON.stringify(explorer().files));
     }
     assert.equal(explorer().files.entries, undefined);
+    // Both releases were verified, so no folder needed the device. Asking for the same folder again reads it.
+    assert.equal(listings("current"), before + (alias === "second" ? 1 : 0), alias + " folders over SSH");
+    if (alias === "first") {
+      assert((await list(alias, "current", folder))?.count > 0, JSON.stringify(explorer().files));
+      assert.equal(listings("current"), before + 1);
+    }
     const name = sample.path.split("/").at(-1);
     const path = join(local, alias + ".bin");
     assert.equal(

@@ -6,7 +6,7 @@ import { LocalPortBusy } from "@jetanvil/controller";
 import type { ExplorerRow, ExplorerView } from "../src/protocol.ts";
 import { parseMessage } from "../src/bridge.ts";
 import { bindApp, localAddress } from "../src/web-policy.ts";
-import { WebApplications } from "../src/web-apps.ts";
+import { sameAddress, WebApplications } from "../src/web-apps.ts";
 import { WebApplications as WebSection, Headless } from "../webview-ui/web-apps.tsx";
 import type { RemoteSession } from "../src/remote.ts";
 
@@ -165,6 +165,9 @@ it("keeps the integrated browser beside the source and reuses the tab of an open
   await manager.execute({ ...request, action: "vscode" });
   expect(host.open).toHaveBeenLastCalledWith(browser, { url, reuseUrlFilter: url, openToSide: true });
   expect(host.open).not.toHaveBeenCalledWith("simpleBrowser.api.open", expect.anything(), expect.anything());
+  // The most common main page ends with a slash, which VS Code would not match with itself.
+  expect(sameAddress("http://127.0.0.1:15000/")).toBe("http://127.0.0.1:15000/*");
+  expect(sameAddress("http://127.0.0.1:15000/time")).toBe("http://127.0.0.1:15000/time");
 });
 it("invalidates a pending probe on session replacement and a pending picker on disconnect", async () => {
   const { start, manager, forwards, refresh, row, probe } = setup();

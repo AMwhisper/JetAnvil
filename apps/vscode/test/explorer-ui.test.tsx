@@ -142,17 +142,14 @@ it("separates the observed host, configured target and deployed release for each
     "~/apps/clock/current",
     "3 files · 1.4 KiB",
     clock(first.checkedAt!) + "</time>",
-    "2 running applications",
-    "1 open shell",
     "Debugging",
     "Running",
     second.releaseId!.slice(0, 12),
-
     "Show terminal",
-
-    "Disconnecting ends",
   ])
     expect(html).toContain(label);
+  // The table already shows every session. Disconnecting asks and lists what it ends.
+  expect(html).not.toMatch(/running application|open shell|Disconnect|>Refresh</);
   expect(html).not.toMatch(/Verified aaaaaaaaaaaa|Follow output|Pin logs/);
   const logs = logsPage();
   for (const item of ["Verified aaaaaaaaaaaa", "Follow output", "Pin logs"]) expect(logs).toContain(item);
@@ -192,7 +189,7 @@ it("manages the inspected project while preserving the pinned source and its out
   ])
     expect(details).toContain(label);
   expect(details).not.toContain("PID 145");
-  expect(logs).toMatch(/Pinned to.*Clock.*PID 145/);
+  expect(logs).toMatch(/Pinned to.*clock.*PID 145/);
   expect(logs).not.toContain("PID 246");
   for (const label of ["Unpin logs", "Stop following", "Application output", "clock ready"])
     expect(logs).toContain(label);
@@ -234,8 +231,9 @@ it("hides stale sessions and observations offline, includes reconnect and login 
   );
   expect(html).toContain("Last host · <code>last-host</code>");
   expect(html).toContain("SSH failed");
-  expect(html).toContain("Connect via SSH");
-  expect(html).toContain("Reconnect");
+  expect(html).toContain('class="primary">Reconnect to last-host');
+  expect(html).toContain('class="secondary">Connect another device');
+  expect(render({}, { ssh: { connected: false } })).toContain('class="primary">Connect via SSH');
   expect(html).not.toMatch(/PID |amd64|Show terminal|Project logs|aaaaaaaaaaaa|old data|>Running</);
 });
 
@@ -405,7 +403,7 @@ it("labels remote downloads and installation failures, and keeps pending actions
 
 it("escapes application output, events and names, and requires a matching log source", () => {
   const text = "<script>alert('unsafe')</script>";
-  const html = logsPage({ rows: [{ ...first, name: text }], output: [text], events: [text] });
+  const html = logsPage({ rows: [{ ...first, name: text, alias: text }], output: [text], events: [text] });
   expect(html.match(/&lt;script&gt;/g)?.length).toBeGreaterThanOrEqual(4);
   expect(html).not.toContain("<script>");
   expect(logsPage({ logKey: "removed", output: ["private"], events: ["private"] })).not.toMatch(
@@ -550,7 +548,7 @@ it("keeps monitor lifecycle controls independent of release actions and marks st
   expect(error).toContain("Failed &lt;bad host&gt;");
   expect(error).toContain("Retry");
   expect(error).toContain("Last sample · " + clock(sample(4).at));
-  expect(error).toContain("Show · Clock");
+  expect(error).toContain("Show · clock");
 });
 
 const current = {
@@ -1072,8 +1070,6 @@ function serviceView(
 it("distinguishes the running service from another connection and the current deployment", () => {
   const html = serviceView(installed, {}, { busy: true });
   for (const label of [
-    "1 running service",
-    "1 running application",
     "Service running",
     "Background service",
     "8500",
@@ -1090,7 +1086,6 @@ it("distinguishes the running service from another connection and the current de
     "View service logs",
     "Start at boot · Enabled",
     "Disable autostart",
-    "Disconnecting ends interactive sessions",
   ])
     expect(html).toContain(label);
   expect(html).not.toMatch(
@@ -1524,7 +1519,7 @@ it("targets the active member's file controls or the shared host ports from the 
   const tools = { forwarding: { ports: [] } };
   for (const deviceSection of ["files", "ports"] as const) {
     const html = render(tools, { deviceSection, deviceSectionRequest: 4 });
-    expect(html).toContain('<details id="device-' + deviceSection + '"');
+    expect(html).toMatch(new RegExp("<(details|section) id=.device-" + deviceSection + "."));
     const shown = deviceSection === "files" ? "Refresh to load this folder." : "No active ports";
     const hidden = deviceSection === "files" ? "No active ports" : "Refresh to load this folder.";
     expect(html).toContain(shown);
@@ -1604,7 +1599,7 @@ it("explains unavailable sidebar tools without exposing stale controls or direct
   const missing = { ...first, releaseId: undefined, integrity: "missing" as const };
   const absent = render({ rows: [missing], files: listing }, files);
   expect(absent).toContain("Deploy this project before browsing remote files.");
-  expect(absent).not.toMatch(/archive.tar|<details id="device-files"/);
+  expect(absent).not.toMatch(/archive.tar|class="remote-files"/);
   expect(render({ rows: [] }, files)).toContain("Select a workspace project");
   expect(render({ rows: [{ ...first, directory: undefined }] }, files)).toContain(
     "Set a deployment directory",
@@ -1628,7 +1623,7 @@ it("browses the current release read-only, even when deployed files changed", ()
   const html = filesPage({ rows: [{ ...first, integrity: "changed" }], files: listing }, { dirty: true });
   for (const label of [
     "Remote files",
-    "Current release · 3 items",
+    "3 items",
     "~/apps/clock/current",
     "Read-only",
     "Open folder configs",

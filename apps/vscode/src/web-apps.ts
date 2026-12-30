@@ -18,6 +18,8 @@ type Access = {
   owner: ReturnType<typeof webOwner>;
   local?: number;
   probe?: WebProbeResult;
+  /** The debugger holds the program, so its server cannot answer. */
+  paused?: boolean;
   busy?: boolean;
   error?: string;
 };
@@ -25,11 +27,9 @@ type Intent = Extract<WebApplicationMessage, { id: string }>["action"];
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const keyOf = (key: string, id: string) => key + "/" + id;
 
-export function webLaunchSummary(apps: ResolvedWebApp[]) {
-  return (
-    "Loopback SSH ports " + apps.map((a) => a.port + (a.open === "manual" ? "" : " → " + a.open)).join(", ")
-  );
-}
+/** VS Code finds an open tab with a glob and drops a trailing slash. Without the star a main page at "/" never
+ * matches itself, so every click would add another tab. */
+export const sameAddress = (url: string) => (url.endsWith("/") ? url + "*" : url);
 
 /** Keep pages beside the source. The integrated browser replaces Simple Browser but drops its column.
  * Its own side group is reused, so several projects' pages share one split. */
@@ -41,7 +41,11 @@ async function openPage(uri: vscode.Uri) {
       preserveFocus: true,
     });
   const url = uri.toString(true);
-  return vscode.commands.executeCommand(browser, { url, reuseUrlFilter: url, openToSide: true });
+  return vscode.commands.executeCommand(browser, {
+    url,
+    reuseUrlFilter: sameAddress(url),
+    openToSide: true,
+  });
 }
 
 /** Application and route identifiers are resolved on the host. The page never supplies a URL or port. */
@@ -109,6 +113,7 @@ export class WebApplications {
           JSON.stringify(old.app) === JSON.stringify(app);
         const entry: Access = reuse ? old : { key: row.key, app, target, storageKey, owner };
         entry.target = target;
+        entry.paused = !!row.app?.paused;
         next.set(id, entry);
         const port = ports.find((p) => p.localPort === entry.local && p.remotePort === app.port);
         if (!port) entry.local = undefined;
@@ -183,7 +188,10 @@ export class WebApplications {
     }
   }
 
-  async open(key: string) {
+  /** A row that names one page opens it beside the source at once. Other entries ask what to open. */
+  async open(key: string, id?: string) {
+    const page = id === undefined ? undefined : this.live.get(keyOf(key, id));
+    if (page) return this.access(page, "vscode");
     const list = [...this.live.values()].filter((r) => r.key === key);
     if (!list.length) return this.add(key);
     const selected =
@@ -238,6 +246,12 @@ export class WebApplications {
       vscode.workspace.isTrusted;
     if (!manager || !client || row.busy || !current()) return;
     const title = "JetAnvil · " + target.project.name + " · " + target.env + " · " + app.name;
+    if (row.paused && !auto && (action === "vscode" || action === "browser" || action === "check")) {
+      void window.showInformationMessage(
+        "JetAnvil · " + app.name + " waits at a breakpoint. Continue the program, then open the page.",
+      );
+      return;
+    }
     row.busy = true;
     row.error = undefined;
     this.notify();
@@ -300,7 +314,8 @@ export class WebApplications {
       // A startup race is expected. A different listener must never be mistaken for the new app.
       for (let attempt = 0; attempt < (auto ? 12 : 1); attempt++) {
         if (attempt) await delay(500);
-        if (!current()) return;
+        // A breakpoint during startup is no failure. The page can be opened after continuing.
+        if (!current() || (auto && row.paused)) return;
         row.probe = await client.probeWebApp({
           port: app.port,
           pid: owner.pid,

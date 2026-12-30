@@ -6,6 +6,9 @@ export class LoginTerminal {
   private terminal?: vscode.Terminal;
   private listener?: vscode.Disposable;
 
+  /** The Device row shows whether the terminal is open. */
+  constructor(private readonly changed?: () => void) {}
+
   get active() {
     return !!this.terminal;
   }
@@ -29,14 +32,17 @@ export class LoginTerminal {
       this.listener = vscode.window.onDidCloseTerminal((closed) => {
         if (closed === terminal && terminal === this.terminal) this.forget();
       });
+      this.changed?.();
     }
     this.terminal.show();
   }
 
   private forget() {
+    const open = this.active;
     this.listener?.dispose();
     this.listener = undefined;
     this.terminal = undefined;
+    if (open) this.changed?.();
   }
 
   close() {

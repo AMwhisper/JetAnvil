@@ -22,10 +22,12 @@ const host = vi.hoisted(() => ({
   },
   register: vi.fn(),
   choose: vi.fn(),
+  badges: undefined as vscode.FileDecorationProvider | undefined,
 }));
 
 vi.mock("vscode", () => ({
   ThemeIcon: class {},
+  Uri: { from: (parts: object) => ({ ...parts }) },
   EventEmitter: class {
     fire() {}
     dispose() {}
@@ -46,6 +48,10 @@ vi.mock("vscode", () => ({
       return { title: "Legacy title", dispose() {} };
     },
     showQuickPick: host.choose,
+    registerFileDecorationProvider: (provider: vscode.FileDecorationProvider) => {
+      host.badges = provider;
+      return { dispose() {} };
+    },
   },
 }));
 
@@ -275,7 +281,9 @@ it("keeps the active target independent of the project inspected in Compare Proj
   expect(menu("project", rows("project")[0]!)).toEqual(["switchProfile"]);
   const [active, other] = projects();
   expect(projects().map((p) => p.label)).toEqual(["autoaim", "comm"]);
-  expect(active!.description).toContain("default · Target");
+  // The icon marks the target. A screen reader hears it with the environment.
+  expect(active!.description).toBe("Preview");
+  expect(active!.accessibilityInformation?.label).toBe("autoaim, Preview, active target, default");
   expect(menu("project", active!)).toEqual(["projectPreview"]);
   expect(menu("project", active!, false)).toEqual(
     expect.arrayContaining(["openEntry", "openYaml", "viewUninstall"]),
@@ -362,13 +370,15 @@ it("keeps host actions and resources separate from the verified project shell", 
   expect(others.every((r) => r.command?.command === "jetanvil.openResource")).toBe(true);
   // Inline icons stay hidden until the pointer reaches the row. The login is a labeled row of its own.
   expect(menu("target", device)).toEqual([]);
-  expect(login).toMatchObject({ label: "Open Remote Terminal", description: "SSH login" });
+  expect(login).toMatchObject({ label: "Remote Terminal", description: "Not open" });
   expect(login!.tooltip).toContain("super-test");
   expect(login!.command).toMatchObject({ command: "jetanvil.remoteTerminal", arguments: [terminal] });
   expect(menu("target", login!, false)).toEqual([]);
   // It needs a connection only, before any project has been inspected on the device.
   views.update({ ...current, foundation: { ...f, explorer: undefined, delivery: undefined } });
-  expect(rows("target", nodes("target")[0]).map((r) => r.label)).toEqual(["Open Remote Terminal"]);
+  expect(rows("target", nodes("target")[0]).map((r) => r.label)).toEqual(["Remote Terminal"]);
+  views.update({ ...current, ssh: { ...current.ssh!, terminal: true } });
+  expect(rows("target", nodes("target")[0])[0]!.description).toBe("Open");
   views.update(current);
   // VS Code would keep a known row collapsed after connecting, which hides every resource.
   expect(device.collapsibleState).toBe(2);
@@ -376,8 +386,43 @@ it("keeps host actions and resources separate from the verified project shell", 
   views.update({ ...current, ssh: { connected: false, host: "super-test" } });
   expect(rows("target")[0]!.id).not.toBe(connected);
   expect(menu("target", rows("target")[0]!, false)).toContain("sshReconnect");
+  // One click returns to the last device. Only a new user has to choose one.
+  expect(rows("target")[0]!.command?.command).toBe("jetanvil.sshReconnect");
+  expect(menu("project", projects()[0]!)).toEqual(["sshReconnect"]);
   expect(nodes("target", nodes("target")[0])).toEqual([]);
   expect(menu("project", projects()[0]!, false)).not.toContain("processShell");
+  // Before the first connection the row itself says what a click does.
+  views.update({ ...current, ssh: { connected: false } });
+  const first = rows("target")[0]!;
+  expect(first.label).toBe("Connect via SSH");
+  expect(first.description).toBe("Logical target · jetson-orin");
+  expect(first.command?.command).toBe("jetanvil.sshConnect");
+  expect(rows("target")).toHaveLength(1);
+});
+
+it("keeps the checks that need no device in reach while offline", () => {
+  const { views, rows, nodes } = setup();
+  const { current, f } = workspaceState();
+  const offline = { ...current, ssh: { connected: false, host: "super-test" } };
+  const explorer = { ...f.explorer!, jetpack: { status: "compatible" }, apt: { status: "blocked" } };
+  views.update({ ...offline, foundation: { ...f, explorer: explorer as never } });
+  expect(rows("target").map((r) => [r.label, r.description])).toEqual([
+    ["super-test", "Offline"],
+    ["JetPack Compatibility", "compatible"],
+    ["System Packages", "blocked"],
+  ]);
+  expect(nodes("target").map((n) => n.section)).toEqual([undefined, "jetpack", "packages"]);
+  expect(
+    rows("target")
+      .slice(1)
+      .map((r) => r.command?.command),
+  ).toEqual(Array(2).fill("jetanvil.openResource"));
+  // Projects without system packages have nothing to compare.
+  views.update({
+    ...offline,
+    foundation: { ...f, explorer: { ...explorer, apt: { status: "empty" } } as never },
+  });
+  expect(rows("target").map((r) => r.label)).toEqual(["super-test", "JetPack Compatibility"]);
 });
 
 function withWebApps(rows: NonNullable<FoundationView["explorer"]>["rows"]) {
@@ -442,6 +487,33 @@ it("shows the active target's pages under Device and opens a session's own page 
   };
   expect(actions(other)).toContain("openWebApp");
   expect(nodes("sessions")[0]!.session?.key).toBe("b/default");
+  // Each page is listed under its own program with its address. One click opens it.
+  const listed = () => rows("sessions", nodes("sessions")[0]);
+  expect(rows("sessions")[0]!.collapsibleState).toBe(2);
+  expect(listed()).toMatchObject([
+    { label: "Demo", description: "localhost:15001", command: { command: "jetanvil.openWebApp" } },
+  ]);
+  expect(listed()[0]!.command!.arguments).toEqual([nodes("sessions", nodes("sessions")[0])[0]]);
+  expect(nodes("sessions", nodes("sessions")[0])[0]).toMatchObject({
+    page: "demo",
+    session: { key: "b/default", lane: "app" },
+  });
+  expect(menu("sessions", listed()[0]!, false)).toEqual(["openWebApp"]);
+  delete explorer.rows[1]!.webApps![0]!.local;
+  views.update(current, [other]);
+  expect(listed()[0]!.description).toBe("Not forwarded");
+  views.update(current, [{ ...other, view: { ...other.view, native: "python", paused: true } }]);
+  expect(listed()[0]).toMatchObject({ description: "Waits at the breakpoint" });
+  expect(listed()[0]!.tooltip).toContain("after you continue the program");
+  // VS Code keeps a known row collapsed. The row gets a new ID when its pages appear and keeps it while paused.
+  const paused = rows("sessions")[0]!.id;
+  views.update(current, [other]);
+  expect(rows("sessions")[0]!.id).toBe(paused);
+  views.update(current, [{ ...other, view: { ...other.view, status: "starting" } }]);
+  expect(rows("sessions")[0]!.id).not.toBe(paused);
+  expect(rows("sessions")[0]!.collapsibleState).toBeFalsy();
+  views.update(current, [{ ...other, view: { ...other.view, status: "stopping" } }]);
+  expect(listed()).toEqual([]);
   expect(actions({ ...other, view: { ...other.view, status: "stopping" } })).not.toContain("openWebApp");
   expect(actions(session("b/default", "shell"))).not.toContain("openWebApp");
   explorer.rows[1]!.webApps = [];
@@ -509,7 +581,11 @@ it("limits editor actions to one mapped source and hides them while the target i
   const entry = "/work/autoaim/RV_Autoaim_2026/start.py";
   const mapped = () =>
     host.execute.mock.calls.findLast(([, key]) => key === "jetanvil.runEntry")?.[2] as string[];
-  const items: Menu[] = manifest.contributes.menus["editor/title"];
+  const toolbar: Menu[] = manifest.contributes.menus["editor/title"];
+  const items = toolbar.filter((item) => item.when.includes("resourcePath"));
+  // The JetAnvil page keeps its device actions in its own toolbar. No other editor shows them.
+  for (const { when } of toolbar.filter((item) => !items.includes(item)))
+    expect(when).toMatch(/^activeWebviewPanelId == 'jetanvil.workspace' && jetanvil.projectV2/);
   expect(items.map((item) => item.command)).toEqual([
     "jetanvil.processStart",
     "jetanvil.nativeDebug",
@@ -687,12 +763,44 @@ it("puts the state ahead of the version, which narrow sidebars cut first", () =>
     views.update(current);
     return projects()[0]!.description;
   };
-  expect(description()).toBe("default · Target · Ready · #008");
+  expect(description()).toBe("Ready · #008");
   row.app = process.app = session().view;
-  expect(description()).toBe("default · Target · Running · #008");
+  expect(description()).toBe("Running · #008");
   row.releaseId = "e".repeat(64);
   delete delivery.plan;
-  expect(description()).toBe("default · Target · Running · #008 · Deployed #009 · Preview");
+  expect(description()).toBe("Running · #008 · Deployed #009 · Preview");
+  // Name the environment only where there is a choice, after everything that changes.
+  f.members[0]!.environments = ["default", "release"];
+  expect(description()).toBe("Running · #008 · Deployed #009 · Preview · default");
+});
+
+it("draws waiting changes and an outdated program at the edge of the row, where nothing cuts them", () => {
+  const { views, projects } = setup();
+  const { current, f, delivery, process } = workspaceState();
+  const row = f.explorer!.rows[0]!;
+  const badge = () => {
+    views.update(current);
+    const uri = projects()[0]!.resourceUri;
+    const token = undefined as unknown as vscode.CancellationToken;
+    return uri && host.badges!.provideFileDecoration(uri, token);
+  };
+  row.releaseId = confirmed.previous;
+  delivery.plan = confirmed;
+  expect(badge()).toBeUndefined();
+  delivery.plan = { ...confirmed, current: false, needed: [0], removed: ["old.py"] };
+  expect(badge()).toEqual({ badge: "2", tooltip: "2 files to deploy" });
+  delivery.plan.needed = Array.from({ length: 400 }, (_, index) => index);
+  expect(badge()).toMatchObject({ badge: "99", tooltip: "401 files to deploy" });
+  current.dirty = true;
+  expect(badge()).toBeUndefined();
+  current.dirty = false;
+  // Released files are in place, but the program still runs the previous version.
+  delivery.plan = { ...confirmed, previous: "e".repeat(64) };
+  row.releaseId = "e".repeat(64);
+  row.app = process.app = session().view;
+  expect(badge()).toEqual({ badge: "!", tooltip: "eeeeeeeeeeee is deployed but not running" });
+  expect(menu("project", projects()[0]!)).toEqual(["processRestart"]);
+  expect(host.badges!.provideFileDecoration({ scheme: "file" } as vscode.Uri, undefined!)).toBeUndefined();
 });
 
 it("requires SSH for target builds and permits local builds offline", () => {
@@ -785,7 +893,8 @@ it("binds mixed versions and cross-environment controls to the original session"
   views.update(current, [{ ...app, view: process.app }, shell]);
   const [debug, other] = rows("sessions");
   expect(debug!.description).toContain("Paused · dddddddddddd · Deployed eeeeeeeeeeee");
-  expect(debug!.description).toContain("Adapter PID 105");
+  expect(debug!.description).not.toContain("PID");
+  expect(debug!.tooltip).toContain("Adapter PID 105");
   expect(projects()[0]?.description).toContain("Paused · dddddddddddd · Deployed eeeeeeeeeeee");
   expect(menu("project", projects()[0]!)).toEqual(["processFocus"]);
   expect(menu("sessions", debug!)).toEqual(["showSession", "stopSession"]);
@@ -907,12 +1016,28 @@ it("keeps menu contributions resolvable and the palette scoped to the workflow",
   const ids = new Set(commands.map((c: Menu) => c.command));
   const groups = new Set(submenus.map((s: { id: string }) => s.id));
   expect(ids.size).toBe(commands.length);
-  expect(configuration.properties["jetanvil.showProjectAction"].default).toBe(false);
+  expect(configuration.properties["jetanvil.showProjectAction"].default).toBe(true);
   for (const menu of Object.values(menus) as Menu[][])
     for (const item of menu) {
       if (item.command) expect(ids.has(item.command), item.command).toBe(true);
       else expect(groups.has(item.submenu), item.submenu).toBe(true);
     }
+  // Shortcuts and the first-run guide may only point to commands that exist.
+  const { keybindings, walkthroughs } = manifest.contributes;
+  expect(new Set(keybindings.map((k: { key: string }) => k.key)).size).toBe(keybindings.length);
+  for (const { command, key, when } of keybindings) {
+    expect(ids.has(command), command).toBe(true);
+    expect(key).toMatch(/^ctrl\+alt\+j [a-z]$/);
+    expect(when).toMatch(/^jetanvil\./);
+  }
+  const steps: { description: string; media: { svg: string } }[] = walkthroughs[0].steps;
+  expect(steps).toHaveLength(4);
+  for (const { description, media } of steps) {
+    const links = [...description.matchAll(/\(command:([\w.]+)\)/g)].map((match) => match[1]);
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) expect(ids.has(link), link).toBe(true);
+    expect(readFileSync(new URL("../" + media.svg, import.meta.url), "utf8")).toContain("aria-label=");
+  }
   const palette = new Map(menus.commandPalette.map((m: Menu) => [m.command, m.when]));
   expect(palette.get("jetanvil.run")).toBe("jetanvil.legacy");
   // Run and Debug guide a missing connection. Every other remote action needs one.

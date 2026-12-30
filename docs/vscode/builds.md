@@ -1,6 +1,6 @@
 # 0.2.29 · 通用构建系统
 
-对应[路线 P2.27](../../README.md#开发路线)。Project v2 可以按环境选择一个构建适配器。在 **Project build** 查看构建命令、实时日志和生成文件，然后在 **Project deployment** 把选定源码和产物发布为同一版本。没有 `build` 声明或使用 `system: none` 时，可以直接预览并部署源码。
+对应[路线 P2.27](../progress.md#里程碑与扩展版本)。Project v2 可以按环境选择一个构建适配器。在 **Project build** 查看构建命令、实时日志和生成文件，然后在 **Project deployment** 把选定源码和产物发布为同一版本。没有 `build` 声明或使用 `system: none` 时，可以直接预览并部署源码。
 
 ## 先试两个工程
 
@@ -103,7 +103,7 @@ build:
 
 ## 工作站验收
 
-在 Ubuntu 图形会话下按[安装版扩展测试说明](../../README.md#验收安装版扩展)准备 VS Code、OpenSSH 和 Paramiko。默认测试还需系统 `/usr/bin/python3` 的 pip、setuptools 和 wheel，以及 CMake、Make 和 C++ 编译器。
+在 Ubuntu 图形会话下按[安装版扩展测试说明](../development.md#验收安装版扩展)准备 VS Code、OpenSSH 和 Paramiko。默认测试还需系统 `/usr/bin/python3` 的 pip、setuptools 和 wheel，以及 CMake、Make 和 C++ 编译器。
 
 ```sh
 npm run vsix

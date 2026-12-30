@@ -8,8 +8,9 @@ import { Chevron } from "./ui.tsx";
 
 type Props = { disabled: boolean; send: (action: WebApplicationMessage) => void };
 
-function status(app: WebApplicationView) {
+function status(app: WebApplicationView, paused?: boolean) {
   if (app.busy) return "Checking…";
+  if (paused) return "Waits at the breakpoint";
   if (app.error) return "Needs attention";
   switch (app.status?.status) {
     case "offline":
@@ -29,6 +30,7 @@ function status(app: WebApplicationView) {
 
 export function WebApplications({ row, send, disabled }: Props & { row: ExplorerRow }) {
   const apps = row.webApps ?? [];
+  const paused = row.app?.paused;
   return (
     <details className="web-access" key={row.key} open={apps.length > 0}>
       <summary className="row">
@@ -49,11 +51,14 @@ export function WebApplications({ row, send, disabled }: Props & { row: Explorer
           <section key={app.id} aria-label={app.name}>
             <div className="row">
               <strong>{app.name}</strong>
-              <span className={"status " + (app.error ? "warning" : app.local ? "succeeded" : "muted")}>
-                {status(app)}
+              <span
+                className={"status " + (app.error || paused ? "warning" : app.local ? "succeeded" : "muted")}
+              >
+                {status(app, paused)}
               </span>
             </div>
             {app.description && <span>{app.description}</span>}
+            {paused && <span>The page answers again after you continue the program.</span>}
             <span className="muted">
               Device{" "}
               <code>

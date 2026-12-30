@@ -4,7 +4,7 @@
 
 ## P2.2 生成结果
 
-[完整快照](../../data/snapshots/registry-v2.json)由 [Python 生成器](../../python/registry/src/jetanvil_registry/migration) 0.2.0 离线转换。使用[根目录命令](../../README.md#重建和核对快照)可以重建并复核。程序只读取本地输入。原件的 URL 作为来源记录，不从网络刷新内容。
+[完整快照](../../data/snapshots/registry-v2.json)由 [Python 生成器](../../python/registry/src/jetanvil_registry/migration) 0.2.0 离线转换。使用[根目录命令](../development.md#重建和核对快照)可以重建并复核。程序只读取本地输入。原件的 URL 作为来源记录，不从网络刷新内容。
 
 | 检查项 | 结果 |
 | --- | --- |

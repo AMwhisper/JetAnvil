@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Status board</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --muted: light-dark(#5b6472, #9aa4b2);
+        --line: light-dark(#d9dee6, #333b47);
+        --accent: light-dark(#0b7a3b, #6fce8f);
+      }
+      body {
+        margin: 0;
+        padding: 32px;
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+        background: light-dark(#fff, #14181f);
+        color: light-dark(#1b2330, #e8ecf2);
+      }
+      h1 {
+        margin: 0 0 24px;
+        font-size: 20px;
+      }
+      output {
+        display: block;
+        font:
+          600 88px/1 system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+        color: var(--accent);
+      }
+      p {
+        margin: 12px 0 32px;
+        color: var(--muted);
+      }
+      dl {
+        display: grid;
+        grid-template-columns: max-content 1fr;
+        gap: 12px 24px;
+        max-width: 420px;
+        margin: 0;
+        padding-top: 24px;
+        border-top: 1px solid var(--line);
+      }
+      dt {
+        color: var(--muted);
+      }
+      dd {
+        margin: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Status board</h1>
+    <output id="count">–</output>
+    <p id="note">Waiting for the worker project</p>
+    <dl>
+      <dt>Processor</dt>
+      <dd id="machine">–</dd>
+      <dt>Memory in use</dt>
+      <dd id="memory">–</dd>
+    </dl>
+    <script>
+      const show = (id, text) => (document.getElementById(id).textContent = text);
+      let last;
+      let changed = Date.now();
+      async function refresh() {
+        try {
+          const { count, machine, memory } = await (await fetch("/state")).json();
+          if (count !== last) changed = Date.now();
+          last = count;
+          show("count", count ?? "–");
+          const quiet = Math.floor((Date.now() - changed) / 1000);
+          show(
+            "note",
+            count === null
+              ? "Waiting for the worker project"
+              : quiet < 3
+                ? "The worker is counting"
+                : `No new number for ${quiet} seconds`,
+          );
+          show("machine", machine);
+          show("memory", memory + "%");
+        } catch {
+          show("note", "The board has stopped");
+        }
+        setTimeout(refresh, 500);
+      }
+      refresh();
+    </script>
+  </body>
+</html>

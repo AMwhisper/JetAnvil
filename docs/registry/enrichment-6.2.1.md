@@ -72,7 +72,7 @@ python3 examples/yolov8-tensorrt/trace.py --simulate --plugins
 
 ## 复现
 
-按[仓库说明](../../README.md)安装 Python 工具和系统 python3-apt。以下命令在仓库根目录执行。常规重放只读本地冻结输入。完整校验绑定三份材料，核对 JSON Pointer、原始值与内容摘要。
+按[仓库说明](../development.md#重建和核对快照)安装 Python 工具和系统 python3-apt。以下命令在仓库根目录执行。常规重放只读本地冻结输入。完整校验绑定三份材料，核对 JSON Pointer、原始值与内容摘要。
 
 ```sh
 cli=.venv/bin/jetanvil-registry

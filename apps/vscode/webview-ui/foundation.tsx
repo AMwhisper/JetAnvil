@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { DeviceExplorer } from "./explorer.tsx";
 import { DependencyReview, ReviewReleases, type SectionProps } from "./review-sections.tsx";
+import { NextStep } from "./next-step.tsx";
 import {
   deployedLabel,
   processPhases,
@@ -11,7 +12,6 @@ import {
   type ViewMessage,
   type ViewState,
 } from "../src/protocol.ts";
-import { projectState } from "../src/sidebar.ts";
 import { WorkspaceHeader } from "./workspace-header.tsx";
 import { GitStatus } from "./release-history.tsx";
 import { active, ProjectProcesses } from "./project-process.tsx";
@@ -100,15 +100,17 @@ type DeliveryPlan = NonNullable<ProjectDeliveryView["plan"]>;
 function FileDelta({
   label,
   files,
+  open,
   compare,
 }: {
   label: string;
   files: DeliveryPlan["files"];
+  open?: boolean;
   compare?: (file: DeliveryPlan["files"][number]) => void;
 }) {
   const size = files.reduce((total, file) => total + file.size, 0);
   return (
-    <details className="project-delta">
+    <details className="project-delta" open={open}>
       <summary>
         <Chevron />
         {label} · {files.length}
@@ -155,6 +157,8 @@ function Changes({ plan, send }: { plan: DeliveryPlan; send: Send }) {
         <FileDelta
           label={current ? "Uploaded" : "To upload"}
           files={files.filter((_, index) => transfer.has(index))}
+          // The changed files are what a review is about. A long list would push everything else away.
+          open={!current && transfer.size <= 8}
           compare={
             !current && plan.previous
               ? (file) => send({ type: "projectDiff", index: files.indexOf(file) })
@@ -193,8 +197,6 @@ function Changes({ plan, send }: { plan: DeliveryPlan; send: Send }) {
   );
 }
 
-const phases = { hash: "Hashing", upload: "Uploading", verify: "Verifying" };
-
 // Use a single visibility gate for the summary, file sets and deployment controls.
 function preview(state: ViewState, delivery: ProjectDeliveryView) {
   const { ssh, discovery, dirty } = state;
@@ -220,153 +222,87 @@ function ProjectDelivery({
 }) {
   const { ssh, discovery, dirty } = state;
   if (!discovery?.allowed || !ssh) return null;
-  const { progress } = delivery;
-  const connected = ssh.connected && !!ssh.host;
   const { busy } = discovery;
   const { blocked, error, plan } = preview(state, delivery);
-  const active = busy === "project" || busy === "connect" || busy === "files";
   const count = plan?.current ? plan.uploaded?.length : plan?.needed.length;
+  const reused = plan && count !== undefined ? plan.files.length - count : 0;
+  const excluded = state.foundation?.files?.excludedCount ?? 0;
+  // A lock or a name can change without any file. That still creates a new version.
+  const reuseAll =
+    plan?.previous && !plan.needed.length && !plan.removed.length && !plan.untracked && !plan.current;
   return (
     <section aria-label="Project deployment" className="review-deployment">
       <div className="box project-delivery">
-        <div className="artifact-actions">
-          {error && (
-            <div className="blocked" role="alert">
-              {error}
-            </div>
-          )}
-          {blocked && (
-            <div className="warning" role="status">
-              {blocked}
-            </div>
-          )}
-          <div className="row">
-            {active ? (
-              <>
-                {busy === "project" && progress ? (
-                  <div className="artifact-progress">
-                    <div className="row" role="status">
-                      <span>
-                        {phases[progress.phase]} <code>{progress.path}</code>
-                      </span>
-                      <span>
-                        {fileSize(progress.bytes)} / {fileSize(progress.total)}
-                      </span>
-                    </div>
-                    <progress
-                      aria-label={phases[progress.phase] + " " + progress.path}
-                      value={progress.bytes}
-                      max={progress.total || 1}
-                    />
-                  </div>
-                ) : (
-                  <span className="status running" role="status">
-                    {busy === "connect"
-                      ? "Connecting…"
-                      : busy === "files"
-                        ? "Comparing files…"
-                        : "Checking project files…"}
+        {(error || blocked || plan) && (
+          <div className="artifact-actions">
+            {error && (
+              <div className="blocked" role="alert">
+                {error}
+              </div>
+            )}
+            {blocked && (
+              <div className="warning" role="status">
+                {blocked}
+              </div>
+            )}
+            {plan && (
+              <div role="status">
+                {plan.current ? (
+                  <span className="status succeeded">
+                    {plan.linkUpdated
+                      ? "Project link updated"
+                      : plan.uploaded
+                        ? "Files deployed"
+                        : "Up to date"}{" "}
+                    · {plan.files.length} verified
                   </span>
+                ) : (
+                  <strong>
+                    {reuseAll
+                      ? "New deployment version · Reuse all files"
+                      : "Review changes before confirming deployment."}
+                  </strong>
                 )}
-                <button className="stop" onClick={() => send({ type: "cancelProbe" })}>
-                  Cancel
-                </button>
-              </>
-            ) : (
-              <>
-                {!blocked && (
-                  <div role="status">
-                    {plan?.current ? (
-                      <span className="status succeeded">
-                        {plan.linkUpdated
-                          ? "Project link updated"
-                          : plan.uploaded
-                            ? "Files deployed"
-                            : "Up to date"}{" "}
-                        · {plan.files.length} verified
-                      </span>
-                    ) : plan ? (
-                      <strong>
-                        {plan.previous && !plan.needed.length && !plan.removed.length && !plan.untracked
-                          ? "New deployment version · Reuse all files"
-                          : "Review changes before confirming deployment."}
-                      </strong>
-                    ) : (
-                      <span className="muted">
-                        Preview compares paths and SHA-256 hashes without uploading files.
-                      </span>
-                    )}
-                    {plan && (
-                      <div className="review-counts">
-                        {count !== undefined && (
-                          <>
-                            <strong>
-                              {count} {plan.current ? "uploaded" : "to upload"}
-                            </strong>
-                            <span>
-                              {plan.files.length - count} {plan.current ? "reused" : "to reuse"}
-                            </span>
-                            <span>
-                              {plan.removed.length} {plan.current ? "omitted" : "to omit"}
-                            </span>
-                          </>
-                        )}
-                        {state.foundation?.files && (
-                          <span>{state.foundation.files.excludedCount} excluded</span>
-                        )}
-                      </div>
-                    )}
-                    {plan && (
-                      <div className="muted">
-                        <GitStatus metadata={plan.metadata} context="preview" />
-                        {plan.current &&
-                          (!plan.uploaded || plan.linkUpdated) &&
-                          " · Release history unchanged"}
-                      </div>
-                    )}
-                    {plan?.current && plan.linkPending && !plan.linkUpdated && (
-                      <div>Only the project link will change. No new deployment will be created.</div>
-                    )}
-                    {plan && !plan.current && (
-                      <div>
-                        The new release replaces current. Existing sessions keep their original release.
-                      </div>
-                    )}
-                    {plan?.version && (
-                      <div className="muted">
-                        {plan.version.kind === "locked"
-                          ? "Python lock " +
-                            plan.version.lockDigest?.slice(0, 12) +
-                            " · " +
-                            plan.version.packages +
-                            " packages"
-                          : plan.version.kind === "source"
-                            ? "Source only · No managed venv"
-                            : "Unlocked Python · Apply a lock to enable rollback."}
-                      </div>
-                    )}
+                <div className="review-counts">
+                  {count !== undefined && (
+                    <strong>
+                      {count} {plan.current ? "uploaded" : "to upload"}
+                    </strong>
+                  )}
+                  {reused > 0 && (
+                    <span>
+                      {reused} {plan.current ? "reused" : "to reuse"}
+                    </span>
+                  )}
+                  {plan.removed.length > 0 && (
+                    <span>
+                      {plan.removed.length} {plan.current ? "omitted" : "to omit"}
+                    </span>
+                  )}
+                  {excluded > 0 && <span>{excluded} excluded</span>}
+                </div>
+                <div className="muted">
+                  <GitStatus metadata={plan.metadata} context="preview" />
+                  {plan.current && (!plan.uploaded || plan.linkUpdated) && " · Release history unchanged"}
+                </div>
+                {plan.current && plan.linkPending && !plan.linkUpdated && (
+                  <div>Only the project link will change. No new deployment will be created.</div>
+                )}
+                {plan.version && plan.version.kind !== "source" && (
+                  <div className="muted">
+                    {plan.version.kind === "locked"
+                      ? "Python lock " +
+                        plan.version.lockDigest?.slice(0, 12) +
+                        " · " +
+                        plan.version.packages +
+                        " packages"
+                      : "Unlocked Python · Apply a lock to enable rollback."}
                   </div>
                 )}
-                {connected && (
-                  <div className="controls">
-                    <button
-                      className={plan ? "secondary" : "primary"}
-                      disabled={!!busy || !!blocked}
-                      onClick={() => send({ type: "projectPreview" })}
-                    >
-                      Preview changes
-                    </button>
-                    {plan && (!plan.current || (plan.linkPending && !plan.linkUpdated)) && (
-                      <button className="primary" onClick={() => send({ type: "projectDeploy" })}>
-                        {plan.current ? "Update Project Link" : "Deploy Files"}
-                      </button>
-                    )}
-                  </div>
-                )}
-              </>
+              </div>
             )}
           </div>
-        </div>
+        )}
         {plan && <Changes plan={plan} send={send} />}
         <details className="review-settings">
           <summary>
@@ -406,10 +342,6 @@ function ProjectDelivery({
           )}
         </details>
       </div>
-      <div className="scope">
-        File deployment applies only to this project and environment. It does not install packages or start
-        services.
-      </div>
     </section>
   );
 }
@@ -429,8 +361,10 @@ function reviewRow(state: ViewState, view: FoundationView) {
 }
 
 function ReviewControls({ state, view, send, disabled }: SectionProps) {
-  const { environments, environment, dirty, ssh } = state;
+  const { environments, environment, dirty } = state;
   const delivery = state.discovery?.allowed && view.delivery;
+  const chooseEnvironment = !view.profile && !!environment && environments.length > 1;
+  if (delivery && !dirty && view.profiles.length < 2 && !chooseEnvironment) return null;
   return (
     <div className="row review-controls">
       <div className="controls">
@@ -439,7 +373,7 @@ function ReviewControls({ state, view, send, disabled }: SectionProps) {
           <span className="muted">Adapters · {view.adapters.join(" · ")}</span>
         )}
         {dirty && <span className="warning">Unsaved changes</span>}
-        {view.profiles.length > 0 && (
+        {(view.profiles.length > 1 || (!delivery && view.profiles.length > 0)) && (
           <label>
             Profile
             <select
@@ -456,7 +390,7 @@ function ReviewControls({ state, view, send, disabled }: SectionProps) {
             </select>
           </label>
         )}
-        {!view.profile && environment && environments.length > 1 && (
+        {chooseEnvironment && (
           <label>
             Environment
             <select
@@ -474,25 +408,7 @@ function ReviewControls({ state, view, send, disabled }: SectionProps) {
           </label>
         )}
       </div>
-      <div className="controls">
-        {delivery &&
-          ssh &&
-          (ssh.connected && ssh.host ? (
-            <button className="secondary" disabled={disabled} onClick={() => send({ type: "sshDisconnect" })}>
-              Disconnect
-            </button>
-          ) : (
-            <>
-              {ssh.host && (
-                <button className="link" disabled={disabled} onClick={() => send({ type: "sshReconnect" })}>
-                  Reconnect
-                </button>
-              )}
-              <button className="primary" disabled={disabled} onClick={() => send({ type: "sshConnect" })}>
-                Connect via SSH
-              </button>
-            </>
-          ))}
+      {!delivery && (
         <button
           className="secondary"
           disabled={disabled}
@@ -500,39 +416,16 @@ function ReviewControls({ state, view, send, disabled }: SectionProps) {
         >
           Open YAML
         </button>
-        <button
-          disabled={disabled}
-          aria-label="Refresh preview"
-          title="Refresh preview"
-          onClick={() => send({ type: "refresh" })}
-        >
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M14 2v4h-4M14 6a6 6 0 1 0 0 4" />
-          </svg>
-        </button>
-      </div>
+      )}
     </div>
   );
 }
 
 function ReviewSummary({ state, view, row, disabled, send }: SectionProps) {
   if (!state.discovery?.allowed || !view.delivery) return null;
-  const { directory, mode, override, build } = view.delivery;
+  const { directory, mode, override, build, linkName } = view.delivery;
   const connected = !!(state.ssh?.connected && state.ssh.host);
   const { plan } = preview(state, view.delivery);
-  const { status, next } = projectState(state, view, row);
-  // Use the same next action as Projects and the status bar. Steps are informational.
-  const steps = [...(build ? ["Build"] : []), "Preview", "Deploy", ...(view.process ? ["Run"] : [])];
-  const step =
-    next === "projectBuild"
-      ? "Build"
-      : next === "projectPreview"
-        ? "Preview"
-        : plan && (next === "projectDeploy" || next === "updateProjectLink")
-          ? "Deploy"
-          : plan && (next === "processStart" || next === "nativeDebug" || next === "processFocus")
-            ? "Run"
-            : undefined;
   const reviewService = connected && row?.service?.status?.revision && !row.service.error;
   const app = connected ? (row?.app ?? view.process?.app) : undefined;
   const service = reviewService ? row?.service?.status : undefined;
@@ -546,108 +439,103 @@ function ReviewSummary({ state, view, row, disabled, send }: SectionProps) {
         : undefined;
   const differs = !!(deployed && running?.releaseId && running.releaseId !== deployed);
   const label = (id: string) => <code title={id}>{row ? deployedLabel(row, id) : id.slice(0, 12)}</code>;
+  const path = directory && (directory.startsWith("/") ? "" : "~/") + directory;
   return (
-    <dl className="review-summary">
-      <Field label="Release path">
-        <div className="controls">
-          {directory ? (
-            <code>
-              {directory.startsWith("/") ? "" : "~/"}
-              {directory}/current
-            </code>
-          ) : (
-            "Unavailable"
-          )}
-          {directory && (
-            <span className="muted">
-              {mode === "managed" ? "Managed" : "Direct"}
-              {override && " · Local override"}
-            </span>
-          )}
-          <button className="link" disabled={disabled} onClick={() => send({ type: "projectDirectory" })}>
-            Change directory
-          </button>
-        </div>
-      </Field>
-      <Field label="Status">
-        <div className="controls">
-          {step && (
-            <ol className="review-steps muted" aria-label="Release workflow">
-              {steps.map((name) => (
-                <li key={name} aria-current={step === name ? "step" : undefined}>
-                  {name}
-                </li>
-              ))}
-            </ol>
-          )}
-          {step !== status && <strong>{status}</strong>}
-          {row && reviewService && (
-            <button
-              className="link"
-              disabled={disabled}
-              onClick={() => send({ type: "explorer", action: "select", key: row.key, section: "service" })}
-            >
-              View service
-            </button>
-          )}
-          <span className="muted">
-            {build
-              ? build.location === "target"
-                ? "Build on SSH device"
-                : "Build on extension host"
-              : "No build required"}
-          </span>
-          {view.adapters.length > 0 && <span className="muted">{view.adapters.join(" · ")}</span>}
-        </div>
-      </Field>
-      {connected && (
-        <Field label="Deployed">
+    <>
+      <dl className="review-summary">
+        {connected && (deployed || row?.error || row?.integrity === "changed" || app?.status === "lost") && (
+          <Field label="Deployed">
+            <div className="controls">
+              {deployed ? label(deployed) : row?.error ? "Check failed" : "Not checked"}
+              {row?.integrity === "changed" && <span className="warning">Files changed on the device</span>}
+              {running?.releaseId && (
+                <span className={differs ? "warning" : undefined}>
+                  {running.phase} {label(running.releaseId)}
+                  {differs && " · Different release"}
+                </span>
+              )}
+              {app?.status === "lost" && <span className="warning">Session status unknown</span>}
+              {row && reviewService && (
+                <button
+                  className="link"
+                  disabled={disabled}
+                  onClick={() =>
+                    send({ type: "explorer", action: "select", key: row.key, section: "service" })
+                  }
+                >
+                  View service
+                </button>
+              )}
+            </div>
+          </Field>
+        )}
+        <Field label="Folder">
           <div className="controls">
-            {deployed
-              ? label(deployed)
-              : row?.error
-                ? "Check failed"
-                : row?.integrity === "missing" || plan?.previous === null
-                  ? "Not deployed"
-                  : "Not checked"}
-            {row?.integrity === "changed" && <span className="warning">Files changed</span>}
-            {running?.releaseId && (
-              <span className={differs ? "warning" : undefined}>
-                {running.phase} {label(running.releaseId)}
-                {differs && " · Different release"}
+            {path ? <code>{linkName ? "~/JetAnvil/" + linkName : path + "/current"}</code> : "Unavailable"}
+            <button className="link" disabled={disabled} onClick={() => send({ type: "projectDirectory" })}>
+              Change directory
+            </button>
+          </div>
+        </Field>
+        {build && (
+          <Field label="Build">
+            {build.system} · {build.location === "target" ? "On the SSH device" : "On this computer"}
+          </Field>
+        )}
+        {row?.dependencies && row.dependencies.requirements.length > 0 && (
+          <Field label="Python">
+            <div className="controls">
+              <span>
+                {row.dependencies.mode === "system"
+                  ? "System Python"
+                  : row.dependencies.mode === "system-site"
+                    ? "Venv with system packages"
+                    : "Isolated venv"}
+                {row.dependencies.mode !== "system" &&
+                  (row.dependencies.source === "pypi" ? " · PyPI" : " · Offline wheels")}
               </span>
+              <span>{connected ? row.dependencies.status : "Offline"}</span>
+              <button
+                className="link"
+                title="Manage Python packages in Compare Projects."
+                disabled={disabled}
+                onClick={() =>
+                  send({ type: "explorer", action: "select", key: row.key, section: "environment" })
+                }
+              >
+                Python environment
+              </button>
+            </div>
+          </Field>
+        )}
+      </dl>
+      <details className="technical">
+        <summary>
+          <Chevron /> Technical details
+        </summary>
+        <dl>
+          <Field label="Release path">
+            {path ? (
+              <>
+                <code>{path}/current</code>{" "}
+                <span className="muted">
+                  {mode === "managed" ? "Managed" : "Direct"}
+                  {override && " · Local override"}
+                </span>
+              </>
+            ) : (
+              "Unavailable"
             )}
-            {app?.status === "lost" && <span className="warning">Session status unknown</span>}
-          </div>
-        </Field>
-      )}
-      {row?.dependencies && (
-        <Field label="Python">
-          <div className="controls">
-            <span>
-              {row.dependencies.mode === "system"
-                ? "System Python"
-                : row.dependencies.mode === "system-site"
-                  ? "Venv with system packages"
-                  : "Isolated venv"}
-              {row.dependencies.mode !== "system" &&
-                (row.dependencies.source === "pypi" ? " · PyPI" : " · Offline wheels")}
-            </span>
-            <span>{connected ? row.dependencies.status : "Offline"}</span>
-            <button
-              className="link"
-              title="Manage Python packages in Compare Projects."
-              disabled={disabled}
-              onClick={() =>
-                send({ type: "explorer", action: "select", key: row.key, section: "environment" })
-              }
-            >
-              Python environment
-            </button>
-          </div>
-        </Field>
-      )}
-    </dl>
+          </Field>
+          {deployed && (
+            <Field label="Release ID">
+              <code>{deployed}</code>
+            </Field>
+          )}
+          {view.adapters.length > 0 && <Field label="Adapters">{view.adapters.join(" · ")}</Field>}
+        </dl>
+      </details>
+    </>
   );
 }
 
@@ -659,12 +547,6 @@ function Review({ state, view, send, row, disabled }: SectionProps) {
   const [section, setSection] = useState<Section>(tab === "dependencies" ? "Dependencies" : "Changes");
   const props = { state, view, send, row, disabled };
   const build = discovery?.allowed && view.delivery?.build;
-  const live =
-    discovery?.busy === "build" ||
-    discovery?.busy === "project" ||
-    discovery?.busy === "files" ||
-    discovery?.busy === "process" ||
-    discovery?.busy === "connect";
   // Commands can target the same section repeatedly. Background revisions must not move focus.
   useLayoutEffect(() => {
     const id =
@@ -737,14 +619,6 @@ function Review({ state, view, send, row, disabled }: SectionProps) {
         <DependencyReview {...props} />
       ) : (
         <ReviewReleases {...props} />
-      )}
-      {live && section !== "Changes" && (
-        <div className="row notice" role="status">
-          Working on the active target…
-          <button className="stop" onClick={() => send({ type: "cancelProbe" })}>
-            Cancel
-          </button>
-        </div>
       )}
     </>
   );
@@ -823,6 +697,7 @@ export function Foundation({ state, view, send }: ReviewProps) {
                   deployment.
                 </div>
               )}
+              <NextStep {...props} operation />
               <ReviewSummary {...props} />
               <Review
                 key={JSON.stringify([target, state.ssh?.host, state.tab, state.reviewRequest])}

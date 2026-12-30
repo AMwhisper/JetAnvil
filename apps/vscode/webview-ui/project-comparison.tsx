@@ -33,10 +33,9 @@ export function application(row: ExplorerRow) {
   return { tone: phaseTone(app), label };
 }
 
+/** The trees, prompts and logs use the same short name. Tooltips add the name from jetanvil.yaml. */
 export function projectName(row: ExplorerRow) {
-  return row.alias && row.alias.toLowerCase() !== row.name.toLowerCase()
-    ? row.name + " · " + row.alias
-    : row.name;
+  return row.alias ?? row.name;
 }
 
 export function releaseLabel(row: ExplorerRow) {
@@ -166,7 +165,7 @@ export function ProjectComparison({
   );
   return (
     <section className="project-comparison" aria-label="Workspace projects">
-      {(explorer.rows.length > 1 || filter) && (
+      {(explorer.rows.length > 5 || filter) && (
         <div className="row">
           <input
             type="search"
@@ -216,7 +215,14 @@ export function ProjectComparison({
                       data-project-key={row.key}
                       aria-pressed={selected}
                       disabled={disabled}
-                      title={"Inspect " + projectName(row) + " · " + row.environment + " · " + row.projectId}
+                      title={[
+                        "Inspect " + projectName(row),
+                        row.name !== projectName(row) && row.name,
+                        row.environment,
+                        row.projectId,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                       onClick={inspect}
                     >
                       <strong>{projectName(row)}</strong>

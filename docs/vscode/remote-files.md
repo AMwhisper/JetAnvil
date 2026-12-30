@@ -1,16 +1,18 @@
 # 0.2.28 · 远程文件与端口转发
 
-本阶段对应[开发路线](../../README.md#开发路线)中的 P2.26。用已部署的工程查看发布文件、交换数据或访问设备上的 Web 应用。扩展在 **Compare Projects** 中提供 **Files** 和设备级的 **Port forwarding**，两者使用同一个已确认的 SSH 主机配置。
+本阶段对应[开发路线](../progress.md#里程碑与扩展版本)中的 P2.26。用已部署的工程查看发布文件、交换数据或访问设备上的 Web 应用。扩展在 **Compare Projects** 中提供 **Files** 和设备级的 **Port forwarding**，两者使用同一个已确认的 SSH 主机配置。
 
 ## 准备一个工作区
 
-使用[离线安装指南](../../README.md#在-vs-code-里离线试用)安装当前版本。在受信任的 Project v2 工程或 Workspace v1 工作区通过 **Connect via SSH** 登录设备。需要 Linux 扩展宿主、OpenSSH 客户端、Linux 设备和设备上的 Python 3.10 或更新版本。未使用 SSH 的本机模拟不能读写远端文件，也不会创建端口。
+使用[离线安装指南](../guide.md#在-vs-code-里离线试用)安装当前版本。在受信任的 Project v2 工程或 Workspace v1 工作区通过 **Connect via SSH** 登录设备。需要 Linux 扩展宿主、OpenSSH 客户端、Linux 设备和设备上的 Python 3.10 或更新版本。未使用 SSH 的本机模拟不能读写远端文件，也不会创建端口。
 
 [clock 与 reader](../../examples/diagnostics/jetanvil.workspace.yaml) 是一个可选的双工程示例。按[诊断样例](diagnostics.md#在-ubuntu-上试用双工程样例)先部署两个成员。文件浏览只需完成部署。要体验下面的网页访问，还需启动示例中的 `clock`，它在设备的 `127.0.0.1:18766` 提供 HTTP 服务。
 
 ## 选择文件位置
 
-在 **Compare Projects** 选中已部署的工程行。打开 **Files**，点 **Refresh** 读取目录。点目录名进入下一级，点 **Up** 回到上一级。设备终端或其他客户端写入文件后，点文件区的 **Refresh** 重读目录。
+在 **Compare Projects** 选中已部署的工程行，打开 **Files**，会自动列出当前发布的文件。点目录名进入下一级，点 **Up** 回到上一级。设备终端或其他客户端写入文件后，点文件区的 **Refresh** 重读目录。
+
+从 0.2.45 起，工程通过核验后，扩展会记住这个版本的文件清单。之后即使又改了本地文件，**Current release** 也能立即显示，不必每进一层目录都等一次 SSH。其他目录在后台读取，期间仍可使用别的操作。下载时设备仍会核对文件内容。
 
 | 入口 | 对应位置 | 用法 |
 | --- | --- | --- |
@@ -51,7 +53,7 @@
 
 ## Ubuntu 验收
 
-按[测试准备](../../README.md#验收安装版扩展)安装开发依赖，运行 `npm run vsix` 和 `npm run vscode:remote-files`。可附加 `-- /path/to/first /path/to/second`，以两个可信工程的临时副本替换默认样例。验收不会启动原工程应用，不需要改动系统 sshd。
+按[测试准备](../development.md#验收安装版扩展)安装开发依赖，运行 `npm run vsix` 和 `npm run vscode:remote-files`。可附加 `-- /path/to/first /path/to/second`，以两个可信工程的临时副本替换默认样例。验收不会启动原工程应用，不需要改动系统 sshd。
 
 [安装版测试](../../apps/vscode/test/host/remote-files.cjs)通过扩展命令提供临时本地 URI，并确认常规选择框。测试核对两个发布的下载内容、多块往返摘要、拒绝覆盖、工程隔离、端口冲突及断线清理。回环 SSH 测试服务只允许连接自己的临时 TCP 回显端口，另一个目标用于验证拒绝通道的错误提示。
 

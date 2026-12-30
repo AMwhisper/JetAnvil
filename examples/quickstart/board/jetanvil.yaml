@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=../../../contracts/project/v2.schema.json
+version: 2
+project:
+  id: "81366bc4-acf2-42b8-a060-3865b3d28fe3"
+  name: board
+adapters:
+  python: {}
+files:
+  groups:
+    source:
+      include: ["board.py", "page.html"]
+      required: true
+runtime:
+  type: python
+  entry: board.py
+web:
+  apps:
+    board:
+      name: Status board
+      port: 18080
+      readiness: http

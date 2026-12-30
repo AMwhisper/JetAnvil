@@ -84,7 +84,7 @@ export class RemoteSession {
     private readonly dist: string,
     private readonly lost: () => void,
     private readonly portsChanged?: () => void,
-    private readonly login?: Pick<LoginTerminal, "open" | "close">,
+    private readonly login?: Pick<LoginTerminal, "open" | "close" | "active">,
   ) {}
 
   get client() {
@@ -158,7 +158,12 @@ export class RemoteSession {
 
   view(state: ViewState, trusted: boolean, lastHost?: string): NonNullable<ViewState["ssh"]> {
     const connected = this.connected;
-    const base = { connected, host: trusted ? (this.host ?? lastHost) : undefined, error: this.error };
+    const base = {
+      connected,
+      host: trusted ? (this.host ?? lastHost) : undefined,
+      error: this.error,
+      terminal: connected && !!this.login?.active,
+    };
     const { source, preview, environment } = state;
     if (
       !connected ||

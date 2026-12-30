@@ -15,6 +15,8 @@ export type FileAction = {
   local?: string;
 };
 
+type Manifest = readonly { readonly path: string; readonly size: number }[];
+
 const relative = (folder: string, name: string) => validateRemotePath(folder ? folder + "/" + name : name);
 
 /** Only the host supplies the deployment identity, release and local paths.
@@ -23,6 +25,9 @@ export class RemoteFiles {
   private current?: RemoteFilesView;
   private connection?: Channel;
   private location?: Location;
+  private reading?: AbortController;
+  private pending: Promise<unknown> = Promise.resolve();
+  private readonly manifests = new Map<string, { releaseId: string; files: Manifest }>();
 
   view(client: Channel | undefined, row: ExplorerRow | undefined) {
     if (
@@ -38,9 +43,16 @@ export class RemoteFiles {
   }
 
   clear() {
+    this.reading?.abort();
+    this.reading = undefined;
     this.current = undefined;
     this.location = undefined;
     this.connection = undefined;
+  }
+
+  /** Settles when no folder listing holds the project's lock on the device. */
+  get idle() {
+    return this.pending;
   }
 
   prepare(
@@ -75,7 +87,71 @@ export class RemoteFiles {
     return { action, local, target: { ...target, root: view.root, path: relative(view.path, name) } };
   }
 
-  async perform(client: Channel, key: string, request: FileAction, signal: AbortSignal, update: () => void) {
+  /** Keep the file list of a release that matched the local files. Later edits do not change that release. */
+  remember(key: string, releaseId: string, files: Manifest) {
+    if (this.manifests.get(key)?.releaseId !== releaseId) this.manifests.set(key, { releaseId, files });
+  }
+
+  /** A published release cannot change, so its remembered file list answers at once. On a slow link every
+   * folder would otherwise cost a new SSH session. Asking for the folder on screen again reads the device. */
+  browse(client: Channel, { key, integrity, releaseId }: ExplorerRow, { target }: FileAction) {
+    const shown = this.current;
+    const manifest = this.manifests.get(key);
+    if (
+      integrity !== "verified" ||
+      !manifest ||
+      manifest.releaseId !== releaseId ||
+      target.root !== "current" ||
+      (shown?.entries && shown.root === "current" && shown.path === target.path)
+    )
+      return;
+    const prefix = target.path ? target.path + "/" : "";
+    const entries = new Map<string, NonNullable<RemoteFilesView["entries"]>[number]>();
+    for (const file of manifest.files) {
+      if (!file.path.startsWith(prefix)) continue;
+      const [name, below] = file.path.slice(prefix.length).split("/", 2);
+      // Hidden names stay out of the list, exactly as when the device answers.
+      if (!name || name.startsWith(".")) continue;
+      entries.set(
+        name,
+        below === undefined ? { kind: "file", name, size: file.size } : { kind: "directory", name, size: 0 },
+      );
+    }
+    if (!entries.size) return;
+    this.connection = client;
+    this.location = target;
+    this.current = {
+      key,
+      root: "current",
+      path: target.path,
+      exists: true,
+      entries: [...entries.values()].sort((a, b) =>
+        a.kind === b.kind ? (a.name < b.name ? -1 : 1) : a.kind === "directory" ? -1 : 1,
+      ),
+    };
+    return { count: entries.size, exists: true };
+  }
+
+  /** Read a folder in the background. The Files tab loads itself, so it must never swallow the next click. */
+  read(client: Channel, key: string, request: FileAction, update: () => void) {
+    const reading = (this.reading = new AbortController());
+    // An earlier listing may still be closing its channel. The same project has only one.
+    const work = this.perform(client, key, request, reading.signal, update, this.pending).finally(() => {
+      if (this.reading === reading) this.reading = undefined;
+      update();
+    });
+    this.pending = work;
+    return work;
+  }
+
+  async perform(
+    client: Channel,
+    key: string,
+    request: FileAction,
+    signal: AbortSignal,
+    update: () => void,
+    ready?: Promise<unknown>,
+  ) {
     const { target, action, local } = request;
     const folder = action === "list" ? target.path : this.current!.path;
     const view: RemoteFilesView = {
@@ -111,6 +187,7 @@ export class RemoteFiles {
     };
     try {
       update();
+      await ready;
       check();
       if (action === "list") return await list();
       const file =

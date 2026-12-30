@@ -96,8 +96,15 @@ it("shows target readiness independently of the inspected session and its differ
   const html = render([first, second]);
   expect(html).toMatch(/clock\/dev" aria-pressed="false".*dev · Target.*Preview/);
   expect(html).toMatch(/counter\/cuda" aria-pressed="true".*cuda.*Inspecting.*Paused.*#012.*Differs.*#013/);
-  expect(html).toContain("Stop · Counter · timing · cuda · C++ · VS Code debugger · #012");
+  expect(html).toContain("Stop · timing · cuda · C++ · VS Code debugger · #012");
   expect(html).not.toContain(app.sessionId);
+  // One short name everywhere. The tooltip still tells which jetanvil.yaml it is.
+  expect(html).toContain("<strong>timing</strong>");
+  expect(html).toContain('title="Inspect timing · Counter · cuda · counter"');
+  // A handful of projects needs no filter.
+  expect(html).not.toContain("Filter projects");
+  const many = Array.from({ length: 6 }, (_, index) => ({ ...second, key: "counter/" + index }));
+  expect(render(many)).toContain("Filter projects");
   const active = render([{ ...first, app }]);
   expect(active).toMatch(/Paused.*Preview/);
 });
@@ -114,7 +121,7 @@ it("offers one pair of actions for a live application or a standalone shell, inc
   expect(both).not.toContain("Close shell");
   const alone = render([{ ...second, member: false, app: undefined, shell }]);
   expect(alone).toContain("Session only");
-  expect(alone).toContain("Close shell · Counter · timing · cuda · Project shell · #013");
+  expect(alone).toContain("Close shell · timing · cuda · Project shell · #013");
   expect(alone).not.toMatch(/>Stop<|Target|#012/);
   expect(render([second], { discovery: { allowed: true, devices: [], busy: "explorer" } })).toMatch(
     /disabled=""[^>]*aria-label="Stop/,

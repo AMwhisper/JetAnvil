@@ -132,6 +132,10 @@ module.exports = async function web({
   assert.equal(await accepting(command("openWebApp")), true);
   await waitFor(() => labels().some((label) => /second page|127\.0\.0\.1/.test(label)), "Simple Browser");
   assert(!labels().some((label) => label.includes("first page")));
+  const opened = labels().length;
+  assert.equal(await accepting(command("openWebApp")), true);
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  assert.equal(labels().length, opened, "Opening the same page again must reuse its tab");
   assert.equal(explorer().selected, row("first").key);
   assert.equal(current().alias, "second");
   checks.push("Panel actions followed the inspected project, the sidebar shortcut opened the active target");

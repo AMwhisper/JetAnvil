@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=../../../contracts/project/v2.schema.json
+version: 2
+project:
+  id: "d75be7d5-47eb-414a-8e4b-4d3f83752eab"
+  name: worker
+adapters:
+  python: {}
+files:
+  groups:
+    source:
+      include: ["worker.py"]
+      required: true
+runtime:
+  type: python
+  entry: worker.py

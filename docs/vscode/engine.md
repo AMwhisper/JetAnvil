@@ -6,7 +6,7 @@
 
 ## 在 Ubuntu 上验证两个环境
 
-在 Ubuntu 桌面版 VS Code 1.150 或更高的 1.x 版本中安装 [本地构建的扩展](../../README.md)，重载窗口。以下命令在仓库根目录执行。
+在 Ubuntu 桌面版 VS Code 1.150 或更高的 1.x 版本中安装 [本地构建的扩展](../../README.md#安装)，重载窗口。以下命令在仓库根目录执行。
 
 ```sh
 (cd dist && sha256sum -c jetanvil-0.2.12.vsix.sha256)
@@ -60,7 +60,7 @@ TensorRT 10 保留以下命令。Runner 限定为 ARM64 Jetson 上由 root 拥�
 
 ## 自动验收
 
-仓库根目录使用 Node 24 或 26。Ubuntu 图形会话需要桌面版 VS Code、OpenSSH 客户端和系统 `python3-paramiko`。后者只供临时测试服务使用。若 `code` 已在 PATH 中，可省略 `CODE_BIN`。Python 环境按[仓库说明](../../README.md)初始化。
+仓库根目录使用 Node 24 或 26。Ubuntu 图形会话需要桌面版 VS Code、OpenSSH 客户端和系统 `python3-paramiko`。后者只供临时测试服务使用。若 `code` 已在 PATH 中，可省略 `CODE_BIN`。Python 环境按[仓库说明](../development.md#重建和核对快照)初始化。
 
 ```sh
 npm ci

@@ -1,0 +1,97 @@
+# Progress report
+
+[简体中文](progress.md) · [Back to README](../README.en.md) · [User guide](guide.en.md) · [Development](development.en.md)
+
+Updated 2026-12-29. The current version is **0.2.45**. **9 of 12** main roadmap milestones have shipped.
+
+| Status | Scope |
+| --- | --- |
+| Shipped | P2.25–P2.33, from background services to Web application access |
+| Planned | P2.34 container deployment, P2.35 universal AI runtime, P2.36 stability and release preparation |
+| Not verified yet | Full applications, cameras, serial devices, control paths, C++ debugging on the device and remote power cycling |
+
+## Latest two versions
+
+**0.2.45 · Interface cleanup**
+
+- The sidebar, the status bar and the top of **Release Review** always suggest the same next step.
+- The Web pages of a program are listed in **Sessions**. **Remote Terminal** in **Device** shows whether it is open.
+- Reviews for deploy, run and restart name the project, device and versions first. Files and paths follow.
+- Both workspace pages lost duplicate buttons and fixed explanations. Status text is easier to read in light themes.
+- **Files** loads on its own. While a program is paused at a breakpoint, the page explains why its Web page does not answer.
+- Opening the same Web page again reuses its tab instead of adding another one.
+- Release numbers and folders are readable in the high contrast light theme.
+- A getting started walkthrough and shortcuts that begin with Ctrl+Alt+J are new.
+- The README is now an illustrated guide. Detailed steps moved to the [user guide](guide.en.md), and the [quickstart example](../examples/quickstart/jetanvil.workspace.yaml) lets you follow along.
+
+**0.2.44 · Field trial fixes**
+
+- The device terminal has its own row, and every command has one name and icon.
+- The run icon is a display with a small triangle, so it no longer looks like the local ▷.
+- Ordinary projects no longer show a yellow Needs review notice.
+- Comparing and browsing remote files works on devices whose root filesystem is overlayfs.
+
+## Milestones and extension versions
+
+| ID | Milestone | Scope | Status |
+| --- | --- | --- | --- |
+| P2.25 | Background Services & Persistent Runtime | systemd user services, autostart and crash recovery | 0.2.25 |
+| P2.26 | Remote Files & Port Forwarding | Browse releases, transfer files and forward TCP ports | 0.2.28 |
+| P2.27 | Universal Build System | Python, CMake and custom build adapters | 0.2.29 |
+| P2.28 | ROS 2 Workspace Support | ROS 2 workspaces, builds and environment management | 0.2.30 |
+| P2.29 | Native Dependency Management | APT, system dependencies and conflict protection | 0.2.31 |
+| P2.30 | Registry Expansion | Match devices and shared dependencies across JetPack releases | 0.2.32 |
+| P2.31 | Native Remote Debugging | Native Python and C++ debugging in VS Code | 0.2.33 |
+| P2.32 | Workspace Orchestration | Coordinated startup, health checks and multi-project rollback | 0.2.34 |
+| P2.32.1 | Jetson Hardware Compatibility | TensorRT 11, user sessions and Orin Nano Super hardware validation | 0.2.35 |
+| P2.32 addendum | Terminal and debugger setup | Dynamic Bash prompts and optional per-user debugpy installation | 0.2.36 |
+| P2.32.2 | Code-First Workspace & UI Refactoring | Keep the source editor in place, run sidebar and status bar actions, review deployments in the Quick Pick | 0.2.37 |
+| P2.32.2 follow-up | SSH Login & Project Links | Full device login, release-relative prompts and named links that follow rollbacks | 0.2.38 |
+| P2.32.2 follow-up | Deployment History | Numbered releases, names and notes, Git provenance, stable marks, rollback diffs and protected deletion | 0.2.39 |
+| P2.32.2 follow-up | Remote Project Uninstall | Git status in preview and history, local time and itemized cross-environment removal | 0.2.40 |
+| P2.32.3 | Two-project Jetson validation | Saved Python package sources, managed Jazzy installation, on-device builds and replay | 0.2.41 |
+| P2.33 | Web Application Access | Existing services, stable ports, per-project SSH forwarding, browser and VS Code access, headless diagnostics | 0.2.42 |
+| P2.33 follow-up | Unified Workspace UI | Three-view sidebar, project comparison, release review and editor actions, combined with Web application access | 0.2.43 |
+| P2.33 follow-up | Field Trial Fixes | Device terminal on its own row, one name and icon per action, quieter review notices, support for overlayfs roots | 0.2.44 |
+| P2.33 follow-up | Interface Cleanup | One next step everywhere, Web pages below their session, reviews that name the change, leaner workspace pages, shortcuts and a walkthrough | 0.2.45 |
+| P2.34 | Container Deployment | Docker, Compose and container isolation. Current deployments run natively and support Python virtual environments | Planned |
+| P2.35 | Universal AI Runtime | Extend the YOLOv8 ONNX and TensorRT workflow to other model types and inference backends | Planned |
+| P2.36 | Stability & Release Preparation | Reliability, resource cleanup, setup wizard and release preparation | Planned |
+
+The 9/12 count excludes follow-up releases. Extension versions follow release order, so they run ahead of the roadmap numbers. Versions [0.2.26](vscode/orchestration.md) and [0.2.27](vscode/diagnostics.md) introduced service ordering and application health checks. Version 0.2.34 delivered workspace orchestration. Versions 0.2.35–0.2.41 built on that milestone.
+
+P2.33 covers existing Web services. An embedded remote desktop is out of scope. Image and interaction helpers for Python and C++ are future work.
+
+## Validation coverage
+
+| Platform and version | Verified | Still to verify |
+| --- | --- | --- |
+| [Orin Nano Super, 0.2.45](vscode/explorer.md) | Repeated the 0.2.44 scenario on the same device. Preview, deployment, file comparison, browsing and transfers, the rollback comparison, the device login terminal and uninstall all passed. Existing deployments and the package list were unchanged. With the file list of a verified release remembered, opening four nested folders through the bastion took about 3 seconds instead of 18 to 20 | No project program was started in this round. Video, debugging and disconnect cleanup rely on the 0.2.43 results |
+| [Orin Nano Super, 0.2.44](vscode/remote-files.md#0244-真机验证) | The same device, whose root filesystem is overlayfs. Checks in the installed extension covered **Compare**, browsing and downloading release files, uploading to `shared/` and reading it back, the rollback comparison and the device login terminal. SHA-256 matched before and after each transfer. The temporary project was uninstalled and existing deployments were unchanged | No project program was started in this round. Video, debugging and disconnect cleanup rely on the 0.2.43 results |
+| [Orin Nano Super, 0.2.43](vscode/web-apps.md#hardware-validation) | Repeated after combining the new interface with Web access. One device ran four separate replay projects at once. First deployment, a one-file update, rollback, Run Deployed Release, cleanup after disconnecting and uninstall all passed. Two Python projects paused at breakpoints together and stepped or stopped independently. Video kept updating inside VS Code and the 85-frame digest matched. The device's 10 earlier deployments and package list were unchanged | Full applications, cameras, serial devices, control paths, C++ debugging on the device and remote power cycling |
+| [Orin Nano Super, 0.2.42](vscode/web-apps.md) | Separate Web forwards for Autoaim_2026 and comm_node replay copies. Both pages returned HTTP 200. Three distinct 640×426 frames decoded and the first 85-frame digest matched. VS Code and Chrome opened the receipts page. Both ports could be rebound after stop | Full applications, camera, serial and control paths, power cycling |
+| [Orin Nano Super, 0.2.41](guide.en.md#build-two-projects-on-jetson) | Installed Jazzy on Ubuntu 24.04 ARM64. Built the comm_node interface and a wheel for the Autoaim_2026 replay subset on the device. Separate environments used `packaging` 24.2 and 25.0. Both processes passed local message serialization and the 85-frame replay receipt check | Full application dependencies, ROS 2 node communication, camera, serial and control paths |
+| [Ubuntu workstation, 0.2.40](development.en.md#test-the-packaged-extension) | Installed the VSIX and deployed copies of Autoaim_2026 and comm_node over loopback SSH. Checked Git status and uninstall scope. Diagnostic programs exercised concurrent processes, breakpoints and rollback | Running and debugging both original applications together on one Jetson with camera and serial hardware |
+| [Orin Nano Super, 0.2.34 baseline and compatibility build](vscode/orin-super-acceptance.md#0234-基线验收范围) | Incremental deployment, monitoring, SSH terminal, health checks and coordinated source rollback for the `clock` and `reader` services | Coordinated Python environment changes on hardware, startup at boot and recovery after power loss |
+| [Orin Nano Super, 0.2.35](guide.en.md#run-yolov8n-on-orin-nano-super) | Built and reused a YOLOv8n engine with TensorRT 11. Both environments passed single-image inference. A separate test exercised a temporary systemd user session | Sustained video workloads, camera input and other inference backends |
+
+## Acceptance record by version
+
+See [test the packaged extension](development.en.md#test-the-packaged-extension) to run the window suites.
+
+| Version | Checked | Not covered |
+| --- | --- | --- |
+| 0.2.45 | Every window suite. The public [quickstart example](../examples/quickstart/jetanvil.workspace.yaml) followed every README step in an isolated window: deploy, run, open the page, update, breakpoints, comparison, rollback and files. The pictures come from that scenario. The walkthrough, pages during a breakpoint and both high contrast themes were checked too. Video replay copies of Autoaim_2026 and comm_node passed the two-project and two-debugger scenarios over loopback SSH | No project program was started on the device. The quickstart example has not run on a Jetson yet |
+| 0.2.44 | Every window suite. Menu names, the run icon and the device terminal were also checked with mouse clicks in an isolated window that had the Python extension and Code Runner installed. A Runner test mounts overlayfs in a user namespace to reproduce different device numbers for folders and files. It needs no administrator rights | No project program was started on the device |
+| 0.2.43 | Every window suite, including concurrent Python and C++ debugging and the new `npm run vscode:web`. Video replay copies of Autoaim_2026 and comm_node ran the same scenario over loopback SSH and on a leased Orin Nano Super. The copies used new project UUIDs and were uninstalled afterwards | The full applications, cameras, serial devices and control paths |
+| 0.2.40 | Copies of Autoaim_2026 and comm_node over loopback SSH. Four Git states, a commit that leaves earlier releases unchanged and a partial selection that cancels the uninstall. Full confirmation removed the remote comm_node directory and shortcut while preserving its local files and the Autoaim_2026 deployment. Diagnostic applications exercised concurrent sessions, breakpoints, stable marks and rollback. Separate Runner tests covered multiple environments, changed shared data, service references and interrupted removal | The original application entry points and a rented device |
+| 0.2.39 | Loopback SSH with three and one numbered deployments of the two copies. Diagnostic applications exercised Git provenance, the read-only diff editor, stable marks across reconnects, rollback of source and its locked environment, and both canceling and confirming deletion | The original application entry points and Jetson hardware |
+| 0.2.38 | Loopback SSH login requests and input before deployment, project Bash sessions, link repair, incremental deployment and rollback. Both project links in the offline replay workspace resolved to verified releases. After a Python breakpoint and step, both processes confirmed the same 85 frames | The test server used a fixed response for login requests |
+| 0.2.37 | A separate offline video replay workspace over loopback SSH. The receiver kept running while the Python debugger stepped through the sender in the local editor. After resuming, both processes agreed on the SHA-256 receipt for all 85 frames. The workspace is not part of the bundled examples | Cameras, serial devices and inference models |
+
+## Before you deploy
+
+- Project v2 supports [Python, CMake and custom builds](vscode/builds.md) and [colcon](vscode/ros2.md) on the extension host or the ARM64 SSH device. Scripts run with the selected account’s permissions. The TensorRT example builds its engine on the device.
+- The **[compatibility catalog](registry/compatibility.md)** lists 19 platform combinations. Check the device repositories, package candidates and version conflicts before installation. [APT](vscode/apt.md) adds missing packages only after confirmation.
+- **[Native debugging](vscode/debug.md)** supports launching Python and C++ programs. Attaching by PID is unavailable.
+- **[Workspace rollback](vscode/workspace-rollback.md)** requires retained releases and environments. It leaves system packages, shared files and databases unchanged.

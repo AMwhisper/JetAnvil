@@ -737,6 +737,8 @@ export type ViewState = {
     connected: boolean;
     host?: string;
     error?: string;
+    /** The full login terminal of this connection is open. */
+    terminal?: boolean;
     workspace?: {
       path: string;
       environment: string;

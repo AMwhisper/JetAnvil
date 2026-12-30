@@ -47,7 +47,7 @@
 
 ## 工作站验收
 
-在 Ubuntu 桌面会话中完成[扩展打包](../../README.md#在-vs-code-里离线试用)后，从仓库根目录运行下列命令。需要可用的用户服务管理器和回环 SSH。
+在 Ubuntu 桌面会话中完成[扩展打包](../guide.md#在-vs-code-里离线试用)后，从仓库根目录运行下列命令。需要可用的用户服务管理器和回环 SSH。
 
 ```sh
 npm run vscode:workspace-rollback

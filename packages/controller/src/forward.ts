@@ -143,7 +143,12 @@ export class PortForwards {
       return finish();
     });
     port.connections = streams.size;
-    delete port.error;
+    // Only an answer proves that the service is back. A page that keeps retrying must not flip the state.
+    child.stdout.once("data", () => {
+      if (!port.error) return;
+      delete port.error;
+      this.changed();
+    });
     child.stderr.resume(); // SSH diagnostics may contain private host and key details.
     child.on("error", failed);
     child.stdin.on("error", failed);

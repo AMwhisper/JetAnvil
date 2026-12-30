@@ -4,7 +4,7 @@
 
 ## 在 Ubuntu 上试用双工程样例
 
-[示例工作区](../../examples/diagnostics/jetanvil.workspace.yaml)中的两个程序只用 Python 标准库，可以在普通 Ubuntu 主机上运行。设备端需要 Linux、可访问的 systemd 用户管理器和 `/usr/bin/python3` 3.10 或更新版本。准备好[离线安装的 VSIX](../../README.md#在-vs-code-里离线试用)和[可用的 SSH 连接](ssh.md)。
+[示例工作区](../../examples/diagnostics/jetanvil.workspace.yaml)中的两个程序只用 Python 标准库，可以在普通 Ubuntu 主机上运行。设备端需要 Linux、可访问的 systemd 用户管理器和 `/usr/bin/python3` 3.10 或更新版本。准备好[离线安装的 VSIX](../guide.md#在-vs-code-里离线试用)和[可用的 SSH 连接](ssh.md)。
 
 | 工程 | 业务行为 | 健康检查 |
 | --- | --- | --- |
@@ -20,7 +20,7 @@
 
 ## 两次可逆的故障演练
 
-在**设备上与服务相同账号的终端**中操作，例如 **Device → Open Remote Terminal**。每次只做一个实验。下列空目录是示例主动检查的开关，位于账号主目录，重启服务不会清除。若创建时提示目录已存在，请先检查来源，只删除自己创建的空目录。
+在**设备上与服务相同账号的终端**中操作，例如 **Device → Remote Terminal**。每次只做一个实验。下列空目录是示例主动检查的开关，位于账号主目录，重启服务不会清除。若创建时提示目录已存在，请先检查来源，只删除自己创建的空目录。
 
 ### HTTP 200 仍然告警
 
@@ -87,4 +87,4 @@ def sample_and_report(port):
 
 ## 安装版验收
 
-需要自动化验收时，按[测试准备](../../README.md#验收安装版扩展)配置 Ubuntu 桌面环境，在仓库根目录运行 `npm run vsix`，再执行 `npm run vscode:diagnostics`。验收使用临时工程、回环 SSH 和真实的临时 systemd 用户服务，检查 HTTP 200 配合错误 JSON、告警确认、断线时心跳失效、重连后的故障记录与恢复。它使用[专用测试入口](../../apps/vscode/test/host/orchestration-probe.py)，与上述手动样例分开。
+需要自动化验收时，按[测试准备](../development.md#验收安装版扩展)配置 Ubuntu 桌面环境，在仓库根目录运行 `npm run vsix`，再执行 `npm run vscode:diagnostics`。验收使用临时工程、回环 SSH 和真实的临时 systemd 用户服务，检查 HTTP 200 配合错误 JSON、告警确认、断线时心跳失效、重连后的故障记录与恢复。它使用[专用测试入口](../../apps/vscode/test/host/orchestration-probe.py)，与上述手动样例分开。

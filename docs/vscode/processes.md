@@ -4,18 +4,18 @@ JetAnvil 0.2.19 在 VS Code 的原生终端中运行 Project v2 已发布的应�
 
 ## 用两个小工程体验
 
-先安装 [VSIX](../../README.md)，打开仓库根目录并信任窗口。准备一台已核验主机密钥、支持密钥或 SSH agent 登录的 Linux 主机。Ubuntu 工作站可充当目标，示例只需要 Python 标准库。SSH 端需提供 `/usr/bin/python3` 3.10+、交互式伪终端、可用的 `/proc/self/fd` 和 `/proc/self/task/<pid>/children`、子进程收养功能和目录锁。远程 Shell 另需 `/bin/bash`。参见 [SSH 连接](ssh.md)和[文件发布](projects.md)。
+先安装 [VSIX](../../README.md#安装)，打开仓库根目录并信任窗口。准备一台已核验主机密钥、支持密钥或 SSH agent 登录的 Linux 主机。Ubuntu 工作站可充当目标，示例只需要 Python 标准库。SSH 端需提供 `/usr/bin/python3` 3.10+、交互式伪终端、可用的 `/proc/self/fd` 和 `/proc/self/task/<pid>/children`、子进程收养功能和目录锁。远程 Shell 另需 `/bin/bash`。参见 [SSH 连接](ssh.md)和[文件发布](projects.md)。
 
 1. 在当前窗口执行 **JetAnvil: Open JetAnvil Workspace**，选择 [examples/processes/jetanvil.workspace.yaml](../../examples/processes/jetanvil.workspace.yaml)。如果已打开带其他工作区清单的根目录，命令会优先加载那个清单。
 2. 选择 `clock`，点 **Connect via SSH**，填写已配置的主机别名或 `[user@]host[:port]`。在 **Projects** 的活动工程行选择 **Preview Changes**，确认仅包含 `main.py`。首次发布选择 **Deploy Files** 并确认。
-3. 在 `clock` 行点击 **Run Project**。复核主机、发布目录、入口和版本号，确认后在终端按 Enter 刷新 UTC 时间和运行时长。
+3. 在 `clock` 行点击 **Run Project**。确认框的标题写着工程和主机，第一行是版本号和入口，下面列出文件夹和完整发布 ID。确认后在终端按 Enter 刷新 UTC 时间和运行时长。
 4. 保持连接，选中 `counter` 并重复发布和启动。**Sessions** 应同时显示两个运行中的应用。在第二个终端按 Enter 计数，输入 `r` 可归零。两边都可以用 `q` 正常退出。
 5. 右键活动工程，选择 **Restart…** 并确认。观察 `counter` 会话 ID 变化、计数归零。在 **Sessions** 的 `clock` 行点 **Show** 并按 Enter，运行时长应继续增长。可用 **JetAnvil: Manage Remote Sessions** 查看所有仍活跃的应用、调试器和 Shell，即使当前 Profile 未列出它们。
 6. 在 **Sessions** 的 `counter` 行点 **Stop**，仅停止它的应用。更换成员、切换环境或重连后，先用 **Preview Changes** 确认 **Up to date**。右键点击 **Projects** 中的 `counter`，选择 **More Run Options → Debug with pdb** 可进入下方调试流程。
 
-**Sessions** 中的操作只作用于所选会话，活动工程保持不变。若从命令面板执行 **Stop Project** 或 **Close Project Shell**，有多个同类会话或唯一会话属于其他目标时，需先选择会话。切换 Profile 后，原项目或环境可能标为 **Session only**。这时仍可查看和结束原会话。要重新启动，请先切回包含该成员的 Profile，选中相应环境并重新核验发布。
+**Sessions** 中的操作只作用于所选会话，活动工程保持不变。应用声明的[网页](web-apps.md)列在它下面，点一下就打开。若从命令面板执行 **Stop Project** 或 **Close Project Shell**，有多个同类会话或唯一会话属于其他目标时，需先选择会话。切换 Profile 后，原项目或环境可能标为 **Session only**。这时仍可查看和结束原会话。要重新启动，请先切回包含该成员的 Profile，选中相应环境并重新核验发布。
 
-**Device** 中主机名下方的 **Open Remote Terminal** 打开设备账号的完整 SSH 登录会话。只要已连接，即使尚无任何发布也可以用。主机、端口、配置文件、跳板和主机密钥检查沿用当前连接。扩展不注入工程的 Python 或 ROS 2 环境。输入 `exit` 或关闭该终端即可退出，断开 SSH 也会关闭它。登录后可用 `cd ~/JetAnvil/clock` 进入[工程短路径](projects.md#工程短路径)。
+**Device** 中主机名下方的 **Remote Terminal** 打开设备账号的完整 SSH 登录会话，行尾显示它是否已打开。只要已连接，即使尚无任何发布也可以用。主机、端口、配置文件、跳板和主机密钥检查沿用当前连接。扩展不注入工程的 Python 或 ROS 2 环境。输入 `exit` 或关闭该终端即可退出，断开 SSH 也会关闭它。登录后可用 `cd ~/JetAnvil/clock` 进入[工程短路径](projects.md#工程短路径)。
 
 **Projects → Open Project Shell** 在所选发布版本的文件根目录打开独立 Bash，无需 `runtime.entry`。它加载工程环境，跳过用户的 Bash 启动脚本。在 **Sessions** 的 Shell 行点 **Show** 聚焦已有会话，点 **Close Shell** 结束它。手动修改的环境变量不会自动传给应用。两种终端都有该 SSH 账号的文件访问权限。
 

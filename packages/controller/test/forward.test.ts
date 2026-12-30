@@ -127,7 +127,8 @@ it("rejects malformed values, duplicate listeners and requests beyond the per-de
 });
 
 it("keeps a failed channel isolated, never returns OpenSSH stderr and allows a retry", async () => {
-  const manager = new PortForwards(profile);
+  const changed = vi.fn();
+  const manager = new PortForwards(profile, changed);
   await manager.start(12345, 80);
   const server = listen.mock.results[0]!.value as Server;
   const connection = client();
@@ -138,8 +139,16 @@ it("keeps a failed channel isolated, never returns OpenSSH stderr and allows a r
   expect(connection.destroyed).toBe(true);
   expect(manager.ports[0]?.error).toMatch(/SSH forwarding policy/);
   expect(JSON.stringify(manager.ports)).not.toContain("private");
+  // A page can retry several times a second. The state recovers with the first answer and reports it once.
   server.emit("connection", client());
-  expect(manager.ports[0]?.error).toBeUndefined();
+  expect(manager.ports[0]?.error).toMatch(/SSH forwarding policy/);
+  changed.mockClear();
+  const retry = spawn.mock.results[1]!.value as Child;
+  retry.stdout.write("HTTP/1.1 200 OK");
+  await vi.waitFor(() => expect(manager.ports[0]?.error).toBeUndefined());
+  retry.stdout.write("more");
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(changed).toHaveBeenCalledOnce();
   await manager.close();
 });
 

@@ -17,13 +17,28 @@ type Target = { key: string; alias?: string; environment: string };
 export type SidebarNode = {
   readonly id: string;
   readonly kind:
-    "workspace" | "project" | "environment" | "session" | "host" | "terminal" | "resource" | "web" | "error";
+    | "workspace"
+    | "project"
+    | "environment"
+    | "session"
+    | "page"
+    | "host"
+    | "terminal"
+    | "resource"
+    | "web"
+    | "error";
   readonly label: string;
   readonly icon: string;
   readonly description?: string;
   readonly tooltip?: string;
   readonly target?: Target;
   readonly session?: SessionRef;
+  /** A configured web page of this session's project. The host resolves its address. */
+  readonly page?: string;
+  /** Drawn at the right edge, where a narrow sidebar never cuts it. At most two characters. */
+  readonly badge?: { readonly text: string; readonly tooltip: string };
+  /** Read aloud in addition to the visible text, for states shown only as an icon. */
+  readonly spoken?: string;
   readonly section?: ViewState["deviceSection"];
   readonly flags?: string[];
   readonly click?: string;
@@ -52,13 +67,15 @@ const labels = {
   updateProjectLink: ["Update Project Link", "link"],
   // The Python extension and Code Runner use the plain triangle for local runs in the same toolbar.
   processStart: ["Run Project", "vm-running"],
+  processRestart: ["Restart…", "debug-restart"],
   processFocus: ["Show", "terminal"],
   nativeDebug: ["Debug in VS Code", "debug-alt"],
   installDebugpy: ["Install debugpy", "cloud-download"],
   viewService: ["View Service", "server-process"],
   sshConnect: ["Connect via SSH", "remote"],
+  sshReconnect: ["Reconnect SSH", "refresh"],
 } as const;
-type Action = keyof typeof labels;
+export type Action = keyof typeof labels;
 
 export function shortcut(action: Action) {
   const [title, icon] = labels[action];
@@ -71,6 +88,8 @@ export function projectState(state: ViewState, foundation: FoundationView, row?:
   const { build, plan } = delivery ?? {};
   const flags: string[] = [];
   const online = !!state.ssh?.connected;
+  // Returning to the last device needs one click. Choosing another one stays in the menus.
+  const connect = state.ssh?.host ? "sshReconnect" : "sshConnect";
   const app = process?.app;
   const running = app?.status === "running";
   const unconfirmed = app?.status === "lost" && !!app.pid;
@@ -101,7 +120,7 @@ export function projectState(state: ViewState, foundation: FoundationView, row?:
   const targetBuild = build?.location === "target";
   if (build?.commands.length && (online || !targetBuild)) flags.push("projectBuild");
   if (build && build.status !== "built") {
-    if (targetBuild && !online) return result("Connect to build", "sshConnect");
+    if (targetBuild && !online) return result("Connect to build", connect);
     if (!build.commands.length) return result("Check build", undefined, build.error);
     return result(
       build.status === "failed" ? "Rebuild" : "Build",
@@ -110,7 +129,7 @@ export function projectState(state: ViewState, foundation: FoundationView, row?:
     );
   }
   if (delivery.blocked) return result("Blocked", undefined, delivery.blocked);
-  if (!online) return result("Offline", "sshConnect");
+  if (!online) return result("Offline", connect);
   flags.push("projectPreview");
   if (!plan || delivery.error) return result("Preview", "projectPreview", delivery.error);
   const detail = [
@@ -152,7 +171,12 @@ export function projectState(state: ViewState, foundation: FoundationView, row?:
   }
   if (flags.includes("updateProjectLink"))
     return result("Update Link", "updateProjectLink", delivery.linkName);
-  if (running) return result(phase(app), "processFocus");
+  if (running) {
+    // The new files are in place, but the program still runs the old ones.
+    if (app.releaseId !== plan.previous && flags.includes("processRestart"))
+      return result(phase(app), "processRestart", "Restart to use the deployed release.");
+    return result(phase(app), "processFocus");
+  }
   if (service) return result(rowStatus(row) ?? "Service", "viewService");
   if (unconfirmed)
     return result("Unknown", undefined, "Check the host before reconnecting and previewing again.");
@@ -161,6 +185,12 @@ export function projectState(state: ViewState, foundation: FoundationView, row?:
   if (flags.includes("nativeDebug")) return result("Debug", "nativeDebug", process?.blocked);
   if (flags.includes("installDebugpy")) return result("Install debugpy", "installDebugpy");
   return result("Review runtime", undefined, process?.blocked);
+}
+
+/** Files that wait for deployment. A changed lock or name alone has no count. */
+export function pendingFiles(foundation: FoundationView) {
+  const plan = foundation.delivery?.plan;
+  return plan && !plan.current ? plan.needed.length + plan.removed.length : 0;
 }
 
 export function projectTree(state: ViewState, f: FoundationView) {
@@ -233,6 +263,16 @@ export function projectTree(state: ViewState, f: FoundationView) {
           })
         : undefined;
     const next = selected && action.status !== status ? action.status : undefined;
+    const waiting = selected && state.ssh?.connected && !state.dirty ? pendingFiles(f) : 0;
+    const behind = row && running && row.releaseId && running !== row.releaseId;
+    const badge = waiting
+      ? {
+          text: String(Math.min(waiting, 99)),
+          tooltip: waiting + (waiting === 1 ? " file" : " files") + " to deploy",
+        }
+      : behind
+        ? { text: "!", tooltip: deployed + " is deployed but not running" }
+        : undefined;
     return {
       kind: "project",
       id: "project:" + m.projectId,
@@ -242,8 +282,10 @@ export function projectTree(state: ViewState, f: FoundationView) {
       children,
       click: "setActiveTarget",
       icon: selected ? "target" : status ? "circle-filled" : "project",
-      // Narrow sidebars cut the end. Keep the state ahead of the version.
-      description: [m.environment, selected && "Target", status ?? next, release, status && next]
+      badge,
+      spoken: [selected && "active target", m.environment, badge?.tooltip].filter(Boolean).join(", "),
+      // Narrow sidebars cut the end. The icon marks the target, so the state comes first.
+      description: [status ?? next, release, status && next, options.length > 1 && m.environment]
         .filter(Boolean)
         .join(" · "),
       tooltip: [
@@ -254,6 +296,7 @@ export function projectTree(state: ViewState, f: FoundationView) {
         state.ssh?.host,
         status,
         release,
+        badge?.tooltip,
         selected && action.detail,
         row?.error,
         row?.app?.error,
@@ -278,11 +321,20 @@ export function projectTree(state: ViewState, f: FoundationView) {
 export function sessionTree(state: ViewState, sessions: SessionSnapshot[], restart: boolean): SidebarNode[] {
   const explorer = state.foundation?.explorer;
   const rows = new Map(explorer?.rows.map((row) => [row.key, row]));
+  // Name the environment only where a project has more than one to choose from.
+  const plural = (projectId: string) =>
+    (state.foundation?.members.find((m) => m.projectId === projectId)?.environments ?? state.environments)
+      .length > 1;
   return sessions.map(({ key, lane, token, view, label }) => {
     const row = rows.get(key);
     const live = view.status !== "lost";
-    const kind = lane === "shell" ? "Shell" : view.native ? "Debug" : view.mode === "debug" ? "pdb" : "App";
-    const name = row ? [row.alias ?? row.name, row.environment, kind].join(" · ") : label;
+    // An application is the usual case and has its own icon. Name the others.
+    const kind = lane === "shell" ? "Shell" : view.native ? "Debug" : view.mode === "debug" && "pdb";
+    const name = row
+      ? [row.alias ?? row.name, (!row.member || plural(row.projectId)) && row.environment, kind]
+          .filter(Boolean)
+          .join(" · ")
+      : label;
     const deployed = row?.releaseId;
     const version = (id: string) => releaseLabel(id, knownRelease(row, id));
     const description = [
@@ -290,10 +342,10 @@ export function sessionTree(state: ViewState, sessions: SessionSnapshot[], resta
       phase(view),
       version(view.releaseId),
       deployed && deployed !== view.releaseId && "Deployed " + version(deployed),
-      view.pid && (view.native ? "Adapter PID " : "PID ") + view.pid,
     ]
       .filter(Boolean)
       .join(" · ");
+    const pages = row?.member && lane === "app" && view.status === "running" ? (row.webApps ?? []) : [];
     const flags = live ? ["show"] : ["lost"];
     if (live && view.status !== "stopping") flags.push(lane);
     if (row?.member && live) {
@@ -309,14 +361,17 @@ export function sessionTree(state: ViewState, sessions: SessionSnapshot[], resta
     }
     return {
       kind: "session",
-      id: "session:" + token,
+      // A session starts without pages. VS Code would keep that known row collapsed and hide them.
+      id: "session:" + token + (pages.length ? ":pages" : ""),
       label: name,
       description,
       flags,
       tooltip: [
         state.ssh?.host,
         name,
+        row?.environment,
         description,
+        view.pid && (view.native ? "Adapter PID " : "PID ") + view.pid,
         view.releaseId,
         deployed && "Deployed " + deployed,
         row && !row.member && "Switch back to this environment or profile to start a new session.",
@@ -335,6 +390,28 @@ export function sessionTree(state: ViewState, sessions: SessionSnapshot[], resta
               ? "debug-alt"
               : "run",
       click: live ? "showSession" : undefined,
+      children: pages.map((app): SidebarNode => {
+        const address = app.local ? "localhost:" + app.local : "Not forwarded";
+        return {
+          kind: "page",
+          id: "page:" + token + "/" + app.id,
+          label: app.name,
+          icon: "globe",
+          // A paused program cannot answer. Say so before the page seems broken.
+          description: view.paused ? "Waits at the breakpoint" : app.error ? "Needs attention" : address,
+          tooltip: [
+            app.name + " · " + address,
+            view.paused && "The page answers again after you continue the program.",
+            app.error,
+          ]
+            .filter(Boolean)
+            .join("\n"),
+          flags: state.dirty ? [] : ["openWebApp"],
+          session: { key, lane, token },
+          page: app.id,
+          click: state.dirty ? undefined : "openWebApp",
+        };
+      }),
     };
   });
 }
@@ -366,9 +443,9 @@ export function deviceTree(state: ViewState): SidebarNode[] {
     children.push({
       id: "terminal",
       kind: "terminal",
-      label: "Open Remote Terminal",
+      label: "Remote Terminal",
       icon: "terminal",
-      description: "SSH login",
+      description: state.ssh.terminal ? "Open" : "Not open",
       tooltip:
         "Open or focus the full SSH login shell of " + state.ssh.host + ".\nNo deployment is required.",
       click: "remoteTerminal",
@@ -404,6 +481,11 @@ export function deviceTree(state: ViewState): SidebarNode[] {
     if (explorer.apt) resource("packages", "System Packages", "package", explorer.apt.status);
     if (explorer.rosInstall) resource("ros", "ROS 2", "symbol-namespace", explorer.rosInstall.distribution);
     resource("manager", "SSH User Session", "account", explorer.userManager?.state);
+  } else if (explorer) {
+    // Both compare the project files with each other first, so they work without a device.
+    if (explorer.jetpack) resource("jetpack", "JetPack Compatibility", "versions", explorer.jetpack.status);
+    if (explorer.apt && explorer.apt.status !== "empty")
+      resource("packages", "System Packages", "package", explorer.apt.status);
   }
   const host = state.ssh.host;
   return [
@@ -411,9 +493,9 @@ export function deviceTree(state: ViewState): SidebarNode[] {
       kind: "host",
       // VS Code keeps the collapsed state of a known ID. A new connection should show its resources.
       id: online ? "ssh:connected" : "ssh:offline",
-      label: host ?? "SSH",
+      label: host ?? "Connect via SSH",
       icon: online ? "remote" : "debug-disconnect",
-      description: [online ? "Connected" : "Offline", f?.device && "Logical target · " + f.device]
+      description: [online ? "Connected" : host && "Offline", f?.device && "Logical target · " + f.device]
         .filter(Boolean)
         .join(" · "),
       tooltip: [
@@ -424,8 +506,9 @@ export function deviceTree(state: ViewState): SidebarNode[] {
         .filter(Boolean)
         .join("\n"),
       flags: online ? ["connected"] : host ? ["offline", "reconnect"] : ["offline"],
-      children,
-      click: online ? undefined : "sshConnect",
+      children: online ? children : [],
+      click: online ? undefined : host ? "sshReconnect" : "sshConnect",
     },
+    ...(online ? [] : children),
   ];
 }

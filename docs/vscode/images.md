@@ -65,7 +65,7 @@ code --install-extension ./dist/jetanvil-0.2.14.vsix
 
 ## 自动验收
 
-从仓库根目录按[项目测试说明](../../README.md#运行测试)安装依赖。Ubuntu 图形验收还需系统 `python3-pil`、`python3-paramiko`、OpenSSH 客户端和 VS Code。若 `code` 已在 PATH 中可省略 `CODE_BIN`。
+从仓库根目录按[项目测试说明](../development.md#运行测试)安装依赖。Ubuntu 图形验收还需系统 `python3-pil`、`python3-paramiko`、OpenSSH 客户端和 VS Code。若 `code` 已在 PATH 中可省略 `CODE_BIN`。
 
 ```sh
 npm ci

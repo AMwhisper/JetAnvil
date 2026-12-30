@@ -8,7 +8,7 @@
 
 [示例工作区](../../examples/orchestration/jetanvil.workspace.yaml)包含两个只依赖 Python 标准库的工程。[clock](../../examples/orchestration/clock/clock.py) 在设备本机的 TCP 端口提供 UTC 时间。[reader](../../examples/orchestration/reader/reader.py) 每 10 秒读取一次并写入自己的日志。
 
-1. [安装 VSIX](../../README.md#在-vs-code-里离线试用)，在受信任的 VS Code 窗口打开本仓库，执行 **JetAnvil: Open JetAnvil Workspace** 并选择上述清单。用 **Connect via SSH** 连接 Linux 主机，检查账号能使用 `systemctl --user`。目标机的 `127.0.0.1:18765` 应空闲。如果端口已占用，同步修改两个工程的 `runtime.args` 和工作区中 `clock.health.port`。
+1. [安装 VSIX](../guide.md#在-vs-code-里离线试用)，在受信任的 VS Code 窗口打开本仓库，执行 **JetAnvil: Open JetAnvil Workspace** 并选择上述清单。用 **Connect via SSH** 连接 Linux 主机，检查账号能使用 `systemctl --user`。目标机的 `127.0.0.1:18765` 应空闲。如果端口已占用，同步修改两个工程的 `runtime.args` 和工作区中 `clock.health.port`。
 2. 右键 **Projects** 工作区行，选择 **Workspace Orchestration** 查看顺序。在 **Projects** 选择 `clock` 作为活动目标。执行 **Preview changes → Deploy Files**。回到对照页，在该工程的 **Service** 选 **On failure**，确认 **Install service**，让它保持 **Stopped**。
 3. 对 `reader` 重复发布和安装。上游必须已经安装且与工作区声明一致。首次安装两个服务均不会自动开启自启动。
 4. 回到 **Workspace Orchestration**，点 **Start group**，核对主机、Profile、成员环境、版本和顺序。等到两个服务都为 **Healthy**，点 `reader` 并确认 **View service logs**，应看到 `Clock sample` 及时间。**Refresh logs** 重新读取设备端保存的最近输出。
@@ -82,6 +82,6 @@ profiles:
 
 ## Ubuntu 安装版验收
 
-按[测试准备](../../README.md#验收安装版扩展)安装本地依赖，运行 `npm run vsix` 和 `npm run vscode:orchestration`，也可追加 `-- /path/to/consumer /path/to/provider`。自动化测试在临时工程副本中使用[诊断程序](../../apps/vscode/test/host/orchestration-probe.py)。第二个成员提供回环 TCP 监听，第一个成员依赖它。测试使用临时 VS Code 配置、真实回环 SSH 和两个临时 systemd 用户 unit。
+按[测试准备](../development.md#验收安装版扩展)安装本地依赖，运行 `npm run vsix` 和 `npm run vscode:orchestration`，也可追加 `-- /path/to/consumer /path/to/provider`。自动化测试在临时工程副本中使用[诊断程序](../../apps/vscode/test/host/orchestration-probe.py)。第二个成员提供回环 TCP 监听，第一个成员依赖它。测试使用临时 VS Code 配置、真实回环 SSH 和两个临时 systemd 用户 unit。
 
 测试在断开 SSH 后令监听端口关闭、进程保持存活，检查上游重启、下游暂停和按顺序恢复。重连后让下游单独崩溃，检查上游 PID、日志、逆序停止和卸载保护。测试不运行原工程入口，不修改 lingering，不重启工作站。Jetson 冷启动、ROS 2、实际设备权限和业务协议需要另行验证。

@@ -31,6 +31,7 @@ import { WorkspaceJetPack } from "./jetpack.ts";
 import { ProjectEnvironments, type ProjectEnvironment } from "./environments.ts";
 import { allowedServiceAction, serviceInstallBlock, servicePrompt } from "./service.ts";
 import {
+  deployedLabel,
   gitStatusLabel,
   manageableRelease,
   projectSections,
@@ -72,7 +73,8 @@ import { ProjectSessions } from "./processes.ts";
 import { destination } from "@jetanvil/discovery/deployment";
 import { deployedProcessRequest, processRequest } from "./process-request.ts";
 import { WorkspacePanel } from "./panel.ts";
-import { WebApplications, webLaunchSummary } from "./web-apps.ts";
+import { WebApplications } from "./web-apps.ts";
+import { deployReview, launchReview } from "./review-prompts.ts";
 import { RemoteFiles } from "./remote-files.ts";
 import { RemoteSession, profile, endpoint, rememberedEndpoint, workspaceParams } from "./remote.ts";
 import type {
@@ -183,10 +185,11 @@ class Workspace {
   private probeError?: string;
   private pendingProbe?: Promise<unknown>;
   private readonly remote: RemoteSession;
-  private readonly login = new LoginTerminal();
+  private readonly login = new LoginTerminal(() => this.redraw());
   private readonly web: WebApplications;
   private readonly remoteFiles = new RemoteFiles();
   private forwardingBusy = false;
+  private pageStates?: string;
   private forwardingError?: string;
   private readonly sessions = new ProjectSessions(
     () => {
@@ -269,10 +272,7 @@ class Workspace {
       () => this.updateAccess(),
       this.login,
     );
-    this.web = new WebApplications(this.remote, context.workspaceState, () => {
-      const state = this.current;
-      if (state && !this.stopped && !state.loading && state.revision === this.revision) this.publish(state);
-    });
+    this.web = new WebApplications(this.remote, context.workspaceState, () => this.redraw());
     this.lastHost =
       rememberedEndpoint(context.workspaceState.get("sshHost")) ??
       rememberedEndpoint(
@@ -383,6 +383,13 @@ class Workspace {
     ])
       register(id, () => undefined);
     register("selectTarget", () => this.pickTarget());
+    // The keyboard shortcut follows the status bar item. Each step keeps its own confirmation.
+    register("nextStep", () => {
+      const action = this.views.action;
+      if (action) return commands.executeCommand(action.command, ...(action.arguments ?? []));
+      const f = this.current?.foundation;
+      if (f && this.delivery) this.explainLaunch(this.current!, this.delivery);
+    });
     scoped("updateProjectLink", () =>
       this.delivery?.pending?.current && this.delivery.pending.linkPending
         ? this.publishFiles(true)
@@ -568,7 +575,8 @@ class Workspace {
       if (id === "viewDetails" && flags?.includes("inspect"))
         return this.inspectMember(session.key, "project");
       if (id === "viewLogs" && flags?.includes("logs")) return this.inspectMember(session.key, "logs");
-      if (id === "openWebApp" && flags?.includes(id) && this.webReady()) return this.web.open(session.key);
+      if (id === "openWebApp" && flags?.includes(id) && this.webReady())
+        return this.web.open(session.key, node.page);
       if (id === "unfollowSession" && flags?.includes("unfollow"))
         return this.explorerAction({ type: "explorer", action: "unfollow", key: session.key });
       if (id === "followSession" && flags?.includes("follow")) {
@@ -1036,12 +1044,23 @@ class Workspace {
             if (pins[releaseId]) history.deleteBlocked[releaseId] = pins[releaseId];
         }
       }
+      const { key, release } = this.delivery;
+      if (release?.previous) this.remoteFiles.remember(key, release.previous, release.files);
       explorer.files = this.remoteFiles.view(
         this.remote.client,
         explorer.rows.find((r) => r.key === explorer.selected),
       );
       // Retire listeners for stopped or replaced sessions before publishing the port list.
       this.web.decorate(explorer);
+      // Pages are rows in Sessions. A forward can fail or recover without any other event.
+      const pages = JSON.stringify(
+        explorer.rows.map(({ key, webApps }) => [
+          key,
+          webApps?.map((app) => [app.id, app.local, !!app.error]),
+        ]),
+      );
+      updateTree ||= pages !== this.pageStates;
+      this.pageStates = pages;
       if (ssh.connected && this.remote.forwards)
         explorer.forwarding = {
           ports: this.remote.forwards.ports,
@@ -1193,6 +1212,8 @@ class Workspace {
     this.publish({ ...state, tab: focus && !state.foundation ? "device" : state.tab, revision });
     try {
       if (this.pendingServices) await this.pendingServices;
+      // A folder listing holds the project's shared lock. A deployment would find the project busy.
+      await this.remoteFiles.idle;
       abort.signal.throwIfAborted();
       const work = perform(abort.signal);
       this.pendingProbe = work;
@@ -2856,29 +2877,40 @@ class Workspace {
       this.current?.foundation?.explorer?.selected === key;
     const apps = launch ? this.web.onRun(key) : [];
     if (action !== "verify") {
-      const option = {
-        label: launch
-          ? (restart ? "Restart deployed" : "Start deployed") + (apps.length ? " + forward Web apps" : "")
-          : "Roll back deployment",
-        description: host + " · " + (row.directory.startsWith("/") ? "" : "~/") + row.directory,
-        detail: [
-          ...(apps.length ? [webLaunchSummary(apps)] : []),
-          launch
-            ? "Saved runtime · " +
-              delivery.settings.runtime!.entry +
-              (delivery.ros?.summary ? " · " + delivery.ros.summary : "")
-            : history.label(history.view.current!) + " →",
-          history.label(releaseId) +
-            (release.metadata?.name ? " · " + plainLabel(release.metadata.name) : ""),
-          ...(release.number ? [releaseId.slice(0, 12)] : []),
-          release.lockDigest ? "Python lock " + release.lockDigest.slice(0, 12) : "Source only",
-        ].join(" · "),
-      };
+      const name = row.alias ?? row.name;
+      const version =
+        history.label(releaseId) + (release.metadata?.name ? " · " + plainLabel(release.metadata.name) : "");
+      const option = launch
+        ? {
+            label: restart ? "Restart deployed" : "Start deployed",
+            description: "Release " + version,
+            detail: [
+              "Runs " + delivery.settings.runtime!.entry + " with your saved local settings.",
+              restart && "Ends the running program first.",
+              apps.length && "Forwards " + apps.map((app) => app.name).join(", ") + ".",
+            ]
+              .filter(Boolean)
+              .join(" "),
+          }
+        : {
+            label: "Roll back deployment",
+            description: history.label(history.view.current!) + " → " + version,
+            detail: "Running programs and the files on this computer stay as they are.",
+          };
+      const details = [
+        { label: "Folder", description: (row.directory.startsWith("/") ? "" : "~/") + row.directory },
+        { label: "Release ID", description: releaseId },
+        {
+          label: "Python",
+          description: release.lockDigest ? "Lock " + release.lockDigest.slice(0, 12) : "Source only",
+        },
+        ...(launch && delivery.ros?.summary ? [{ label: "ROS 2", description: delivery.ros.summary }] : []),
+      ];
       this.confirming = true;
       try {
         if (
-          (await window.showQuickPick([option, { label: "Cancel" }], {
-            title: "JetAnvil · " + (row.alias ?? row.name) + " · " + row.environment,
+          (await window.showQuickPick([option, { label: "Cancel" }, ...details], {
+            title: (launch ? (restart ? "Restart " : "Run ") : "Roll back ") + name + " on " + host,
             placeHolder: launch
               ? restart
                 ? "Stop this application after verification and run the deployed version?"
@@ -3137,6 +3169,12 @@ class Workspace {
     );
   }
 
+  /** Refresh the page and the trees after a change outside the project, such as a closed terminal. */
+  private redraw() {
+    const state = this.current;
+    if (state && !this.stopped && !state.loading && state.revision === this.revision) this.publish(state);
+  }
+
   private updateAccess() {
     const state = this.current;
     if (state && state.revision === this.revision && !state.loading && !this.stopped)
@@ -3237,6 +3275,12 @@ class Workspace {
     }
     if (!request || !live()) return;
     const transfer = request;
+    if (intent.action === "list") {
+      const listed = this.remoteFiles.browse(client, row, transfer);
+      if (!listed) return this.remoteFiles.read(client, key, transfer, () => this.updateAccess());
+      this.updateAccess();
+      return listed;
+    }
     const reply = await this.deviceOperation(
       "files",
       (signal) => this.remoteFiles.perform(client, key, transfer, signal, () => this.updateAccess()),
@@ -3544,6 +3588,16 @@ class Workspace {
     return reply?.result;
   }
 
+  /** The short name in every tree, prompt and log line. The YAML project name can differ from it. */
+  private get targetName() {
+    return this.current?.foundation?.alias ?? this.current?.project ?? "Project";
+  }
+
+  private versionLabel(key: string) {
+    const row = this.current?.foundation?.explorer?.rows.find((r) => r.key === key);
+    return (id: string) => (row ? deployedLabel(row, id) : id.slice(0, 12));
+  }
+
   /** Offer the same next step as Projects. Each step keeps its own review and confirmation. */
   private explainLaunch(state: ViewState, delivery: ProjectDelivery) {
     const foundation = state.foundation!;
@@ -3557,14 +3611,14 @@ class Workspace {
     const reason =
       next === "projectBuild"
         ? "Build the current sources first."
-        : next === "sshConnect"
+        : next === "sshConnect" || next === "sshReconnect"
           ? "Connect to the device first."
           : next === "projectDeploy"
             ? "Deployment changes need review."
             : "Verify the active release first.";
     const { title, command } = shortcut(next);
     void window
-      .showInformationMessage("JetAnvil · " + state.project + " · " + reason, title)
+      .showInformationMessage("JetAnvil · " + this.targetName + " · " + reason, title)
       .then((choice) => {
         if (choice && state.revision === this.revision && delivery === this.delivery)
           void commands.executeCommand(command, String(state.revision));
@@ -3658,15 +3712,6 @@ class Workspace {
     const install = !!python && python.view.status !== "ready";
     const selection = this.selection;
     const apps = shell ? [] : this.web.onRun(delivery.key);
-    const title = native
-      ? (restart ? "Restart " : "Debug ") + language + " in VS Code"
-      : restart
-        ? "Restart Project"
-        : shell
-          ? "Open Project Shell"
-          : mode === "debug"
-            ? "Debug with pdb"
-            : "Start Project";
     const label = [
       "JetAnvil",
       state.foundation.alias ?? state.project,
@@ -3674,39 +3719,33 @@ class Workspace {
       native ? language : mode,
       host,
     ].join(" · ");
-    const run = request.runtime;
-    const description = (request.directory.startsWith("/") ? "" : "~/") + request.directory;
-    const detail = run
-      ? [
-          run.type + " · " + run.entry,
-          run.args.length + " arguments",
-          Object.keys(run.env).length + " environment variables",
-        ].join(" · ")
-      : "Interactive Bash · Commands run as the SSH user";
-    const option = {
-      label:
-        (install ? "Install dependencies & " + title : title) + (apps.length ? " + forward Web apps" : ""),
-      description: host + " · " + description + (apps.length ? " · " + webLaunchSummary(apps) : ""),
-      detail:
-        (delivery.ros?.summary ? delivery.ros.summary + " · " : "") +
-        (python ? python.summary + " · " : "") +
-        detail +
-        " · Release " +
-        request.releaseId.slice(0, 12),
-    };
+    const review = launchReview({
+      mode: native ? "native" : shell ? "shell" : mode === "debug" ? "debug" : "run",
+      restart,
+      install,
+      name: this.targetName,
+      host,
+      request,
+      from: restart ? session!.view.releaseId : undefined,
+      label: this.versionLabel(delivery.key),
+      link: delivery.view.linkName,
+      pages: apps,
+      ros: delivery.ros?.summary,
+      python: python?.summary,
+    });
     this.confirming = true;
     try {
-      const answer = await window.showQuickPick([option, { label: "Cancel" }], {
-        title: "JetAnvil · " + state.project + " · " + state.environment,
+      const answer = await window.showQuickPick([review.option, { label: "Cancel" }, ...review.details], {
+        title: review.title,
         placeHolder: install
           ? "Trust these packages and this release? Package code can run as the SSH user."
           : native
             ? "Debugging can evaluate code as the SSH user. Only proceed with trusted code and a trusted host."
             : restart
-              ? "Stop the selected process and launch the verified release?"
+              ? "End the running program and start the deployed release?"
               : "Only proceed with a trusted release and host. Disconnecting ends this session.",
       });
-      if (answer !== option) return;
+      if (answer !== review.option) return;
     } finally {
       this.confirming = false;
     }
@@ -3978,34 +4017,38 @@ class Workspace {
     const selection = this.selection;
     const plan = delivery.pending;
     const linkOnly = !!(plan?.current && plan.linkPending);
-    const tag = [state.project, state.environment, host].join(" · ");
+    const tag = [this.targetName, state.environment, host].join(" · ");
     let editDetails = false;
     if (write) {
       if (!plan) return;
       this.confirming = true;
       try {
-        const option = {
-          label: linkOnly ? "Update Project Link" : "Deploy Files",
-          ...deliverySummary(plan, host),
-        };
+        const review = deployReview(plan, {
+          name: this.targetName,
+          host,
+          label: this.versionLabel(delivery.key),
+        });
+        const option = linkOnly
+          ? { label: "Update Project Link", ...deliverySummary(plan, host) }
+          : review.option;
         const details = {
           label: "Set release details…",
           description: "Edit name and notes, then preview again",
         };
         const answer = await window.showQuickPick(
-          [option, ...(linkOnly ? [] : [details]), { label: "Cancel" }, ...deliveryReview(plan)],
+          [
+            option,
+            ...(linkOnly ? [] : [details]),
+            { label: "Cancel" },
+            ...(linkOnly ? [] : review.details),
+            ...deliveryReview(plan),
+          ],
           {
-            title:
-              "JetAnvil · " +
-              (linkOnly ? "Update link for " : "Publish ") +
-              state.project +
-              " · " +
-              state.environment +
-              "?",
+            title: linkOnly ? "Update the project link of " + this.targetName + " on " + host : review.title,
             matchOnDescription: true,
             placeHolder: linkOnly
               ? "Only the link will change. The current release and running processes stay in place."
-              : "Switch the active release on this SSH host. Existing processes are left running.",
+              : "Nothing is written to the device until you confirm.",
           },
         );
         editDetails = answer === details;

@@ -8,7 +8,7 @@ JetAnvil 0.2.18 可以把一组经过选择和校验的文件发布到一台 SSH
 
 ## 用两个工程试一次
 
-1. 用 Ubuntu 桌面版 VS Code 1.150 或更高的 1.x 版本安装 [JetAnvil VSIX](../../README.md)。在受信任的窗口中执行 **JetAnvil: Open JetAnvil Workspace**，选择[示例工作区](../../examples/workspace/jetanvil.workspace.yaml)，切换至 `development`。如需导入自己的目录，先使用 **JetAnvil: Import Existing Projects**，审阅后分别保存。详见[工程与工作区](../core/workspace.md)。
+1. 用 Ubuntu 桌面版 VS Code 1.150 或更高的 1.x 版本安装 [JetAnvil VSIX](../../README.md#安装)。在受信任的窗口中执行 **JetAnvil: Open JetAnvil Workspace**，选择[示例工作区](../../examples/workspace/jetanvil.workspace.yaml)，切换至 `development`。如需导入自己的目录，先使用 **JetAnvil: Import Existing Projects**，审阅后分别保存。详见[工程与工作区](../core/workspace.md)。
 2. 选择 `dashboard`，在 **Device** 中点 **Connect via SSH**。填入已验证的 OpenSSH 主机别名或 `[user@]host[:port]`。需使用密钥或 SSH agent，主机密钥应已核验。目标 Linux 主机需提供 `/usr/bin/python3` 3.10+，本地和远程均需可访问 `/proc/self/fd`，目标文件系统应支持文件锁、私有权限、符号链接和原子重命名。参见 [SSH 连接说明](ssh.md)。
 3. 核对工程、环境、SSH 主机和 **Release path**。右键点击 **Projects** 中的活动工程，选择 **Release Settings → Set Project Deployment Directory** 临时修改根目录，或保留本页的默认值。清空输入并确认即可恢复 YAML 配置。覆盖值仅在本次扩展会话内按工程 UUID 与环境保存，不修改仓库。连接其他主机前请重新核对该值。
 4. 保存编辑后点 **Projects → Preview Changes**，在 **Output → JetAnvil** 查看摘要。需要完整清单时打开 **Release Review**，核对 **To upload**、**To reuse** 和 **Omit from next release**，展开文件可查看 SHA-256。预览发送目标和清单元数据，不发送文件内容，也不会创建目标目录。界面中的本地 **File preview** 最多显示各 200 项，部署计划单独读取完整清单。
@@ -22,7 +22,7 @@ JetAnvil 0.2.18 可以把一组经过选择和校验的文件发布到一台 SSH
 - 默认名称取本机工程目录名。名称不适用时尝试工程名，再使用带简短工程 ID 的名称。非默认环境会追加环境名。在工程右键菜单选择 **Release Settings → Set Project Link Name** 可更改该工作区中当前工程和环境的偏好。名称限 1–64 个 ASCII 字母、数字、点、下划线或连字符，须以字母或数字开头。清空后恢复默认。
 - 在 **Projects → Preview Changes** 核对计划。首次发布用 **Deploy Files**。仅需改名、修复或为旧版本补链时，选择 **Update Project Link**，保留现有发布版本且不上传文件。只改偏好或预览不会写入设备。改名仅清理同一部署中由 JetAnvil 创建且身份未变的旧链接。
 - 同一账号下名称需唯一。已有同名文件、目录或其他软链接时，请另选名称。请为 `~/JetAnvil` 保留由当前账号拥有的真实目录，不允许组或其他用户写入。**Deployment Directory** 改变版本存储根目录，原目录的链接仍然保留。新目录需使用空闲名称。
-- 打开 **Device → Open Remote Terminal**，运行 `ls -l ~/JetAnvil` 查看链接。部署或回滚后重新执行 `cd ~/JetAnvil/工程名` 进入当前版本。请在工作站编辑并发布源码，直接改写链接里的文件会影响版本校验。
+- 打开 **Device → Remote Terminal**，运行 `ls -l ~/JetAnvil` 查看链接。部署或回滚后重新执行 `cd ~/JetAnvil/工程名` 进入当前版本。请在工作站编辑并发布源码，直接改写链接里的文件会影响版本校验。
 
 ## 目录和文件选择
 

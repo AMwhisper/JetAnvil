@@ -1,5 +1,5 @@
 import { DebugpyControls, needsDebugpy } from "./debugpy.tsx";
-import { processPhases as phases } from "../src/protocol.ts";
+import { deployedLabel, processPhases as phases } from "../src/protocol.ts";
 import type {
   ProcessAction,
   ProcessView,
@@ -32,7 +32,7 @@ export function phaseTone(session: ProcessView) {
   }
 }
 
-function Session({ session, release }: { session?: ProcessView; release?: string }) {
+function Session({ session, label }: { session?: ProcessView; label: (releaseId: string) => string }) {
   if (!session) return <span className="status muted">Idle</span>;
   const { status, pid, exitCode, releaseId, sessionId, error } = session;
   const live = status === "running" || status === "stopping";
@@ -49,7 +49,7 @@ function Session({ session, release }: { session?: ProcessView; release?: string
         {releaseId && (
           <details className="process-identity">
             <summary title={releaseId}>
-              <Chevron /> Release <code>{releaseId.slice(0, 12)}</code>
+              <Chevron /> Release <code>{label(releaseId)}</code>
             </summary>
             <div className="muted">Release ID</div>
             <code>{releaseId}</code>
@@ -62,9 +62,6 @@ function Session({ session, release }: { session?: ProcessView; release?: string
           </details>
         )}
       </div>
-      {live && release && release !== releaseId && (
-        <div className="warning">This session is using a different release.</div>
-      )}
       {error && (
         <div className="blocked" role="alert">
           {error}
@@ -93,6 +90,8 @@ export function ProjectProcesses({
   const connected = state.ssh.connected && !!state.ssh.host;
   const busy = !!state.discovery.busy;
   const delivery = state.foundation?.delivery;
+  const row = state.foundation?.explorer?.rows.find((r) => r.active);
+  const label = (id: string) => (row ? deployedLabel(row, id) : id.slice(0, 12));
   const plan = buildBlocker(delivery?.build) ? undefined : delivery?.plan;
   const release = connected && plan?.current && plan.previous ? plan.previous : undefined;
   const needsPreview =
@@ -119,20 +118,7 @@ export function ProjectProcesses({
     <section aria-labelledby="project-processes-title">
       <div className="row device-section">
         <h2 id="project-processes-title">Remote processes</h2>
-        <span className="muted">
-          {state.project} · {state.environment}
-        </span>
       </div>
-      {state.discovery.busy === "process" && (
-        <div className="row">
-          <span className="status running" role="status">
-            Checking release and process…
-          </span>
-          <button className="stop" onClick={() => send({ type: "cancelProbe" })}>
-            Cancel
-          </button>
-        </div>
-      )}
       <div className="box project-processes">
         <div className="row project-route">
           <div>
@@ -142,7 +128,7 @@ export function ProjectProcesses({
               {entry && <code>{entry}</code>}
             </div>
             {connected || app?.status === "lost" ? (
-              <Session session={app} release={release} />
+              <Session session={app} label={label} />
             ) : (
               <span className="muted">Offline</span>
             )}
@@ -181,7 +167,7 @@ export function ProjectProcesses({
               ) : (
                 <>
                   <button
-                    className="primary start"
+                    className="secondary start"
                     disabled={busy || !!waiting || !entry || !!blocked}
                     onClick={() => request("start")}
                   >
@@ -216,7 +202,7 @@ export function ProjectProcesses({
           <div>
             <strong>Project shell</strong>
             {connected || shell?.status === "lost" ? (
-              <Session session={shell} release={release} />
+              <Session session={shell} label={label} />
             ) : (
               <span className="muted">Offline</span>
             )}
@@ -260,7 +246,7 @@ export function ProjectProcesses({
                   disabled={busy}
                   onClick={() => send({ type: "projectPreview" })}
                 >
-                  Preview changes
+                  Preview Changes
                 </button>
               )}
             {[...hints].map((hint) => (
@@ -271,13 +257,11 @@ export function ProjectProcesses({
           </div>
         )}
       </div>
-      {connected && (
+      {connected && app?.mode === "debug" && app.status === "running" && (
         <div className="scope">
-          {app?.mode === "debug" && app.status === "running"
-            ? app.native
-              ? "Select the project under Run and Debug → Call Stack. Use F10 to step and F5 to continue."
-              : "Use the Python debugger in the application terminal. Enter help at the (Pdb) prompt for commands."
-            : "Application output and the interactive shell open in separate VS Code terminals."}
+          {app.native
+            ? "Select the project under Run and Debug → Call Stack. Use F10 to step and F5 to continue."
+            : "Use the Python debugger in the application terminal. Enter help at the (Pdb) prompt for commands."}
         </div>
       )}
     </section>

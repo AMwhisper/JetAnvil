@@ -85,4 +85,4 @@
 
 若旧文件、清单或环境被修改，先保留现场，检查 **Refresh history** 和 **Output → JetAnvil**。可从可信副本重新部署，或在恢复匹配的锁与 wheel 后准备环境。SSH 中断或回滚被取消后，先刷新核实当前指针再决定下一步。版本恢复不覆盖数据库迁移、APT、ROS 2、设备驱动、外部服务或 `system-site` 可见的系统包。
 
-[安装版扩展验收](../../README.md#验收安装版扩展)中的 `npm run vscode:processes` 支持追加 `-- /path/to/project-a /path/to/project-b`。测试使用临时工程副本、离线测试 wheel、回环 SSH 和独立 VS Code 配置。两个诊断进程并行运行，分别验证锁变化零上传、预览后文件或环境改变时拒绝切换、联合回滚、显式重启后的源码摘要和解释器路径、另一工程 PID 与锁保持不变，以及断开重连后历史仍可读取。原工程的业务入口、外设与 Jetson 系统依赖需要在目标机上另行验证。
+[安装版扩展验收](../development.md#验收安装版扩展)中的 `npm run vscode:processes` 支持追加 `-- /path/to/project-a /path/to/project-b`。测试使用临时工程副本、离线测试 wheel、回环 SSH 和独立 VS Code 配置。两个诊断进程并行运行，分别验证锁变化零上传、预览后文件或环境改变时拒绝切换、联合回滚、显式重启后的源码摘要和解释器路径、另一工程 PID 与锁保持不变，以及断开重连后历史仍可读取。原工程的业务入口、外设与 Jetson 系统依赖需要在目标机上另行验证。

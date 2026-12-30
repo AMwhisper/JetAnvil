@@ -11,6 +11,7 @@ import type {
 } from "../src/protocol.ts";
 import { ProjectComparison, application, projectName, releaseLabel } from "./project-comparison.tsx";
 import { WorkspaceHeader } from "./workspace-header.tsx";
+import { NextStep } from "./next-step.tsx";
 import { DiscoveryControl } from "./device.tsx";
 import { ServiceAlerts } from "./diagnostics.tsx";
 import { RosInstallation } from "./ros-install.tsx";
@@ -103,9 +104,12 @@ function Session({ session, row, disabled, send }: PanelProps & { session: Proce
           </div>
         )}
       </details>
-      {active(session) && row.releaseId && session.releaseId !== row.releaseId && (
-        <div className="warning">This session uses a different release from the current deployment.</div>
-      )}
+      {!(row.active && row.member) &&
+        active(session) &&
+        row.releaseId &&
+        session.releaseId !== row.releaseId && (
+          <div className="warning">This session uses a different release from the current deployment.</div>
+        )}
       {session.error && (
         <div className="blocked" role="alert">
           {session.error}
@@ -180,6 +184,9 @@ function Deployment({
           </button>
         </div>
       </div>
+      {connected && row.active && row.member && state.foundation && (
+        <NextStep state={state} view={state.foundation} row={row} disabled={disabled} send={send} />
+      )}
       {!row.member && (
         <p className="muted">
           Session only · Switch back to this environment or profile to start a new session.
@@ -294,27 +301,25 @@ function Deployment({
                 </p>
               )}
               {row.member &&
+                !row.active &&
                 !row.app &&
                 !row.shell &&
                 !row.busy &&
                 !row.error &&
                 !row.service?.status?.revision && (
-                  <p className="muted">
-                    Use Release Review on the active target to preview changes, deploy files or launch a
-                    session.
-                  </p>
+                  <p className="muted">Choose Set Active Target to deploy or run this project.</p>
                 )}
             </>
           )}
-          {directory && (
-            <div className="explorer-path">
-              <span className="muted">Release path</span> <code>{directory}/current</code>
-            </div>
-          )}
           <details>
             <summary>
-              <Chevron /> Project and release IDs
+              <Chevron /> Technical details
             </summary>
+            {directory && (
+              <div>
+                Release path <code>{directory}/current</code>
+              </div>
+            )}
             <div>
               Project ID <code>{row.projectId}</code>
             </div>
@@ -323,11 +328,11 @@ function Deployment({
                 Release ID <code>{row.releaseId}</code>
               </div>
             )}
+            {row.target && <div>Configured target · {row.target}</div>}
           </details>
           {connected && row.member && row.webApps && (
             <WebApplications row={row} disabled={disabled || !!state.dirty} send={send} />
           )}
-          {row.target && <div className="explorer-target muted">Configured target · {row.target}</div>}
         </>
       )}
       {connected && row.member && directory && (
@@ -369,7 +374,7 @@ function Deployment({
               Review all environments and project data on this device. Local files stay in place.
             </span>
             <button
-              className="stop"
+              className="danger"
               aria-describedby="project-uninstall-scope"
               disabled={disabled || state.dirty}
               onClick={() => send({ type: "projectUninstall", key: row.key })}
@@ -551,16 +556,6 @@ const detailTitles = {
   service: "Service",
   uninstall: "Uninstall",
 };
-const deviceTitles = {
-  monitor: "Monitoring",
-  headless: "Headless environment",
-  jetpack: "JetPack compatibility",
-  packages: "System packages",
-  ros: "ROS 2",
-  ports: "Forwarded ports",
-  manager: "SSH user session",
-  group: "Workspace orchestration",
-};
 
 function DeviceResource({
   section,
@@ -654,16 +649,11 @@ export function DeviceExplorer({
   const disabled = !!discovery?.busy || state.loading || (connected && !!explorer.orchestration?.busy);
   const selected = explorer.rows.find((row) => row.key === explorer.selected);
   const source = explorer.rows.find((row) => row.key === explorer.logKey);
-  const sessions = explorer.rows.filter((row) => row.app?.status === "running").length;
-  const services = explorer.rows.filter(
-    (row) => row.member && row.service?.status?.state === "active",
-  ).length;
-  const shells = explorer.rows.filter((row) => row.shell?.status === "running").length;
   const error = ssh?.error ?? explorer.error ?? discovery?.error ?? state.error;
   const resource = deviceSections.find((s) => s === deviceSection);
   const section = projectSections.find((s) => s === deviceSection) ?? "project";
   const hint = sectionHint(deviceSection, connected, selected, explorer);
-  const tools = deviceSections.filter((id) => !sectionHint(id, connected, selected, explorer));
+  const pinned = connected && explorer.pinned && section !== "logs" ? source : undefined;
   useLayoutEffect(() => {
     if (!deviceSection) window.scrollTo({ top: scrollPosition.current });
     return () => {
@@ -689,38 +679,24 @@ export function DeviceExplorer({
         <div className="controls">
           {discovery?.busy ? (
             <DiscoveryControl state={state} send={send} />
-          ) : connected ? (
+          ) : connected ? null : (
             <>
               <button
-                className="secondary"
+                className={ssh?.host ? "secondary" : "primary"}
                 disabled={disabled}
-                title="End interactive sessions and disconnect from the device"
-                onClick={() => send({ type: "sshDisconnect" })}
+                onClick={() => send({ type: "sshConnect" })}
               >
-                Disconnect
+                {ssh?.host ? "Connect another device" : "Connect via SSH"}
               </button>
-              <button
-                className="primary"
-                disabled={disabled}
-                onClick={() => send({ type: "explorer", action: "refresh" })}
-              >
-                Refresh
-              </button>
-            </>
-          ) : (
-            <>
               {ssh?.host && (
                 <button
-                  className="secondary"
+                  className="primary"
                   disabled={disabled}
                   onClick={() => send({ type: "sshReconnect" })}
                 >
-                  Reconnect
+                  Reconnect to {ssh.host}
                 </button>
               )}
-              <button className="primary" disabled={disabled} onClick={() => send({ type: "sshConnect" })}>
-                Connect via SSH
-              </button>
             </>
           )}
         </div>
@@ -731,57 +707,30 @@ export function DeviceExplorer({
         </div>
       )}
       <div className="box explorer-view">
-        {(connected || tools.length > 0) && (
+        {(resource || pinned) && (
           <div className="row explorer-host">
-            <div className="controls muted">
-              {connected && (
-                <>
-                  <span>
-                    {sessions} running {sessions === 1 ? "application" : "applications"}
-                  </span>
-                  <span>
-                    {shells} open {shells === 1 ? "shell" : "shells"}
-                  </span>
-                  {services > 0 && (
-                    <span>
-                      {services} running {services === 1 ? "service" : "services"}
-                    </span>
-                  )}
-                </>
-              )}
-              {connected && explorer.pinned && source && section !== "logs" && (
-                <button
-                  className="link"
-                  disabled={disabled}
-                  onClick={() =>
-                    send({ type: "explorer", action: "select", key: explorer.selected, section: "logs" })
-                  }
-                >
-                  Logs · Pinned to {projectName(source)} · {source.environment}
-                </button>
-              )}
-            </div>
-            {tools.length > 0 && (
-              <label>
-                Device{" "}
-                <select
-                  disabled={disabled}
-                  value={resource ?? ""}
-                  onChange={(event) => {
-                    const section = deviceSections.find((s) => s === event.currentTarget.value);
-                    if (section) send({ type: "explorer", action: "open", section });
-                    else if (selected)
-                      send({ type: "explorer", action: "select", key: selected.key, section: "project" });
-                  }}
-                >
-                  <option value="">Project details</option>
-                  {tools.map((id) => (
-                    <option key={id} value={id}>
-                      {deviceTitles[id]}
-                    </option>
-                  ))}
-                </select>
-              </label>
+            {resource && (
+              <button
+                className="link"
+                disabled={disabled || !selected}
+                onClick={() =>
+                  selected &&
+                  send({ type: "explorer", action: "select", key: selected.key, section: "project" })
+                }
+              >
+                Back to project details
+              </button>
+            )}
+            {pinned && (
+              <button
+                className="link"
+                disabled={disabled}
+                onClick={() =>
+                  send({ type: "explorer", action: "select", key: explorer.selected, section: "logs" })
+                }
+              >
+                Logs · Pinned to {projectName(pinned)} · {pinned.environment}
+              </button>
             )}
           </div>
         )}
@@ -831,11 +780,6 @@ export function DeviceExplorer({
           </div>
         )}
       </div>
-      {connected && (sessions > 0 || shells > 0 || services > 0) && (
-        <p className="scope">
-          Disconnecting ends interactive sessions. Services stay with the systemd user manager.
-        </p>
-      )}
     </main>
   );
 }

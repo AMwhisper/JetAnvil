@@ -55,4 +55,4 @@ dependencies:
 
 ## Ubuntu 回环验收
 
-按[安装版扩展验收指南](../../README.md#验收安装版扩展)运行 `npm run vscode:processes`。也可以追加 `-- /path/to/project-a /path/to/project-b`。测试复制选中的工程文件，在临时副本中替换 Python 声明并使用独立诊断入口。临时 SSH 主机提供同一测试包的 1.0、2.0 两个 wheel 和一个传递依赖。测试验证手动安装、启动时安装、缺包失败保护、不同解释器的并发运行、环境变更、调试、Shell 与重连。整个测试不下载业务依赖，不启动原工程应用，也不需要 Jetson。
+按[安装版扩展验收指南](../development.md#验收安装版扩展)运行 `npm run vscode:processes`。也可以追加 `-- /path/to/project-a /path/to/project-b`。测试复制选中的工程文件，在临时副本中替换 Python 声明并使用独立诊断入口。临时 SSH 主机提供同一测试包的 1.0、2.0 两个 wheel 和一个传递依赖。测试验证手动安装、启动时安装、缺包失败保护、不同解释器的并发运行、环境变更、调试、Shell 与重连。整个测试不下载业务依赖，不启动原工程应用，也不需要 Jetson。

@@ -80,7 +80,7 @@ npm run vscode:video -- --check
 
 ## 自动验收
 
-按[运行测试](../../README.md#运行测试)准备依赖。在 Ubuntu 图形会话执行以下命令，若 `code` 未在 PATH 上可通过 `CODE_BIN` 指定。
+按[运行测试](../development.md#运行测试)准备依赖。在 Ubuntu 图形会话执行以下命令，若 `code` 未在 PATH 上可通过 `CODE_BIN` 指定。
 
 ```sh
 npm run typecheck

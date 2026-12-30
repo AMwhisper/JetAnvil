@@ -1,6 +1,6 @@
 # 0.2.32 · JetPack 版本匹配与依赖检查
 
-两个工程部署到一台 Jetson 时会共享 BSP 和系统运行库。打开 [JetPack 示例工作区](../../examples/jetpack/jetanvil.workspace.yaml)，查看 **Compare Projects → Device → JetPack compatibility**。页面按当前 Profile 合并所有启用的工程，切换到另一个工程查看日志不会移除其他成员的版本要求。
+两个工程部署到一台 Jetson 时会共享 BSP 和系统运行库。打开 [JetPack 示例工作区](../../examples/jetpack/jetanvil.workspace.yaml)，点侧栏的 **Device → JetPack Compatibility**，未连接设备时也可以打开。页面按当前 Profile 合并所有启用的工程，切换到另一个工程查看日志不会移除其他成员的版本要求。
 
 ## 在工作站比较版本
 

@@ -2,13 +2,13 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-**0.2.44 · One name and icon per action, a visible device terminal, and remote files on overlayfs devices**
+**0.2.45 · One clear next step everywhere, Web pages listed under their program, and shorter reviews**
 
-Open a Project v2 folder or workspace in VS Code and select the JetAnvil icon. Right-click a row or press **Shift+F10** for its menu. The v1 example keeps its task plan and original view names.
+Open a Project v2 folder or workspace in VS Code and select the JetAnvil icon. Right-click a row or press **Shift+F10** for its menu. New here? Run **Welcome: Open Walkthrough…** and choose **Get started with JetAnvil**. The v1 example keeps its task plan and original view names.
 
 - **Projects** sets the active project and environment. Expand a project to see multiple environments. Select an environment marked **Via Profile** to choose a profile and review member changes. Choosing another target keeps your editor, cursor and selection in place. Opening a file leaves the target unchanged. **Open Local Entry** maps a published Python path back to the selected source.
-- **Sessions** lists applications, debuggers and project shells on this SSH connection. Use **Show**, **Stop** or **Close Shell** on a specific row without changing targets. Right-click a running application and choose **Open Web Application** for its own page. Sessions excluded by a new profile are marked **Session only**. You can still show or end them.
-- **Device** manages SSH and port forwarding. **Open Remote Terminal** under the host name opens the full SSH login. **Web Applications** opens a page of the active project when it declares one. Choose [Compare Projects](#compare-projects-and-review-a-release) on the **Projects** toolbar to inspect sessions, deployment history and services. Choosing **View Details** on a project or selecting a row in **Compare Projects** changes only what you inspect. Choose **Set Active Target** to make it the target.
+- **Sessions** lists applications, debuggers and project shells on this SSH connection. Use **Show**, **Stop** or **Close Shell** on a specific row without changing targets. The Web pages of an application are listed below it and open with one click. Sessions excluded by a new profile are marked **Session only**. You can still show or end them.
+- **Device** manages SSH and port forwarding. **Remote Terminal** under the host name opens the full SSH login and shows whether it is open. After a disconnect, click the host row to reconnect. **Web Applications** opens a page of the active project when it declares one. Choose [Compare Projects](#compare-projects-and-review-a-release) on the **Projects** toolbar to inspect sessions, deployment history and services. Choosing **View Details** on a project or selecting a row in **Compare Projects** changes only what you inspect. Choose **Set Active Target** to make it the target.
 
 Choose **Connect via SSH** in **Device**. On the active project row, choose **Build** if configured, then **Preview Changes**. Review the destination, uploads and omissions before confirming **Deploy Files**. A preview alone does not publish files. See **Output → JetAnvil** for build logs and transfer summaries. Open **Release Review** from the project menu for the full review.
 
@@ -16,11 +16,13 @@ After verification, choose **Run Project**, **Open Project Shell** or **Debug in
 
 Open the active project's Python entry file to see **Run Project** in the editor toolbar. Its icon is a display with a small triangle, and the program runs on the device. The plain ▷ from the Python extension or Code Runner runs the file on your workstation. The **…** menu adds **Debug in VS Code** and the release review. Files that do not start the active project, binaries and projects already in use show no buttons. If a connection, build or preview is missing, the button names the next step and starts nothing by itself.
 
-The status bar shows the host, active project, environment and state. Click to select a target. If it shows **Configuration error**, click to open the YAML. Click the separate progress indicator to request cancellation. Enable `jetanvil.showProjectAction` in Settings to show the optional next-action shortcut.
+The status bar shows the host, active project, environment and state. Click to select a target. If it shows **Configuration error**, click to open the YAML. Click the separate progress indicator to request cancellation. The button beside the target is the next step of the active project, for example **Preview Changes**, **Deploy Files** or **Restart…**. The project row and the top of **Release Review** suggest the same step. Turn off `jetanvil.showProjectAction` in Settings to hide it.
+
+Press **Ctrl+Alt+J** (Cmd+Alt+J on macOS), release it, then press **N** for the next step, **R** to run, **D** to debug, **W** for the Web page, **T** for the device terminal or **C** to compare projects.
 
 ### Open a Web application
 
-Connect to the device. For the active project, choose **Device → Web Applications**, or right-click the project in **Projects** and choose **Open Web Application** or **Add Web Application**. For any running application, right-click its row in **Sessions**. In **Compare Projects**, select a member and open **Session → Web applications**. These controls apply to the project and environment marked **Inspecting**.
+Connect to the device. For the active project, choose **Device → Web Applications**, or right-click the project in **Projects** and choose **Open Web Application** or **Add Web Application**. For any running application, click its page in **Sessions**. In **Compare Projects**, select a member and open **Session → Web applications**. These controls apply to the project and environment marked **Inspecting**.
 
 **Open in VS Code** keeps pages beside your source. Pages from several projects share one editor group, and reopening a page reuses its tab. Switching to a profile that removes a member or changes its environment closes that member's forward. Its program keeps running under **Sessions**.
 
@@ -28,7 +30,7 @@ Use **Add Web Application…** to review a suggested device port or enter one ma
 
 Choose **Check service**, then **Open in VS Code**, **Open in Browser** or **Copy URL**. Approve the loopback forward and choose a page if the app has additional routes. **Change port…** updates the preferred extension-host port. **Stop forwarding** leaves the application running.
 
-Open **Device → Headless Environment** or **Compare Projects → Device → Headless environment** to check display and session information without changing device settings.
+Open **Device → Headless Environment** to check display and session information without changing device settings.
 
 For automatic forwarding after an approved interactive launch, set `web.apps.<id>.forward` to `onRun` and declare the device `port`. The default is manual. Prefer a device service bound to `127.0.0.1`. Other local processes can access the forwarded port. Keep authentication enabled and use the external browser for pages that block embedding.
 
@@ -52,7 +54,7 @@ A custom deployment needs a configured path, a directory remembered for this wor
 
 ### Device login and project paths
 
-**Device → Open Remote Terminal** opens a full OpenSSH login with the connected account's shell, startup files, home directory and prompt. It works before deployment. Switching projects keeps the same terminal. Close it with `exit` or the terminal trash icon. When disconnecting or replacing a workspace would close sessions, the login terminal or port forwards, review the affected items. The default is **Cancel**. **Run Project** uses a separate project terminal, and **Projects → Open Project Shell** opens Bash with the verified project's runtime environment. Its prompt shows `.` at the release root and `./src` inside a source folder. These sessions have the SSH account's permissions.
+**Device → Remote Terminal** opens a full OpenSSH login with the connected account's shell, startup files, home directory and prompt. It works before deployment. Switching projects keeps the same terminal. Close it with `exit` or the terminal trash icon. When disconnecting or replacing a workspace would close sessions, the login terminal or port forwards, review the affected items. The default is **Cancel**. **Run Project** uses a separate project terminal, and **Projects → Open Project Shell** opens Bash with the verified project's runtime environment. Its prompt shows `.` at the release root and `./src` inside a source folder. These sessions have the SSH account's permissions.
 
 A confirmed Project v2 deployment creates a symlink such as `~/JetAnvil/comm_node` to the deployment's `current`. Use **Release Settings → Set Project Link Name** to change the name for this project and environment in this VS Code workspace. Clear the name to use the default. Run **Preview Changes**, then **Update Project Link** for an existing release or **Deploy Files** for a new one. Only a confirmed action writes to the host. A link-only update preserves the release ID. Existing files, directories and unrelated links are protected.
 
@@ -60,7 +62,7 @@ The default comes from the local directory, with an environment suffix outside t
 
 Version 0.2.36 adds a live Bash prompt for each remote project and automatic Python debugger checks. To enable native Python debugging, choose **Install debugpy** after verifying the release.
 
-Version 0.2.35 adds Jetson hardware diagnostics for a tested Orin Nano Super image with L4T 39.2.2 and TensorRT 11.4.1. In **Device Inspector** or **Compare Projects → Device → JetPack compatibility**, inspect the kernel, process tracking, user runtime and detected TensorRT builder. A missing user manager affects background services. You can still run foreground inference.
+Version 0.2.35 adds Jetson hardware diagnostics for a tested Orin Nano Super image with L4T 39.2.2 and TensorRT 11.4.1. In **Device Inspector** or **Device → JetPack Compatibility**, inspect the kernel, process tracking, user runtime and detected TensorRT builder. A missing user manager affects background services. You can still run foreground inference.
 
 For Project v2, **Device → SSH User Session** detects an existing user manager. On a dedicated root-only Jetson without an active login manager or lingering, **Start temporary session** requires confirmation. The manager and its services expire after 25 minutes even if you disconnect. Reconnect and refresh, stop applications, remove test services, then choose **End temporary session**. Active services or other scopes block early shutdown. Use a normal systemd login for persistent services.
 
@@ -78,6 +80,7 @@ Open the repository root in a trusted VS Code window and run **JetAnvil: Open Je
 
 | Goal | Workspace manifest | Environment |
 | --- | --- | --- |
+| Try everything once: deploy, run, open a page, debug and roll back | `examples/quickstart/jetanvil.workspace.yaml` | `board` serves a page and `worker` sends it a number. Both use `default` and only need the Python standard library |
 | [Debug Python and C++](#debug-python-and-c) | `examples/debug/jetanvil.workspace.yaml` | Use `development` with a Linux SSH host and LLDB |
 | [Check JetPack compatibility](#check-jetpack-compatibility) | `examples/jetpack/jetanvil.workspace.yaml` | Select `development` for the Orin Nano 8GB sample or `portable` for multiple releases |
 | [Check shared APT packages](#check-shared-apt-packages) | `examples/apt/jetanvil.workspace.yaml` | Select `workstation` for Ubuntu amd64, `orin` for ARM64 or `conflict` for a version conflict. All three are read-only |
@@ -119,13 +122,13 @@ Only debug trusted code and hosts. The debug console and expressions can execute
 
 ## Check JetPack compatibility
 
-Open **Compare Projects → Device → JetPack compatibility**. The release matrix compares the active projects with NVIDIA defaults. Use **Try Orin sample** for a simulated JetPack 6.2.1 device, or **Check workspace host** to inspect the machine running the extension. Switch to `legacy` for 6.0 GA, `modern` for 7.2 or `conflict` to see incompatible CUDA ranges.
+Open **Device → JetPack Compatibility** in the sidebar, with or without a connection. The release matrix compares the active projects with NVIDIA defaults. Use **Try Orin sample** for a simulated JetPack 6.2.1 device, or **Check workspace host** to inspect the machine running the extension. Switch to `legacy` for 6.0 GA, `modern` for 7.2 or `conflict` to see incompatible CUDA ranges.
 
 After connecting, **Check SSH device** reads the selected host. Declare JetPack and L4T in `target`. Use `kind: sdk` or `kind: library` with `cuda`, `tensorrt` or `cudnn` for compute version requirements. JetAnvil checks the SSH device again before deployment, launch and system package installation. Missing evidence or conflicting requirements block these actions. The catalog describes release compatibility. The v1 resolver separates JetPack 6.2.1 package evidence from a narrow installed-file profile for Orin Nano on Ubuntu 24.04 and L4T 39.2.2. It never proposes APT changes for this profile.
 
 ## Check shared APT packages
 
-1. Open `examples/apt/jetanvil.workspace.yaml` and select **Compare Projects → Device → System packages**. Both members declare `python3`. Switch to the `conflict` profile to see which constraints disagree. No SSH connection is needed for this check.
+1. Open `examples/apt/jetanvil.workspace.yaml` and select **Device → System Packages** in the sidebar. Both members declare `python3`. Switch to the `conflict` profile to see which constraints disagree. No SSH connection is needed for this check.
 2. Return to the profile matching your target and connect over SSH. **Check packages** uses the device's installed packages and current APT indexes. Review the installed and candidate versions, project names, dependency phases and every proposed package, including indirect dependencies.
 3. To enable changes in your own projects, set `isolation.system.allowChanges: true` for every member requesting a missing package. Frozen environments stay read-only. Choose **Install missing** and review the SSH host and versions. **Cancel** is the default. New packages may run privileged scripts. Only use trusted projects, devices and sources.
 4. JetAnvil can also offer to prepare missing packages when deploying files with `deploy` dependencies or launching applications with `run` dependencies. Installation needs separate approval and a root SSH account or non-interactive sudo that permits the APT command with `DEBIAN_FRONTEND` preserved. JetAnvil requests no password.
@@ -213,7 +216,7 @@ See the [deployment history guide](https://github.com/AMwhisper/JetAnvil/blob/ma
 
 ## Browse remote files and forward a port
 
-Connect to a trusted Linux SSH device in a Project v2 workspace. Right-click the active member in **Projects** and choose **Inspect Project → Open Remote Files**, then **Refresh** to list files. Choose **Device → Forwarded Ports** to manage ports. Both shortcuts open the corresponding section of **Compare Projects**. File operations belong to the selected deployment. Forwarded ports belong to the device connection.
+Connect to a trusted Linux SSH device in a Project v2 workspace. Right-click the active member in **Projects** and choose **Inspect Project → Open Remote Files**. The files load on their own. Choose **Device → Forwarded Ports** to manage ports. Both shortcuts open the corresponding section of **Compare Projects**. File operations belong to the selected deployment. Forwarded ports belong to the device connection.
 
 1. Deploy a project, select its row and open **Files**. Open folders under **Current release**, use **Up** to return to a parent or **Refresh** to reload the directory. Choose **Download**, pick a new local filename and confirm the paths. Current release files are read-only and checked against the deployment manifest.
 2. Switch to **Shared files** and choose **Upload file**. Select one regular file and review the SSH host, project, environment and paths. The first successful upload creates `shared/` beside `current/`. Shared files survive deployment and rollback. Your application must explicitly read them from this location.
@@ -299,7 +302,7 @@ Save your changes and verify the release again. Each project and environment can
 
 | Remote processes | Command Palette | Effect |
 | --- | --- | --- |
-| **Device → Open Remote Terminal** | **JetAnvil: Open Remote Terminal** | Open or focus the SSH login for the current device |
+| **Device → Remote Terminal** | **JetAnvil: Open Remote Terminal** | Open or focus the SSH login for the current device |
 | **Projects → Open Project Shell** | **JetAnvil: Open Project Shell** | Open Bash or return to the existing shell |
 | **Sessions → Close Shell** | **JetAnvil: Close Project Shell** | End the shell session |
 | **Run Project** | **JetAnvil: Run Project** | Launch the configured Python script or binary |
@@ -332,7 +335,7 @@ Use the two views in **JetAnvil Workspace** to inspect a project or review the a
 
 ### Compare Projects
 
-Check the SSH host and the configured **Logical target** separately. Filter by project name, alias or environment. Selecting a row changes **Inspecting**. The **Target** in **Projects** and the status bar stays in place. Choose **Set Active Target** to change the project and environment for builds, previews and launches.
+Check the SSH host and the configured **Logical target** separately. With more than five projects you can filter by project name, alias or environment. Selecting a row changes **Inspecting**. The **Target** in **Projects** and the status bar stays in place. Choose **Set Active Target** to change the project and environment for builds, previews and launches.
 
 - **Session** shows the application's or debugger's PID, session ID and launch release. Compare **Running** with **Deployed**. Publishing a new release leaves existing sessions on their original versions. **Show terminal**, **Show Run and Debug**, **Stop** and **Close shell** affect the indicated session on this connection. Manage a lock marked **In use elsewhere** from the original connection.
 - **Releases**, **Environment**, **Files** and **Service** open details for the inspected project and environment. Use the **Device** tree for host monitoring, system packages, forwarded ports and the SSH user session.

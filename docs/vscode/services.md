@@ -12,7 +12,7 @@
 
 ## 先试一个心跳服务
 
-1. [安装扩展](../../README.md#在-vs-code-里离线试用)。在受信任的 VS Code 窗口中打开本仓库，执行 **JetAnvil: Select Project Configuration**，选择 [examples/services/jetanvil.yaml](../../examples/services/jetanvil.yaml)。连接已核验主机密钥的 Linux SSH 账号。目标端需有 `/usr/bin/python3` 3.10+，当前账号能访问 systemd 用户管理器。
+1. [安装扩展](../guide.md#在-vs-code-里离线试用)。在受信任的 VS Code 窗口中打开本仓库，执行 **JetAnvil: Select Project Configuration**，选择 [examples/services/jetanvil.yaml](../../examples/services/jetanvil.yaml)。连接已核验主机密钥的 Linux SSH 账号。目标端需有 `/usr/bin/python3` 3.10+，当前账号能访问 systemd 用户管理器。
 2. 在 **Project deployment** 点 **Preview changes**。核对主机、工程目录与 [heartbeat.py](../../examples/services/heartbeat.py)，确认 **Deploy Files**。显示 **Up to date** 时可直接继续。示例只用标准库，声明 Orin Nano 和 JetPack 6.2.1 作为规划目标，普通 Ubuntu 也能运行。
 3. 进入 **Compare Projects**，选中该工程。在 **Service** 选择 **On failure**，点 **Install service**。在 VS Code 确认框核对账号、服务名、发布版本和入口。首次安装后状态为 **Stopped**，自启动默认关闭。
 4. 点 **Start service**。记录 **PID**，展开 **Pinned release** 查看完整版本。用 **View service logs** 看第一条心跳，30 秒后用 **Refresh logs** 看新输出。**Running** 表示 systemd 观察到进程已启动。业务是否就绪仍需看应用输出或做功能检查。
@@ -70,6 +70,6 @@ systemd 用户 unit 默认位于 `~/.config/systemd/user/`，遵循目标账号�
 
 ## Ubuntu 安装版验收
 
-按[安装版测试准备](../../README.md#验收安装版扩展)准备桌面版 VS Code、回环 SSH 和 Python 依赖。在有 systemd 用户会话的普通用户下运行 `npm run vsix`，再运行 `npm run vscode:services`。可追加 `-- /path/to/project-a /path/to/project-b` 指定两个可信的本地工程。
+按[安装版测试准备](../development.md#验收安装版扩展)准备桌面版 VS Code、回环 SSH 和 Python 依赖。在有 systemd 用户会话的普通用户下运行 `npm run vsix`，再运行 `npm run vscode:services`。可追加 `-- /path/to/project-a /path/to/project-b` 指定两个可信的本地工程。
 
 测试在临时副本中放入[诊断入口](../../apps/vscode/test/host/service-probe.py)，使用两个版本的离线测试包，通过安装版扩展操作真实的用户管理器。自动检查两个随机 unit 的自启动链接、并行进程、断线重连、异常退出重启、独立日志、部署变更后固定版本、显式升级、禁用和清理。unit 放在用户运行时目录，结束时清理。测试不启动原工程业务入口，不改变账号的 lingering，不重启主机。真实的冷启动、外设、板端性能和业务联调需要在目标设备上另行验证。

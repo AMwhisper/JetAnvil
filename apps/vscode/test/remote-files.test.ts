@@ -45,6 +45,50 @@ function setup() {
   return { files, client, run };
 }
 
+it("shows a verified release from its own file list and reads the device for everything else", async () => {
+  const { files, client, run } = setup();
+  const manifest = [
+    { path: "src/app/main.py", size: 40 },
+    { path: "src/util.py", size: 12 },
+    { path: "run.py", size: 7 },
+    { path: ".env", size: 3 },
+    { path: "src/.cache/x", size: 1 },
+  ];
+  const verified: ExplorerRow = { ...row, integrity: "verified" };
+  const browse = (msg: RemoteFilesMessage, target = verified) =>
+    files.browse(client, target, files.prepare(client, target, msg)!);
+  // Without a remembered list, or for another release, only the device knows the files.
+  expect(browse(list)).toBeUndefined();
+  files.remember(key, releaseId, manifest);
+  expect(browse(list, row)).toBeUndefined();
+  expect(browse(list, { ...verified, releaseId: "e".repeat(64) })).toBeUndefined();
+  const view = () => files.view(client, row);
+  expect(browse(list)).toEqual({ count: 2, exists: true });
+  expect(view()).toMatchObject({
+    root: "current",
+    path: "",
+    entries: [
+      { kind: "directory", name: "src", size: 0 },
+      { kind: "file", name: "run.py", size: 7 },
+    ],
+  });
+  expect(browse({ ...list, path: "src" })).toEqual({ count: 2, exists: true });
+  expect(view()?.entries?.map((entry) => entry.name)).toEqual(["app", "util.py"]);
+  expect(client.listFiles).not.toHaveBeenCalled();
+  // The listed file can be downloaded. The device still verifies the bytes.
+  const file = files.prepare(client, row, { ...download, name: "util.py" }, local);
+  expect(file?.target.path).toBe("src/util.py");
+  // The same release keeps its list when a later plan describes local edits.
+  files.remember(key, releaseId, []);
+  expect(browse({ ...list, path: "src/app" })).toEqual({ count: 1, exists: true });
+  expect(browse({ ...list, path: "src" })).toEqual({ count: 2, exists: true });
+  // Asking again for the folder on screen, a missing folder or shared files goes to the device.
+  expect(browse({ ...list, path: "src" })).toBeUndefined();
+  expect(browse({ ...list, root: "shared" })).toBeUndefined();
+  await run({ ...list, path: "src" });
+  expect(client.listFiles).toHaveBeenCalledOnce();
+});
+
 it("accepts only versioned relative paths, strips local hints and cannot address another host", () => {
   for (const good of [list, upload, download, { ...list, path: "资料 1/inputs" }]) {
     const raw = {
@@ -124,6 +168,47 @@ it("ignores a late directory read after switching member", async () => {
   expect(files.view(client, { ...row, key: projectId + "/other" })).toBeUndefined();
   expect(await pending).toBeUndefined();
   expect(files.view(client, row)).toBeUndefined();
+});
+it("reads folders in the background, one channel at a time, and stops when the selection changes", async () => {
+  const { files, client } = setup();
+  const update = vi.fn();
+  const other = { ...row, key: projectId + "/other", environment: "other" };
+  const replies: ((value?: unknown) => void)[] = [];
+  const signals: AbortSignal[] = [];
+  client.listFiles.mockImplementation((async (target: RemoteFileTarget, stop: AbortSignal) => {
+    signals.push(stop);
+    await new Promise((resolve) => replies.push(resolve));
+    return { ...target, exists: true, entries: [{ kind: "file", name: "file.bin", size: 17 }] };
+  }) as never);
+  const read = (target: ExplorerRow) => {
+    const msg = { ...list, key: target.key };
+    return files.read(client, target.key, files.prepare(client, target, msg)!, update);
+  };
+  const first = read(row);
+  await vi.waitFor(() => expect(client.listFiles).toHaveBeenCalledOnce());
+  // The page shows the folder as loading and refuses a second request for it.
+  expect(files.view(client, row)).toMatchObject({ busy: "list" });
+  expect(files.prepare(client, row, list)).toBeUndefined();
+  // Selecting another project cancels the first listing. The next one waits until its channel is closed.
+  expect(files.view(client, other)).toBeUndefined();
+  expect(signals[0]!.aborted).toBe(true);
+  const second = read(other);
+  let idle = false;
+  void files.idle.then(() => (idle = true));
+  await Promise.resolve();
+  expect(client.listFiles).toHaveBeenCalledOnce();
+  replies[0]!();
+  expect(await first).toBeUndefined();
+  await vi.waitFor(() => expect(client.listFiles).toHaveBeenCalledTimes(2));
+  expect(idle).toBe(false);
+  update.mockClear();
+  replies[1]!();
+  expect(await second).toEqual({ count: 1, exists: true });
+  await files.idle;
+  // The last update carries the finished list, because no other operation publishes it.
+  expect(update).toHaveBeenCalled();
+  expect(files.view(client, other)).toMatchObject({ entries: [{ name: "file.bin" }] });
+  expect(files.view(client, other)).not.toHaveProperty("busy");
 });
 it("accepts only numeric loopback port requests within bounds", () => {
   const start = { type: "forwardPort", action: "start", localPort: 1024, remotePort: 1 };

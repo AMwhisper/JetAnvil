@@ -3,7 +3,7 @@
   "license": "MIT",
   "displayName": "JetAnvil",
   "description": "Edit local sources, build, deploy and debug Python and C++ on Jetson over SSH. Manage services, health and rollback in Compare Projects.",
-  "version": "0.2.44",
+  "version": "0.2.45",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -56,6 +56,7 @@
   "files": [
     "dist/**",
     "resources/jetanvil.svg",
+    "resources/walkthrough/*.svg",
     "LICENSE",
     "README.md"
   ],
@@ -645,6 +646,13 @@
       },
       {
         "category": "JetAnvil",
+        "command": "jetanvil.nextStep",
+        "title": "Continue with Next Step",
+        "icon": "$(arrow-right)",
+        "enablement": "isWorkspaceTrusted && jetanvil.projectV2 && !jetanvil.busy"
+      },
+      {
+        "category": "JetAnvil",
         "command": "jetanvil.selectTarget",
         "title": "Select Active Target",
         "icon": "$(target)",
@@ -805,6 +813,101 @@
         }
       ]
     },
+    "keybindings": [
+      {
+        "command": "jetanvil.nextStep",
+        "key": "ctrl+alt+j n",
+        "mac": "cmd+alt+j n",
+        "when": "jetanvil.projectV2"
+      },
+      {
+        "command": "jetanvil.processStart",
+        "key": "ctrl+alt+j r",
+        "mac": "cmd+alt+j r",
+        "when": "jetanvil.projectV2"
+      },
+      {
+        "command": "jetanvil.nativeDebug",
+        "key": "ctrl+alt+j d",
+        "mac": "cmd+alt+j d",
+        "when": "jetanvil.projectV2"
+      },
+      {
+        "command": "jetanvil.openWebApp",
+        "key": "ctrl+alt+j w",
+        "mac": "cmd+alt+j w",
+        "when": "jetanvil.projectV2 && jetanvil.sshConnected"
+      },
+      {
+        "command": "jetanvil.remoteTerminal",
+        "key": "ctrl+alt+j t",
+        "mac": "cmd+alt+j t",
+        "when": "jetanvil.sshConnected"
+      },
+      {
+        "command": "jetanvil.deviceExplorer",
+        "key": "ctrl+alt+j c",
+        "mac": "cmd+alt+j c",
+        "when": "jetanvil.projectV2"
+      }
+    ],
+    "walkthroughs": [
+      {
+        "id": "getStarted",
+        "title": "Get started with JetAnvil",
+        "description": "Run a project on your Jetson and open its web page here.",
+        "steps": [
+          {
+            "id": "workspace",
+            "title": "Open a workspace",
+            "description": "Choose a folder with jetanvil.yaml, or import projects you already have. Your files stay where they are.\n[Open Workspace](command:jetanvil.openWorkspace)\n[Import Existing Projects](command:jetanvil.importProject)",
+            "media": {
+              "svg": "resources/walkthrough/workspace.svg",
+              "altText": "Your source files on this computer"
+            },
+            "completionEvents": [
+              "onContext:jetanvil.hasTarget"
+            ]
+          },
+          {
+            "id": "connect",
+            "title": "Connect your Jetson",
+            "description": "JetAnvil uses the hosts and keys in your SSH configuration. Passwords and private keys are never copied.\n[Connect via SSH](command:jetanvil.sshConnect)",
+            "media": {
+              "svg": "resources/walkthrough/connect.svg",
+              "altText": "An SSH connection from this computer to the Jetson"
+            },
+            "completionEvents": [
+              "onContext:jetanvil.sshConnected"
+            ]
+          },
+          {
+            "id": "run",
+            "title": "Deploy and run",
+            "description": "Preview Changes compares your files with the device. Deploy Files copies them after you confirm. Run Project starts the program. The status bar always shows the next step.\n[Continue with Next Step](command:jetanvil.nextStep)",
+            "media": {
+              "svg": "resources/walkthrough/run.svg",
+              "altText": "A project running on the Jetson"
+            },
+            "completionEvents": [
+              "onContext:jetanvil.hasApplication"
+            ]
+          },
+          {
+            "id": "page",
+            "title": "Open its web page",
+            "description": "If the project serves a page, it opens beside your source through the same SSH connection.\n[Open Web Application](command:jetanvil.openWebApp)",
+            "media": {
+              "svg": "resources/walkthrough/page.svg",
+              "altText": "The project's web page open in VS Code"
+            },
+            "completionEvents": [
+              "onCommand:jetanvil.openWebApp"
+            ]
+          }
+        ]
+      }
+    ],
     "viewsWelcome": [
       {
         "view": "jetanvil.project",
@@ -827,6 +930,26 @@
     ],
     "menus": {
       "editor/title": [
+        {
+          "command": "jetanvil.refreshDevice",
+          "when": "activeWebviewPanelId == 'jetanvil.workspace' && jetanvil.projectV2 && jetanvil.sshConnected",
+          "group": "navigation@1"
+        },
+        {
+          "command": "jetanvil.openYaml",
+          "when": "activeWebviewPanelId == 'jetanvil.workspace' && jetanvil.projectV2",
+          "group": "1_jetanvil@1"
+        },
+        {
+          "command": "jetanvil.refresh",
+          "when": "activeWebviewPanelId == 'jetanvil.workspace' && jetanvil.projectV2",
+          "group": "1_jetanvil@2"
+        },
+        {
+          "command": "jetanvil.sshDisconnect",
+          "when": "activeWebviewPanelId == 'jetanvil.workspace' && jetanvil.projectV2 && jetanvil.sshConnected",
+          "group": "9_connection@1"
+        },
         {
           "command": "jetanvil.processStart",
           "when": "isWorkspaceTrusted && jetanvil.projectV2 && resourcePath in jetanvil.runEntry",
@@ -1107,6 +1230,16 @@
           "group": "inline@1"
         },
         {
+          "command": "jetanvil.sshReconnect",
+          "when": "view == jetanvil.project && viewItem =~ /:next-sshReconnect:/",
+          "group": "inline@1"
+        },
+        {
+          "command": "jetanvil.processRestart",
+          "when": "view == jetanvil.project && viewItem =~ /:next-processRestart:/",
+          "group": "inline@1"
+        },
+        {
           "command": "jetanvil.nativeDebug",
           "when": "view == jetanvil.project && viewItem =~ /:nativeDebug(:[^:]+)*:next-processStart:/",
           "group": "inline@2"
@@ -1318,6 +1451,7 @@
         }
       ],
       "commandPalette": [
+        { "command": "jetanvil.nextStep", "when": "jetanvil.projectV2" },
         { "command": "jetanvil.plan", "when": "!jetanvil.legacy" },
         { "command": "jetanvil.configuration", "when": "!jetanvil.legacy" },
         { "command": "jetanvil.taskPlan", "when": "jetanvil.legacy" },
@@ -1556,8 +1690,8 @@
         },
         "jetanvil.showProjectAction": {
           "type": "boolean",
-          "default": false,
-          "description": "Show a second status bar item for the active project's next action."
+          "default": true,
+          "description": "Show the active project's next action in the status bar while there is something to do."
         }
       }
     }

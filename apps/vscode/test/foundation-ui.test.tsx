@@ -82,7 +82,6 @@ it("shows only the active review target and keeps its environment bound to the p
   expect(html).not.toContain('aria-label="Environment"');
   expect(html).toContain("Logical target · edge");
   expect(html).toContain("Open YAML");
-  expect(html).toContain("Refresh preview");
 });
 
 it("permits switching environments in an independent project and keeps v1 actions out", () => {
@@ -181,7 +180,7 @@ it("escapes untrusted names, file paths, evidence, candidates and diagnostics", 
 it("hides stale file results while refreshing or displaying a host error", () => {
   const busy = render(view, { loading: true });
   expect(busy).toContain("Inspecting project");
-  expect(busy).toContain('disabled="" aria-label="Refresh preview"');
+  expect(busy).toMatch(/aria-label="Workspace profile" disabled/);
   expect(busy).not.toContain("src/dashboard.py");
   const error = render(view, {
     error: "Cannot inspect files",
@@ -211,6 +210,13 @@ const plan: NonNullable<ProjectDeliveryView["plan"]> = {
 const ssh = { connected: true, host: "lab@edge:2222" };
 const discovery = { allowed: true, devices: [] };
 
+/** The page has a single main button. It follows the same next step as the trees and the status bar. */
+function primary(html: string) {
+  const buttons = [...html.matchAll(/class="primary"( disabled="")?>([^<]+)</g)];
+  expect(buttons.length).toBeLessThan(2);
+  return buttons[0]?.[2];
+}
+
 function deployPage(patch: Partial<ProjectDeliveryView> = {}, state: Partial<ViewState> = {}) {
   return render({ ...view, delivery: { ...delivery, ...patch } }, { ssh, discovery, ...state });
 }
@@ -223,10 +229,9 @@ it("scopes file deployment to the selected project, environment and SSH host", (
   expect(html).toContain("lab@edge:2222");
   expect(html).toContain("~/" + delivery.directory + "/current");
   expect(html).toContain("Change directory");
-  expect(html).toContain("Disconnect");
-  expect(html).toContain("Preview changes");
-  expect(html).toContain("does not install packages or start services");
-  expect(html).not.toMatch(/Read-only preview|Deploy Files|Prepare workspace|Deploy application/);
+  expect(primary(html)).toBe("Preview Changes");
+  // Disconnect, Open YAML and Refresh are in the editor toolbar.
+  expect(html).not.toMatch(/Read-only preview|Deploy Files|Prepare workspace|Deploy application|Disconnect/);
   const local = deployPage({ mode: "direct", directory: "/srv/lab metrics", override: true });
   expect(local).toContain("Direct · Local override");
   expect(local).toContain("/srv/lab metrics/current");
@@ -238,10 +243,11 @@ it("keeps remote actions out of Restricted Mode and never shows a stale preview 
   expect(restricted).toContain("Read-only preview");
   expect(restricted).not.toMatch(/Deploy Files|Project deployment|Change directory|lab@edge|bin\/show/);
   const offline = deployPage({ plan }, { ssh: { ...ssh, connected: false } });
-  expect(offline).toContain("Reconnect");
-  expect(offline).toContain("Connect via SSH");
+  expect(primary(offline)).toBe("Reconnect to lab@edge:2222");
+  expect(offline).toContain("Connect another device");
   expect(offline).toContain("Change directory");
-  expect(offline).not.toMatch(/Deploy Files|Preview changes|bin\/show/);
+  expect(offline).not.toMatch(/Deploy Files|Preview Changes|bin\/show/);
+  expect(primary(deployPage({}, { ssh: { connected: false } }))).toBe("Connect via SSH");
 });
 
 it("shows the exact upload, reuse and omission sets before confirmation, including removal-only changes", () => {
@@ -255,12 +261,19 @@ it("shows the exact upload, reuse and omission sets before confirmation, includi
     "SHA-256",
     "Omit from next release · 1",
     "config/old.ini",
-    "Active release",
+    "Release ID",
     plan.previous!,
     "Deploy Files",
     ...plan.files.flatMap((file) => [file.path, file.sha256]),
   ])
     expect(html).toContain(text);
+  // A short list of changes is already open. Files that stay the same are not.
+  expect(html.match(/<details class="project-delta" open="">/g)).toHaveLength(1);
+  expect(html.indexOf('class="project-delta" open=""')).toBeLessThan(html.indexOf("To upload · 1"));
+  const long = Array.from({ length: 9 }, (_, i) => ({ ...plan.files[0]!, path: `bin/${i}` }));
+  const wide = deployPage({ plan: { ...plan, files: long, needed: long.map((_, i) => i) } });
+  expect(wide).toContain("To upload · 9");
+  expect(wide).not.toContain('class="project-delta" open=""');
   expect(deployPage({ plan: { ...plan, untracked: true } })).toContain("Untracked files on the host");
   const removal = deployPage({ plan: { ...plan, needed: [] } });
   expect(removal).toContain("To reuse · 2");
@@ -355,23 +368,24 @@ it("locks project and destination controls during transfers and offers cancellat
   expect(html).toContain('value="1" max="40"');
   expect(html).toContain("Cancel");
   expect(html).toMatch(/aria-label="Workspace profile" disabled/);
-  expect(html).toContain('disabled="">Open YAML');
   expect(html).toContain('disabled="">Edit release details…');
   expect(html).toMatch(/disabled="">Change directory/);
-  expect(html).not.toMatch(/Deploy Files|Preview changes|config\/old.ini/);
+  expect(html.match(/>Cancel</g)).toHaveLength(1);
+  expect(html).not.toMatch(/Deploy Files|Preview Changes|config\/old.ini/);
 });
 
 it("suppresses deployment of failed or unsaved previews and still lets the user change a blocked path", () => {
   const failed = deployPage({ plan, error: "Unsafe <directory>" });
   expect(failed).toContain('role="alert"');
   expect(failed).toContain("Unsafe &lt;directory&gt;");
-  expect(failed).toContain("Preview changes");
+  expect(primary(failed)).toBe("Preview Changes");
   expect(failed).not.toMatch(/Deploy Files|bin\/show/);
   for (const html of [
     deployPage({ plan, blocked: "Select an empty directory" }),
     deployPage({ plan }, { dirty: true }),
   ]) {
-    expect(html).toMatch(/disabled="">Preview changes/);
+    expect(primary(html)).toBeUndefined();
+    expect(html).toMatch(/Select an empty directory|Save jetanvil.yaml first/);
     expect(html).toContain("Change directory");
     expect(html).not.toMatch(/Deploy Files|bin\/show|disabled="">Change directory/);
   }
@@ -411,7 +425,7 @@ it("previews local build commands and output paths without SSH or an available d
     "Build Project",
   ])
     expect(html).toContain(label);
-  expect(html).not.toMatch(/disabled="">Build Project|Preview changes|Deploy Files|Connect via SSH/);
+  expect(html).not.toMatch(/disabled="">Build Project|Preview Changes|Deploy Files|Connect via SSH/);
   expect(deployPage()).not.toContain("Project build");
   const hidden = deployPage({ build }, { discovery: { ...discovery, allowed: false } });
   expect(hidden).not.toMatch(/Project build|Build Project|linux\/x64|bin\/counter/);
@@ -419,8 +433,8 @@ it("previews local build commands and output paths without SSH or an available d
 
 it("blocks stale previews until local build success and requires saved settings", () => {
   const page = deployPage({ plan, build });
-  expect(page).toContain('disabled="">Preview changes');
-  expect(page).not.toMatch(/Deploy Files|bin\/show-metrics/);
+  expect(primary(page)).toBe("Build");
+  expect(page).not.toMatch(/Deploy Files|Preview Changes|bin\/show-metrics/);
   expect(deployPage({ build }, { dirty: true })).toContain('disabled="">Build Project');
   expect(deployPage({ build }, { discovery: { ...discovery, busy: "connect" } })).toContain(
     'disabled="">Build Project',
@@ -458,9 +472,9 @@ it("locks controls during a build while retaining cancellation and access to rec
   expect(html).toContain('role="log" aria-label="Build log"');
   expect(html).toContain("step 1\n&lt;linking&gt;");
   expect(html).toContain("Open Output");
-  for (const action of ["Change directory", "Preview changes", "Disconnect"])
-    expect(html).toContain('disabled="">' + action);
-  expect(html).not.toMatch(/Build Project|Deploy Files|config\/old.ini/);
+  expect(html).toContain('disabled="">Change directory');
+  expect(primary(html)).toBeUndefined();
+  expect(html).not.toMatch(/Build Project|Deploy Files|Preview Changes|config\/old.ini/);
   const starting = deployPage(
     { build: { ...build, status: "failed", error: "Previous failure", log: ["Old log"] } },
     { discovery: { ...discovery, busy: "build" } },
@@ -486,7 +500,7 @@ it("publishes build results with file digests only after success and offers a se
     "d".repeat(64),
     "Fingerprint",
     "f".repeat(64),
-    'class="primary">Preview changes',
+    'class="primary">Preview Changes',
   ])
     expect(built).toContain(label);
   expect(built).not.toMatch(/Expected outputs|Deploy Files/);
@@ -516,9 +530,9 @@ it("target builds need SSH and never bypass the artifact check with a source-onl
     expect(disconnected).toContain("ARM64 · SSH required");
     expect(disconnected).toContain('disabled="">Build Project');
     const page = deployPage({ plan, build: target });
-    expect(page).toContain('disabled="">Preview changes');
+    expect(primary(page)).toBe("Build");
     expect(page).toContain("Rebuild after reconnecting");
-    expect(page).not.toMatch(/Source-only preview|Deploy Files|disabled="">Build Project/);
+    expect(page).not.toMatch(/Source-only preview|Deploy Files|Preview Changes|disabled="">Build Project/);
   }
 });
 
@@ -530,14 +544,16 @@ const running = {
   sessionId: "3".repeat(32),
 };
 it("tracks the active target's next action without turning workflow steps into approvals", () => {
-  const step = (html: string) => html.match(/aria-current="step">([^<]+)/)?.[1];
-  expect(step(deployPage({ build }))).toBe("Build");
-  expect(step(deployPage())).toBe("Preview");
-  expect(step(deployPage({ plan }))).toBe("Deploy");
-  expect(step(processPage({}))).toBe("Run");
-  expect(step(processPage({}, { dirty: true }))).toBeUndefined();
-  expect(step(deployPage({ plan }, { ssh: undefined }))).toBeUndefined();
-  expect(step(deployPage({ plan }, { discovery: { ...discovery, busy: "explorer" } }))).toBeUndefined();
+  expect(primary(deployPage({ build }))).toBe("Build");
+  expect(primary(deployPage())).toBe("Preview Changes");
+  expect(primary(deployPage({ plan }))).toBe("Deploy Files");
+  expect(primary(processPage({}))).toBe("Run Project");
+  expect(primary(processPage({}, { dirty: true }))).toBeUndefined();
+  expect(primary(deployPage({ plan }, { ssh: undefined }))).toBeUndefined();
+  const busy = deployPage({ plan }, { discovery: { ...discovery, busy: "explorer" } });
+  expect(primary(busy)).toBeUndefined();
+  expect(busy).toContain("Checking project releases…");
+  expect(busy.match(/>Cancel</g)).toHaveLength(1);
 });
 
 function processPage(
@@ -558,7 +574,7 @@ function processPage(
 
 it("requires a fresh build before using a stale deployment plan for a new process", () => {
   const page = processPage({}, {}, { ...deployed, build });
-  expect(page).toContain('class="primary start" disabled=""');
+  expect(page).toContain('class="secondary start" disabled=""');
   expect(page).toContain('disabled="">Open project shell');
   const live = processPage({ app: running }, {}, { ...deployed, build });
   expect(live).toContain('disabled="">Restart');
@@ -583,7 +599,9 @@ it("isolates the target's shell, application and release drift from another memb
   expect(html).toContain(running.sessionId);
   expect(html).toContain(shell.sessionId);
   expect(html).toContain(running.releaseId);
-  expect(html.match(/using a different release/g)).toHaveLength(1);
+  // One sentence states the drift and carries the restart. The process list does not repeat it.
+  expect(html.match(/Still running/g)).toHaveLength(1);
+  expect(primary(html)).toMatch(/^Restart on /);
   for (const label of ["Show terminal", "Restart", "Stop", "Show project shell", "Close shell"])
     expect(html).toContain(">" + label + "</button>");
   expect(html).not.toMatch(/>Start<|>Debug<|>Open project shell</);
@@ -591,7 +609,7 @@ it("isolates the target's shell, application and release drift from another memb
 
 it("keeps remote launch, Python debugging and shell permissions independent", () => {
   const ready = processPage({});
-  expect(ready).toMatch(/class="primary start"><svg[^]*?Start<\/button>/);
+  expect(ready).toMatch(/class="secondary start"><svg[^]*?Start<\/button>/);
   expect(ready).toContain('class="secondary">Debug with pdb</button>');
   expect(ready).toContain('class="secondary">Open project shell</button>');
   const missing = processPage({
@@ -599,8 +617,9 @@ it("keeps remote launch, Python debugging and shell permissions independent", ()
     blocked: "Set runtime.entry",
     debugBlocked: "Set runtime.entry",
   });
-  expect(missing.match(/Set runtime.entry/g)).toHaveLength(1);
-  expect(missing).toContain('class="primary start" disabled=""');
+  // Both launch checks give the same reason. The controls state it once.
+  expect(missing.split("Remote processes")[1]!.match(/Set runtime.entry/g)).toHaveLength(1);
+  expect(missing).toContain('class="secondary start" disabled=""');
   expect(missing).toContain('disabled="">Debug with pdb</button>');
   expect(missing).toContain('class="secondary">Open project shell</button>');
   const native = processPage({
@@ -608,7 +627,7 @@ it("keeps remote launch, Python debugging and shell permissions independent", ()
     debugBlocked: "Python only",
     shellBlocked: "Shell is disabled",
   });
-  expect(native).toContain('class="primary start"><svg');
+  expect(native).toContain('class="secondary start"><svg');
   expect(native).toContain('disabled="">Debug with pdb</button>');
   expect(native).toContain('disabled="">Open project shell</button>');
 });
@@ -658,7 +677,7 @@ it("handles exits, startup, SSH loss and busy controls without posting a termina
 
 it("provides progress and cancellation while rechecking a process request", () => {
   const html = processPage({}, { discovery: { ...discovery, busy: "process" } });
-  expect(html).toContain("Checking release and process…");
+  expect(html).toContain("Checking remote process…");
   expect(html).toContain(">Cancel</button>");
 });
 
@@ -831,17 +850,15 @@ it("makes file and version effects explicit, including a zero-upload deployment 
   for (const text of [
     "0 to upload",
     "2 to reuse",
-    "0 to omit",
     "1 excluded",
     "New deployment version",
-    "Existing sessions keep",
     "&lt;release&gt;",
     "&lt;notes&gt;",
     "Edit release details…",
     "Deploy Files",
   ])
     expect(page).toContain(text);
-  expect(page).not.toMatch(/<release>|<notes>|Update Project Link/);
+  expect(page).not.toMatch(/<release>|<notes>|Update Project Link|0 to omit/);
   const updated = deployPage({
     plan: { ...plan, current: true, linkPending: true, linkUpdated: true, uploaded: [] },
   });
@@ -862,7 +879,9 @@ it("separates workspace and device checks from the active environment without ex
     "Python environment",
   ])
     expect(page).toContain(text);
-  expect(page).not.toMatch(
+  // The next step stays above every section. The section itself holds no write control.
+  const section = page.slice(page.indexOf('aria-label="Release review sections"'));
+  expect(section).not.toMatch(
     /secret|PyPI|Deploy Files|Install dependencies|Install system packages|config\/values.ini/,
   );
   const restricted = render(reviewView, {

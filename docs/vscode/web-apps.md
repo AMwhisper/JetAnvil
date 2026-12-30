@@ -8,6 +8,8 @@ From version 0.2.42, JetAnvil connects an existing HTTP or HTTPS service to a tr
 
 For a program that runs in a terminal, keep `runtime.restart: never` and start it with **Run Project** instead.
 
+The page also appears below its running program in **Sessions**. Click it to open the main page. While the program waits at a breakpoint it cannot answer, so the row shows **Waits at the breakpoint** until you continue.
+
 For your own project, right-click the active project in **Projects** and choose **Add Web Application**, or run **JetAnvil: Add Web Application**. Review the source location or enter the port manually. Static discovery looks for selected Python, Node and Compose patterns with literal ports. It does not run project code. Dynamic configuration may require manual entry. Confirm the protocol and entry path before saving.
 
 - **Save Locally** keeps a manual entry for this workspace, project and environment in VS Code. **Remove…** removes the local entry and stops its forward.
@@ -53,13 +55,13 @@ JetAnvil tries available ports from 15000 to 19999 and remembers the first succe
 With Remote SSH the local listener runs on the extension host. VS Code resolves the client-facing address, which can change. Reopen or copy the address after reconnecting. An external browser may work better for login flows or pages that block embedding. Use relative links and same-origin asset URLs to avoid hard-coded device addresses.
 
 - Selecting another member for inspection keeps other active forwards open. **Device → Web Applications** and the active project's menu in **Projects** open the active target. The menu of a running application in **Sessions** opens that application's own project. In **Compare Projects**, the **Web applications** controls apply to the project and environment marked **Inspecting**.
-- From 0.2.43, **Open in VS Code** places pages beside the source editor. Pages share one editor group and reopening the same address reuses its tab.
+- From 0.2.43, **Open in VS Code** places pages beside the source editor. Pages share one editor group. From 0.2.45, reopening the same address reuses its tab. Earlier versions opened another tab when the path ended with a slash.
 - Switching to a profile that excludes a member, or selects another environment for it, closes that member's forward because the page belongs to the previous environment. The profile review lists the affected members. The program stays available under **Sessions**.
 - **Stop forwarding** closes the tunnel and leaves the program running. Ending or replacing its managed session retires that application's forward. Disconnecting closes all listeners. Remembered ports do not reconnect on their own.
 - A manually started or persistent service can be opened separately. When the runner can identify a managed process, it checks the Linux listener against that PID and its descendants. A mismatched listener blocks access. Automatic launch requires verified ownership. Without a managed PID, manual access to an unverified listener requires additional confirmation.
 - **Check service** refreshes the last probe. Port ownership is checked at access time, not continuously. If the app starts slowly or pauses at a breakpoint, retry after it starts listening. If SSH refuses direct TCP channels, check server policy. A binary that needs a graphical session may still fail before it starts a server.
 
-Open **Device → Headless Environment** or **Compare Projects → Device → Headless environment** and choose **Check headless environment**. The equivalent command, **JetAnvil: Check Headless Environment**, reports connected display evidence, SSH session display variables, common virtual display processes, boot target and user service availability. It makes no changes. An unknown session or a disconnected connector cannot establish whether a different machine will boot after power loss.
+Open **Device → Headless Environment** and choose **Check headless environment**. The equivalent command, **JetAnvil: Check Headless Environment**, reports connected display evidence, SSH session display variables, common virtual display processes, boot target and user service availability. It makes no changes. An unknown session or a disconnected connector cannot establish whether a different machine will boot after power loss.
 
 ## Test on a workstation
 

@@ -12,6 +12,10 @@
   --warn: var(--vscode-editorWarning-foreground, #eab36c);
   --reuse: var(--vscode-testing-iconPassed, #7dd5b7);
   --tint: color-mix(in srgb, var(--link) 8%, transparent);
+  /* Theme accents are made for icons. Mixed with the foreground they stay readable as text, also on white. */
+  --error-text: color-mix(in srgb, var(--error) 65%, var(--fg));
+  --warn-text: color-mix(in srgb, var(--warn) 45%, var(--fg));
+  --reuse-text: color-mix(in srgb, var(--reuse) 40%, var(--fg));
   --font: var(--vscode-editor-font-family, monospace);
 }
 * { box-sizing: border-box; }
@@ -32,6 +36,8 @@ button, select, input {
 button, select, summary { cursor: pointer; }
 button:enabled:hover, summary:hover { background: var(--hover); }
 button:disabled, select:disabled { cursor: default; opacity: .55; }
+/* Moving to a section places the reading position there. It is not a control, so it needs no frame. */
+[tabindex="-1"]:focus-visible { outline: none; }
 button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible {
   outline: 1px solid var(--vscode-focusBorder, var(--link)); outline-offset: -1px;
 }
@@ -52,11 +58,11 @@ code { font: .96em/1.55 var(--font); color: inherit; }
 .digest, .snapshot code { user-select: all; }
 strong, b { font-weight: 600; }
 .muted, .context, .labels, .why, dt, .warnings, .breadcrumb { color: var(--muted); }
-.warning { color: var(--warn); }
+.warning { color: var(--warn-text); }
 .planned { color: var(--link); }
-.blocked { color: var(--error); }
+.blocked { color: var(--error-text); }
 .waiting { color: var(--muted); }
-.up-to-date { color: var(--reuse); }
+.up-to-date { color: var(--reuse-text); }
 .row, .breadcrumb, .controls, .task-actions, nav, .metrics, .switch {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
 }
@@ -114,10 +120,13 @@ details[open] > summary { background: var(--tint); }
 dl, dd { margin: 0; }
 .field { display: grid; grid-template-columns: minmax(72px, 112px) 1fr; gap: 10px; margin: 4px 0; }
 .field button + button { margin-left: 8px; }
-.notice, .warnings { margin: 16px 0; padding: 8px 13px; border-left: 2px solid var(--link); background: var(--tint); }
+.notice, .warnings {
+  margin: 16px 0; padding: 8px 13px; background: var(--tint);
+  border: 1px solid color-mix(in srgb, var(--link) 45%, var(--line)); border-radius: 4px;
+}
 .notice p, .warnings p { margin: 3px 0 6px; }
-.notice.blocked { border-color: var(--error); background: color-mix(in srgb, var(--error) 7%, transparent); }
-.warnings { border-color: var(--warn); background: none; }
+.notice.blocked { border-color: color-mix(in srgb, var(--error) 60%, var(--line)); background: color-mix(in srgb, var(--error) 7%, transparent); }
+.warnings { border-color: color-mix(in srgb, var(--warn) 60%, var(--line)); background: none; }
 .toolbar { margin: 16px 0; }
 .config-row { display: grid; grid-template-columns: 1.1fr 1fr 1.25fr; gap: 14px; padding: 9px 13px; align-items: center; }
 .config-row.labels { background: var(--hover); font-size: .95em; }
@@ -130,26 +139,35 @@ dl, dd { margin: 0; }
 .dependency-rows summary code { flex: 1; }
 .snapshot { font-size: .9em; }
 .vscode-high-contrast .badge, .vscode-high-contrast-light .badge { border-color: currentColor; }
+/* VS Code gives inline code a dark box in the light theme. Our text keeps the page color, so drop the box. */
+body[class*="high-contrast"] code { background: none; }
 body[class*="high-contrast"] button { border-color: var(--vscode-contrastBorder, currentColor); }
 body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] button[aria-pressed=true] { text-decoration: underline; }
 
 /* Execution feedback is separate from the read-only planning timeline. */
 .start, .stop { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 4px 10px; }
 .start svg, .stop svg { fill: currentColor; stroke: none; }
-.stop { color: var(--error); border-color: currentColor; }
+/* Stopping a program can be undone by starting it. Red is for actions that delete something. */
+.stop { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground, var(--fg)); border-color: var(--line); }
+.stop:enabled:hover { background: var(--vscode-button-secondaryHoverBackground, var(--hover)); }
+.danger { padding: 4px 10px; color: var(--error-text); border-color: currentColor; }
 .scope { margin-top: 5px; font-size: .94em; color: var(--muted); }
 .execution-summary { justify-content: flex-start; gap: 6px 12px; margin-block: 17px 12px; }
 .run-id { user-select: all; margin-inline-start: auto; }
 .status { font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; gap: 6px; }
 .status::before, .activity {
   content: ""; display: inline-block; flex: 0 0 auto;
-  width: 7px; height: 7px; background: currentColor; border-radius: 50%;
+  width: 7px; height: 7px; background: var(--tone, currentColor); border-radius: 50%;
 }
 .activity { margin-inline-start: 6px; vertical-align: .08em; }
-.running, .canceling { color: var(--link); }
-.succeeded { color: var(--reuse); }
-.failed { color: var(--error); }
-.canceled { color: var(--warn); }
+.running, .canceling { color: var(--link); --tone: var(--link); }
+.succeeded { color: var(--reuse-text); --tone: var(--reuse); }
+.failed { color: var(--error-text); --tone: var(--error); }
+.canceled { color: var(--warn-text); --tone: var(--warn); }
+.status.warning { --tone: var(--warn); }
+.status.info { --tone: var(--link); }
+/* The dot carries the color. The words keep the normal text color. */
+.status:is(.succeeded, .failed, .warning, .canceled) { color: var(--fg); }
 .skipped, .pending { color: var(--muted); }
 @media (prefers-reduced-motion: no-preference) {
   .running .status::before, .running.status::before, .running.activity { animation: pulse 1.6s ease-in-out infinite; }
@@ -187,7 +205,7 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 .log-row time, .stream { color: var(--muted); }
 .log-row .origin { color: var(--link); }
 .log-row .output { white-space: pre-wrap; overflow-wrap: anywhere; }
-.log-row.stderr .stream { color: var(--warn); font-weight: 600; }
+.log-row.stderr .stream { color: var(--warn-text); font-weight: 600; }
 .log-row.system .output { color: var(--muted); }
 @media (max-width: 800px) {
   .outcome { flex-basis: 8.6em; padding-inline: 8px; }
@@ -584,7 +602,7 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 .workspace-context strong { color: var(--fg); }
 .workspace-header .secondary { border-color: var(--line); }
 .explorer { max-width: 1150px; --inset: clamp(12px, 2vw, 20px); }
-.explorer :is([tabindex="-1"], summary):focus-visible { outline: 1px solid var(--vscode-focusBorder, var(--link)); outline-offset: -2px; }
+.explorer summary:focus-visible { outline: 1px solid var(--vscode-focusBorder, var(--link)); outline-offset: -2px; }
 .explorer nav { margin-top: 10px; gap: 2px 16px; }
 .explorer h2, .explorer h3, .explorer h4 { margin: 0; line-height: 1.35; font-weight: 600; }
 .explorer h2 { font-size: 1.16em; }
@@ -609,9 +627,6 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 }
 .service-alerts button > .chevron { grid-column: -2; }
 .service-alerts .muted { font-size: .94em; font-weight: 400; }
-#service-diagnostics:focus-visible, .explorer [id^="device-"]:focus-visible {
-  outline: 1px solid var(--vscode-focusBorder, var(--link)); outline-offset: -1px;
-}
 .service-alert {
   padding: 7px 10px; border-inline-start: 2px solid currentColor;
   background: color-mix(in srgb, currentColor 6%, transparent);
@@ -672,7 +687,7 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 .service-check .status { margin-inline-start: auto; }
 .port-forwarding { border-bottom: 1px solid var(--line); }
 .port-forwarding > summary { padding: 9px var(--inset); }
-.port-forwarding > section, .remote-files > section {
+.port-forwarding > section {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px;
 }
 .port-forwarding > section { padding: 8px var(--inset) 12px; }
@@ -700,18 +715,11 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 }
 .explorer-fields dt { font-size: .93em; margin-bottom: 2px; }
 .explorer-deployment code { user-select: all; white-space: pre-wrap; unicode-bidi: isolate; }
-.explorer-path { margin-block: 8px 5px; }
-.explorer-path span { margin-inline-end: 5px; }
-.explorer-target { margin-top: 4px; font-size: .94em; }
 .explorer-deployment details { font-size: .94em; }
 .explorer-deployment summary { width: fit-content; color: var(--muted); }
 .explorer-deployment details > div { padding: 3px 0 0 16px; color: var(--muted); }
 .explorer-deployment details code { color: var(--fg); }
-.explorer-deployment details.remote-files {
-  border-top: 1px solid var(--line); margin-top: 12px; font-size: 1em;
-}
-.explorer-deployment .remote-files > summary { padding: 9px 0; width: 100%; color: var(--fg); }
-.remote-files > section { padding: 9px 0 12px; }
+.remote-files { display: grid; gap: 8px; padding: 9px 0 12px; }
 .remote-files + .explorer-service { margin-top: 0; }
 .remote-files .switch { font-size: .95em; }
 .remote-path { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 10px; }
@@ -754,7 +762,7 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
 .release-body { min-width: 0; flex: 1 1 21em; }
 .release-body .controls { font-weight: 600; gap: 4px 12px; }
 .release-actions { gap: 4px 12px; }
-.delete-release { color: var(--error); padding-inline: 0; }
+.delete-release { color: var(--error-text); padding-inline: 0; }
 .delete-release:disabled { color: var(--muted); }
 .release-info, .explorer-fields > div { min-width: 0; overflow-wrap: anywhere; }
 .release-info strong { color: var(--fg); }
@@ -927,3 +935,16 @@ body[class*="high-contrast"] button[aria-current], body[class*="high-contrast"] 
   border-top: 1px solid var(--line);
 }
 .web-access > .controls { margin-top: 6px; }
+
+.next-step {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  margin: 12px 0 14px; padding: 11px 14px; border: 1px solid var(--line); border-radius: 5px; background: var(--tint);
+}
+.next-step > [role=status] { flex: 1 1 22em; min-width: 0; }
+.next-step strong.status { font-size: 1.04em; color: var(--fg); }
+.next-step .controls { gap: 8px; }
+.technical { margin: 4px 0 12px; font-size: .94em; }
+.technical summary { width: fit-content; color: var(--muted); }
+.technical dl { margin: 4px 0 0 20px; }
+/* The tab line already separates the first block. */
+.explorer-deployment nav + .explorer-session { border-top: 0; margin-top: 0; padding-top: 4px; }

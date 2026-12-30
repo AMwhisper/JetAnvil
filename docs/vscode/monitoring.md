@@ -39,6 +39,6 @@
 
 ## 验收
 
-按[安装版扩展验收步骤](../../README.md#验收安装版扩展)准备依赖，在 Ubuntu 桌面运行 `npm run vscode:processes`，可附加 `-- /path/to/project-a /path/to/project-b`。测试使用工程副本、两个诊断入口和临时 SSH 服务。它检查两个进程是否共享一条监控通道，暂停和隐藏期间是否停止请求，以及重连后无应用时能否继续读取 CPU 与内存。GPU、温度、时钟和功耗按实际硬件可用性记录。
+按[安装版扩展验收步骤](../development.md#验收安装版扩展)准备依赖，在 Ubuntu 桌面运行 `npm run vscode:processes`，可附加 `-- /path/to/project-a /path/to/project-b`。测试使用工程副本、两个诊断入口和临时 SSH 服务。它检查两个进程是否共享一条监控通道，暂停和隐藏期间是否停止请求，以及重连后无应用时能否继续读取 CPU 与内存。GPU、温度、时钟和功耗按实际硬件可用性记录。
 
 在 Orin Nano 8GB 真机上，可先连接并记录空闲值，再依次启动[两个标准库示例](processes.md)，切换工程并停止其中一个，观察剩余进程的 PID 和采样时间。核对 GPU 来源为 `Tegra`、功率来源为 `VDD_IN`，按相近时段与设备本地工具交叉检查。Ubuntu 回环测试和模拟传感器测试无法验证真机上的驱动路径、权限与读数精度。

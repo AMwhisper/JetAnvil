@@ -45,4 +45,4 @@
 
 ## Ubuntu 验收
 
-按[安装版扩展验收步骤](../../README.md#验收安装版扩展)运行 `npm run vscode:processes`。也可以在命令后附加 `-- /path/to/project-a /path/to/project-b`。验收仅操作临时副本和回环 SSH 主机，使用测试 wheel、诊断进程与独立的 VS Code 配置。第一项工程在 1.0 和 1.1 之间切换，另一项固定为 2.0。检查包括锁定传递依赖、预览后缺包、回滚目标损坏、移除旧 wheel 后离线回滚、另一工程的 PID 和锁文件不变、断开重连后读取当前与历史选择。该测试不启动业务入口，不需要联网下载或 Jetson 真机。
+按[安装版扩展验收步骤](../development.md#验收安装版扩展)运行 `npm run vscode:processes`。也可以在命令后附加 `-- /path/to/project-a /path/to/project-b`。验收仅操作临时副本和回环 SSH 主机，使用测试 wheel、诊断进程与独立的 VS Code 配置。第一项工程在 1.0 和 1.1 之间切换，另一项固定为 2.0。检查包括锁定传递依赖、预览后缺包、回滚目标损坏、移除旧 wheel 后离线回滚、另一工程的 PID 和锁文件不变、断开重连后读取当前与历史选择。该测试不启动业务入口，不需要联网下载或 Jetson 真机。
