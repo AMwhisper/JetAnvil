@@ -124,7 +124,7 @@ Click the target in the status bar to switch projects or environments. If it sho
 
 ### Debug two projects in the editor
 
-Open the [debug workspace](../examples/debug/jetanvil.workspace.yaml), select `development` and connect over SSH to a trusted Linux host. For C++, install `lldb-dap` or `lldb-vscode` and its matching LLDB server on the target. The adapters are separate from the VSIX. The example uses system Python and a native CMake toolchain. Use an ARM64 build host or a suitable cross-toolchain for Orin.
+Open the [debug workspace](../examples/debug/jetanvil.workspace.yaml), select `development` and connect over SSH to a trusted Linux host. For C++, install `lldb-dap` or `lldb-vscode` and its matching LLDB server on the target. The adapters are separate from the VSIX, and JetAnvil can [install them](vscode/debug.md#安装-lldb). The example uses system Python and a native CMake toolchain. For Orin, [build on the device](vscode/builds.md#在-arm64-设备上构建) or use an ARM64 build host or a suitable cross-toolchain.
 
 When a Python release is verified, JetAnvil checks for `debugpy` in the remote interpreter and the SSH account’s tool cache. If it is missing, choose **Install debugpy** on the active project row or in **Compare Projects → Session**. Choose PyPI or the offline wheel on the device. The private installation leaves system Python, project environments and lock files unchanged. Use **More Run Options → Check Remote debugpy** to repeat the check. **Run Project**, Bash and **Debug with pdb** work without it. [Installation and offline setup](../apps/vscode/README.md#debug-python-and-c).
 

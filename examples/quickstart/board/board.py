@@ -21,6 +21,9 @@ def state():
 
 
 class Board(BaseHTTPRequestHandler):
+    # Keep connections open. Over a port forward, every new connection needs another SSH login.
+    protocol_version = "HTTP/1.1"
+
     def log_message(self, format, *args):
         pass  # The page asks for new values twice a second.
 
@@ -34,6 +37,7 @@ class Board(BaseHTTPRequestHandler):
 
     def do_POST(self):
         # The worker project sends its number here. The port is only open on the device itself.
+        self.close_connection = True  # One number per connection.
         body = self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 20))
         if self.path == "/count" and body.isdigit():
             latest["count"] = int(body)
@@ -45,6 +49,8 @@ class Board(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
 

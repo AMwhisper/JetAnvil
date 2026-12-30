@@ -40,6 +40,17 @@ def test_worker_number_reaches_the_board_page():
         assert state["count"] == 7 and 0 <= state["memory"] <= 100 and state["machine"]
         assert request("POST", "/count", "x")[0] == request("POST", "/other", "1")[0] == 400
         assert request("GET", "/../board.py")[0] == 404
+        # The page asks twice a second. Over a forward it must reuse its connection. The worker sends one number per connection.
+        page = HTTPConnection("127.0.0.1", worker.PORT, timeout=5)
+        sockets = []
+        for path in ("/", "/state", "/missing", "/state"):
+            page.request("GET", path)
+            page.getresponse().read()
+            sockets.append(page.sock)
+        assert sockets[0] and all(used is sockets[0] for used in sockets)
+        page.request("POST", "/count", "8")
+        assert page.getresponse().read() == b"OK\n" and page.sock is None
+        page.close()
     finally:
         server.shutdown()
         server.server_close()

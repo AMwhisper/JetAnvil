@@ -124,7 +124,7 @@ code --install-extension ./dist/jetanvil-0.2.46.vsix
 
 ### 在编辑器里并行调试两个工程
 
-打开[双工程工作区](../examples/debug/jetanvil.workspace.yaml)，选择 `development`，连接一台可信的 Linux SSH 主机。调试 C++ 需在远端系统安装 `lldb-dap` 或 `lldb-vscode` 和配套的 LLDB Server。VSIX 不含这两个调试器。示例默认使用系统 Python 和本机构建工具链。为 Orin 构建时请使用 ARM64 工具链或匹配架构的构建主机。
+打开[双工程工作区](../examples/debug/jetanvil.workspace.yaml)，选择 `development`，连接一台可信的 Linux SSH 主机。调试 C++ 需在远端系统安装 `lldb-dap` 或 `lldb-vscode` 和配套的 LLDB Server。VSIX 不含这两个调试器，可以[由 JetAnvil 安装](vscode/debug.md#安装-lldb)。示例默认使用系统 Python 和本机构建工具链。为 Orin 构建时，可以[直接在设备上编译](vscode/builds.md#在-arm64-设备上构建)，也可以使用 ARM64 工具链或匹配架构的构建主机。
 
 核验 Python 工程发布后，JetAnvil 自动检查远端解释器和当前 SSH 账号的调试器缓存。缺少时在活动工程行或 **Compare Projects → Session** 点击 **Install debugpy**，选择 PyPI 或设备上的离线 wheel。安装位置与系统 Python、项目虚拟环境和锁文件分开。同一 SSH 账号下的多个工程可共用。在 **More Run Options → Check Remote debugpy** 重新检测。**Run Project**、Bash 和 **Debug with pdb** 无需安装。详见[安装和离线准备](vscode/debug.md)。
 

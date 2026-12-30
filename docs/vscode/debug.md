@@ -26,7 +26,22 @@ JetAnvil 用 [VS Code 的调试扩展接口](https://code.visualstudio.com/api/e
 ls /usr/bin/lldb-dap* /usr/bin/lldb-vscode* 2>/dev/null
 ```
 
-Runner 在 `/usr/bin` 查找无版本后缀或后缀为 `-22` 至 `-14` 的适配器。可执行文件需归系统所有且不允许组或其他用户写入。这个范围是发现规则。工作站验收使用 debugpy 1.8.20 和 lldb-vscode-14，其他版本仍需实际验证。VSIX 不捆绑这些工具。
+Runner 在 `/usr/bin` 查找无版本后缀或后缀为 `-22` 至 `-14` 的适配器。可执行文件需归系统所有且不允许组或其他用户写入。这个范围是发现规则。工作站验收使用 debugpy 1.8.20 和 lldb-vscode-14，Orin Nano Super 验收使用系统自带的 debugpy 1.8.0 和 lldb-dap-18，其他版本仍需实际验证。VSIX 不捆绑这些工具。
+
+## 安装 LLDB
+
+Ubuntu 24.04 的包名是 `lldb-18`，Ubuntu 22.04 是 `lldb-14`。可以在 C++ 工程里声明它，再从 **Device → System Packages** [核对清单并安装](apt.md)：
+
+```yaml
+dependencies:
+  run:
+    - { kind: apt, name: lldb-18 }
+isolation:
+  system:
+    allowChanges: true
+```
+
+在 Orin Nano Super 上，这会新增 6 个包，下载约 45 MB，不改动已有的包。没有权限时请让管理员安装。
 
 ## 同时调试两个工程
 

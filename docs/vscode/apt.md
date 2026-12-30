@@ -85,4 +85,4 @@ npm run vscode:apt-check
 
 `vscode:apt` 使用普通用户、临时 VS Code 配置和回环 SSH。测试服务器核对 VSIX 的 Runner 内容后，仅在测试进程把 APT 与 dpkg 指向离线仓库和临时根目录，取消提权前缀。三个测试包仅含数据文件。测试检查冲突、只读成员、过期确认、间接包、独立部署和安装后复用。临时仓库的信任设置只存在于测试目录。
 
-`vscode:apt-check` 使用原始 Runner 只读检查工作站，需要预装 `python3`、`ros-humble-rclpy` 和 `ros-humble-geometry-msgs`。回环服务器拒绝主机安装请求。两项测试均可追加 `-- /path/to/project-a /path/to/project-b`。验收会为副本提供测试声明并校验文件部署，不运行原业务入口。测试没有覆盖 Jetson 真机、生产软件源、实际 sudo 策略和带维护脚本的软件包。
+`vscode:apt-check` 使用原始 Runner 只读检查工作站，需要预装 `python3`、`ros-humble-rclpy` 和 `ros-humble-geometry-msgs`。回环服务器拒绝主机安装请求。两项测试均可追加 `-- /path/to/project-a /path/to/project-b`。验收会为副本提供测试声明并校验文件部署，不运行原业务入口。2026-12-30 另在 Orin Nano Super 上以 root 账号从 Ubuntu 软件源安装了 `lldb-18` 和它的 5 个依赖，结果与预览一致。实际 sudo 策略还没有验证。
