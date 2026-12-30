@@ -16,3 +16,12 @@ runtime:
   args: ["18766"]
   terminal: false
   restart: on-failure
+web:
+  apps:
+    clock:
+      name: Device time
+      port: 18766
+      path: /time
+      readiness: http
+      routes:
+        health: /health

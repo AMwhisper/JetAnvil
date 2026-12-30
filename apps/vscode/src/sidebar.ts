@@ -184,6 +184,10 @@ export function projectTree(state: ViewState, f: FoundationView) {
       flags.push("inspect");
       if (row.dependencies) flags.push("pythonEnvironment");
       if (row.directory && state.ssh?.connected) flags.push("remote");
+      if (selected && state.ssh?.connected && row.webApps && !state.dirty) {
+        flags.push("addWebApp");
+        if (row.webApps.length) flags.push("openWebApp");
+      }
     }
     const options = m.environments ?? (selected ? state.environments : [m.environment]);
     const children =
@@ -344,6 +348,8 @@ export function deviceTree(state: ViewState): SidebarNode[] {
   }
   if (online && explorer) {
     resource("monitor", "Monitoring / Hardware", "pulse", explorer.architecture);
+    if (explorer.headless)
+      resource("headless", "Headless Environment", "device-desktop", explorer.headless.result?.display);
     if (explorer.jetpack) resource("jetpack", "JetPack Compatibility", "versions", explorer.jetpack.status);
     if (explorer.orchestration) resource("group", "Services / Health", "server-process");
     else resource("service", "Services / Health", "server-process", f?.alias ?? state.project);

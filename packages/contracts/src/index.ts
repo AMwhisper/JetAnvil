@@ -4,7 +4,7 @@ import projectV2Schema from "../../../contracts/project/v2.schema.json" with { t
 import workspaceSchema from "../../../contracts/workspace/v1.schema.json" with { type: "json" };
 import localSchema from "../../../contracts/local/v1.schema.json" with { type: "json" };
 import lockSchema from "../../../contracts/lock/v1.schema.json" with { type: "json" };
-import type { ProjectV2 } from "./project-v2.generated.js";
+import type { ProjectV2, WebOptions } from "./project-v2.generated.js";
 import type { WorkspaceV1 } from "./workspace.generated.js";
 import type { LocalSettingsV1 } from "./local.generated.js";
 import type { LockV1 } from "./lock.generated.js";
@@ -35,6 +35,8 @@ export type {
   BuildOptions,
   DeploymentOptions,
   RuntimeOptions,
+  WebOptions,
+  WebApp,
   DebugOptions,
   ProjectTasks,
   ProjectTask,
@@ -123,7 +125,12 @@ function projectIssues(errors: ErrorObject[], kind = "project") {
     if (keyword === "additionalProperties") message = `Unknown ${kind} field`;
     if (keyword === "const") message = "Expected " + JSON.stringify(params.allowedValue);
     if (keyword === "enum") message = "Expected one of " + params.allowedValues.join(", ");
-    if (schemaPath.includes("/EnvironmentName/")) message = "Invalid or reserved environment name";
+    if (schemaPath.includes("/EnvironmentName/"))
+      message = kind === "web" || instancePath.includes("/web/apps")
+        ? "Invalid or reserved web application or route ID"
+        : "Invalid or reserved environment name";
+    if (schemaPath.includes("/WebPath/"))
+      message = "Use a path such as / or /dashboard without a host, query or fragment";
     if (schemaPath.includes("/CapabilityKey/")) message = "Expected a dot-separated capability ID";
     if (schemaPath.includes("/TargetVersion/")) message = "Expected a quoted dotted version string";
     if (schemaPath.includes("/NonBlank/")) message = "Expected a non-blank string";
@@ -160,6 +167,11 @@ function validator<T>(schema: object, kind: string) {
 }
 
 ajv.addSchema(projectV2Schema);
+export const validateWebOptions = validator<WebOptions>(
+  { $ref: projectV2Schema.$id + "#/$defs/WebOptions" },
+  "web",
+);
+export const isWebPath = ajv.compile<string>({ $ref: projectV2Schema.$id + "#/$defs/WebPath" });
 const singleV2 = validator<ProjectV2>({ $ref: projectV2Schema.$id + "#/$defs/SingleProjectV2" }, "project");
 const multiV2 = validator<ProjectV2>({ $ref: projectV2Schema.$id + "#/$defs/MultiProjectV2" }, "project");
 export function validateProjectV2Structure(input: unknown): StructureCheck<ProjectV2> {

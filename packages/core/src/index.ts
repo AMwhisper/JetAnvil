@@ -13,6 +13,8 @@ export { ProjectConfigError, readYaml, type ProjectIssue } from "./yaml.ts";
 export { taskNames, TaskGraph, lifecycleGraph, type TaskName, type TaskNode } from "./task-graph.ts";
 export { buildFingerprint, deployFingerprint } from "./fingerprint.ts";
 export { projectBuildPlan, rosDistributionName, type ProjectBuildPlan } from "./build.ts";
+export { webApps, type ResolvedWebApp } from "./web.ts";
+export { isWebPath } from "@jetanvil/contracts";
 export { parseLifecycleInputs, type LifecycleInputs, type LifecycleState } from "./lifecycle-inputs.ts";
 export {
   planLifecycle,

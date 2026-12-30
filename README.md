@@ -4,9 +4,9 @@
 
 **JetAnvil 是面向 NVIDIA Jetson 的开源远程开发平台。** 在 Ubuntu 工作站上，你可以在 VS Code 中检查设备依赖、构建工程、通过 SSH 增量发布多个工程，并用编辑器断点调试 Python 和 C++，或让 systemd 在后台运行它们。普通 Python 工程和预编译程序无需 AI 模型。
 
-**VS Code 扩展 0.2.41** · [在 Jetson 上构建](#在-jetson-上构建两个工程) · [Git 状态与本机时间](#查看和回滚部署版本) · [卸载远端工程](#卸载远端工程)
+**VS Code 扩展 0.2.42** · [访问 Web 应用](#访问设备上的-web-应用) · [在 Jetson 上构建](#在-jetson-上构建两个工程) · [Git 状态与本机时间](#查看和回滚部署版本) · [卸载远端工程](#卸载远端工程)
 
-**[开发路线](#开发路线)中的 12 个主里程碑已交付 8 个**，从 P2.25 后台服务推进到 P2.32 多工程编排。近期版本改进了 Jetson 真机兼容性、本机代码编辑和部署管理。P2.33 远程桌面仍暂停。
+**[开发路线](#开发路线)中的 12 个主里程碑已交付 9 个**。P2.33 通过 SSH 访问各工程已有的 Web 页面，可在 VS Code 或浏览器中查看视频和状态。
 
 [离线安装](#在-vs-code-里离线试用) · [从侧栏操作工程](#从侧栏操作工程) · [SSH 登录与工程短路径](#ssh-登录与工程短路径) · [Orin Nano Super 真机推理](#在-orin-nano-super-上运行-yolov8n) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
 
@@ -28,7 +28,8 @@
 | 检查两个工程的共享包和版本冲突 | [管理设备上的 APT 依赖](#管理设备上的-apt-依赖) | 离线检查无需 SSH，查询真实安装状态需 Debian 或 Ubuntu 设备 |
 | 让两个工程使用同一份 ROS 2 消息 | [构建并共享 ROS 2 接口](#构建并共享-ros-2-接口) | 两端安装兼容的 ROS 2 Humble，扩展宿主机安装 colcon、ament、rosidl、CMake 和 Python 打包工具 |
 | 生成 Python wheel、C++ 可执行文件和源码归档 | [构建并发布工程](#构建并发布工程) | Linux 扩展宿主机上的 Python、pip、setuptools、wheel、CMake、Make 和 C++ 编译器 |
-| 下载已发布文件或从工作站访问设备 Web 应用 | [浏览远程文件与转发端口](#浏览远程文件与转发端口) | 已部署的 v2 工程，转发需要 SSH 服务端允许 TCP 通道 |
+| 打开设备上的 Web 页面 | [访问设备上的 Web 应用](#访问设备上的-web-应用) | Project v2、已有 Web 服务和允许 TCP 转发的 SSH 连接 |
+| 下载已发布文件或转发 TCP 端口 | [浏览远程文件与转发端口](#浏览远程文件与转发端口) | 已部署的 v2 工程，转发需要 SSH 服务端允许 TCP 通道 |
 | 检测端口正常但业务异常、进程存活但不再处理数据 | [体验 HTTP 与心跳告警](#诊断应用故障与查看告警) | 支持 systemd 用户服务的 Linux SSH 主机，设备本机端口 18766 空闲 |
 | 先等上游就绪再启动下游 | [编排 clock 和 reader](#编排服务与检查健康状态) | 支持 systemd 用户服务的 SSH 主机和一个空闲的本机 TCP 端口 |
 | 断开 SSH 后继续运行应用 | [启动心跳服务](#后台服务与开机自启动) | 支持 systemd 用户服务的 SSH 主机，最后登出后继续运行需启用 lingering |
@@ -42,8 +43,9 @@
 
 新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
-| 目标 | 0.2.41 已支持 |
+| 目标 | 0.2.42 已支持 |
 | --- | --- |
+| 访问 Web 应用 | 按工程和环境管理页面，验证端口归属，记住本机端口，检查无显示器环境 |
 | 导入已有工程 | 静态检查源码和清单，预览 v2 配置，确认后创建新文件。已有 v1 文件保持原样 |
 | 检查多工程工作区 | 按 Profile 选择各工程的环境，检查 UUID、接口绑定、目标约束和文件筛选结果 |
 | 匹配 JetPack | 对照 19 组 JetPack、渠道和 L4T 组合，核对模块、内存、Ubuntu 及声明的 CUDA、TensorRT、cuDNN 版本 |
@@ -124,8 +126,8 @@ npm run demo -- --project examples/cuda-tool/jetanvil.yaml --why cuda-cudart-12-
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。已有 VSIX 时，使用 **Extensions → … → Install from VSIX…** 选择安装包，或使用下面的校验和安装命令。若从源码构建，先在仓库根目录用 Node.js 24 或 26 运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.41.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.41.vsix
+(cd dist && sha256sum -c jetanvil-0.2.42.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.42.vsix
 ```
 
 ### 从侧栏操作工程
@@ -232,6 +234,18 @@ code --install-extension ./dist/jetanvil-0.2.41.vsix
 3. 在 **Device → Connect via SSH** 连接设备。对每个工程和环境，分别选择 **Projects → Preview Changes → Deploy Files**，核对清单并确认。源码与产物使用同一发布版本。改动选定输入后要重新构建。未声明 `build` 的工程继续直接预览和部署。
 
 默认的 `build.location: local` 使用运行扩展的 Linux 主机。在普通 Ubuntu 窗口里是工作站，在 Remote SSH 窗口里是远程扩展宿主机。`target` 使用 JetAnvil 当前连接的 ARM64 设备。扩展会拦截已识别的 amd64 与 arm64 ELF 产物和 SSH 主机架构冲突。wheel 内容、运行库和 ABI 兼容性仍需单独验证。详见[构建配置与排错](docs/vscode/builds.md)。
+
+### 访问设备上的 Web 应用
+
+已有 Web 服务的工程可以直接接入。用 [clock 示例](examples/diagnostics/clock/jetanvil.yaml) 试用时，打开该工程，连接 SSH，在 **Projects** 中依次执行 **Preview Changes → Deploy Files → Run Project**。若预览显示版本已就绪，可直接 **Run Project**。
+
+1. 在 **Compare Projects** 选择工程，打开 **Session → Web applications**。示例已声明设备端口 `18766`。自己的服务可用 **Add Web Application…** 确认源码建议或手动填写端口、协议和路径。**Save Locally** 保留在当前工作区，**Save to Project** 写入 `jetanvil.yaml`。
+2. 点 **Check service**，再选 **Open in VS Code**、**Open in Browser** 或 **Copy URL**。确认 SSH 转发，选择 **Main page** 查看 `/time`，或选 **health** 查看 `/health`。两个页面共用一个端口。
+3. **Change port…** 可指定本机端口。**Stop forwarding** 只关闭访问通道。切换到另一工程时，已运行工程的页面仍可使用。需要随启动转发时，在应用声明中设置 `forward: onRun`，并在启动确认框核对端口。
+
+在 **Projects** 中右键点击活动工程，可直接选择 **Open Web Application** 或 **Add Web Application**。对照页中的操作作用于 **Inspecting** 标出的工程和环境。
+
+无显示器时，可从 **Device → Headless Environment** 或 **Compare Projects → Device → Headless environment** 进入检查，也可运行 **JetAnvil: Check Headless Environment**。只读检查会显示 SSH 会话与显示器状态。服务仍需自行提供 HTTP 或 HTTPS 页面。见 [Web 应用配置与真机验收](docs/vscode/web-apps.md)。
 
 ### 浏览远程文件与转发端口
 
@@ -456,14 +470,15 @@ runtime:
 
 ## 开发路线
 
-P2.25–P2.32 已交付，P2.33 暂停，P2.34–P2.36 待开发。统计范围为 P2.25–P2.36，增补版本不重复计数。各阶段工作量不同，8/12 只表示已交付的里程碑数。
+P2.25–P2.33 已交付，P2.34–P2.36 待开发。9/12 按主里程碑计数，增补版本不重复计算。P2.33 聚焦已有 Web 服务，内置远程桌面已移出路线。为普通 Python 和 C++ 工程提供图像与交互接口留待后续阶段。
 
-**为什么扩展已到 0.2.41，路线仍在 P2.32？** 版本号按交付顺序递增。[0.2.26](docs/vscode/orchestration.md) 和 [0.2.27](docs/vscode/diagnostics.md) 先交付了服务编排和应用健康检查。0.2.34 完成工作区编排，0.2.35–0.2.41 是在此基础上的增补。
+**为什么扩展已到 0.2.42，路线在 P2.33？** 版本号按交付顺序递增。[0.2.26](docs/vscode/orchestration.md) 和 [0.2.27](docs/vscode/diagnostics.md) 先交付了服务编排和应用健康检查。0.2.34 完成工作区编排，0.2.35–0.2.41 是在此基础上的增补。
 
 ### 已验证的范围
 
 | 环境与版本 | 已验证 | 仍需验证 |
 | --- | --- | --- |
+| [Orin Nano Super，0.2.42](docs/vscode/web-apps.md) | Autoaim_2026 和 comm_node 回放副本各自通过 SSH 转发，两个入口均返回 HTTP 200。解码了三张不同的 640×426 视频帧，首轮 85 帧摘要一致。VS Code 与 Chrome 均打开回执页，停止后两个端口均可重新绑定 | 完整应用、相机、串口、控制链路和远程断电重启 |
 | [Orin Nano Super，0.2.41](#在-jetson-上构建两个工程) | Ubuntu 24.04 ARM64，安装 Jazzy，在设备构建 comm_node 的接口和 Autoaim_2026 回放子集的 wheel。独立虚拟环境分别使用 `packaging` 24.2 和 25.0，两个进程均通过本地消息序列化和 85 帧回放回执检查 | 完整业务依赖、ROS 2 节点通信、相机、串口与控制链路 |
 | [Ubuntu 工作站，0.2.40](#验收安装版扩展) | 安装 VSIX，通过回环 SSH 部署 Autoaim_2026 和 comm_node 的副本，核对 Git 状态与卸载范围。诊断程序验证了双进程、断点与回滚 | 两个原工程的业务入口在同一台 Jetson 上联合运行和调试，相机与串口联调 |
 | [Orin Nano Super，0.2.34 基线与兼容性测试包](docs/vscode/orin-super-acceptance.md#0234-基线验收范围) | 增量部署、监控、SSH 终端、`clock` 与 `reader` 两个服务的健康检查和源码联合回滚 | 真机上的 Python 虚拟环境联合换版、开机自启和断电恢复 |
@@ -495,7 +510,7 @@ P2.25–P2.32 已交付，P2.33 暂停，P2.34–P2.36 待开发。统计范围�
 | P2.32.2 增补 | Deployment History | 独立部署编号、版本名称和备注、Git 关联、稳定标记、回滚差异与受保护删除 | 0.2.39 |
 | P2.32.2 增补 | Remote Project Uninstall | Git 状态预览与历史、本机时间、跨环境卸载预览与逐项确认 | 0.2.40 |
 | P2.32.3 | Jetson 双工程真机验收 | 记住 Python 包来源，管理 Jazzy 安装，在设备上构建并验证双工程回放 | 0.2.41 |
-| P2.33 | Remote Desktop & Application Access | 远程桌面与图形应用访问。已有 TCP 端口转发可访问设备上的 Web 应用 | 暂停 |
+| P2.33 | Web Application Access | 已有 Web 服务接入、固定端口、按工程转发、浏览器与 VS Code 访问、无显示器诊断 | 0.2.42 |
 | P2.34 | Container Deployment | Docker、Compose 和容器隔离。当前支持原生部署与 Python 虚拟环境 | 待开发 |
 | P2.35 | Universal AI Runtime | 将现有 YOLOv8 ONNX 与 TensorRT 流程扩展到更多模型类型及推理后端 | 待开发 |
 | P2.36 | Stability & Release Preparation | 稳定性、资源清理、安装向导与发布准备 | 待开发 |

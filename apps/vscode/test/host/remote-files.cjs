@@ -62,6 +62,16 @@ module.exports = async function ({ api, command, checks, waitFor, expected, conf
   const list = (alias, root, path = "") => file(alias, "list", { root, path });
   const local = join(dirname(__dirname), "transfer");
   mkdirSync(local);
+  const target = state().foundation.alias;
+  const selected = explorer().selected;
+  assert.equal(explorer().headless.result, undefined);
+  await command("checkHeadless");
+  assert.equal(state().deviceSection, "headless");
+  assert(explorer().headless.result, explorer().headless.error);
+  assert.equal(state().foundation.alias, target);
+  assert.equal(explorer().selected, selected);
+  assert.deepEqual(ports(), []);
+  checks.push("Headless check left the target, inspected project and port bindings unchanged");
   await command("remoteFiles");
   await waitFor(() => api.isPanelReady(), "remote files panel");
   assert.equal(state().tab, "device");
@@ -139,7 +149,7 @@ module.exports = async function ({ api, command, checks, waitFor, expected, conf
   assert.equal(state().deviceSection, "ports");
   assert.notEqual(state().deviceSectionRequest, filesRequest);
   assert.deepEqual(ports(), []);
-  checks.push("Remote Files and Port Forwarding shortcuts requested separate Device Explorer sections");
+  checks.push("Remote Files and Port Forwarding shortcuts requested separate Compare Projects sections");
   const occupied = await reserve();
   const localPort = occupied.address().port;
   const start = { type: "forwardPort", action: "start", localPort, remotePort: expected.echoPort };

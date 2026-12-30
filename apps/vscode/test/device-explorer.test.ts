@@ -377,7 +377,7 @@ it("accepts only read-only destinations for the requested scope and revision", (
     expect(parseMessage({ ...raw, action: "open" }, 10)).toBeUndefined();
     expect(parseMessage({ ...raw, action: "stop" }, 10)).toBeUndefined();
   }
-  for (const section of ["monitor", "jetpack", "packages", "ros", "ports", "manager", "group"]) {
+  for (const section of ["monitor", "headless", "jetpack", "packages", "ros", "ports", "manager", "group"]) {
     expect(parseMessage({ ...request, action: "open", section }, 10)).toEqual({
       type: "explorer",
       action: "open",

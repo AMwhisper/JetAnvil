@@ -4,9 +4,9 @@
 
 **JetAnvil is an open-source remote development platform for NVIDIA Jetson.** From VS Code on an Ubuntu workstation, inspect device dependencies, build projects, deploy changed files over SSH and debug Python and C++ side by side. Run projects in separate terminals or as systemd user services. Python scripts and prebuilt programs can run without an AI model.
 
-**VS Code extension 0.2.41** · [Build on Jetson](#build-two-projects-on-jetson) · [Git status and local time](#restore-a-deployment) · [Uninstall a remote project](#uninstall-a-remote-project)
+**VS Code extension 0.2.42** · [Web applications](#access-a-web-application-on-the-device) · [Build on Jetson](#build-two-projects-on-jetson) · [Git status and local time](#restore-a-deployment) · [Uninstall a remote project](#uninstall-a-remote-project)
 
-**8 of 12 [roadmap milestones](#roadmap) have shipped**, from background services in P2.25 through workspace orchestration in P2.32. Recent releases improved Jetson compatibility, local editing and deployment management. Remote desktop access (P2.33) remains paused.
+**9 of 12 [roadmap milestones](#roadmap) have shipped**. P2.33 brings existing Web applications to VS Code or a browser over SSH, including live video and status pages for multiple projects.
 
 [Offline installation](#try-the-vs-code-extension-offline) · [Work from the sidebar](#work-from-the-sidebar) · [SSH login and project paths](#ssh-login-and-project-paths) · [Orin Nano Super inference](#run-yolov8n-on-orin-nano-super) · [Tests](#run-the-tests) · [Documentation](#documentation)
 
@@ -28,7 +28,8 @@
 | Check shared system packages and version conflicts | [Manage shared APT packages](#manage-shared-apt-packages) | Offline for constraints, Debian or Ubuntu over SSH for installed versions |
 | Use the same ROS 2 message in two projects | [Build and share ROS 2 interfaces](#build-and-share-ros-2-interfaces) | Compatible ROS 2 Humble installations on both hosts, plus colcon, ament, rosidl, CMake and Python packaging tools on the extension host |
 | Build a Python wheel, a C++ executable and a source archive | [Build and deploy projects](#build-and-deploy-projects) | Python, pip, setuptools, wheel, CMake, Make and a C++ compiler on the Linux extension host |
-| Retrieve deployed files or access a device web service | [Browse remote files and forward ports](#browse-remote-files-and-forward-ports) | A deployed v2 project. Port forwarding requires direct TCP channels on the SSH server |
+| Open an application dashboard | [Access a Web application on the device](#access-a-web-application-on-the-device) | Project v2, an existing service and SSH with TCP forwarding enabled |
+| Retrieve deployed files or forward a TCP port | [Browse remote files and forward ports](#browse-remote-files-and-forward-ports) | A deployed v2 project. Port forwarding requires direct TCP channels on the SSH server |
 | Detect an unhealthy endpoint or a stalled work loop | [Try HTTP and heartbeat alerts](#diagnose-application-faults) | A Linux SSH host with systemd user services and free loopback port 18766 |
 | Wait for a provider before launching a consumer | [Orchestrate clock and reader](#orchestrate-services-and-check-health) | An SSH host with systemd user services and an available loopback TCP port |
 | Keep an application running across SSH connections | [Start the heartbeat service](#run-a-background-service) | An SSH host with systemd user services and lingering for operation after the last logout |
@@ -42,8 +43,9 @@
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in 0.2.41 |
+| Goal | Available in 0.2.42 |
 | --- | --- |
+| Access Web applications | Manage pages per project and environment, check port ownership, remember local ports and inspect headless devices |
 | Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
 | Check a workspace | Select project environments by profile and verify UUIDs, interface bindings, target constraints and file selections |
 | Match JetPack releases | Compare 19 JetPack, channel and L4T combinations. Check the module, memory, Ubuntu and declared CUDA, TensorRT and cuDNN versions |
@@ -124,8 +126,8 @@ Projects that declare only capabilities support configuration checks and depende
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. To build from source, use Node.js 24 or 26 and run `npm ci` and `npm run vsix` from the repository root. Git does not include the generated `dist/` directory. If you already have the VSIX, use **Extensions → … → Install from VSIX…** or verify and install it from the command line.
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.41.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.41.vsix
+(cd dist && sha256sum -c jetanvil-0.2.42.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.42.vsix
 ```
 
 ### Work from the sidebar
@@ -232,6 +234,18 @@ The client explicitly selects `runtime.ros2.provider: sensors`. Both members set
 3. Choose **Device → Connect via SSH**. For each member and environment you want to publish, choose **Projects → Preview Changes → Deploy Files**. Confirm the source and artifact list for the same release. Rebuild after changing selected inputs. Projects without a `build` section retain the direct preview and deployment workflow.
 
 The default `build.location: local` uses the Linux extension host. That is the workstation in a local window or the remote VS Code host in a Remote SSH window. Choose `target` to build on the ARM64 device connected to JetAnvil. JetAnvil blocks detected amd64/arm64 ELF mismatches with the SSH host. Check wheel contents, runtime libraries and ABI compatibility separately. See the [extension guide](apps/vscode/README.md#build-a-project).
+
+### Access a Web application on the device
+
+An existing HTTP service can use its current application code. To try the [clock example](examples/diagnostics/clock/jetanvil.yaml), open its folder, connect over SSH and choose **Preview Changes → Deploy Files → Run Project** in **Projects**. Skip deployment if the preview already shows a verified current release.
+
+1. Select a project in **Compare Projects** and open **Session → Web applications**. The example declares device port `18766`. For your own service, use **Add Web Application…** to review a source suggestion or enter a port, protocol and path. **Save Locally** keeps the entry in this workspace. **Save to Project** updates `jetanvil.yaml`.
+2. Choose **Check service**, then **Open in VS Code**, **Open in Browser** or **Copy URL**. Approve SSH forwarding and pick **Main page** for `/time` or **health** for `/health`. Both pages share a port.
+3. Set a preferred local port with **Change port…**. **Stop forwarding** leaves the program running. Switching projects keeps other running members accessible. To forward on launch, set `forward: onRun` for the app and review the ports in the launch confirmation.
+
+In **Projects**, right-click the active project to choose **Open Web Application** or **Add Web Application**. The controls in **Compare Projects** apply to the project and environment marked **Inspecting**.
+
+For a device without a monitor, open **Device → Headless Environment** or **Compare Projects → Device → Headless environment**. You can also run **JetAnvil: Check Headless Environment** to inspect the SSH session and display status. The application must provide its own HTTP or HTTPS service. See [Web application configuration and hardware validation](docs/vscode/web-apps.md).
 
 ### Browse remote files and forward ports
 
@@ -456,14 +470,15 @@ Select **Change input → Release packages installed** and choose **Run + Verify
 
 ## Roadmap
 
-P2.25–P2.32 have shipped, P2.33 is paused and P2.34–P2.36 are planned. The 8/12 count excludes follow-up releases and gives each milestone equal weight, regardless of effort.
+P2.25–P2.33 have shipped. P2.34–P2.36 are planned. The 9/12 count excludes follow-up releases. P2.33 covers existing Web services. An embedded remote desktop is out of scope. Image and interaction helpers for Python and C++ are future work.
 
-**Why is the extension at 0.2.41 while the roadmap is at P2.32?** Extension versions follow release order. Versions [0.2.26](docs/vscode/orchestration.md) and [0.2.27](docs/vscode/diagnostics.md) introduced service ordering and application health checks. Version 0.2.34 delivered workspace orchestration. Versions 0.2.35–0.2.41 built on that milestone.
+**Why is the extension at 0.2.42 while the roadmap is at P2.33?** Extension versions follow release order. Versions [0.2.26](docs/vscode/orchestration.md) and [0.2.27](docs/vscode/diagnostics.md) introduced service ordering and application health checks. Version 0.2.34 delivered workspace orchestration. Versions 0.2.35–0.2.41 built on that milestone.
 
 ### Validation coverage
 
 | Platform and version | Verified | Still to verify |
 | --- | --- | --- |
+| [Orin Nano Super, 0.2.42](docs/vscode/web-apps.md) | Separate Web forwards for Autoaim_2026 and comm_node replay copies. Both pages returned HTTP 200. Three distinct 640×426 frames decoded and the first 85-frame digest matched. VS Code and Chrome opened the receipts page. Both ports could be rebound after stop | Full applications, camera, serial and control paths, power cycling |
 | [Orin Nano Super, 0.2.41](#build-two-projects-on-jetson) | Installed Jazzy on Ubuntu 24.04 ARM64. Built the comm_node interface and a wheel for the Autoaim_2026 replay subset on the device. Separate environments used `packaging` 24.2 and 25.0. Both processes passed local message serialization and the 85-frame replay receipt check | Full application dependencies, ROS 2 node communication, camera, serial and control paths |
 | [Ubuntu workstation, 0.2.40](#test-the-packaged-extension) | Installed the VSIX and deployed copies of Autoaim_2026 and comm_node over loopback SSH. Checked Git status and uninstall scope. Diagnostic programs exercised concurrent processes, breakpoints and rollback | Running and debugging both original applications together on one Jetson with camera and serial hardware |
 | [Orin Nano Super, 0.2.34 baseline and compatibility build](docs/vscode/orin-super-acceptance.md#0234-基线验收范围) | Incremental deployment, monitoring, SSH terminal, health checks and coordinated source rollback for the `clock` and `reader` services | Coordinated Python environment changes on hardware, startup at boot and recovery after power loss |
@@ -495,7 +510,7 @@ P2.25–P2.32 have shipped, P2.33 is paused and P2.34–P2.36 are planned. The 8
 | P2.32.2 follow-up | Deployment History | Numbered releases, names and notes, Git provenance, stable marks, rollback diffs and protected deletion | 0.2.39 |
 | P2.32.2 follow-up | Remote Project Uninstall | Git status in preview and history, local time and itemized cross-environment removal | 0.2.40 |
 | P2.32.3 | Two-project Jetson validation | Saved Python package sources, managed Jazzy installation, on-device builds and replay | 0.2.41 |
-| P2.33 | Remote Desktop & Application Access | Remote desktops and graphical applications. TCP forwarding already provides access to web apps | Paused |
+| P2.33 | Web Application Access | Existing services, stable ports, per-project SSH forwarding, browser and VS Code access, headless diagnostics | 0.2.42 |
 | P2.34 | Container Deployment | Docker, Compose and container isolation. Current deployments run natively and support Python virtual environments | Planned |
 | P2.35 | Universal AI Runtime | Extend the YOLOv8 ONNX and TensorRT workflow to other model types and inference backends | Planned |
 | P2.36 | Stability & Release Preparation | Reliability, resource cleanup, setup wizard and release preparation | Planned |

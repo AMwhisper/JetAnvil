@@ -72,6 +72,7 @@ import { ProjectSessions } from "./processes.ts";
 import { destination } from "@jetanvil/discovery/deployment";
 import { deployedProcessRequest, processRequest } from "./process-request.ts";
 import { WorkspacePanel } from "./panel.ts";
+import { WebApplications, webLaunchSummary } from "./web-apps.ts";
 import { RemoteFiles } from "./remote-files.ts";
 import { RemoteSession, profile, endpoint, rememberedEndpoint, workspaceParams } from "./remote.ts";
 import type {
@@ -181,6 +182,7 @@ class Workspace {
   private pendingProbe?: Promise<unknown>;
   private readonly remote: RemoteSession;
   private readonly login = new LoginTerminal();
+  private readonly web: WebApplications;
   private readonly remoteFiles = new RemoteFiles();
   private forwardingBusy = false;
   private forwardingError?: string;
@@ -265,6 +267,10 @@ class Workspace {
       () => this.updateAccess(),
       this.login,
     );
+    this.web = new WebApplications(this.remote, context.workspaceState, () => {
+      const state = this.current;
+      if (state && !this.stopped && !state.loading && state.revision === this.revision) this.publish(state);
+    });
     this.lastHost =
       rememberedEndpoint(context.workspaceState.get("sshHost")) ??
       rememberedEndpoint(
@@ -407,9 +413,32 @@ class Workspace {
     });
     scoped("remoteFiles", () => this.explorerAction({ type: "explorer", action: "open" }, "files"));
     scoped("portForwarding", () => this.explorerAction({ type: "explorer", action: "open" }, "ports"));
+    const webTarget = () =>
+      workspace.isTrusted &&
+      this.remote.connected &&
+      !this.confirming &&
+      !this.probe &&
+      this.current?.revision === this.revision &&
+      !this.current.loading &&
+      !this.current.dirty &&
+      this.delivery?.key;
+    scoped("openWebApp", () => {
+      const key = webTarget();
+      if (key) return this.web.open(key);
+    });
+    scoped("addWebApp", () => {
+      const key = webTarget();
+      if (key) return this.web.add(key);
+    });
+    scoped("checkHeadless", async () => {
+      if (!webTarget()) return;
+      const opened = await this.explorerAction({ type: "explorer", action: "open", section: "headless" });
+      if (opened && webTarget()) return this.web.inspect();
+    });
     register("deviceExplorer", (arg) => {
       if (arg === undefined) return this.explorerAction({ type: "explorer", action: "open" });
       const intent = parseMessage(arg, this.current?.revision);
+      if (intent?.type === "webApp") return this.webAction(intent);
       if (intent?.type === "forwardPort") return this.forwardAction(intent);
       if (intent?.type === "remoteFiles") {
         const local = (arg as { localUri?: unknown }).localUri;
@@ -723,6 +752,7 @@ class Workspace {
 
   async stop() {
     this.stopped = true;
+    this.web.reset();
     this.debugpy.clear();
     clearInterval(this.serviceTimer);
     clearTimeout(this.timer);
@@ -1000,6 +1030,8 @@ class Workspace {
         this.remote.client,
         explorer.rows.find((r) => r.key === explorer.selected),
       );
+      // Retire listeners for stopped or replaced sessions before publishing the port list.
+      this.web.decorate(explorer);
       if (ssh.connected && this.remote.forwards)
         explorer.forwarding = {
           ports: this.remote.forwards.ports,
@@ -1222,6 +1254,7 @@ class Workspace {
   }
 
   private async resetConnection() {
+    this.web.reset();
     this.rosInstallation.clear();
     void this.builds.disconnect();
     this.debugpy.clear();
@@ -2726,6 +2759,7 @@ class Workspace {
           this.explorer.invalidate(member.key, "Remote uninstall requested · Refresh to verify");
         }
         await client.uninstallProject(plan, signal);
+        await this.web.forget(projectId);
         try {
           await roots.clear();
         } catch {
@@ -2810,11 +2844,15 @@ class Workspace {
       this.explorer.history(key) === history &&
       this.environments.get(key) === entry &&
       this.current?.foundation?.explorer?.selected === key;
+    const apps = launch ? this.web.onRun(key) : [];
     if (action !== "verify") {
       const option = {
-        label: launch ? (restart ? "Restart deployed" : "Start deployed") : "Roll back deployment",
+        label: launch
+          ? (restart ? "Restart deployed" : "Start deployed") + (apps.length ? " + forward Web apps" : "")
+          : "Roll back deployment",
         description: host + " · " + (row.directory.startsWith("/") ? "" : "~/") + row.directory,
         detail: [
+          ...(apps.length ? [webLaunchSummary(apps)] : []),
           launch
             ? "Saved runtime · " +
               delivery.settings.runtime!.entry +
@@ -2913,6 +2951,15 @@ class Workspace {
       },
       false,
     );
+    const launched = reply?.result;
+    if (
+      apps.length &&
+      typeof launched === "object" &&
+      launched?.status === "running" &&
+      launched.sessionId &&
+      client === this.remote.client
+    )
+      await this.web.launched(key, launched.sessionId, apps);
     return reply?.result;
   }
 
@@ -3186,6 +3233,13 @@ class Workspace {
       false,
     );
     return reply?.result;
+  }
+
+  private webAction(intent: Extract<ViewMessage, { type: "webApp" }>) {
+    const state = this.current;
+    if (!state || !this.accessAvailable(state.revision) || state.dirty) return;
+    if (intent.action !== "headless" && state.foundation?.explorer?.selected !== intent.key) return;
+    return this.web.execute(intent);
   }
 
   private async forwardAction(intent: ForwardPortMessage) {
@@ -3550,6 +3604,7 @@ class Workspace {
     const python = request.pythonEnvironment ? delivery.python : undefined;
     const install = !!python && python.view.status !== "ready";
     const selection = this.selection;
+    const apps = shell ? [] : this.web.onRun(delivery.key);
     const title = native
       ? (restart ? "Restart " : "Debug ") + language + " in VS Code"
       : restart
@@ -3576,8 +3631,9 @@ class Workspace {
         ].join(" · ")
       : "Interactive Bash · Commands run as the SSH user";
     const option = {
-      label: install ? "Install dependencies & " + title : title,
-      description: host + " · " + description,
+      label:
+        (install ? "Install dependencies & " + title : title) + (apps.length ? " + forward Web apps" : ""),
+      description: host + " · " + description + (apps.length ? " · " + webLaunchSummary(apps) : ""),
       detail:
         (delivery.ros?.summary ? delivery.ros.summary + " · " : "") +
         (python ? python.summary + " · " : "") +
@@ -3696,6 +3752,15 @@ class Workspace {
       },
       false,
     );
+    const launched = reply?.result;
+    if (
+      apps.length &&
+      typeof launched === "object" &&
+      launched?.status === "running" &&
+      launched.sessionId &&
+      client === this.remote.client
+    )
+      await this.web.launched(delivery.key, launched.sessionId, apps);
     return reply?.result;
   }
 
@@ -4620,6 +4685,7 @@ class Workspace {
           );
           foundation.delivery = this.delivery.view;
           this.explorer.configure(project, env, catalog, this.directories);
+          this.web.configure(project, env, file.fsPath, catalog);
           const scope = this.remote.checkpointScope;
           this.environments.configure(
             project,
@@ -4852,6 +4918,7 @@ class Workspace {
     if (m.type === "liveInput" && !this.current.foundation) return this.liveInput(m.action);
     if (this.probe && !["tab", "cancelProbe", "showLogs"].includes(m.type)) return;
     if (m.type === "remoteFiles") return this.remoteFileAction(m);
+    if (m.type === "webApp") return this.webAction(m);
     if (m.type === "forwardPort") return this.forwardAction(m);
     if (m.type === "acknowledgeAlert") return this.acknowledgeAlert(m);
     if (m.type === "userManager") return this.userManagerAction(m);

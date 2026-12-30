@@ -1,6 +1,8 @@
 import type {
   AptPlan,
   RosInstallResult,
+  HeadlessDiagnostics,
+  WebProbeResult,
   ArtifactPlan,
   ArtifactRole,
   ArtifactSource,
@@ -495,7 +497,30 @@ export type ServiceView = {
   defaultRestart?: "no" | "on-failure";
   logs?: { lines: string[]; truncated: boolean };
 };
+export type WebApplicationView = {
+  id: string;
+  name: string;
+  devicePort: number;
+  path: string;
+  protocol: "http" | "https";
+  routes: string[];
+  description?: string;
+  preferred?: number;
+  local?: number;
+  localOnly: boolean;
+  onRun: boolean;
+  status?: WebProbeResult;
+  busy?: boolean;
+  error?: string;
+};
+export type HeadlessView = { result?: HeadlessDiagnostics; busy?: boolean; error?: string };
+export const webActions = ["check", "start", "stop", "browser", "vscode", "copy", "port", "remove"] as const;
+export type WebApplicationMessage =
+  | { type: "webApp"; action: "headless" }
+  | { type: "webApp"; key: string; action: "add" }
+  | { type: "webApp"; key: string; id: string; action: (typeof webActions)[number] };
 export type ExplorerRow = {
+  webApps?: WebApplicationView[];
   service?: ServiceView;
   history?: ReleaseHistoryView;
   dependencies?: EnvironmentView;
@@ -590,6 +615,7 @@ export type ExplorerView = {
   rosInstall?: RosInstallView;
   files?: RemoteFilesView;
   forwarding?: ForwardingView;
+  headless?: HeadlessView;
   focusDiagnostics?: number;
   orchestration?: OrchestrationView;
   monitor?: MonitorView;
@@ -627,7 +653,16 @@ export const projectSections = [
   "service",
   "uninstall",
 ] as const;
-export const deviceSections = ["monitor", "jetpack", "packages", "ros", "ports", "manager", "group"] as const;
+export const deviceSections = [
+  "monitor",
+  "headless",
+  "jetpack",
+  "packages",
+  "ros",
+  "ports",
+  "manager",
+  "group",
+] as const;
 export type ProjectSection = (typeof projectSections)[number];
 export type DeviceSection = (typeof deviceSections)[number];
 export type ExplorerMessage =
@@ -730,6 +765,7 @@ export type ViewMessage =
   | { type: "projectUninstall"; key: string }
   | RemoteFilesMessage
   | ForwardPortMessage
+  | WebApplicationMessage
   | ServiceMessage
   | UserManagerMessage
   | OrchestrationMessage

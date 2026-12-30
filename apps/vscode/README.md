@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-**0.2.41 · ARM64 builds, ROS 2 installation and saved Python package sources**
+**0.2.42 · Web applications over SSH**
 
 Open a Project v2 folder or workspace in VS Code and select the JetAnvil icon. Right-click a row or press **Shift+F10** for its menu. The v1 example keeps its task plan and original view names.
 
@@ -15,6 +15,18 @@ Choose **Connect via SSH** in **Device**. On the active project row, choose **Bu
 After verification, choose **Run Project**, **Open Project Shell** or **Debug in VS Code**. Application terminals open in the bottom panel. A breakpoint reveals the mapped source. Switching targets, reconnecting or saving a source under the active project requires a fresh preview before a new launch. Existing processes keep running when you switch targets.
 
 The status bar shows the host, active project, environment and state. Click to select a target. If it shows **Configuration error**, click to open the YAML. Click the separate progress indicator to request cancellation. Enable `jetanvil.showProjectAction` in Settings to show the optional next-action shortcut.
+
+### Open a Web application
+
+Connect to the device. In **Projects**, right-click the active project and choose **Open Web Application** or **Add Web Application**. To inspect another member, select it in **Compare Projects** and open **Session → Web applications**. These controls apply to the project and environment marked **Inspecting**.
+
+Use **Add Web Application…** to review a suggested device port or enter one manually. **Save Locally** leaves your project files untouched. **Save to Project** writes the selected environment in `jetanvil.yaml`. The project must already provide the Web service.
+
+Choose **Check service**, then **Open in VS Code**, **Open in Browser** or **Copy URL**. Approve the loopback forward and choose a page if the app has additional routes. **Change port…** updates the preferred extension-host port. **Stop forwarding** leaves the application running.
+
+Open **Device → Headless Environment** or **Compare Projects → Device → Headless environment** to check display and session information without changing device settings.
+
+For automatic forwarding after an approved interactive launch, set `web.apps.<id>.forward` to `onRun` and declare the device `port`. The default is manual. Prefer a device service bound to `127.0.0.1`. Other local processes can access the forwarded port. Keep authentication enabled and use the external browser for pages that block embedding.
 
 ### Name and protect a deployment
 

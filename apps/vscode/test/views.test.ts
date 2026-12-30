@@ -367,6 +367,38 @@ it("keeps host actions and resources separate from the verified project shell", 
   expect(menu("project", projects()[0]!, false)).not.toContain("processShell");
 });
 
+it("scopes web application commands to the active project and display checks to the SSH device", () => {
+  const { views, rows, nodes, projects } = setup();
+  const { current, f } = workspaceState();
+  const explorer = f.explorer!;
+  explorer.headless = {};
+  for (const row of explorer.rows)
+    row.webApps = [
+      {
+        id: "demo",
+        name: "Demo",
+        devicePort: 8000,
+        path: "/",
+        protocol: "http",
+        routes: [],
+        localOnly: false,
+        onRun: false,
+      },
+    ];
+  views.update(current);
+  const actions = (index: number) =>
+    menu("project", projects()[index]!, false).filter((action) => action.endsWith("WebApp"));
+  expect(actions(0)).toEqual(["openWebApp", "addWebApp"]);
+  expect(actions(1)).toEqual([]);
+  const device = rows("target", nodes("target")[0]).find((row) => row.label === "Headless Environment");
+  expect(menu("target", device!, false)).toContain("checkHeadless");
+  explorer.rows[0]!.webApps = [];
+  views.update(current);
+  expect(actions(0)).toEqual(["addWebApp"]);
+  views.update({ ...current, ssh: { connected: false } });
+  expect(actions(0)).toEqual([]);
+});
+
 it("rejects forged and obsolete tree elements even after a same-revision refresh", () => {
   const { views, nodes } = setup();
   const { current } = workspaceState();

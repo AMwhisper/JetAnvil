@@ -2,6 +2,7 @@ import { validateRemotePath } from "@jetanvil/controller";
 import { taskNames, type TaskName } from "@jetanvil/core";
 import {
   processActions,
+  webActions,
   orchestrationActions,
   explorerActions,
   projectSections,
@@ -200,6 +201,21 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
         return;
       }
       break;
+    }
+    case "webApp": {
+      const { action, key } = raw as Record<string, unknown>;
+      if (action === "headless") return { type, action };
+      if (!isProjectKey(key)) return;
+      if (action === "add") return { type, action, key };
+      const known = webActions.find((a) => a === action);
+      if (
+        known &&
+        typeof id === "string" &&
+        /^[a-z][a-z0-9_-]{0,63}$/.test(id) &&
+        !["constructor", "prototype"].includes(id)
+      )
+        return { type, action: known, key, id };
+      return;
     }
     case "forwardPort": {
       const { action, localPort, remotePort } = raw as Record<string, unknown>;

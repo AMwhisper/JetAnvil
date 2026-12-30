@@ -58,6 +58,9 @@
         "runtime": {
           "$ref": "#/$defs/RuntimeOptions"
         },
+        "web": {
+          "$ref": "#/$defs/WebOptions"
+        },
         "debug": {
           "$ref": "#/$defs/DebugOptions"
         },
@@ -138,6 +141,9 @@
         "runtime": {
           "$ref": "#/$defs/RuntimeOptions"
         },
+        "web": {
+          "$ref": "#/$defs/WebOptions"
+        },
         "debug": {
           "$ref": "#/$defs/DebugOptions"
         },
@@ -185,6 +191,9 @@
         },
         "runtime": {
           "$ref": "#/$defs/RuntimeOptions"
+        },
+        "web": {
+          "$ref": "#/$defs/WebOptions"
         },
         "debug": {
           "$ref": "#/$defs/DebugOptions"
@@ -622,6 +631,50 @@
           "$ref": "#/$defs/PositiveInteger"
         }
       }
+    },
+    "WebOptions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["apps"],
+      "properties": {
+        "apps": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/EnvironmentName" },
+          "additionalProperties": { "$ref": "#/$defs/WebApp" }
+        }
+      }
+    },
+    "WebApp": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "name": { "$ref": "#/$defs/TextValue" },
+        "description": { "$ref": "#/$defs/TextValue" },
+        "type": { "const": "existing" },
+        "protocol": { "enum": ["http", "https"] },
+        "port": {
+          "description": "Device port. Required for enabled applications after inheritance.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "path": { "$ref": "#/$defs/WebPath" },
+        "routes": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/EnvironmentName" },
+          "additionalProperties": { "$ref": "#/$defs/WebPath" }
+        },
+        "forward": { "enum": ["manual", "onRun"] },
+        "open": { "enum": ["manual", "browser", "vscode"] },
+        "readiness": { "enum": ["tcp", "http"] }
+      }
+    },
+    "WebPath": {
+      "description": "Origin-relative entry path without traversal, host, query, fragment or escapes.",
+      "type": "string",
+      "maxLength": 1024,
+      "pattern": "^(?!.*//)(?!.*/\\.{1,2}(?:/|$))/[a-zA-Z0-9_./~-]*(?![\\s\\S])"
     },
     "RuntimeOptions": {
       "type": "object",

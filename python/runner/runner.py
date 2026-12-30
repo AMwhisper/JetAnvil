@@ -43,6 +43,8 @@ FORMAT = (r"${Package}\t${Version}\t${Architecture}\t${db:Status-Status}\t"
 DISCOVER = "device.discover"
 INSPECT = "device.inspect"
 DEVICE_SAMPLE = "device.sample"
+DEVICE_HEADLESS = "device.headless"
+WEB_PROBE = "web.probe"
 APT_INSPECT = "apt.inspect"
 APT_INSTALL = "apt.install"
 ENV_INSPECT = "environment.inspect"
@@ -120,7 +122,8 @@ if BUNDLE is not None:
                     *VIDEO_METHODS, *PROJECT_METHODS, *PROCESS_METHODS, *DEBUG_METHODS, PROJECT_INSPECT, DEVICE_SAMPLE,
                     ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE, *RELEASE_METHODS, *SERVICE_METHODS, *FILES_METHODS,
                     APT_INSPECT, APT_INSTALL, *WORKSPACE_METHODS, SESSION_STATUS, SESSION_CONTROL,
-                    DEBUGPY_INSPECT, DEBUGPY_INSTALL, UNINSTALL_PREVIEW, PROJECT_UNINSTALL))
+                    DEBUGPY_INSPECT, DEBUGPY_INSTALL, UNINSTALL_PREVIEW, PROJECT_UNINSTALL,
+                    DEVICE_HEADLESS, WEB_PROBE))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -5822,6 +5825,157 @@ class HTTPHealthResponse:
         return None if value[field] == health["expected"] else "json-mismatch"
 
 
+def inspect_headless():
+    """Inspect the current login environment. No display client, GPU or desktop is started."""
+    states = {optional(str(path)) for path in Path("/sys/class/drm").glob("card*-*/status")}
+    display = ("connected" if "connected" in states else
+               "disconnected" if states == {"disconnected"} else "unknown")
+    session = ("wayland" if os.environ.get("WAYLAND_DISPLAY") else
+               "x11" if os.environ.get("DISPLAY") else "unknown")
+    virtual = False
+    with suppress(OSError), os.scandir("/proc") as entries:
+        for n, entry in enumerate(entries):
+            if n > 4096:
+                break
+            if entry.name.isdecimal() and optional(entry.path + "/comm") in {"Xvfb", "Xvnc", "Xtigervnc"}:
+                virtual = True
+                break
+    result = dict(display=display, session=session, virtualDisplay=virtual, userManager=False,
+                  ssh=bool(os.environ.get("SSH_CONNECTION")))
+    with suppress(OSError, ValueError, subprocess.TimeoutExpired):
+        target = query(["/usr/bin/systemctl", "get-default"], 128, 1).strip()
+        if re.fullmatch(r"[a-zA-Z0-9_.@-]{1,80}\.target", target):
+            result["bootTarget"] = target
+    with suppress(ServiceError):
+        service_command("show", "--property=ActiveState", "basic.target", deadline=time.monotonic() + 1)
+        result["userManager"] = True
+    return result
+
+
+def web_listeners(port):
+    # The SSH forward connects to IPv4 loopback only. Incomplete visibility
+    # (including an IPv6-only table) can never establish a verified owner.
+    listeners = {}
+    loopback = f"{int.from_bytes(socket.inet_aton('127.0.0.1'), sys.byteorder):08X}"
+    for line in read_text(Path("/proc/net/tcp"), 2 * 1024 * 1024).splitlines()[1:]:
+        row = line.split()
+        if len(row) < 10 or row[3] != "0A":
+            continue
+        address, _, number = row[1].partition(":")
+        if number == f"{port:04X}" and address in ("00000000", loopback):
+            listeners[row[9]] = address == "00000000"
+    return listeners
+
+
+def web_owner(root, inode):
+    # Inspect only this application's file descriptors. Most applications own
+    # the socket directly so we can skip the process-tree lookup in that case.
+    budget = 16384
+
+    def owns(pid):
+        nonlocal budget
+        with os.scandir(f"/proc/{pid}/fd") as descriptors:
+            for fd in descriptors:
+                budget -= 1
+                if budget < 0:
+                    raise OverflowError
+                with suppress(FileNotFoundError):
+                    if os.readlink(fd.path) == f"socket:[{inode}]":
+                        return True
+        return False
+
+    if owns(root):
+        return root
+    # Tegra kernels may omit /proc/PID/task/PID/children. Walk PPid links
+    # instead. The process name in /proc/PID/stat can itself contain ')'.
+    children = {}
+    with os.scandir("/proc") as entries:
+        for n, entry in enumerate(entries):
+            if n > 8192:
+                raise OverflowError
+            if entry.name.isdecimal():
+                with suppress(FileNotFoundError, ProcessLookupError, PermissionError):
+                    parts = (Path(entry.path) / "stat").read_bytes().rpartition(b")")[2].split(None, 2)
+                    if len(parts) == 3 and parts[1].isdigit():
+                        children.setdefault(int(parts[1]), []).append(int(entry.name))
+    pending, seen = [root], {root}
+    while pending:
+        for pid in children.get(pending.pop(), ()):
+            if pid not in seen:
+                seen.add(pid)
+                with suppress(FileNotFoundError, ProcessLookupError):
+                    if owns(pid):
+                        return pid
+                pending.append(pid)
+    return None
+
+
+def web_probe(params):
+    if not isinstance(params, dict) or params.keys() - {"port", "pid", "path", "readiness", "protocol"}:
+        raise ValueError
+    port, pid, path = params.get("port"), params.get("pid"), params.get("path", "/")
+    readiness, protocol = params.get("readiness", "tcp"), params.get("protocol", "http")
+    if (type(port) is not int or not 1 <= port <= 65535
+            or ("pid" in params and (type(pid) is not int or not 1 <= pid <= 0x7fffffff))
+            or readiness not in ("tcp", "http") or protocol not in ("http", "https")
+            or not isinstance(path, str) or not re.fullmatch(r"/[a-zA-Z0-9_./~-]{0,1023}", path)
+            or "//" in path or any(part in (".", "..") for part in path.split("/"))):
+        raise ValueError
+
+    result = {"status": "unverified", "wildcard": False}
+    listeners = {}
+    with suppress(OSError, ValueError, OverflowError):
+        listeners = web_listeners(port)
+        result["wildcard"] = any(listeners.values())
+        if pid and listeners:
+            # With SO_REUSEPORT there may be several distinct applications.
+            owner = web_owner(pid, next(iter(listeners))) if len(listeners) == 1 else None
+            if owner is None:
+                return dict(result, status="wrong-owner")
+            result.update(status="verified", pid=owner)
+
+    deadline = time.monotonic() + 2
+    try:
+        for verb in ("HEAD", "GET"):
+            with ExitStack() as stack:
+                stream = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+                stream.settimeout(0.5)
+                try:
+                    stream.connect(("127.0.0.1", port))
+                except OSError:
+                    return {"status": "offline", "wildcard": result["wildcard"]}
+                # Do not send a request if the listener changed during connect.
+                if listeners and web_listeners(port) != listeners:
+                    return {"status": "not-ready", "wildcard": result["wildcard"]}
+                if readiness == "tcp":
+                    return result
+                if protocol == "https":
+                    import ssl
+                    context = ssl.create_default_context()
+                    stream = stack.enter_context(context.wrap_socket(stream, server_hostname="127.0.0.1"))
+                request = (f"{verb} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                           "Connection: close\r\n\r\n")
+                # Read bounded headers only. Never follow redirects or consume
+                # a continuous response body, even on the GET fallback.
+                response = HTTPHealthResponse(stream, deadline)
+                response.remaining()
+                stream.sendall(request.encode("ascii"))
+                first = response.until(b"\r\n\r\n", 8192).split(b"\r\n", 1)[0]
+                match = re.fullmatch(rb"HTTP/1\.[01] ([1-5][0-9]{2})(?: [\x20-\x7e]*)?", first)
+                if not match:
+                    break
+                status = int(match[1])
+                if verb == "HEAD" and status in (405, 501):
+                    continue
+                result["httpStatus"] = status
+                if 200 <= status < 400 or status == 401:
+                    return result
+                break
+    except (OSError, ValueError, OverflowError, ImportError):
+        pass
+    return dict(result, status="not-ready")
+
+
 def http_probe(health, deadline):
     response = None
     try:
@@ -7480,7 +7634,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            result = {"protocolVersion": 1, "runnerVersion": "0.2.41", "capabilities": METHODS}
+            result = {"protocolVersion": 1, "runnerVersion": "0.2.42", "capabilities": METHODS}
             if BUNDLE is not None:
                 # Bind separate SSH workers to this boot, root filesystem and login.
                 # Older or restricted targets can still use the main connection.
@@ -7589,6 +7743,15 @@ class Session:
                 return packet(rid, code=-32602, message="Invalid Python environment parameters.")
             except PythonEnvironmentError as error:
                 return packet(rid, code=error.code, message=str(error))
+        if method in (WEB_PROBE, DEVICE_HEADLESS):
+            if self.transfer is not None or self.job is not None or self.frame is not None:
+                return packet(rid, code=-32015, message="Another operation is active.")
+            try:
+                if method == DEVICE_HEADLESS and params != {}:
+                    raise ValueError
+                return packet(rid, result=web_probe(params) if method == WEB_PROBE else inspect_headless())
+            except ValueError:
+                return packet(rid, code=-32602, message="Invalid Web or headless probe parameters.")
         if method == DEVICE_SAMPLE:
             if request.get("params") != {}:
                 return packet(rid, code=-32602, message="Device sampling takes no parameters.")

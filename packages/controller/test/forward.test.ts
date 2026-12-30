@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { expect, it, vi, beforeEach } from "vitest";
-import { PortForwards } from "../src/forward.ts";
+import { LocalPortBusy, PortForwards } from "../src/forward.ts";
 
 const { listen, spawn } = vi.hoisted(() => ({ listen: vi.fn(), spawn: vi.fn() }));
 vi.mock("node:net", async (original) => ({
@@ -149,4 +149,43 @@ it("cancels a pending bind when SSH disconnects", async () => {
   await manager.close();
   await expect(start).rejects.toThrow(/canceled/);
   expect(manager.ports).toEqual([]);
+});
+
+it("reserves simultaneous ports, skipping pinned preferences and in-flight or occupied listeners", async () => {
+  const manager = new PortForwards(profile);
+  const excluded = new Set([15001, 15003]);
+  const occupied = new Server();
+  occupied.listen.mockImplementationOnce(() => {
+    queueMicrotask(() => occupied.emit("error", { code: "EADDRINUSE" }));
+  });
+  listen.mockReturnValueOnce(occupied);
+  const first = manager.startAvailable(5000, excluded);
+  const second = manager.startAvailable(5001, excluded);
+  expect((await second).localPort).toBe(15002);
+  expect((await first).localPort).toBe(15004);
+  expect(occupied.listen).toHaveBeenCalledWith(
+    expect.objectContaining({ port: 15000, exclusive: true }),
+    expect.any(Function),
+  );
+  expect(manager.ports).toHaveLength(2);
+  await expect(manager.start(15002, 5002)).rejects.toBeInstanceOf(LocalPortBusy);
+  await manager.close();
+});
+
+it("never retries permission or capacity failures and respects the allocation range", async () => {
+  const manager = new PortForwards(profile);
+  const denied = new Server();
+  denied.listen.mockImplementationOnce(() => {
+    queueMicrotask(() => denied.emit("error", { code: "EACCES" }));
+  });
+  listen.mockReturnValueOnce(denied);
+  await expect(manager.startAvailable(9000)).rejects.toThrow(/unavailable/);
+  expect(listen).toHaveBeenCalledTimes(1);
+  expect(manager.ports).toEqual([]);
+  const reserved = new Set(Array.from({ length: 4999 }, (_, i) => 15000 + i));
+  expect((await manager.startAvailable(9000, reserved)).localPort).toBe(19999);
+  await expect(manager.startAvailable(9001, reserved)).rejects.toBeInstanceOf(LocalPortBusy);
+  for (let i = 0; i < 7; i++) await manager.start(21000 + i, 9000);
+  await expect(manager.startAvailable(9002)).rejects.toThrow(/Stop/);
+  await manager.close();
 });

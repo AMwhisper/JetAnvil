@@ -1507,6 +1507,19 @@ const listing: RemoteFilesView = {
   ],
 };
 
+it("keeps web apps in the inspected session and headless checks in the device section", () => {
+  const patch = { rows: [{ ...first, webApps: [] }, second], headless: {} };
+  const project = render(patch);
+  expect(project).toContain("Add Web Application…");
+  expect(project).not.toContain("Check headless environment");
+  const device = render(patch, { deviceSection: "headless" });
+  expect(device).toContain('id="device-headless"');
+  expect(device).toContain("Check headless environment");
+  expect(device).not.toContain("Add Web Application…");
+  expect(render(patch, { deviceSection: "logs" })).not.toContain("Add Web Application…");
+  expect(render(patch, { ssh: { connected: false } })).not.toContain("Add Web Application…");
+});
+
 it("targets the active member's file controls or the shared host ports from the sidebar", () => {
   const tools = { forwarding: { ports: [] } };
   for (const deviceSection of ["files", "ports"] as const) {
