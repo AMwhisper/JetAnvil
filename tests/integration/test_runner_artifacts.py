@@ -26,9 +26,9 @@ PACKAGE = {"application": APP, "engine": b"TensorRT FP16"}
 
 
 @contextmanager
-def session(home, bundle=BUNDLE):
+def session(home, bundle=BUNDLE, wrap=()):
     """Keep one runner process alive so the session token comes from the runner."""
-    with subprocess.Popen(["/usr/bin/python3", "-I", "-B", "-S", "-u", "-c", BOOTSTRAP],
+    with subprocess.Popen([*wrap, "/usr/bin/python3", "-I", "-B", "-S", "-u", "-c", BOOTSTRAP],
                           cwd=home, env={"HOME": str(home), "PATH": ""}, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
         process.stdin.write(json.dumps(bundle).encode() + b"\n")
@@ -49,6 +49,7 @@ def session(home, bundle=BUNDLE):
                 assert "result" in response, response
                 return response["result"]
 
+        call.pid = process.pid
         try:
             call(*INIT)
             yield call

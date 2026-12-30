@@ -1636,6 +1636,11 @@ def remote_kind(info):
     return None
 
 
+def same_mount(parent, child):
+    """An overlay root can report one st_dev for its directories and another for regular files."""
+    return os.fstat(parent).st_dev == os.fstat(child).st_dev or mount_id(parent) == mount_id(child)
+
+
 def remote_slot(parent, name):
     try:
         os.stat(name, dir_fd=parent, follow_symlinks=False)
@@ -1666,8 +1671,7 @@ def remote_walk(stack, parent, components, *, create=False):
                 raise ProjectBusy
             return parent, index
         stack.callback(os.close, child)
-        info = os.fstat(child)
-        if remote_kind(info) != "directory" or info.st_dev != os.fstat(parent).st_dev:
+        if remote_kind(os.fstat(child)) != "directory" or not same_mount(parent, child):
             raise ValueError
         parent = child
     return parent, len(components)
@@ -1727,7 +1731,7 @@ class RemoteFiles:
             if missing:
                 raise ValueError
             info = os.stat(self.name, dir_fd=self.parent, follow_symlinks=False)
-            if remote_kind(info) != "file" or info.st_dev != os.fstat(self.parent).st_dev:
+            if remote_kind(info) != "file":
                 raise ValueError
             if self.current:
                 item = next((f for f in saved["files"] if f["path"] == path), None)
@@ -1739,11 +1743,20 @@ class RemoteFiles:
             self.size = info.st_size
             if project_identity(os.fstat(fd)) != project_identity(info):
                 raise ProjectBusy
+            if not same_mount(self.parent, fd):
+                raise ValueError
         self.identity = project_identity(os.fstat(self.stream.fileno()))
         return {**self.target, "token": self.token, "size": self.size}
 
     def base(self):
         return self.source if self.current else self.root
+
+    def mounted_here(self, name):
+        """Compare a directory entry without opening a file, device or FIFO for reading."""
+        with ExitStack() as stack:
+            child = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=self.parent)
+            stack.callback(os.close, child)
+            return same_mount(self.parent, child)
 
     def listing(self, files):
         path = self.target["path"]
@@ -1765,10 +1778,10 @@ class RemoteFiles:
                 try:
                     remote_parts(prefix + entry.name)
                     info = entry.stat(follow_symlinks=False)
+                    kind = remote_kind(info)
+                    if kind is None or (info.st_dev != parent.st_dev and not self.mounted_here(entry.name)):
+                        continue
                 except (ValueError, FileNotFoundError):
-                    continue
-                kind = remote_kind(info)
-                if kind is None or info.st_dev != parent.st_dev:
                     continue
                 if self.current:
                     item = expected.get(entry.name)
@@ -7634,7 +7647,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            result = {"protocolVersion": 1, "runnerVersion": "0.2.42", "capabilities": METHODS}
+            result = {"protocolVersion": 1, "runnerVersion": "0.2.44", "capabilities": METHODS}
             if BUNDLE is not None:
                 # Bind separate SSH workers to this boot, root filesystem and login.
                 # Older or restricted targets can still use the main connection.

@@ -12,7 +12,7 @@ JetAnvil 0.2.18 可以把一组经过选择和校验的文件发布到一台 SSH
 2. 选择 `dashboard`，在 **Device** 中点 **Connect via SSH**。填入已验证的 OpenSSH 主机别名或 `[user@]host[:port]`。需使用密钥或 SSH agent，主机密钥应已核验。目标 Linux 主机需提供 `/usr/bin/python3` 3.10+，本地和远程均需可访问 `/proc/self/fd`，目标文件系统应支持文件锁、私有权限、符号链接和原子重命名。参见 [SSH 连接说明](ssh.md)。
 3. 核对工程、环境、SSH 主机和 **Release path**。右键点击 **Projects** 中的活动工程，选择 **Release Settings → Set Project Deployment Directory** 临时修改根目录，或保留本页的默认值。清空输入并确认即可恢复 YAML 配置。覆盖值仅在本次扩展会话内按工程 UUID 与环境保存，不修改仓库。连接其他主机前请重新核对该值。
 4. 保存编辑后点 **Projects → Preview Changes**，在 **Output → JetAnvil** 查看摘要。需要完整清单时打开 **Release Review**，核对 **To upload**、**To reuse** 和 **Omit from next release**，展开文件可查看 SHA-256。预览发送目标和清单元数据，不发送文件内容，也不会创建目标目录。界面中的本地 **File preview** 最多显示各 200 项，部署计划单独读取完整清单。
-5. 点 **Deploy Files** 并在 VS Code 的确认列表中复核实际主机、目录和数量。选 **Cancel** 可放弃，选 **Deploy Files** 才写入。上传期间可取消。收到 **Files deployed** 后再次预览，应显示 **Up to date**。在命令面板也可以执行 **JetAnvil: Preview Project Deployment** 和 **JetAnvil: Deploy Project Files**。
+5. 点 **Deploy Files** 并在 VS Code 的确认列表中复核实际主机、目录和数量。选 **Cancel** 可放弃，选 **Deploy Files** 才写入。上传期间可取消。收到 **Files deployed** 后再次预览，应显示 **Up to date**。在命令面板也可以执行 **JetAnvil: Preview Changes** 和 **JetAnvil: Deploy Files**。
 6. 保持当前 SSH 连接，切换到 `metrics`。使用另一个专属目录重复上述操作。重新选中 `dashboard` 后需要重新预览。两个工程各自选择何时发布，接口关联不触发联动发布。
 
 ## 工程短路径

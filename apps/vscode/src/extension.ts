@@ -336,7 +336,9 @@ class Workspace {
               "showLogs",
               "device",
               "plan",
+              "taskPlan",
               "configuration",
+              "configurationSources",
               "dependencies",
               "openYaml",
             ].includes(id)
@@ -538,6 +540,9 @@ class Workspace {
     register("refresh", () => this.refresh());
     for (const tab of ["plan", "configuration", "dependencies", "device"] as const)
       register(tab, () => this.show(tab));
+    // Project v1 names for the same two tabs.
+    register("taskPlan", () => this.show("plan"));
+    register("configurationSources", () => this.show("configuration"));
     register("preview", (arg) => this.preview(isTask(arg) ? [arg] : isSelection(arg) ? [...arg] : undefined));
     for (const task of taskNames) register(task, () => this.preview([task]));
   }
@@ -3936,7 +3941,9 @@ class Workspace {
           signal.throwIfAborted();
           // An added, binary or oversized file can still be reviewed by its manifest.
           void window.showWarningMessage(
-            "JetAnvil · Compare requires a UTF-8 text file in both versions. " + message(error),
+            "JetAnvil · Could not compare. " +
+              message(error) +
+              " Both versions must be UTF-8 text up to 256 KiB.",
           );
         }
       },

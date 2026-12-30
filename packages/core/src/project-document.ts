@@ -196,9 +196,12 @@ function assess(config: ProjectV2, name: string, layer: Layer, report: Fail): Ex
   const model = inference?.model ? models?.[inference.model] : undefined;
   if (inference?.model && !model) fail("/inference/model", "Unknown model " + inference.model);
   if (inference?.engine === "build" && !model) fail("/inference/model", "Choose a model to build an engine");
+  const planned = !!inference || Object.values(capabilities ?? {}).some((items) => items.length);
   const pending: string[] = [];
   if (!target?.hardware || !target.jetpack || !target.l4t) pending.push("Target required");
-  if (target?.architecture === "amd64" || container) pending.push("Unsupported execution target");
+  // Registry packages are for arm64 Jetson devices. Ordinary projects also deploy to x86 SSH hosts.
+  if ((planned && target?.architecture === "amd64") || container)
+    pending.push("Unsupported execution target");
   if (
     inference &&
     (!inference.engine ||
@@ -207,8 +210,7 @@ function assess(config: ProjectV2, name: string, layer: Layer, report: Fail): Ex
         ((model?.format && model.format !== "onnx") || !model?.path?.toLowerCase().endsWith(".onnx"))))
   )
     pending.push("Unsupported inference configuration");
-  const needs = Object.values(capabilities ?? {}).some((items) => items.length);
-  if (!inference && !needs) pending.push("No registry capabilities");
+  if (!planned) pending.push("No registry capabilities");
   let resolverInput: ProjectEnvironment | undefined;
   if (!pending.length) {
     // Project only the subset understood by the established capability planner.

@@ -14,7 +14,7 @@
 | `modern` | 7.2、7.2.1、7.2.2 | 样例不满足 Ubuntu 24.04 和 CUDA 13 要求 |
 | `conflict` | 无 | `runtime` 要求 CUDA ≥ 12.6，`board` 要求 CUDA < 12.6 |
 
-用 **JetAnvil: Switch Workspace Profile** 切换。**Check workspace host** 读取当前扩展宿主机。在 VS Code Remote SSH 中，宿主机是运行扩展的远端机器。连接部署 SSH 后只提供 **Check SSH device**。连接或配置改变后需重新检查。示例和本机检查都不能批准 SSH 写入。
+用 **JetAnvil: Switch Profile…** 切换。**Check workspace host** 读取当前扩展宿主机。在 VS Code Remote SSH 中，宿主机是运行扩展的远端机器。连接部署 SSH 后只提供 **Check SSH device**。连接或配置改变后需重新检查。示例和本机检查都不能批准 SSH 写入。
 
 ## 配置工程
 

@@ -3,7 +3,7 @@ import type * as vscode from "vscode";
 import { expect, it, vi } from "vitest";
 import { lifecycleGraph, parseProject, planLifecycle } from "@jetanvil/core";
 import { scenarioLabels, type FoundationView, type ViewState } from "../src/protocol.ts";
-import type { SidebarNode } from "../src/sidebar.ts";
+import { shortcut, type SidebarNode } from "../src/sidebar.ts";
 import type { SessionSnapshot } from "../src/processes.ts";
 import { NativeViews, pickEnvironment } from "../src/views.ts";
 
@@ -354,13 +354,22 @@ it("keeps host actions and resources separate from the verified project shell", 
   const device = rows("target")[0]!;
   expect(device.label).toBe("super-test");
   expect(device.description).toContain("Logical target · jetson-orin");
-  expect(menu("target", device)).toEqual(["remoteTerminal"]);
+  expect(menu("target", device, false)).toContain("remoteTerminal");
   expect(menu("project", projects()[0]!, false)).toContain("processShell");
-  const resources = nodes("target", nodes("target")[0]);
+  const [terminal, ...resources] = nodes("target", nodes("target")[0]);
+  const [login, ...others] = rows("target", nodes("target")[0]);
   expect(resources.map((n) => n.section)).toEqual(expect.arrayContaining(["monitor", "manager", "service"]));
-  expect(
-    rows("target", nodes("target")[0]).every((r) => r.command?.command === "jetanvil.openResource"),
-  ).toBe(true);
+  expect(others.every((r) => r.command?.command === "jetanvil.openResource")).toBe(true);
+  // Inline icons stay hidden until the pointer reaches the row. The login is a labeled row of its own.
+  expect(menu("target", device)).toEqual([]);
+  expect(login).toMatchObject({ label: "Open Remote Terminal", description: "SSH login" });
+  expect(login!.tooltip).toContain("super-test");
+  expect(login!.command).toMatchObject({ command: "jetanvil.remoteTerminal", arguments: [terminal] });
+  expect(menu("target", login!, false)).toEqual([]);
+  // It needs a connection only, before any project has been inspected on the device.
+  views.update({ ...current, foundation: { ...f, explorer: undefined, delivery: undefined } });
+  expect(rows("target", nodes("target")[0]).map((r) => r.label)).toEqual(["Open Remote Terminal"]);
+  views.update(current);
   // VS Code would keep a known row collapsed after connecting, which hides every resource.
   expect(device.collapsibleState).toBe(2);
   const connected = device.id;
@@ -507,6 +516,11 @@ it("limits editor actions to one mapped source and hides them while the target i
     "jetanvil.plan",
   ]);
   expect(items.filter((item) => item.group.startsWith("navigation"))).toHaveLength(1);
+  // The Python extension and Code Runner add plain triangles here, and those run the file on the workstation.
+  const { icon } = manifest.contributes.commands.find(
+    (c: { command: string }) => c.command === "jetanvil.processStart",
+  );
+  expect(icon).toBe("$(vm-running)");
   for (const { when } of items) {
     expect(when).toContain("isWorkspaceTrusted");
     expect(when).toContain("resourcePath in jetanvil.runEntry");
@@ -535,6 +549,41 @@ it("limits editor actions to one mapped source and hides them while the target i
   views.setEntry(entry);
   views.update(undefined);
   expect(mapped()).toEqual([]);
+});
+
+it("shows one name and icon for an action in menus, tooltips, the status bar and the palette", () => {
+  type Command = { command: string; title: string; icon?: string; shortTitle?: string };
+  const commands = new Map<string, Command>(
+    manifest.contributes.commands.map((c: Command) => [c.command, c] as const),
+  );
+  // VS Code ignores shortTitle in tree menus and tooltips, so a second name would only show up there.
+  expect([...commands.values()].filter((c) => c.shortTitle)).toEqual([]);
+  for (const action of [
+    "projectBuild",
+    "projectPreview",
+    "projectDeploy",
+    "updateProjectLink",
+    "processStart",
+    "nativeDebug",
+    "installDebugpy",
+    "viewService",
+    "sshConnect",
+  ] as const) {
+    const { text, title, command } = shortcut(action);
+    const declared = commands.get(command)!;
+    expect(title).toBe(declared.title);
+    expect(text).toBe(declared.icon + " " + declared.title);
+  }
+  // Inline actions without an icon would be an empty gap.
+  const inline: Menu[] = manifest.contributes.menus["view/item/context"];
+  for (const { command } of inline.filter((item) => item.group.startsWith("inline")))
+    expect(commands.get(command!)?.icon, command).toMatch(/^\$\([a-z-]+\)$/);
+  // Each Project version sees only its own name for the two shared tabs.
+  const palette: Menu[] = manifest.contributes.menus.commandPalette;
+  const when = (id: string) => palette.find((item) => item.command === "jetanvil." + id)?.when;
+  expect(commands.get("jetanvil.plan")?.title).toBe("Open Release Review");
+  expect([when("plan"), when("configuration")]).toEqual(["!jetanvil.legacy", "!jetanvil.legacy"]);
+  expect([when("taskPlan"), when("configurationSources")]).toEqual(["jetanvil.legacy", "jetanvil.legacy"]);
 });
 
 it("rejects forged and obsolete tree elements even after a same-revision refresh", () => {

@@ -24,7 +24,7 @@ export async function pickProfile(view: FoundationView) {
       label,
       description: label === view.profile ? "Current" : undefined,
     })),
-    { title: "JetAnvil · Switch Workspace Profile", placeHolder: "Choose a profile to review" },
+    { title: "JetAnvil · Switch Profile", placeHolder: "Choose a profile to review" },
   );
   return choice?.label;
 }

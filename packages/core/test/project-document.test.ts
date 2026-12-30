@@ -13,6 +13,15 @@ it("allows import without a target, keeps identity across renames and scopes it 
   );
   expect(environmentKey(project, "a")).not.toEqual(environmentKey(project, "b"));
 });
+it("limits the execution target to Registry plans and unsupported containers", () => {
+  const pending = (extra: object) => doc(extra).environments.get("default")!.pending;
+  const x86 = { target: { architecture: "amd64" } };
+  expect(pending(x86)).toEqual(["Target required", "No registry capabilities"]);
+  expect(pending({ ...x86, capabilities: { run: ["cuda.runtime"] } })).toContain(
+    "Unsupported execution target",
+  );
+  expect(pending({ deployment: { mode: "container" } })).toContain("Unsupported execution target");
+});
 it("expands forward references and deep maps, replaces arrays and preserves false", () => {
   const p = doc({
     defaultEnvironment: "a",

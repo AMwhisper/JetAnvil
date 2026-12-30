@@ -54,7 +54,7 @@ project:
   name: cuda-tool
 ```
 
-这份配置可以导入。没有完整的 `target` 时显示 `Target required`，缺少 Registry 根需求时显示 `No registry capabilities`。可参考[完整 CUDA 示例](../../examples/cuda-tool-v2/jetanvil.yaml)补齐平台和运行能力，无需模型。
+这份配置可以导入。没有声明 Registry 能力不影响部署和运行，此时 Core 在环境的 `pending` 中记录 `No registry capabilities`，`target` 不完整时再记录 `Target required`。从 0.2.44 起，VS Code 把两者合并为 **Release Review → Dependencies** 中的一行说明。工程声明了 `capabilities` 或 `inference`，却没有完整的 `target` 时，仍以 **Needs review** 提示。可参考[完整 CUDA 示例](../../examples/cuda-tool-v2/jetanvil.yaml)补齐平台和运行能力，无需模型。
 
 | 字段 | 规则 |
 | --- | --- |
@@ -200,7 +200,7 @@ npm run --silent inspect -- --workspace examples/workspace/jetanvil.workspace.ya
 安装 [JetAnvil 0.2.17 或更高版本](../../apps/vscode/README.md) 后，在受信任的 Ubuntu 工作区打开命令面板。以下操作都在当前窗口完成。
 
 1. 执行 **JetAnvil: Open JetAnvil Workspace**。扩展会在已打开的根目录和 VS Code 工作区文件旁查找同名清单。找不到时，选择 `examples/workspace/jetanvil.workspace.yaml`。
-2. 用 **JetAnvil: Switch Workspace Profile** 切换环境组合，用 **JetAnvil: Switch Workspace Project** 或左侧工程列表切换成员。有 Profile 时按其指定的环境检查。无 Profile 时可逐个切换环境，当前会话按工程 UUID 保留选择，并对所有成员重新分析。
+2. 用 **JetAnvil: Switch Profile…** 切换环境组合，用 **JetAnvil: Switch Workspace Project** 或左侧工程列表切换成员。有 Profile 时按其指定的环境检查。无 Profile 时可逐个切换环境，当前会话按工程 UUID 保留选择，并对所有成员重新分析。
 3. 查看 **Interface bindings**、**Workspace dependencies** 和 **Isolation plan**。发布示例开启了冻结锁检查，锁文件缺失会显示 **Needs review**。**File preview** 列出选中和排除原因，两类各显示前 200 项，搜索只作用于已显示的路径。修改源码或本地设置后用 **Refresh preview** 更新。
 4. 导入自己的目录时执行 **JetAnvil: Import Existing Projects**。先在 **Output → JetAnvil** 查阅证据和警告，再在只读编辑器审阅配置。点击 **Create File** 只创建当前确认的文件。多选时，最后单独选定工作区配置目录并审阅。中途取消会保留之前已确认创建的文件。已有 v1 文件只展示升级草案。
 

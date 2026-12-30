@@ -3,7 +3,7 @@
   "license": "MIT",
   "displayName": "JetAnvil",
   "description": "Edit local sources, build, deploy and debug Python and C++ on Jetson over SSH. Manage services, health and rollback in Compare Projects.",
-  "version": "0.2.43",
+  "version": "0.2.44",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -115,9 +115,20 @@
       {
         "category": "JetAnvil",
         "command": "jetanvil.plan",
-        "title": "Open Release Review or Task Plan",
-        "icon": "$(open-preview)",
-        "shortTitle": "Release Review"
+        "title": "Open Release Review",
+        "icon": "$(open-preview)"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.taskPlan",
+        "title": "Open Task Plan",
+        "icon": "$(open-preview)"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.configurationSources",
+        "title": "Inspect Configuration Sources",
+        "icon": "$(references)"
       },
       {
         "category": "JetAnvil",
@@ -135,9 +146,8 @@
       {
         "category": "JetAnvil",
         "command": "jetanvil.configuration",
-        "title": "Inspect Configuration Sources",
-        "icon": "$(references)",
-        "shortTitle": "File Selection"
+        "title": "File Selection",
+        "icon": "$(references)"
       },
       {
         "category": "JetAnvil",
@@ -434,10 +444,9 @@
       {
         "category": "JetAnvil",
         "command": "jetanvil.switchProfile",
-        "title": "Switch Workspace Profile",
+        "title": "Switch Profile…",
         "icon": "$(layers)",
-        "enablement": "!jetanvil.busy && isWorkspaceTrusted",
-        "shortTitle": "Switch Profile…"
+        "enablement": "!jetanvil.busy && isWorkspaceTrusted"
       },
       {
         "category": "JetAnvil",
@@ -512,32 +521,29 @@
       {
         "category": "JetAnvil",
         "command": "jetanvil.projectBuild",
-        "title": "Build Project",
+        "title": "Build",
         "icon": "$(tools)",
-        "enablement": "!jetanvil.busy && !jetanvil.probing && isWorkspaceTrusted && jetanvil.canBuildProject",
-        "shortTitle": "Build"
+        "enablement": "!jetanvil.busy && !jetanvil.probing && isWorkspaceTrusted && jetanvil.canBuildProject"
       },
       {
         "category": "JetAnvil",
         "command": "jetanvil.projectPreview",
-        "title": "Preview Project Deployment",
+        "title": "Preview Changes",
         "icon": "$(diff)",
-        "enablement": "!jetanvil.busy && isWorkspaceTrusted && jetanvil.projectV2 && jetanvil.sshConnected",
-        "shortTitle": "Preview Changes"
+        "enablement": "!jetanvil.busy && isWorkspaceTrusted && jetanvil.projectV2 && jetanvil.sshConnected"
       },
       {
         "category": "JetAnvil",
         "command": "jetanvil.projectDeploy",
-        "title": "Deploy Project Files",
+        "title": "Deploy Files",
         "icon": "$(cloud-upload)",
-        "enablement": "!jetanvil.busy && isWorkspaceTrusted && jetanvil.projectV2 && jetanvil.projectReady",
-        "shortTitle": "Deploy Files"
+        "enablement": "!jetanvil.busy && isWorkspaceTrusted && jetanvil.projectV2 && jetanvil.projectReady"
       },
       {
         "category": "JetAnvil",
         "command": "jetanvil.processStart",
         "title": "Run Project",
-        "icon": "$(play)",
+        "icon": "$(vm-running)",
         "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.projectV2"
       },
       {
@@ -549,25 +555,23 @@
       {
         "category": "JetAnvil",
         "command": "jetanvil.installDebugpy",
-        "title": "Install Remote debugpy",
-        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2",
-        "shortTitle": "Install debugpy"
+        "title": "Install debugpy",
+        "icon": "$(cloud-download)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
       },
       {
         "category": "JetAnvil",
         "command": "jetanvil.nativeDebug",
-        "title": "Debug Project in VS Code",
+        "title": "Debug in VS Code",
         "icon": "$(debug-alt)",
-        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.projectV2",
-        "shortTitle": "Debug in VS Code"
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.projectV2"
       },
       {
         "category": "JetAnvil",
         "command": "jetanvil.processDebug",
-        "title": "Debug Project with Python pdb",
+        "title": "Debug with pdb",
         "icon": "$(debug-alt)",
-        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2",
-        "shortTitle": "Debug with pdb"
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
       },
       {
         "category": "JetAnvil",
@@ -579,10 +583,9 @@
       {
         "category": "JetAnvil",
         "command": "jetanvil.processRestart",
-        "title": "Restart Project",
+        "title": "Restart…",
         "icon": "$(debug-restart)",
-        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2",
-        "shortTitle": "Restart…"
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
       },
       {
         "category": "JetAnvil",
@@ -842,7 +845,7 @@
       ],
       "view/title": [
         {
-          "command": "jetanvil.plan",
+          "command": "jetanvil.taskPlan",
           "when": "view == jetanvil.tasks && !jetanvil.projectV2",
           "group": "navigation@2"
         },
@@ -1256,11 +1259,6 @@
         {
           "command": "jetanvil.remoteTerminal",
           "when": "view == jetanvil.target && viewItem =~ /:connected:/",
-          "group": "inline@1"
-        },
-        {
-          "command": "jetanvil.remoteTerminal",
-          "when": "view == jetanvil.target && viewItem =~ /:connected:/",
           "group": "1_device@1"
         },
         {
@@ -1320,6 +1318,10 @@
         }
       ],
       "commandPalette": [
+        { "command": "jetanvil.plan", "when": "!jetanvil.legacy" },
+        { "command": "jetanvil.configuration", "when": "!jetanvil.legacy" },
+        { "command": "jetanvil.taskPlan", "when": "jetanvil.legacy" },
+        { "command": "jetanvil.configurationSources", "when": "jetanvil.legacy" },
         { "command": "jetanvil.followSession", "when": "false" },
         { "command": "jetanvil.unfollowSession", "when": "false" },
         { "command": "jetanvil.selectSource", "when": "jetanvil.legacy" },

@@ -36,6 +36,11 @@ function Dependencies({ view }: { view: FoundationView }) {
             <li key={item}>{item}</li>
           ))}
         </ul>
+        {view.notes?.map((note) => (
+          <div className="scope" key={note}>
+            {note}
+          </div>
+        ))}
       </section>
       {view.bindings.length > 0 && (
         <section aria-labelledby="bindings-title">

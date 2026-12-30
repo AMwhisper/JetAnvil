@@ -113,7 +113,7 @@ export class DebugProtocol {
       return forward(launch(this.target, this.run));
     }
     if (!allowed.has(command) || !this.launched)
-      return reply(false, { message: "Use Debug Project in VS Code to launch a verified release." });
+      return reply(false, { message: "Use Debug in VS Code to launch a verified release." });
     if (record(args.source) || command === "setBreakpoints" || command === "breakpointLocations") {
       const source = record(args.source) ? args.source : {};
       const path = typeof source.path === "string" && this.toTarget.get(source.path);

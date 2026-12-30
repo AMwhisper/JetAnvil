@@ -4,6 +4,7 @@ import base64
 import os
 import re
 import stat
+import subprocess
 from hashlib import sha256
 
 import pytest
@@ -280,3 +281,63 @@ def test_direct_custom_directory_remains_isolated_by_project_identity(tmp_path):
         assert (tmp_path / project["directory"] / "shared/config.yaml").read_bytes() == b"enabled: true"
         call(LIST, {**target, "path": "", "projectId": TARGET["projectId"]}, -32013)
         assert not (tmp_path / TARGET["directory"]).exists()
+
+
+OVERLAY = """
+umask 077
+/usr/bin/mount -t tmpfs tmpfs "$1" && /usr/bin/mkdir "$1/upper" "$1/work" || exit
+/usr/bin/mount -t overlay -o "lowerdir=$2,upperdir=$1/upper,workdir=$1/work,xino=off" overlay "$HOME" || exit
+cd "$HOME" && shift 2 && exec "$@"
+"""
+
+
+@pytest.fixture
+def overlay(tmp_path):
+    """A home on an overlay root, where one mount has a st_dev for directories and another for files."""
+    home, lower, layers = folders = [tmp_path / name for name in ("home", "lower", "layers")]
+    for folder in folders:
+        folder.mkdir(mode=0o700)
+    wrap = ["/usr/bin/unshare", "--user", "--map-root-user", "--mount", "/bin/sh", "-c", OVERLAY, "sh",
+            str(layers), str(lower)]
+    check = "import os; open('probe', 'x').close(); print(os.stat('.').st_dev != os.stat('probe').st_dev)"
+    probe = subprocess.run([*wrap, "/usr/bin/python3", "-I", "-c", check], cwd=home, capture_output=True,
+                           env={"HOME": str(home), "PATH": ""}, text=True, timeout=10)
+    if probe.returncode:
+        pytest.skip("Overlay mounts need unprivileged user namespaces: " + probe.stderr.strip())
+    assert probe.stdout == "True\n"
+    return home, wrap
+
+
+def test_overlay_root_files_can_be_listed_read_and_uploaded(overlay):
+    home, wrap = overlay
+    with session(home, wrap=wrap) as call:
+        release = publish(call, {"src/app.py": PAYLOAD, "empty": b""})
+        current = item(release, root="current")
+        assert call(LIST, current)["entries"] == [{"name": "src", "kind": "directory", "size": 0},
+                                                  {"name": "empty", "kind": "file", "size": 0}]
+        assert call(LIST, {**current, "path": "src"})["entries"] == [
+            {"name": "app.py", "kind": "file", "size": len(PAYLOAD)}]
+        target = {**current, "path": "src/app.py"}
+        assert download(call, target, PAYLOAD) == receipt(target, PAYLOAD)
+        target = item(release, "data/example.bin")
+        assert call(COMMIT, stage(call, target, PAYLOAD)) == receipt(target, PAYLOAD)
+        assert download(call, target, PAYLOAD) == receipt(target, PAYLOAD)
+        data = item(release, "data")
+        example = {"name": "example.bin", "kind": "file", "size": len(PAYLOAD)}
+        assert call(LIST, data)["entries"] == [example]
+
+        # Another filesystem mounted over a file or a folder is still out of bounds.
+        for name, content in (("file", b"over"), ("folder/inside", b"")):
+            call(COMMIT, stage(call, item(release, "data/" + name), content))
+        outside = home.with_name("lower")
+        (outside / "secret").write_bytes(b"home")
+        (outside / "secret").chmod(0o600)
+        inside = home / TARGET["directory"] / "shared/data"
+        for source, name in ((outside / "secret", "file"), (outside, "folder")):
+            subprocess.run(["/usr/bin/nsenter", "--target", str(call.pid), "--user", "--preserve-credentials",
+                            "--mount", "/usr/bin/mount", "--bind", str(source), str(inside / name)],
+                           check=True, timeout=10)
+        assert call(LIST, data)["entries"] == [example]
+        call(BEGIN, {**item(release, "data/file"), "mode": "download"}, -32034)
+        call(LIST, item(release, "data/folder"), -32034)
+        call(BEGIN, {**item(release, "data/folder/secret"), "mode": "download"}, -32034)

@@ -127,6 +127,16 @@ it("distinguishes policy, dependency status, pending evidence and file selection
     expect(changes).toContain(text);
 });
 
+it("reserves the warning for real reviews and states planner facts quietly under Dependencies", () => {
+  const note = "No Registry capabilities declared.";
+  const ordinary = { ...view, pending: [], notes: [note] };
+  expect(render(ordinary)).not.toMatch(/Needs review|class="warnings"|Registry capabilities/);
+  const dependencies = render(ordinary, { tab: "dependencies" });
+  expect(dependencies).toContain('<div class="scope">' + note + "</div>");
+  expect(dependencies).not.toContain("Needs review");
+  expect(render(view)).toContain("Needs review");
+});
+
 it("keeps keyboard focus targets for Advanced within the project overview", () => {
   const files = render(view, { tab: "configuration" });
   expect(files).toContain('id="files-title" tabindex="-1">File preview');

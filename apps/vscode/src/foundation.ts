@@ -116,7 +116,14 @@ export async function foundationView(
   if (member && member.environment.name !== name) throw Error("The workspace environment has changed");
   const entry = member?.environment ?? project.environments.get(name)!;
   const { settings } = entry;
-  const pending = [...entry.pending, ...(catalog?.plan.issues.map((issue) => issue.message) ?? [])];
+  // Most projects never ask the Registry for capabilities. An incomplete target blocks nothing for them.
+  const unplanned = entry.pending.includes("No registry capabilities");
+  const pending = [
+    ...entry.pending.filter(
+      (reason) => !unplanned || !["No registry capabilities", "Target required"].includes(reason),
+    ),
+    ...(catalog?.plan.issues.map((issue) => issue.message) ?? []),
+  ];
   const policy = isolationPlan(settings);
   const members = catalog?.plan.members ?? [];
   const profiles = Object.entries(catalog?.config.profiles ?? {});
@@ -151,6 +158,9 @@ export async function foundationView(
     adapters: Object.keys(source.adapters ?? {}),
     bindings: catalog?.plan.bindings ?? [],
     pending,
+    notes: unplanned
+      ? ["No Registry capabilities declared. This project has no package plan to review."]
+      : [],
     dependencies: dependencyViews(dependencies, project, catalog),
     isolation: [
       policy.strategy,

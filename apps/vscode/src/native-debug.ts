@@ -22,9 +22,7 @@ export class NativeDebugger implements vscode.DebugAdapterDescriptorFactory {
         resolveDebugConfiguration: (_, config) => {
           if (vscode.workspace.isTrusted && config.request === "launch" && this.pending.has(config.ticket))
             return config;
-          void vscode.window.showWarningMessage(
-            "Start a verified JetAnvil release with Debug Project in VS Code.",
-          );
+          void vscode.window.showWarningMessage("Start a verified JetAnvil release with Debug in VS Code.");
           return null;
         },
       }),

@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | **JetAnvil: Compare Projects** | `jetanvil.deviceExplorer` | 对照多工程的状态、运行版本、部署版本和健康信息 |
 | **JetAnvil: Refresh Project Status** | `jetanvil.refreshDeviceExplorer` | 重新检查远端发布、环境与服务 |
-| **JetAnvil: Open Release Review or Task Plan** | `jetanvil.plan` | 审查活动目标的发布，v1 工程仍打开 Task Plan |
+| **JetAnvil: Open Release Review** | `jetanvil.plan` | 审查活动目标的发布。v1 工程对应的命令是 **Open Task Plan** |
 
 | 界面标记 | 操作对象 |
 | --- | --- |
@@ -27,7 +27,7 @@
 
 ## 编辑器入口与已部署版本
 
-打开活动工程的 Python 入口文件时，编辑器右上角显示 **Run Project**，**…** 菜单提供 **Debug in VS Code** 和发布审查。扩展按文件路径核对，只认当前活动工程和环境的 `runtime.entry`。切换目标后旧按钮立即失效，不会启动另一个工程。C++ 与 ROS 2 工程没有可靠的入口源码映射，请从 **Projects** 启动。
+打开活动工程的 Python 入口文件时，编辑器右上角显示 **Run Project**，图标是带三角的显示器，与 Python 扩展和 Code Runner 在本地运行的 ▷ 区分。**…** 菜单提供 **Debug in VS Code** 和发布审查。扩展按文件路径核对，只认当前活动工程和环境的 `runtime.entry`。切换目标后旧按钮立即失效，不会启动另一个工程。C++ 与 ROS 2 工程没有可靠的入口源码映射，请从 **Projects** 启动。
 
 若缺少连接、构建或预览，按钮只提示与 **Projects** 相同的下一步，由你决定是否继续。每一步保留各自的确认。
 
@@ -38,7 +38,7 @@
 从活动工程菜单打开 **Release Review**。即使在对照页检查了别的成员，审查仍针对 **Target**。核对 SSH 主机、工程、环境和部署目录。
 
 - **Changes** 显示构建位置与文件选择。执行 **Preview Changes** 后，核对 Git 状态、上传、复用和移出清单。展开 **To upload**，用 **Compare** 打开 VS Code 只读差异。左侧为当前部署，右侧为本次预览的本地内容。两侧须为同路径的 UTF-8 文本，单文件最多 256 KiB。新增、隐藏、二进制或超限文件可核对清单和 SHA-256。仅更换锁时，即使零上传也可能生成新版本。单独更新工程链接则用 **Update Project Link**。
-- **Dependencies** 汇总隔离策略、接口绑定和工作区依赖。进入活动目标的环境详情，核实 Python 包来源、锁和已安装版本。涉及整台设备的系统包需另行检查和确认。
+- **Dependencies** 汇总隔离策略、接口绑定和工作区依赖。普通工程没有声明 Registry 能力时，这里用一行说明代替页面顶部的 **Needs review**。进入活动目标的环境详情，核实 Python 包来源、锁和已安装版本。涉及整台设备的系统包需另行检查和确认。
 - **Releases** 对照设备当前发布与会话启动版本。进入活动目标的历史详情可查看完整 ID、稳定标记、回滚预览和差异。回滚只切换远端发布，保留本地文件、锁与已有进程。核验后如需运行新版本，请另行重启应用或重新打开 Shell。
 
 查看详情或差异不会批准远端写入。部署、依赖安装和回滚分别在 VS Code 中确认。切换目标、保存活动工程源码或重新连接 SSH 后，请重新执行 **Preview Changes**。关闭面板不会停止应用或后台服务。

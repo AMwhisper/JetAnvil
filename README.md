@@ -4,9 +4,9 @@
 
 **JetAnvil 是面向 NVIDIA Jetson 的开源远程开发平台。** 在 Ubuntu 工作站上，你可以在 VS Code 中检查设备依赖、构建工程、通过 SSH 增量发布多个工程，并用编辑器断点调试 Python 和 C++，或让 systemd 在后台运行它们。普通 Python 工程和预编译程序无需 AI 模型。
 
-**VS Code 扩展 0.2.43** · [新版侧栏与编辑器入口](#从侧栏操作工程) · [访问 Web 应用](#访问设备上的-web-应用) · [在 Jetson 上构建](#在-jetson-上构建两个工程) · [Git 状态与本机时间](#查看和回滚部署版本) · [卸载远端工程](#卸载远端工程)
+**VS Code 扩展 0.2.44** · [新版侧栏与编辑器入口](#从侧栏操作工程) · [访问 Web 应用](#访问设备上的-web-应用) · [在 Jetson 上构建](#在-jetson-上构建两个工程) · [Git 状态与本机时间](#查看和回滚部署版本) · [卸载远端工程](#卸载远端工程)
 
-**[开发路线](#开发路线)中的 12 个主里程碑已交付 9 个**。P2.33 通过 SSH 访问各工程已有的 Web 页面，可在 VS Code 或浏览器中查看视频和状态。0.2.43 将它与三视图侧栏、多工程对照和发布审查合并为同一套界面。
+**[开发路线](#开发路线)中的 12 个主里程碑已交付 9 个**。P2.33 通过 SSH 访问各工程已有的 Web 页面，可在 VS Code 或浏览器中查看视频和状态。0.2.43 将它与三视图侧栏、多工程对照和发布审查合并为同一套界面。0.2.44 根据真机试用统一了操作名称和图标，并修复根目录为 overlayfs 的设备上无法对照和浏览远端文件的问题。
 
 [离线安装](#在-vs-code-里离线试用) · [从侧栏操作工程](#从侧栏操作工程) · [SSH 登录与工程短路径](#ssh-登录与工程短路径) · [Orin Nano Super 真机推理](#在-orin-nano-super-上运行-yolov8n) · [运行测试](#运行测试) · [文档索引](#阅读顺序)
 
@@ -43,7 +43,7 @@
 
 新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
-| 目标 | 0.2.43 已支持 |
+| 目标 | 0.2.44 已支持 |
 | --- | --- |
 | 访问 Web 应用 | 按工程和环境管理页面，验证端口归属，记住本机端口，检查无显示器环境 |
 | 导入已有工程 | 静态检查源码和清单，预览 v2 配置，确认后创建新文件。已有 v1 文件保持原样 |
@@ -126,8 +126,8 @@ npm run demo -- --project examples/cuda-tool/jetanvil.yaml --why cuda-cudart-12-
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。已有 VSIX 时，使用 **Extensions → … → Install from VSIX…** 选择安装包，或使用下面的校验和安装命令。若从源码构建，先在仓库根目录用 Node.js 24 或 26 运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.43.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.43.vsix
+(cd dist && sha256sum -c jetanvil-0.2.44.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.44.vsix
 ```
 
 ### 从侧栏操作工程
@@ -140,7 +140,7 @@ code --install-extension ./dist/jetanvil-0.2.43.vsix
 
 保存改动后，在活动工程行按需 **Build**，再执行 **Preview Changes**。有差异时核对 **Deploy Files** 或 **Update Project Link**。核验通过后按入口类型选择 **Run Project** 或 **Debug in VS Code**。切换目标或重连后需重新预览。构建和传输日志在 **Output → JetAnvil**。
 
-打开活动工程的 Python 入口文件时，编辑器右上角会出现 **Run Project**，旁边的 **…** 菜单提供 **Debug in VS Code** 和发布审查。其他工程的文件和二进制工程不显示这些按钮，应用或后台服务运行期间也会隐藏。若还没有连接、构建或预览，点击后会提示下一步，每一步仍单独确认。
+打开活动工程的 Python 入口文件时，编辑器右上角会出现 **Run Project**，图标是带三角的显示器，程序在设备上运行。旁边的空心 ▷ 来自 Python 扩展或 Code Runner，只在工作站本地运行当前文件。**…** 菜单提供 **Debug in VS Code** 和发布审查。其他工程的文件和二进制工程不显示这些按钮，应用或后台服务运行期间也会隐藏。若还没有连接、构建或预览，点击后会提示下一步，每一步仍单独确认。
 
 想启动设备上已部署的版本，又不上传本地改动，可右键活动工程，选择 **More Run Options → Run Deployed Release**。扩展会先打开 **Releases** 显示版本，再请求确认。
 
@@ -150,7 +150,7 @@ code --install-extension ./dist/jetanvil-0.2.43.vsix
 
 ### SSH 登录与工程短路径
 
-1. **Device → Connect via SSH** 连接成功后，点 **Open Remote Terminal**。它从 SSH 账号的主目录打开登录 Shell，保留账号的启动文件、环境和提示符。无需先部署或预览。切换工程时可以继续使用同一终端，输入 `exit` 可结束登录。**Disconnect SSH** 会关闭该终端。
+1. **Device → Connect via SSH** 连接成功后，点主机名下方的 **Open Remote Terminal**。它从 SSH 账号的主目录打开登录 Shell，保留账号的启动文件、环境和提示符。无需先部署或预览。切换工程时可以继续使用同一终端，输入 `exit` 可结束登录。**Disconnect SSH** 会关闭该终端。
 2. 在 **Projects** 选择成员。Project v2 默认用本机工程的文件夹名创建软链接，例如 `~/JetAnvil/Autoaim_2026` 和 `~/JetAnvil/comm_node`。非默认环境会追加环境名，例如 `Autoaim_2026-model-check`。想改名时，在 **Release Settings → Set Project Link Name** 输入一个名称，清空即可恢复默认。设置按工程和环境保存在本地 VS Code 工作区。名称限 1–64 个 ASCII 字母、数字、点、下划线或连字符，首字符须为字母或数字。
 3. 选择 **Projects → Preview Changes**。首次发布或文件有变化时，确认 **Deploy Files**。旧工程已是 **Up to date** 但缺少链接、或只改了名字时，确认 **Update Project Link**。这一步保留版本号且不重传文件。预览本身不会写入。遇到名称冲突时请另选名称，JetAnvil 会保留已有文件、目录和其他链接。
 4. 在登录终端运行 `ls -l ~/JetAnvil`，用 `cd ~/JetAnvil/comm_node` 进入当前版本。链接指向该环境的 `current`。发布或回滚后，重新执行这条 `cd` 命令即可进入切换后的版本。已经在旧目录中的 Shell 和进程会留在原版本。请在本机编辑源码再部署，直接改动发布文件会影响摘要校验。
@@ -197,7 +197,7 @@ code --install-extension ./dist/jetanvil-0.2.43.vsix
 在受信任的 VS Code 窗口运行 **JetAnvil: Open JetAnvil Workspace**，选择 [JetPack 双工程示例](examples/jetpack/jetanvil.workspace.yaml)。打开 **Compare Projects → Device → JetPack compatibility**。
 
 1. 保持离线，选 `development`。**Release matrix** 显示两个工程共同匹配 JetPack 6.2.1 GA 和 L4T 36.4.4。点击 **Try Orin sample**，比较默认版本与模拟设备上的 CUDA 12.6、TensorRT 10.3。点击 **Check workspace host** 可对照当前工作站，amd64 与该目标不兼容。
-2. 用 **JetAnvil: Switch Workspace Profile** 切到 `portable` 查看六组候选。`legacy` 选择 6.0 GA，`modern` 选择 7.2 系列。`conflict` 中两个工程对 CUDA 的要求互斥，离线也能看到 **Incompatible**。
+2. 用 **JetAnvil: Switch Profile…** 切到 `portable` 查看六组候选。`legacy` 选择 6.0 GA，`modern` 选择 7.2 系列。`conflict` 中两个工程对 CUDA 的要求互斥，离线也能看到 **Incompatible**。
 3. 连接实际目标后点 **Check SSH device**。声明 Jetson 目标的工程会在发布和启动前复查 SSH 主机。版本不兼容或缺少必要证据时，先处理面板中标出的工程和依赖。模拟结果不能授权部署。
 
 [版本目录](docs/registry/compatibility.md)覆盖 17 个 JetPack 版本号，区分 6.0 DP 与 GA，也保留 5.1.5 的两种 L4T。默认组件版本来自 NVIDIA 发布资料。6.2.1 继续使用 DEB 快照。7.2.2 使用[独立文件清单](data/profiles/orin-nano-7.2.2.json)，只复用版本和 SHA-256 均匹配的已装文件。详见[配置、命令行检查与验收](docs/vscode/jetpack.md)。
@@ -375,7 +375,7 @@ JetAnvil 按工程 UUID 扫描所有托管环境。自定义目录依靠当前�
 
 1. 按工程名、别名或环境筛选。选中 `clock` 只会改变 **Inspecting**。查看 **State** 和 **Health**，对照会话使用的版本 **Running** 和设备当前部署 **Deployed**。发布或回滚后，已有进程仍使用启动时的版本。用 **JetAnvil: Refresh Project Status** 复查远端。
 2. 在 **Logs** 点 **Pin logs** 后选择 `counter`。**Pinned to** 仍指向 `clock`，**Session** 中的 **Show terminal** 和 **Stop** 则操作 `counter` 的对应会话。**Follow output** 仅适用于普通应用，确认后才显示后续输出，可能含终端回显。**Releases**、**Environment**、**Files** 和 **Service** 分别查看所选行的发布历史、环境、文件与服务。
-3. 要发布 `counter`，先确认它标有 **Target**。若未激活，选择 **Set Active Target**。从活动工程菜单打开 **Release Review**，也可执行 **JetAnvil: Open Release Review or Task Plan**。在 **Changes** 核对构建位置、部署目录、Git 和文件差异，从 **Dependencies** 和 **Releases** 可进入该目标的环境和历史详情。查看详情不会批准写入，部署、依赖安装和回滚各自确认。
+3. 要发布 `counter`，先确认它标有 **Target**。若未激活，选择 **Set Active Target**。从活动工程菜单打开 **Release Review**，也可执行 **JetAnvil: Open Release Review**。在 **Changes** 核对构建位置、部署目录、Git 和文件差异，从 **Dependencies** 和 **Releases** 可进入该目标的环境和历史详情。查看详情不会批准写入，部署、依赖安装和回滚各自确认。
 
 在 **Device** 中选择 **Disconnect SSH** 或改用其他工作区清单时，如果会结束交互会话、登录终端或端口转发，扩展会列出受影响的对象，默认选择 **Cancel**。重连后重新核对发布版本和 systemd 服务。启动交互式应用前需执行 **Projects → Preview Changes**。详见[多工程对照与发布审查指南](docs/vscode/explorer.md)。
 
@@ -383,7 +383,7 @@ JetAnvil 按工程 UUID 扫描所有托管环境。自定义目录依靠当前�
 
 执行 **JetAnvil: Import Existing Projects**，选择一个或多个工程根目录。逐一审阅候选配置，点击 **Create File** 才会创建新文件。已有 v1 配置只预览迁移结果。
 
-要查看多环境配置，执行 **JetAnvil: Open JetAnvil Workspace**，选择 [dashboard 和 metrics 工作区](examples/workspace/jetanvil.workspace.yaml)，或打开 [Multi-root 示例](examples/workspace/metrics-lab.code-workspace)。用 **Projects** 或 **JetAnvil: Switch Workspace Project** 切换成员，在 **Release Review** 检查 **File preview** 和 **Interface bindings**。从工作区行选择 **Switch Profile…** 或运行 **JetAnvil: Switch Workspace Profile**。核对环境变化并切换到 `release` 后，`dashboard` 将提示冻结模式缺少锁文件。示例工程仍有未求解的依赖，不能生成完整锁文件。
+要查看多环境配置，执行 **JetAnvil: Open JetAnvil Workspace**，选择 [dashboard 和 metrics 工作区](examples/workspace/jetanvil.workspace.yaml)，或打开 [Multi-root 示例](examples/workspace/metrics-lab.code-workspace)。用 **Projects** 或 **JetAnvil: Switch Workspace Project** 切换成员，在 **Release Review** 检查 **File preview** 和 **Interface bindings**。从工作区行选择 **Switch Profile…** 或运行 **JetAnvil: Switch Profile…**。核对环境变化并切换到 `release` 后，`dashboard` 将提示冻结模式缺少锁文件。示例工程仍有未求解的依赖，不能生成完整锁文件。
 
 ### 将两个工程发布到同一台 SSH 主机
 
@@ -391,7 +391,7 @@ JetAnvil 按工程 UUID 扫描所有托管环境。自定义目录依靠当前�
 
 1. 在 [dashboard 和 metrics 工作区](examples/workspace/jetanvil.workspace.yaml) 选择 `development` Profile 和 `dashboard`，点击 **Device → Connect via SSH**。核对 SSH 账号、主机和发布路径。
 2. 默认 `managed` 模式使用 `~/.jetanvil/projects/<工程 UUID>/<环境>`，可用 `deployment.directory` 指定其下的相对子目录。选择 **Release Settings → Set Project Deployment Directory** 或 **JetAnvil: Set Project Deployment Directory** 可在当前会话中为这个工程和环境临时指定专属目录。清空输入即可恢复 YAML 设置。
-3. 点击 **Projects → Preview Changes** 或执行 **JetAnvil: Preview Project Deployment**。在 **Output → JetAnvil** 查看差异。有变化时，点击 **Deploy Files** 或执行 **JetAnvil: Deploy Project Files**。Quick Pick 列出将上传的路径（**Upload**）、本次发布不再包含的路径（**Omit**）和复用数量。**Omit** 会保留旧版本中的文件。核对目标和清单后，只有选择 **Deploy Files** 才会发布。校验通过后在目标目录的 `current` 下访问文件。
+3. 点击 **Projects → Preview Changes** 或执行 **JetAnvil: Preview Changes**。在 **Output → JetAnvil** 查看差异。有变化时，点击 **Deploy Files** 或执行 **JetAnvil: Deploy Files**。Quick Pick 列出将上传的路径（**Upload**）、本次发布不再包含的路径（**Omit**）和复用数量。**Omit** 会保留旧版本中的文件。核对目标和清单后，只有选择 **Deploy Files** 才会发布。校验通过后在目标目录的 `current` 下访问文件。
 4. 保持连接，切换到 `metrics`，使用另一个专属目录，单独预览并确认。再次预览 `dashboard`，文件未变时应显示 **Up to date**。更新其中一个工程不会切换另一个工程的版本。
 
 要将自定义目录写入 v2 配置，可在单环境根节点或指定的环境下添加以下字段。`direct` 模式要求填写专属目录，可用相对于 SSH 用户主目录的路径或绝对路径。不同工程或环境请使用不同目录。
@@ -476,12 +476,13 @@ runtime:
 
 P2.25–P2.33 已交付，P2.34–P2.36 待开发。9/12 按主里程碑计数，增补版本不重复计算。P2.33 聚焦已有 Web 服务，内置远程桌面已移出路线。为普通 Python 和 C++ 工程提供图像与交互接口留待后续阶段。
 
-**为什么扩展已到 0.2.43，路线在 P2.33？** 版本号按交付顺序递增。[0.2.26](docs/vscode/orchestration.md) 和 [0.2.27](docs/vscode/diagnostics.md) 先交付了服务编排和应用健康检查。0.2.34 完成工作区编排，0.2.35–0.2.41 是在此基础上的增补。
+**为什么扩展已到 0.2.44，路线在 P2.33？** 版本号按交付顺序递增。[0.2.26](docs/vscode/orchestration.md) 和 [0.2.27](docs/vscode/diagnostics.md) 先交付了服务编排和应用健康检查。0.2.34 完成工作区编排，0.2.35–0.2.41 是在此基础上的增补。
 
 ### 已验证的范围
 
 | 环境与版本 | 已验证 | 仍需验证 |
 | --- | --- | --- |
+| [Orin Nano Super，0.2.44](docs/vscode/remote-files.md#0244-真机验证) | 根目录为 overlayfs 的同一台设备。在安装版窗口中验证了 **Compare**、发布文件的浏览与下载、`shared/` 上传与回读、回滚差异和设备登录终端，传输前后 SHA-256 一致。临时工程已卸载，设备原有部署未变 | 本轮没有启动工程程序，视频、调试和断线清理沿用 0.2.43 的结果 |
 | [Orin Nano Super，0.2.43](docs/vscode/web-apps.md#hardware-validation) | 新版界面与 Web 访问合并后的复测。同一台设备同时部署、运行四个独立的回放工程，首次部署、单文件更新、回滚、Run Deployed Release、断线清理和卸载均通过。两个 Python 工程同时停在断点，单步和停止互不影响。视频在 VS Code 中持续更新，85 帧摘要一致。设备原有的 10 个部署和系统包清单未变 | 完整应用、相机、串口、控制链路、设备上的 C++ 调试和远程断电重启 |
 | [Orin Nano Super，0.2.42](docs/vscode/web-apps.md) | Autoaim_2026 和 comm_node 回放副本各自通过 SSH 转发，两个入口均返回 HTTP 200。解码了三张不同的 640×426 视频帧，首轮 85 帧摘要一致。VS Code 与 Chrome 均打开回执页，停止后两个端口均可重新绑定 | 完整应用、相机、串口、控制链路和远程断电重启 |
 | [Orin Nano Super，0.2.41](#在-jetson-上构建两个工程) | Ubuntu 24.04 ARM64，安装 Jazzy，在设备构建 comm_node 的接口和 Autoaim_2026 回放子集的 wheel。独立虚拟环境分别使用 `packaging` 24.2 和 25.0，两个进程均通过本地消息序列化和 85 帧回放回执检查 | 完整业务依赖、ROS 2 节点通信、相机、串口与控制链路 |
@@ -517,6 +518,7 @@ P2.25–P2.33 已交付，P2.34–P2.36 待开发。9/12 按主里程碑计数�
 | P2.32.3 | Jetson 双工程真机验收 | 记住 Python 包来源，管理 Jazzy 安装，在设备上构建并验证双工程回放 | 0.2.41 |
 | P2.33 | Web Application Access | 已有 Web 服务接入、固定端口、按工程转发、浏览器与 VS Code 访问、无显示器诊断 | 0.2.42 |
 | P2.33 增补 | Unified Workspace UI | 三视图侧栏、多工程对照、发布审查和编辑器入口，与 Web 应用访问合并 | 0.2.43 |
+| P2.33 增补 | Field Trial Fixes | 设备终端单独成行，统一操作名称与图标，精简审查提示，支持根目录为 overlayfs 的设备 | 0.2.44 |
 | P2.34 | Container Deployment | Docker、Compose 和容器隔离。当前支持原生部署与 Python 虚拟环境 | 待开发 |
 | P2.35 | Universal AI Runtime | 将现有 YOLOv8 ONNX 与 TensorRT 流程扩展到更多模型类型及推理后端 | 待开发 |
 | P2.36 | Stability & Release Preparation | 稳定性、资源清理、安装向导与发布准备 | 待开发 |
@@ -631,6 +633,8 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 ### 验收安装版扩展
 
 在 Ubuntu 图形会话中准备桌面版 VS Code、OpenSSH 客户端和系统 Python 的 `python3-paramiko`。从仓库根目录执行 `npm run vsix`，再按需要选一项测试。进程和服务验收还需系统 Python 的 `venv` 模块和 `python3-pip`。每项测试都会在独立的临时 VS Code 配置中安装 VSIX，无需开启系统 sshd 或连接 Jetson。
+
+0.2.44 在 Ubuntu 上重新跑完了下表的全部套件。另在装有 Python 扩展和 Code Runner 的隔离窗口中用鼠标点击，核对了菜单名称、运行图标和设备终端。Runner 测试在用户命名空间中挂载 overlayfs，复现目录与文件设备号不同的情况，不需要管理员权限。
 
 0.2.43 在 Ubuntu 上跑完了下表的全部套件，包括 Python 与 C++ 双调试器和新增的 `npm run vscode:web`。另用 Autoaim_2026 和 comm_node 的视频回放副本，在回环 SSH 和租赁的 Orin Nano Super 上执行同一套流程。副本使用新的工程 UUID，测试结束后已从设备卸载。未运行原工程的完整业务，也未启动相机、串口或控制链路。
 

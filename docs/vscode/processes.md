@@ -15,7 +15,7 @@ JetAnvil 0.2.19 在 VS Code 的原生终端中运行 Project v2 已发布的应�
 
 **Sessions** 中的操作只作用于所选会话，活动工程保持不变。若从命令面板执行 **Stop Project** 或 **Close Project Shell**，有多个同类会话或唯一会话属于其他目标时，需先选择会话。切换 Profile 后，原项目或环境可能标为 **Session only**。这时仍可查看和结束原会话。要重新启动，请先切回包含该成员的 Profile，选中相应环境并重新核验发布。
 
-**Device → Open Remote Terminal** 打开设备账号的完整 SSH 登录会话。只要已连接，即使尚无任何发布也可以用。主机、端口、配置文件、跳板和主机密钥检查沿用当前连接。扩展不注入工程的 Python 或 ROS 2 环境。输入 `exit` 或关闭该终端即可退出，断开 SSH 也会关闭它。登录后可用 `cd ~/JetAnvil/clock` 进入[工程短路径](projects.md#工程短路径)。
+**Device** 中主机名下方的 **Open Remote Terminal** 打开设备账号的完整 SSH 登录会话。只要已连接，即使尚无任何发布也可以用。主机、端口、配置文件、跳板和主机密钥检查沿用当前连接。扩展不注入工程的 Python 或 ROS 2 环境。输入 `exit` 或关闭该终端即可退出，断开 SSH 也会关闭它。登录后可用 `cd ~/JetAnvil/clock` 进入[工程短路径](projects.md#工程短路径)。
 
 **Projects → Open Project Shell** 在所选发布版本的文件根目录打开独立 Bash，无需 `runtime.entry`。它加载工程环境，跳过用户的 Bash 启动脚本。在 **Sessions** 的 Shell 行点 **Show** 聚焦已有会话，点 **Close Shell** 结束它。手动修改的环境变量不会自动传给应用。两种终端都有该 SSH 账号的文件访问权限。
 

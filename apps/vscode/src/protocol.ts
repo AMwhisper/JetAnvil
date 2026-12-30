@@ -705,6 +705,8 @@ export type FoundationView = {
   adapters: string[];
   bindings: { consumer: string; provider?: string; status: string; candidates: string[] }[];
   pending: string[];
+  /** Facts about an ordinary project that need no action. */
+  notes?: string[];
   dependencies: { key: string; status: string; reason: string; requirements: string[] }[];
   isolation: string[];
   lock: string;

@@ -16,7 +16,8 @@ import {
 type Target = { key: string; alias?: string; environment: string };
 export type SidebarNode = {
   readonly id: string;
-  readonly kind: "workspace" | "project" | "environment" | "session" | "host" | "resource" | "web" | "error";
+  readonly kind:
+    "workspace" | "project" | "environment" | "session" | "host" | "terminal" | "resource" | "web" | "error";
   readonly label: string;
   readonly icon: string;
   readonly description?: string;
@@ -49,7 +50,8 @@ const labels = {
   projectPreview: ["Preview Changes", "diff"],
   projectDeploy: ["Deploy Files", "cloud-upload"],
   updateProjectLink: ["Update Project Link", "link"],
-  processStart: ["Run Project", "play"],
+  // The Python extension and Code Runner use the plain triangle for local runs in the same toolbar.
+  processStart: ["Run Project", "vm-running"],
   processFocus: ["Show", "terminal"],
   nativeDebug: ["Debug in VS Code", "debug-alt"],
   installDebugpy: ["Install debugpy", "cloud-download"],
@@ -360,6 +362,17 @@ export function deviceTree(state: ViewState): SidebarNode[] {
       flags: [section],
     });
   }
+  if (online)
+    children.push({
+      id: "terminal",
+      kind: "terminal",
+      label: "Open Remote Terminal",
+      icon: "terminal",
+      description: "SSH login",
+      tooltip:
+        "Open or focus the full SSH login shell of " + state.ssh.host + ".\nNo deployment is required.",
+      click: "remoteTerminal",
+    });
   if (online && explorer) {
     resource("monitor", "Monitoring / Hardware", "pulse", explorer.architecture);
     if (explorer.headless)

@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { QuickPickItem, Uri } from "vscode";
+import { parseProjectDocument } from "@jetanvil/core";
 import { inspectWorkspace } from "@jetanvil/discovery/workspace";
 import { foundationView, type Selection } from "../src/foundation.ts";
 import { pickProfile, retainedProfileAlias, reviewProfile, selectTarget } from "../src/target-selection.ts";
@@ -39,6 +40,33 @@ it("exposes real environments and profile mappings even for inactive members", (
       profilesByEnvironment: { default: ["development", "release", "interfaces-only"] },
     },
   ]);
+});
+
+it("asks for a complete target only when the project has Registry requirements", async () => {
+  const notices = async (extra: object) => {
+    const config = {
+      version: 2,
+      project: { id: "0c7f7b0e-3a53-4c39-9f7e-2f6f3f0f6a01", name: "tool" },
+      target: { architecture: "arm64" },
+      ...extra,
+    };
+    const project = parseProjectDocument(JSON.stringify(config));
+    const { pending, notes } = await foundationView(file, project, project.defaultEnvironment);
+    return { pending, notes };
+  };
+  // An ordinary Python, C++ or ROS 2 project deploys and runs without either, on a Jetson or an x86 host.
+  for (const architecture of ["arm64", "amd64"])
+    expect(await notices({ target: { architecture } })).toEqual({
+      pending: [],
+      notes: [expect.stringContaining("No Registry capabilities declared.")],
+    });
+  expect(await notices({ capabilities: { run: ["cuda.runtime"] } })).toEqual({
+    pending: ["Target required"],
+    notes: [],
+  });
+  // Anything else that is unresolved stays visible.
+  const other = await notices({ deployment: { mode: "container" } });
+  expect(other.pending).toEqual(["Unsupported execution target"]);
 });
 
 it("never overrides profile bindings or reselects the current target", () => {
