@@ -7,6 +7,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { deflateSync } from "node:zlib";
 import {
   artifactMethods,
   artifactResult,
@@ -132,8 +133,16 @@ import {
   type Request,
 } from "./jobs.ts";
 import { streamVideo, type VideoFrame, type VideoRequest } from "./video.ts";
+import { SharedLogin } from "./shared-login.ts";
 
-export type SSHProfile = { host: string; port?: number; configFile?: string; jumpHost?: string };
+export type SSHProfile = {
+  host: string;
+  port?: number;
+  configFile?: string;
+  jumpHost?: string;
+  /** The socket of an existing login to the same host. Only SharedLogin creates it. */
+  controlPath?: string;
+};
 export type WorkspaceParams = { projectKey: string; environment: string; sha256: string; config?: string };
 export type RemoteWorkspace = {
   path: string;
@@ -265,13 +274,19 @@ const digest = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{
 const sshHost = (host: unknown): host is string =>
   label(host) && /^(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(host);
 
+/** OpenSSH adds 17 characters while it creates the socket, and the system allows 107 in total. */
+export const controlPath = (value: unknown): value is string =>
+  typeof value === "string" && value.length <= 85 && /^\/[A-Za-z0-9_./-]+$/.test(value);
+
 export function validateSSHProfile(input: unknown): SSHProfile {
   if (
     !object(input) ||
-    Object.keys(input).some((k) => !["host", "port", "configFile", "jumpHost"].includes(k))
+    Object.keys(input).some((k) => !["host", "port", "configFile", "jumpHost", "controlPath"].includes(k))
   )
     throw new Error("Invalid SSH profile.");
   const { host, port, configFile, jumpHost } = input;
+  if (input.controlPath !== undefined && !controlPath(input.controlPath))
+    throw new Error("Invalid SSH control socket.");
   if (!sshHost(host)) throw new Error("Use a simple SSH alias, hostname, IPv4 address or user@host.");
   if (port !== undefined && (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535))
     throw new Error("SSH port must be between 1 and 65535.");
@@ -295,6 +310,7 @@ export function validateSSHProfile(input: unknown): SSHProfile {
     ...(jumpHost === undefined ? {} : { jumpHost }),
     ...(port === undefined ? {} : { port }),
     ...(configFile === undefined ? {} : { configFile }),
+    ...(input.controlPath === undefined ? {} : { controlPath: input.controlPath }),
   };
 }
 
@@ -333,6 +349,8 @@ export function sshDestination(profile: SSHProfile) {
   return [
     // OpenSSH refuses -J after ProxyCommand. Keep the default block for implicit config proxies.
     ...(profile.jumpHost ? ["-J", profile.jumpHost] : []),
+    // The first value of an option wins. Without the socket OpenSSH logs in by itself.
+    ...(profile.controlPath ? ["-o", "ControlPath=" + profile.controlPath] : []),
     ...sshOptions.flatMap((option) => ["-o", option]),
     ...(profile.configFile ? ["-F", profile.configFile] : []),
     ...(profile.port ? ["-p", String(profile.port)] : []),
@@ -368,11 +386,13 @@ function launch(directory: string, profile: SSHProfile) {
   let source: string, bundle: string;
   try {
     source = read("bootstrap.py");
-    bundle = frame({
+    const program = frame({
       runner: read("runner.py"),
       catalog: JSON.parse(read("catalog.json")),
       sample: JSON.parse(read("orin-sample.json")),
     });
+    // Every terminal and debugger sends this again. On a slow route its size decides how soon they open.
+    bundle = deflateSync(program).toString("base64") + "\n";
   } catch {
     throw new Error("Cannot load the bundled SSH Runner. Check the extension installation.");
   }
@@ -596,6 +616,7 @@ export class SSHConnection {
   #debugpy = new Set<DebugpyMethod>();
   #graceful = false;
   readonly #sessions = new Map<string, () => Promise<void>>();
+  #login?: SharedLogin;
 
   constructor(runnerDirectory: string, profile: SSHProfile, onClose?: (message: string) => void) {
     if (!isAbsolute(runnerDirectory) || runnerDirectory.includes("\0"))
@@ -607,6 +628,18 @@ export class SSHConnection {
 
   get connected() {
     return this.#state === "open" && !this.#error;
+  }
+
+  /** Give terminals, pages and debuggers one login of their own. Deployments and file transfers never share
+   * it, because a large upload would hold up every key press. */
+  shareLogin() {
+    if (this.connected) this.#login ??= new SharedLogin(this.#profile);
+  }
+
+  /** The way to this device for one more small channel. */
+  get route(): SSHProfile {
+    const socket = this.#login?.path;
+    return socket ? { ...this.#profile, controlPath: socket } : this.#profile;
   }
 
   async connect(signal?: AbortSignal): Promise<void> {
@@ -691,7 +724,7 @@ export class SSHConnection {
     if (this.#monitor) throw new Error("A device monitor is already active.");
 
     const lifetime = new AbortController();
-    const channel = new SSHConnection(this.#directory, this.#profile, () => void close());
+    const channel = new SSHConnection(this.#directory, this.route, () => void close());
     let pending = false;
     let closing: Promise<void> | undefined;
     const close = () => {
@@ -841,8 +874,11 @@ export class SSHConnection {
     onProgress?: (progress: RemoteFileProgress) => void,
   ) {
     const target = remoteFileTarget(input);
-    return this.#fileSession(target, signal, (rpc, lifetime) =>
-      transferRemoteFile("download", target, localPath, rpc, lifetime, onProgress),
+    return this.#fileSession(
+      target,
+      signal,
+      (rpc, lifetime) => transferRemoteFile("download", target, localPath, rpc, lifetime, onProgress),
+      this.#profile,
     );
   }
 
@@ -854,8 +890,11 @@ export class SSHConnection {
   ) {
     const target = remoteFileTarget(input);
     if (target.root !== "shared") throw Error("The current release is read-only. Upload to shared.");
-    return this.#fileSession(target, signal, (rpc, lifetime) =>
-      transferRemoteFile("upload", target, localPath, rpc, lifetime, onProgress),
+    return this.#fileSession(
+      target,
+      signal,
+      (rpc, lifetime) => transferRemoteFile("upload", target, localPath, rpc, lifetime, onProgress),
+      this.#profile,
     );
   }
 
@@ -863,12 +902,13 @@ export class SSHConnection {
     target: RemoteFileTarget,
     signal: AbortSignal | undefined,
     run: (rpc: RemoteFileRequest, lifetime: AbortSignal) => Promise<T>,
+    profile?: SSHProfile,
   ) {
     if (signal?.aborted) throw canceled();
     if (!this.connected) throw Error("Connect to the SSH host first.");
     if (!this.#files) throw Error("SSH Runner lacks remote file support.");
     const scope = [target.projectId, target.environment, "files"].join("/");
-    const { channel, lifetime, dispose } = this.#session(scope, signal);
+    const { channel, lifetime, dispose } = this.#session(scope, signal, profile);
     try {
       await channel.connect(lifetime);
       if (!channel.#files) throw Error("Dedicated SSH Runner lacks remote file support.");
@@ -1131,18 +1171,21 @@ export class SSHConnection {
     if (operation.binding !== undefined) this.#requireReleases();
     // The first Runner accepting numbered deployment metadata advertises project.stable.
     if (operation.metadata !== undefined) this.#requireReleases("project.stable");
+    const work = {
+      ...operation,
+      binding:
+        operation.binding === undefined ? undefined : deploymentBinding(operation.target, operation.binding),
+      signal: AbortSignal.any([operation.signal, this.#disconnected.signal]),
+    };
+    // One read-only request in the background. It waits its turn like any other request instead of
+    // reserving the channel, and a caller that gave up only discards the reply.
+    if (operation.background && !operation.approved)
+      return transferProject(this, (method, params, decode) => this.#request(method, params, decode), work);
     return this.#locked("project", () =>
       transferProject(
         this,
         (method, params, decode, signal) => this.#request(method, params, decode, signal),
-        {
-          ...operation,
-          binding:
-            operation.binding === undefined
-              ? undefined
-              : deploymentBinding(operation.target, operation.binding),
-          signal: AbortSignal.any([operation.signal, this.#disconnected.signal]),
-        },
+        work,
       ),
     );
   }
@@ -1239,10 +1282,10 @@ export class SSHConnection {
     }
   }
 
-  #session(scope: string, signal?: AbortSignal) {
+  #session(scope: string, signal?: AbortSignal, profile = this.route) {
     if (this.#sessions.has(scope))
       throw new Error("A session is already active for this project and environment.");
-    const channel = new SSHConnection(this.#directory, this.#profile);
+    const channel = new SSHConnection(this.#directory, profile);
     const controller = new AbortController();
     const lifetime = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
     const disposed = Promise.withResolvers<void>();
@@ -1466,6 +1509,7 @@ export class SSHConnection {
     if (this.#state === "new" || this.#state === "closed") {
       this.#state = "closed";
       await this.#stopSessions();
+      await this.#login?.close();
       return;
     }
     if (this.#state !== "closing") {
@@ -1475,6 +1519,7 @@ export class SSHConnection {
       this.#child?.stdin.end();
     }
     await Promise.all([this.#closed.promise, this.#stopSessions()]);
+    await this.#login?.close();
   }
 
   #request<T>(
@@ -1510,6 +1555,17 @@ export class SSHConnection {
             (this.#sessions.size && method.startsWith("project."))
           )
             return;
+          // Nothing else runs, so a transfer that hangs may still cost the login. One that answers soon,
+          // such as an upload block, must not.
+          if (this.#job === "project") {
+            const timer = setTimeout(() => this.#active === entry && this.#fail(canceled()), 5000);
+            const done = entry.cleanup;
+            entry.cleanup = () => {
+              clearTimeout(timer);
+              done();
+            };
+            return;
+          }
           return this.#fail(canceled());
         }
         const index = this.#queue.indexOf(entry);
@@ -1685,7 +1741,7 @@ export class SSHConnection {
     }
     this.#error = error;
     this.#disconnected.abort(error);
-    void this.#stopSessions();
+    void this.#stopSessions().then(() => this.#login?.close());
     for (const entry of [this.#active, ...this.#queue]) {
       entry?.cleanup();
       entry?.reject(error);

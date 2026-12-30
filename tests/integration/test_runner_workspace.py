@@ -3,6 +3,8 @@ import json
 import os
 import stat
 import subprocess
+import zlib
+from base64 import b64encode
 from hashlib import sha256
 from pathlib import Path
 
@@ -32,9 +34,14 @@ def status(params):
     return STATUS, {k: v for k, v in params.items() if k != "config"}
 
 
+def packed(bundle):
+    """The first line of a connection, just as the Controller sends it."""
+    return b64encode(zlib.compress(json.dumps(bundle).encode()))
+
+
 def invoke(home, frames, bundle=BUNDLE):
     assert "'" not in BOOTSTRAP
-    line = json.dumps(bundle).encode()
+    line = bundle if isinstance(bundle, bytes) else packed(bundle)
     return subprocess.run(["/usr/bin/python3", "-I", "-B", "-S", "-u", "-c", BOOTSTRAP],
                           cwd=home, env={"HOME": str(home), "PATH": ""}, capture_output=True, timeout=15,
                           input=b"\n".join([line, *frames]) + b"\n")
@@ -97,9 +104,11 @@ def test_ssh_resources_are_in_memory_and_status_does_not_create_a_workspace(tmp_
 
 
 @pytest.mark.parametrize("bad", [{"sample": {"deviceId": "local"}}, {"path": "/tmp"},
-                                  {"catalog": None}, {"runner": "x" * (512 * 1024)}])
+                                  {"catalog": None}, {"runner": "x" * (512 * 1024)},
+                                  json.dumps(BUNDLE).encode(), b64encode(b"no zlib stream"), b"not base64!",
+                                  packed(BUNDLE)[:4096], b64encode(b"x" * (512 * 1024))])
 def test_bootstrap_rejects_invalid_or_oversized_bundles(tmp_path, bad):
-    result = invoke(tmp_path, [], {**BUNDLE, **bad})
+    result = invoke(tmp_path, [], bad if isinstance(bad, bytes) else {**BUNDLE, **bad})
     assert result.returncode != 0 and not result.stdout
     assert b"Invalid JetAnvil Runner bundle" in result.stderr
     assert not list(tmp_path.iterdir())

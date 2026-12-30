@@ -1,3 +1,4 @@
+import type { LaunchArguments } from "./arguments.ts";
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type {
@@ -63,6 +64,9 @@ export class NativeSession implements vscode.DebugAdapter {
   private terminated = false;
   private exited?: number;
   readonly view: ProcessView;
+  launch?: LaunchArguments;
+  /** This start added its arguments to the ones used before. */
+  remembered?: boolean;
   constructor(
     readonly label: string,
     request: RemoteProcessRequest,

@@ -45,6 +45,8 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
       "Unexpected Webview during a native project operation",
     );
   };
+  if (expected.run)
+    return require("./continuous.cjs")({ api, command, checks, waitFor, expected, confirm, workspace, wire });
   let kept;
   if (entry) {
     noPanel();
@@ -134,11 +136,23 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
     assert.equal(plan.directory, view().directory);
     return plan;
   };
+  /** Accept one or more reviews, each as soon as it is open. A command that asks nothing just returns. */
   async function confirm(name = "projectDeploy", ...args) {
-    const request = command(name, ...args);
-    // Accept the extension's regular Quick Pick in the isolated test window.
-    await new Promise((r) => setTimeout(r, 400));
-    await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+    const count = Array.isArray(name) ? name[1] : 1;
+    let settled = false;
+    const request = Promise.resolve(command(Array.isArray(name) ? name[0] : name, ...args)).finally(
+      () => (settled = true),
+    );
+    for (let i = 0; i < count; i++) {
+      await waitFor(
+        () => settled || api.isReviewOpen(),
+        "review " + (i + 1) + " of " + count + " for " + name,
+      );
+      if (settled) break;
+      await new Promise((r) => setTimeout(r, 250));
+      await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+      await waitFor(() => settled || !api.isReviewOpen(), "an answer to review " + (i + 1) + " for " + name);
+    }
     return request;
   }
   const upstream = {};
@@ -492,6 +506,10 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   assert.equal(view().linkName, "first");
   await select("second");
   assert.equal((await preview()).current, true);
+  assert(
+    member("second").labels?.find((release) => release.releaseId === view().plan.previous)?.number,
+    "a comparison after reconnecting names the release by its number",
+  );
   checks.push(
     "SSH · independent managed and custom roots, zero repeat bytes, stale approval refused, isolated updates and reconnect",
   );

@@ -33,7 +33,10 @@ export class PortForwards {
   readonly #listeners = new Map<number, Listener>();
   #closed = false;
   private readonly changed: () => void;
-  constructor(profile: SSHProfile, changed: () => void = () => {}) {
+  readonly #route?: () => SSHProfile;
+  /** The route can lead through a login that is already open. It is asked again for every connection. */
+  constructor(profile: SSHProfile, changed: () => void = () => {}, route?: () => SSHProfile) {
+    this.#route = route;
     this.changed = changed;
     this.#profile = validateSSHProfile(profile);
   }
@@ -107,7 +110,7 @@ export class PortForwards {
       socket.destroy();
       return;
     }
-    const profile = this.#profile;
+    const profile = this.#route?.() ?? this.#profile;
     const { HOME, SSH_AUTH_SOCK } = process.env;
     const child = spawn(
       "/usr/bin/ssh",

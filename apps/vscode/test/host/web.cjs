@@ -1,9 +1,9 @@
 // Two projects serve their own page at once. Inspecting, stopping or switching one must not affect the other.
 const assert = require("node:assert/strict");
-const { existsSync } = require("node:fs");
+const { existsSync, readFileSync } = require("node:fs");
 const http = require("node:http");
 const { createServer } = require("node:net");
-const { join } = require("node:path");
+const { dirname, join } = require("node:path");
 const vscode = require("vscode");
 
 const loopback = "127.0.0.1";
@@ -117,6 +117,16 @@ module.exports = async function web({
   assert.notEqual(local.first, local.second);
   assert.deepEqual(ports(), Object.values(local).sort());
   assert.match((await get(local.first)).text, /first page/);
+  // Each browser connection is a channel inside one shared login. It never authenticates again.
+  const logins = () =>
+    readFileSync(join(dirname(expected.loopbackHome), "logins"), "utf8")
+      .trim()
+      .split("\n");
+  const authenticated = logins();
+  assert.equal(authenticated.filter((kind) => kind === "shared").length, 1);
+  for (let i = 0; i < 6; i++) await get(i % 2 ? local.first : local.second);
+  assert.deepEqual(logins(), authenticated);
+  checks.push("Six page loads from two projects opened inside one shared SSH login");
   checks.push(
     "Two editor toolbar launches, one forward per project after listener ownership and HTTP readiness checks",
   );

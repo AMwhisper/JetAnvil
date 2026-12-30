@@ -1,6 +1,7 @@
 """Run the installed VSIX against an isolated, key-only loopback SSH server.
 
 The server executes one fixed command and one byte-for-byte expected program.
+A login held open with "cat" may carry more channels, each under the same rules.
 The process test answers PTY + shell requests with a fixed sentinel only,
 never launching a host shell. The remote files test also permits one
 direct-tcpip destination owned by its temporary echo server. The Web test
@@ -23,6 +24,7 @@ import sys
 import tempfile
 import threading
 import zipfile
+import zlib
 from contextlib import suppress
 from pathlib import Path
 
@@ -34,6 +36,11 @@ except ImportError:
 HERE = Path(__file__).resolve().parent
 APP = HERE.parents[1]
 ROOT = APP.parents[1]
+
+
+def packed(program):
+    """The compressed first line of every connection."""
+    return base64.b64encode(zlib.compress(json.dumps(program).encode())) + b"\n"
 
 
 def bundle(read):
@@ -91,18 +98,25 @@ def relay(chan, address):
             chan.sendall(data)
 
 
+class Channel:
+    """What one channel of a login may do. Each asks for exactly one thing."""
+
+    def __init__(self):
+        self.started = threading.Event()
+        self.pty = False
+        self.kind = None
+        self.page = None
+
+
 class RestrictedServer(paramiko.ServerInterface):
     def __init__(self, client_key, command, echo, allow_login, pages=()):
         self.allow_login = allow_login
-        self.pty = False
-        self.login = False
         self.echo = echo
         self.pages = pages
-        self.page = None
-        self.direct = False
         self.key = client_key
         self.command = command
-        self.started = threading.Event()
+        self.shared = False
+        self.channels = {}
 
     def get_allowed_auths(self, username):
         return "publickey"
@@ -112,35 +126,53 @@ class RestrictedServer(paramiko.ServerInterface):
             return paramiko.AUTH_SUCCESSFUL
         return paramiko.AUTH_FAILED
 
+    def open(self, chanid):
+        # Only a login that holds itself open carries a second channel.
+        if chanid and not self.shared:
+            return None
+        return self.channels.setdefault(chanid, Channel())
+
     def check_channel_request(self, kind, chanid):
-        if kind == "session" and chanid == 0:
+        if kind == "session" and self.open(chanid):
             return paramiko.OPEN_SUCCEEDED
         return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
     def check_channel_direct_tcpip_request(self, chanid, origin, destination):
-        if self.echo and destination == self.echo and chanid == 0:
-            self.direct = True
-            return paramiko.OPEN_SUCCEEDED
-        if destination in self.pages and chanid == 0:
-            self.page = self.pages[self.pages.index(destination)]
-            return paramiko.OPEN_SUCCEEDED
-        return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+        kind = "echo" if self.echo and destination == self.echo else "page" if destination in self.pages else None
+        state = kind and self.open(chanid)
+        if not state:
+            return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+        state.kind = kind
+        if kind == "page":
+            state.page = self.pages[self.pages.index(destination)]
+        state.started.set()
+        return paramiko.OPEN_SUCCEEDED
 
     def check_channel_exec_request(self, channel, command):
-        if self.pty or command != self.command:
+        state = self.channels[channel.get_id()]
+        if state.pty or state.started.is_set():
             return False
-        self.started.set()
+        if command == b"cat" and channel.get_id() == 0:
+            self.shared = True
+            state.kind = "hold"
+        elif command == self.command:
+            state.kind = "runner"
+        else:
+            return False
+        state.started.set()
         return True
 
     def check_channel_pty_request(self, channel, term, width, height, pixelwidth, pixelheight, modes):
-        self.pty = self.allow_login and not self.started.is_set()
-        return self.pty
+        state = self.channels[channel.get_id()]
+        state.pty = self.allow_login and not state.started.is_set()
+        return state.pty
 
     def check_channel_shell_request(self, channel):
-        if not self.pty or self.started.is_set():
+        state = self.channels[channel.get_id()]
+        if not state.pty or state.started.is_set():
             return False
-        self.login = True
-        self.started.set()
+        state.kind = "login"
+        state.started.set()
         return True
 
 
@@ -197,143 +229,172 @@ def registry_observation(root, result):
 
 def serve(connection, host_key, client_key, remote, resources, trace, services, echo, registry, private_apt,
           allow_login=False, pages=()):
-    bootstrap, command, expected, *isolated = resources
+    options = remote, resources, trace, services, echo, registry, private_apt
+    with paramiko.Transport(connection) as transport:
+        transport.add_server_key(host_key)
+        server = RestrictedServer(client_key, resources[1], echo, allow_login, pages)
+        try:
+            transport.start_server(server=server)
+        except (EOFError, OSError, paramiko.SSHException):
+            return  # a client rejecting the host key never opens a channel
+        chan = transport.accept(12)
+        state = chan and server.channels[chan.get_id()]
+        if not chan or not state.started.wait(5):
+            return
+        with (remote.parent / "logins").open("a", encoding="ascii") as record:
+            print("shared" if state.kind == "hold" else "single", file=record)
+        if state.kind != "hold":
+            return handle(chan, state, *options)
+        # One login for several channels. It ends with its input, after the channels inside have ended.
+        workers = []
+        while transport.is_active() and not (chan.eof_received and not any(w.is_alive() for w in workers)):
+            if extra := transport.accept(0.1):
+                worker = threading.Thread(target=attend, args=(extra, server.channels[extra.get_id()], *options),
+                                          daemon=True)
+                workers.append(worker)
+                worker.start()
+        with suppress(OSError, EOFError):
+            chan.send_exit_status(0)
+            chan.close()
+            transport.join(1)
+
+
+def attend(chan, state, *options):
+    if state.started.wait(5):
+        with suppress(OSError, EOFError):
+            handle(chan, state, *options)
+    chan.close()
+
+
+def handle(chan, state, remote, resources, trace, services, echo, registry, private_apt):
+    bootstrap, _, expected, *isolated = resources
+
     def video_event(*fields):
         # The driver checks independent byte counts and hashes. Keep RGB data,
         # file paths, inference coordinates and SSH session tokens out of this log.
         with (remote.parent / "video-wire").open("a") as record:
             print(*fields, file=record)
 
-    with paramiko.Transport(connection) as transport:
-        transport.add_server_key(host_key)
-        server = RestrictedServer(client_key, command, echo, allow_login, pages)
-        try:
-            transport.start_server(server=server)
-        except (EOFError, OSError, paramiko.SSHException):
-            return  # a client rejecting the host key never opens a channel
-        chan = transport.accept(12)
-        if chan and server.page:
-            return relay(chan, server.page)
-        if chan and server.direct:
-            # No destination from the client is passed on to the TCP stack.
-            with chan, socket.create_connection(echo, timeout=10) as peer, suppress(OSError, EOFError):
-                chan.settimeout(12)
-                while chunk := chan.recv(65536):
-                    peer.sendall(chunk)
-                    remaining = len(chunk)
-                    while remaining:
-                        block = peer.recv(remaining)
-                        if not block:
-                            return
-                        chan.sendall(block)
-                        remaining -= len(block)
+    if state.kind == "page":
+        return relay(chan, state.page)
+    if state.kind == "echo":
+        # No destination from the client is passed on to the TCP stack.
+        with chan, socket.create_connection(echo, timeout=10) as peer, suppress(OSError, EOFError):
+            chan.settimeout(12)
+            while chunk := chan.recv(65536):
+                peer.sendall(chunk)
+                remaining = len(chunk)
+                while remaining:
+                    block = peer.recv(remaining)
+                    if not block:
+                        return
+                    chan.sendall(block)
+                    remaining -= len(block)
+        return
+    if state.kind == "login":
+        return check_login(chan, remote.parent / "login-wire")
+    with chan, chan.makefile("rb") as stream:
+        # Canceling a background status probe can close SSH mid-handshake.
+        # Only complete frames are eligible for the exact bundle comparison.
+        data = stream.readline(512 * 1024 + 1)
+        if not data.endswith(b"\n"):
             return
-        if not chan or not server.started.wait(5):
+        if len(data) > 512 * 1024 or json.loads(zlib.decompress(base64.b64decode(data))) != expected:
+            chan.send_exit_status(1)
             return
-        if server.login:
-            return check_login(chan, remote.parent / "login-wire")
-        with chan, chan.makefile("rb") as stream:
-            # Canceling a background status probe can close SSH mid-handshake.
-            # Only complete frames are eligible for the exact bundle comparison.
-            data = stream.readline(512 * 1024 + 1)
-            if not data.endswith(b"\n"):
-                return
-            if len(data) > 512 * 1024 or json.loads(data) != expected:
-                chan.send_exit_status(1)
-                return
-            child_env = {"HOME": str(remote), "LC_ALL": "C.UTF-8"}
-            if services:
-                runtime = os.environ["XDG_RUNTIME_DIR"]
-                child_env.update(XDG_CONFIG_HOME=runtime, XDG_RUNTIME_DIR=runtime)
-            with subprocess.Popen(
-                ["/usr/bin/python3", "-I", "-B", "-S", "-u", "-c", bootstrap],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=remote,
-                env=child_env,
-            ) as process:
-                try:
-                    process.stdin.write(isolated[0] if isolated else data)
-                    frame = hashlib.sha256()
-                    transcript = hashlib.sha256()
-                    while raw := stream.readline(512 * 1024 + 1):
-                        if len(raw) > 512 * 1024:
-                            break
-                        # Interactive playback neither records nor decodes frame payloads here.
-                        method = None
-                        if trace:
-                            request = json.loads(raw)
-                            method, params = request["method"], request["params"]
-                        if method == "video.start":
-                            transcript = hashlib.sha256()
-                            video_event("start", params["operation"], params["videoSha256"])
-                            if "capture" in params:
-                                sample = params["capture"] == {"kind": "sample", "fps": 10}
-                                video_event("capture", "sample" if sample else "unexpected")
-                            if b'"url"' in raw or b"rtsp://" in raw.lower():
-                                video_event("unexpected endpoint")
-                        if method == "video.frame":
-                            block = base64.b64decode(params["data"], validate=True)
-                            if params["offset"] == 0:
-                                frame = hashlib.sha256()
-                            frame.update(block)
-                            video_event("chunk", params["index"], params["offset"], len(block),
-                                        params["imageSha256"], frame.hexdigest())
-                        if method in ("video.next", "video.finish", "video.cancel"):
-                            video_event(method.split(".")[1])
-                        if method == "deployment.frame" and "data" in params:
-                            block = base64.b64decode(params["data"], validate=True)
-                            if params["offset"] == 0:
-                                frame = hashlib.sha256()
-                            frame.update(block)
-                            with (remote.parent / "frames").open("a") as record:
-                                record.write(f"{params['offset']} {len(block)} {frame.hexdigest()}\n")
-                        if method == "device.sample":
-                            # Count requests and distinguish Runner lifetimes without storing readings.
-                            with (remote.parent / "monitor-wire").open("a") as record:
-                                record.write(f"{process.pid}\n")
-                        if method == "files.list":
-                            with (remote.parent / "files-wire").open("a") as record:
-                                record.write(f"{params['root']}\n")
-                        if method == "project.chunk":
-                            size = len(base64.b64decode(params["data"], validate=True))
-                            with (remote.parent / "project-wire").open("a") as record:
-                                record.write(f"{size}\n")
-                        if method == "artifact.chunk":
-                            # Independent wire count. Do not record file contents or session tokens.
-                            size = len(base64.b64decode(params["data"], validate=True))
-                            with (remote.parent / "chunks").open("a") as record:
-                                record.write(f"{params['role']} {params['offset']} {size}\n")
-                        if not private_apt and method == "apt.install":
-                            raise AssertionError("Loopback installations require a private APT root.")
-                        process.stdin.write(raw)
-                        process.stdin.flush()
-                        result = process.stdout.readline(8 * 1024 * 1024 + 1)
-                        if not result:
-                            break
-                        if registry and method == "device.inspect" and params == {"deviceId": "local"}:
-                            result = registry_observation(remote.parent, result)
-                        if method == "video.poll":
-                            event = json.loads(result).get("result", {})
-                            if event.get("status") == "frame":
-                                observation = event["frame"]
-                                if "live" in observation:
-                                    # Only the wire preview is omitted from the transcript.
-                                    # Independently recover the padded inference digest.
-                                    live = observation["live"]
-                                    pixels = base64.b64decode(live.pop("rgb"), validate=True)
-                                    pad = bytes([114]) * (640 * 140 * 3)
-                                    actual = hashlib.sha256(pad + pixels + pad).hexdigest()
-                                    video_event("live", len(pixels), actual, live["dropped"],
-                                                live["reconnects"], live["ageMs"])
-                                    del pixels
-                                transcript.update(json.dumps(observation, sort_keys=True,
-                                                             separators=(",", ":")).encode() + b"\n")
-                                video_event("frame", observation["index"], observation["imageSha256"],
-                                            transcript.hexdigest())
-                        chan.sendall(result)
-                    process.stdin.close()
-                    chan.send_exit_status(process.wait(timeout=4))
-                except (OSError, EOFError, subprocess.TimeoutExpired):
-                    process.kill()
+        child_env = {"HOME": str(remote), "LC_ALL": "C.UTF-8"}
+        if services:
+            runtime = os.environ["XDG_RUNTIME_DIR"]
+            child_env.update(XDG_CONFIG_HOME=runtime, XDG_RUNTIME_DIR=runtime)
+        with subprocess.Popen(
+            ["/usr/bin/python3", "-I", "-B", "-S", "-u", "-c", bootstrap],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=remote,
+            env=child_env,
+        ) as process:
+            try:
+                process.stdin.write(packed(isolated[0]) if isolated else data)
+                frame = hashlib.sha256()
+                transcript = hashlib.sha256()
+                while raw := stream.readline(512 * 1024 + 1):
+                    if len(raw) > 512 * 1024:
+                        break
+                    # Interactive playback neither records nor decodes frame payloads here.
+                    method = None
+                    if trace:
+                        request = json.loads(raw)
+                        method, params = request["method"], request["params"]
+                    if method == "video.start":
+                        transcript = hashlib.sha256()
+                        video_event("start", params["operation"], params["videoSha256"])
+                        if "capture" in params:
+                            sample = params["capture"] == {"kind": "sample", "fps": 10}
+                            video_event("capture", "sample" if sample else "unexpected")
+                        if b'"url"' in raw or b"rtsp://" in raw.lower():
+                            video_event("unexpected endpoint")
+                    if method == "video.frame":
+                        block = base64.b64decode(params["data"], validate=True)
+                        if params["offset"] == 0:
+                            frame = hashlib.sha256()
+                        frame.update(block)
+                        video_event("chunk", params["index"], params["offset"], len(block),
+                                    params["imageSha256"], frame.hexdigest())
+                    if method in ("video.next", "video.finish", "video.cancel"):
+                        video_event(method.split(".")[1])
+                    if method == "deployment.frame" and "data" in params:
+                        block = base64.b64decode(params["data"], validate=True)
+                        if params["offset"] == 0:
+                            frame = hashlib.sha256()
+                        frame.update(block)
+                        with (remote.parent / "frames").open("a") as record:
+                            record.write(f"{params['offset']} {len(block)} {frame.hexdigest()}\n")
+                    if method == "device.sample":
+                        # Count requests and distinguish Runner lifetimes without storing readings.
+                        with (remote.parent / "monitor-wire").open("a") as record:
+                            record.write(f"{process.pid}\n")
+                    if method == "files.list":
+                        with (remote.parent / "files-wire").open("a") as record:
+                            record.write(f"{params['root']}\n")
+                    if method == "project.chunk":
+                        size = len(base64.b64decode(params["data"], validate=True))
+                        with (remote.parent / "project-wire").open("a") as record:
+                            record.write(f"{size}\n")
+                    if method == "artifact.chunk":
+                        # Independent wire count. Do not record file contents or session tokens.
+                        size = len(base64.b64decode(params["data"], validate=True))
+                        with (remote.parent / "chunks").open("a") as record:
+                            record.write(f"{params['role']} {params['offset']} {size}\n")
+                    if not private_apt and method == "apt.install":
+                        raise AssertionError("Loopback installations require a private APT root.")
+                    process.stdin.write(raw)
+                    process.stdin.flush()
+                    result = process.stdout.readline(8 * 1024 * 1024 + 1)
+                    if not result:
+                        break
+                    if registry and method == "device.inspect" and params == {"deviceId": "local"}:
+                        result = registry_observation(remote.parent, result)
+                    if method == "video.poll":
+                        event = json.loads(result).get("result", {})
+                        if event.get("status") == "frame":
+                            observation = event["frame"]
+                            if "live" in observation:
+                                # Only the wire preview is omitted from the transcript.
+                                # Independently recover the padded inference digest.
+                                live = observation["live"]
+                                pixels = base64.b64decode(live.pop("rgb"), validate=True)
+                                pad = bytes([114]) * (640 * 140 * 3)
+                                actual = hashlib.sha256(pad + pixels + pad).hexdigest()
+                                video_event("live", len(pixels), actual, live["dropped"],
+                                            live["reconnects"], live["ageMs"])
+                                del pixels
+                            transcript.update(json.dumps(observation, sort_keys=True,
+                                                         separators=(",", ":")).encode() + b"\n")
+                            video_event("frame", observation["index"], observation["imageSha256"],
+                                        transcript.hexdigest())
+                    chan.sendall(result)
+                process.stdin.close()
+                chan.send_exit_status(process.wait(timeout=4))
+            except (OSError, EOFError, subprocess.TimeoutExpired):
+                process.kill()
 
 
 def key(root, name):
@@ -468,6 +529,7 @@ def main():
     parser.add_argument("--builds", action="store_true", help="run trusted Python and CMake builds in project copies")
     parser.add_argument("--remote-files", action="store_true", help="test file transfers and loopback forwarding")
     parser.add_argument("--web", action="store_true", help="open a Web page from each of two running projects")
+    parser.add_argument("--run", action="store_true", help="edit, deploy and restart with one review each time")
     parser.add_argument("--diagnostics", action="store_true", help="exercise application health and alerts")
     parser.add_argument("--workspace-rollback", action="store_true", help="restore two orchestrated releases together")
     parser.add_argument("--orchestration", action="store_true", help="exercise service health and dependency recovery")
@@ -476,6 +538,9 @@ def main():
     if args.web and (args.projects is None or args.debug or args.registry or args.apt or args.apt_check or
                      args.ros2 or args.builds or args.processes or args.services or args.remote_files):
         parser.error("--web requires --projects and cannot use other project tests")
+    if args.run and (args.projects is None or args.debug or args.registry or args.apt or args.apt_check or
+                     args.ros2 or args.builds or args.processes or args.services or args.remote_files or args.web):
+        parser.error("--run requires --projects and cannot use other project tests")
     if args.debug and (args.projects is None or args.registry or args.apt or args.apt_check or args.ros2 or
                        args.builds or args.processes or args.services or args.remote_files):
         parser.error("--debug requires --projects and cannot use other project tests")
@@ -521,7 +586,7 @@ def main():
         remote = root / "remote-home"
         remote.mkdir(mode=0o700)
         if not args.video:
-            for name in ("chunks", "frames", "video-wire", "project-wire", "monitor-wire", "files-wire"):
+            for name in ("chunks", "frames", "video-wire", "project-wire", "monitor-wire", "files-wire", "logins"):
                 (root / name).touch()
         host, client = key(root, "host"), key(root, "client")
         listener.bind(("127.0.0.1", 0))
@@ -555,6 +620,9 @@ Host ja-loopback ja-untrusted
         env.pop("JETANVIL_REGISTRY_TEST", None)
         env.pop("JETANVIL_DEBUG_TEST", None)
         env.pop("JETANVIL_WEB_TEST", None)
+        env.pop("JETANVIL_RUN_TEST", None)
+        if args.run:
+            env["JETANVIL_RUN_TEST"] = "1"
         if args.debug:
             sys.path.insert(0, str(HERE))
             import debug_fixture

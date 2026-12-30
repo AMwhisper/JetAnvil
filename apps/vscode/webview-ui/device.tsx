@@ -1,4 +1,10 @@
-import type { DeviceId, DeviceReport, ViewMessage, ViewState } from "../src/protocol.ts";
+import {
+  canceling,
+  type DeviceId,
+  type DeviceReport,
+  type ViewMessage,
+  type ViewState,
+} from "../src/protocol.ts";
 import { ArtifactSync } from "./artifacts.tsx";
 import { RemoteDeployment } from "./deployment.tsx";
 import { RemoteEngine } from "./engine.tsx";
@@ -41,14 +47,16 @@ export function DiscoveryControl({ state, send }: Props) {
     return (
       <>
         <span role="status" className="status running">
-          {operations[state.discovery.busy]}
+          {state.discovery.step ? state.discovery.step + "…" : operations[state.discovery.busy]}
         </span>
         {state.foundation?.explorer?.apt?.status === "installing" ? (
           <span>Waiting for APT to finish…</span>
         ) : (
-          <button className="stop" onClick={() => send({ type: "cancelProbe" })}>
-            Cancel
-          </button>
+          state.discovery.step !== canceling && (
+            <button className="stop" onClick={() => send({ type: "cancelProbe" })}>
+              Cancel
+            </button>
+          )
         )}
       </>
     );

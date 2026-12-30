@@ -418,11 +418,14 @@ it.each(["project.status", "project.begin", "project.chunk", "project.commit"])(
   },
 );
 
-it("still closes a canceled project channel when there are no dependent sessions", async () => {
+it("keeps the login when a canceled project request answers in time, even without other sessions", async () => {
   const { connection, transport, sources } = await deployed();
-  const { signal } = cancelDuring("project.status");
+  const { signal, sent } = cancelDuring("project.status");
   await expect(transport.preview(second, sources, signal)).rejects.toMatchObject({ name: "AbortError" });
-  expect(connection.connected).toBe(false);
+  expect(sent).toEqual(["project.status"]);
+  expect(connection.connected).toBe(true);
+  const next = await transport.preview(second, sources, new AbortController().signal);
+  expect(next).toMatchObject({ current: false, previous: null });
 });
 
 it("drains a canceled read-only inspection even without other sessions", async () => {

@@ -6,15 +6,15 @@
 
 ![左侧是工程和会话，中间是正在编辑的源码和程序输出，右侧是设备上的程序提供的网页](docs/images/page.png)
 
-当前版本 **0.2.47** · [功能](#功能) · [安装](#安装) · [图解操作](#图解操作) · [接入自己的工程](#接入自己的工程) · [操作手册](docs/guide.md) · [进度报告](docs/progress.md)
+当前版本 **0.2.48** · [功能](#功能) · [安装](#安装) · [图解操作](#图解操作) · [接入自己的工程](#接入自己的工程) · [操作手册](docs/guide.md) · [进度报告](docs/progress.md)
 
 ## 功能
 
 | 功能 | 能做什么 | 详细步骤 |
 | --- | --- | --- |
-| 增量部署 | 按 SHA-256 比较文件，只上传改过的部分。写入设备前先给你看清单 | [部署](docs/guide.md#将两个工程发布到同一台-ssh-主机) |
+| 增量部署 | 保存后自动和设备比较，只上传改过的部分。改完代码，确认一次就部署并重启 | [部署](docs/guide.md#将两个工程发布到同一台-ssh-主机) |
 | 版本与回滚 | 每次部署都有编号、名称和 Git 记录。对比差异后，可以回到保留的旧版本 | [部署版本](docs/guide.md#查看和回滚部署版本) |
-| 运行与终端 | 几个程序同时运行，各用各的终端。另有完整的设备登录终端 | [运行](docs/guide.md#在-vs-code-终端运行和调试工程) · [终端](docs/guide.md#ssh-登录与工程短路径) |
+| 运行与终端 | 几个程序同时运行，各用各的终端。启动时可以换一组参数，启动失败会说明原因。另有完整的设备登录终端 | [运行](docs/guide.md#在-vs-code-终端运行和调试工程) · [终端](docs/guide.md#ssh-登录与工程短路径) |
 | 断点调试 | 在本地源码打断点，单步调试设备上的 Python 和 C++ | [调试](docs/guide.md#在编辑器里并行调试两个工程) |
 | 打开网页 | 程序提供的网页直接在 VS Code 或浏览器里打开，端口自动转发 | [Web 应用](docs/guide.md#访问设备上的-web-应用) |
 | 多工程对照 | 一页看清每个工程部署了哪个版本、正在运行哪个版本 | [对照](docs/guide.md#对照多个工程并审查发布) |
@@ -38,14 +38,14 @@
 ```sh
 npm ci
 npm run vsix
-code --install-extension ./dist/jetanvil-0.2.47.vsix
+code --install-extension ./dist/jetanvil-0.2.48.vsix
 ```
 
 已有安装包时，在 VS Code 选择 **Extensions → … → Install from VSIX…**。设备上不用预先安装 JetAnvil。
 
 ## 图解操作
 
-下面跟着自带的 [quickstart 示例](examples/quickstart/jetanvil.workspace.yaml)走一遍。它有两个小程序，`board` 提供一张网页，`worker` 每秒加一并把数字发给 `board`。没有 Jetson 时，任何一台能用 SSH 登录的 Linux 主机都可以。截图中的 `my-device` 是一台 Ubuntu 主机。
+下面跟着自带的 [quickstart 示例](examples/quickstart/jetanvil.workspace.yaml)走一遍。它有两个小程序，`board` 提供一张网页，`worker` 每秒加一，并把数字发给 `board`。没有 Jetson 时，任何一台能用 SSH 登录的 Linux 主机都可以。截图中的 `my-device` 是一台 Ubuntu 主机。
 
 **不确定下一步做什么，就看状态栏左侧。** 那里始终写着当前工程和它的下一步，点一下就能执行。每次写入设备或启动程序前都会先请你确认。
 
@@ -60,11 +60,11 @@ code --install-extension ./dist/jetanvil-0.2.47.vsix
 
 ### 2. 部署并运行
 
-选中 `board`，点状态栏的 **Preview Changes**。这一步只比较文件，不写入设备。然后点 **Deploy Files**，核对后确认。
+连接后，JetAnvil 会自动比较文件。这一步只读，不写入设备。选中 `board`，点状态栏的 **Deploy and Run**。
 
 <img src="docs/images/deploy.png" width="560" alt="部署确认框，标题写着工程和设备，下面列出要上传的文件">
 
-文件会放到设备的 `~/JetAnvil/board`。接着点 **Run Project**，程序就在设备上运行了。再切换到 `worker`，重复这三步。
+第一次部署会问两次。先核对要写入的文件夹 `~/JetAnvil/board` 和文件清单，再确认启动。然后切换到 `worker`，同样操作一遍。
 
 程序使用你的 SSH 账号权限运行，请只部署信任的代码。
 
@@ -76,47 +76,58 @@ code --install-extension ./dist/jetanvil-0.2.47.vsix
 2. 程序的网页列在 **Sessions** 里，点一下就在 VS Code 中打开。首次打开时确认端口转发即可。
 3. **Remote Terminal** 打开设备的登录终端，和直接用 `ssh` 登录一样。
 
-### 4. 改代码，更新到设备
+### 4. 改代码，确认一次就更新
 
-把 `worker.py` 中的 `count += 1` 改成 `count += 10`，保存后点 **Preview Changes**。**Release Review** 页面会列出改动。
+把 `worker.py` 中的 `count += 1` 改成 `count += 10` 并保存。工程行末尾出现 **1**，表示有一个文件等待部署。点编辑器右上角的运行图标，或状态栏的 **Deploy and Restart**。
 
-<img src="docs/images/review.png" width="830" alt="Release Review 页面，标出了下一步按钮、Compare 和部署文件夹">
+<img src="docs/images/restart.png" width="560" alt="重启确认框，标出了部署并重启、启动参数和对比文件三行">
 
-1. 顶部用一句话说明现状，并给出下一步的按钮。
-2. **Compare** 对比设备上的版本和本地文件。
-3. 工程在设备上的文件夹。
+1. 按回车，JetAnvil 会依次上传、核对、停掉旧程序、启动新程序。核对完成前旧程序照常运行，点状态栏的进度可以取消。
+2. 启动参数，选中这一行就能修改。
+3. **Compare** 对比设备上的版本和本地文件。
 
-点 **Deploy Files** 部署新版本。旧程序会继续运行，再点 **Restart…** 才会换过去。之后网页上的数字每次加 10。
+网页地址不变，数字变成每次加 10。如果新程序一启动就退出，JetAnvil 会给出原因，并可一键退回上一个能用的版本。
 
-<img src="docs/images/restart.png" width="560" alt="重启确认框，写着从 #001 换到 #002">
+想先看完整清单，可以在工程行的右键菜单打开 [**Release Review**](docs/guide.md#对照多个工程并审查发布)。
 
-### 5. 断点调试
+### 5. 换一组参数启动
 
-先在 **Sessions** 里停掉 `worker`，在 `count += 10` 这一行打上断点，再按 **Ctrl+Alt+W**，然后按 **D**。设备上没有 debugpy 时，先点工程行上的 **Install debugpy**。
+`worker` 用 `--every` 决定隔几秒发一个数字。点运行图标旁的小箭头，选 **Run with Arguments…**。
+
+<img src="docs/images/arguments.png" width="560" alt="启动参数输入框，标出了输入的参数和名为 fast 的预设">
+
+1. 直接改输入框里的文字。含空格的内容加引号，写法和终端一样。点右侧的星号可以存成预设。
+2. 或者选一组预设。`fast` 写在 `worker/jetanvil.yaml` 里，可以随 Git 共享。
+
+选 `fast`，网页上的数字会变快。之后重启会沿用这组参数，停掉再启动则回到工程默认。
+
+### 6. 断点调试
+
+在 `count += 10` 这一行打上断点，按 **Ctrl+Alt+W**，然后按 **D**。正在运行的 `worker` 会先结束，再由调试器启动。设备上没有 debugpy 时，先点工程行上的 **Install debugpy**。
 
 ![程序停在断点，左侧显示变量和调用栈，右侧网页上的数字停住](docs/images/debug.png)
 
 程序停在断点时，网页上的数字也停住。按 F5 继续，按 F10 单步。`board` 一直在运行，不受影响。
 
-### 6. 对照几个工程
+### 7. 对照几个工程
 
 点 **Projects** 标题栏的表格图标，打开 **Compare Projects**。
 
 <img src="docs/images/compare.png" width="830" alt="Compare Projects 页面，worker 正在运行 #001，已部署 #002">
 
 1. **Running** 是正在运行的版本。
-2. **Deployed** 是设备上已部署的版本。两者不同时，重启后才会用上新版本。
+2. **Deployed** 是设备上已部署的版本。图中的 `worker` 只部署了新版本，重启后才会用上。
 3. 下方标签页显示所选工程的会话、版本、环境、文件、日志和服务。
 
 在这里查看别的工程不会改变当前目标。
 
-### 7. 回到旧版本
+### 8. 回到旧版本
 
 打开 **Releases**，在旧版本上点 **Preview rollback** 查看差异，确认无误后点 **Roll back deployment**，再点 **Restart deployed** 重启程序。没有列出版本时，先点 **View history**。
 
 <img src="docs/images/rollback.png" width="830" alt="回滚预览，列出会改变的文件">
 
-### 8. 查看和传输文件
+### 9. 查看和传输文件
 
 **Files** 列出设备上当前版本的文件，可以下载。需要长期保存的数据请放进 **Shared files**，更新和回滚都不会动它。
 
@@ -129,7 +140,8 @@ code --install-extension ./dist/jetanvil-0.2.47.vsix
 | 按键 | 作用 |
 | --- | --- |
 | **N** | 执行下一步 |
-| **R** | 运行工程 |
+| **R** | 运行或重启工程 |
+| **A** | 换参数运行 |
 | **D** | 断点调试 |
 | **W** | 打开程序的网页 |
 | **T** | 打开设备终端 |
@@ -152,6 +164,9 @@ files:
 runtime:
   type: python  # Or binary, ros2.
   entry: src/main.py
+  args: ["--source", "day.mp4"]  # Optional default arguments.
+  presets:  # Optional choices for Run with Arguments.
+    night: ["--source", "night.mp4"]
 web:  # Only when the program serves a page.
   apps:
     main:

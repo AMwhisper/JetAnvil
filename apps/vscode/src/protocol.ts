@@ -1,3 +1,4 @@
+import type { LaunchArguments } from "./arguments.ts";
 import type {
   AptPlan,
   RosInstallResult,
@@ -123,6 +124,8 @@ export type ArtifactView = {
   progress?: TransferProgress;
   error?: string;
 };
+/** Shown between a click on Cancel and the end of the operation. */
+export const canceling = "Canceling";
 export type Discovery = {
   busy?:
     | "discover"
@@ -143,6 +146,8 @@ export type Discovery = {
     | "deployment"
     | "image"
     | "video";
+  /** The current step of an operation that has several. */
+  step?: string;
   devices: { id: DeviceId; label: string; architecture: string; model?: string }[];
   error?: string;
   allowed: boolean;
@@ -221,6 +226,10 @@ export type ProjectDeliveryView = {
   override: boolean;
   blocked?: string;
   error?: string;
+  /** A comparison runs in the background after a save, a switch or a connection. */
+  checking?: true;
+  /** Too large to compare without being asked. */
+  large?: true;
   progress?: { phase: "hash" | "upload" | "verify"; path: string; bytes: number; total: number };
   plan?: {
     metadata?: ReleaseMetadata;
@@ -237,6 +246,7 @@ export type ProjectDeliveryView = {
   };
 };
 export const processActions = [
+  "goBack",
   "start",
   "debug",
   "native",
@@ -250,6 +260,10 @@ export const processActions = [
 ] as const;
 export type ProcessAction = (typeof processActions)[number];
 export type ProcessView = {
+  /** Which arguments it uses. Their values can be private, so they stay in the extension host. */
+  launch?: Pick<LaunchArguments, "source" | "preset">;
+  /** It ended with an error right after the start. "back" is the last release that did work. */
+  failed?: { seconds: number; back?: string };
   native?: "python" | "cpp";
   paused?: boolean;
   pythonLock?: string;
@@ -273,6 +287,8 @@ export type ProjectProcessView = {
   debugBlocked?: string;
   nativeBlocked?: string;
   shellBlocked?: string;
+  /** Only while files wait for deployment. The reasons, if any, why they could not run afterwards. */
+  waiting?: { blocked?: string; debugBlocked?: string; nativeBlocked?: string };
   app?: ProcessView;
   shell?: ProcessView;
   error?: string;

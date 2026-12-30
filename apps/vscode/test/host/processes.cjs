@@ -192,15 +192,24 @@ module.exports = async function processes({
         renameSync(held, file);
       }
     }
-    const run = (runs[key] = await launch("processStart", "run"));
+    // Packages are installed after a confirmation of their own, before the program is reviewed.
+    const run = (runs[key] = await launch(key === "second" ? ["processStart", 2] : "processStart", "run"));
     const report = await phase(key, run.pid, "ready");
     starting("Start " + key);
     assert.equal(report.version, key === "first" ? "1.0" : "2.0");
     assert.equal(report.prefix, deps(key).directory);
     assert.equal(deps(key).status, "ready");
     prefixes[key] = report.prefix;
-    assert.equal(await command("processStart"), undefined);
-    assert.equal(await command("processDebug"), undefined);
+    // Starting again offers a restart. Leaving that review keeps the program.
+    for (const action of ["processStart", "processDebug"]) {
+      const offered = command(action);
+      await waitFor(() => api.isReviewOpen(), "restart review of a running program");
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      await vscode.commands.executeCommand("workbench.action.closeQuickOpen");
+      assert.equal(await offered, undefined);
+      assert.equal(app().pid, run.pid);
+      assert(alive(run.pid));
+    }
     checks.push(key + " · Python files checked " + report.checked + " · syntax errors " + report.errors);
   }
   assert.notEqual(prefixes.first, prefixes.second);
@@ -399,6 +408,7 @@ module.exports = async function processes({
   // Change only the diagnostic copy. A refused restart must preserve the two active PIDs.
   const copy = join(__dirname, "../workspace/first/ja-probe/check.py");
   const original = readFileSync(copy, "utf8");
+  await verify();
   writeFileSync(copy, original + "\n# changed\n");
   assert.equal(await confirm("processRestart"), undefined);
   assert.match(current().process.error, /changed/);

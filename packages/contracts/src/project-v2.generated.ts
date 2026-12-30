@@ -177,7 +177,16 @@ export interface DeploymentOptions {
 export interface RuntimeOptions {
   type?: "python" | "binary" | "ros2" | "service" | "custom";
   entry?: TextValue;
+  /**
+   * Arguments of a plain start. Each item is passed as is, without a shell.
+   */
   args?: string[];
+  /**
+   * Named argument lists. Choosing one for a start replaces args for that run.
+   */
+  presets?: {
+    [k: string]: string[];
+  };
   cwd?: RelativePath;
   env?: {
     [k: string]: string;

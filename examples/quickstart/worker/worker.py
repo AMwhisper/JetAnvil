@@ -1,5 +1,6 @@
-"""Count once a second and send the number to the board project on the same device."""
+"""Count and send each number to the board project on the same device."""
 
+from argparse import ArgumentParser
 from http.client import HTTPConnection, HTTPException
 from time import sleep
 
@@ -18,11 +19,14 @@ def send(count):
 
 
 def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--every", type=float, default=1, metavar="SECONDS", help="time between two numbers")
+    options = parser.parse_args()
     count = 0
     while True:
         count += 1
         print(f"Worker · {count} · {send(count)}", flush=True)
-        sleep(1)
+        sleep(options.every)
 
 
 if __name__ == "__main__":

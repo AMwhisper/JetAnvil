@@ -43,6 +43,20 @@ it("expands forward references and deep maps, replaces arrays and preserves fals
   expect(a.settings.isolation?.python).toEqual({ mode: "system", interpreter: "3.10" });
   expect(Object.isFrozen(a.settings.runtime?.env)).toBe(true);
 });
+it("merges argument presets by name and replaces each list", () => {
+  const p = doc({
+    defaultEnvironment: "dev",
+    defaults: { runtime: { args: ["--a"], presets: { night: ["--n", "1"], day: ["--d"] } } },
+    environments: { dev: { runtime: { presets: { night: ["--n", "2"], none: [] } } } },
+  });
+  expect(p.environments.get("dev")!.settings.runtime).toEqual({
+    args: ["--a"],
+    presets: { night: ["--n", "2"], day: ["--d"], none: [] },
+  });
+  // The review already calls the plain arguments the project default.
+  for (const presets of [{ default: [] }, { "Two words": [] }, { night: "--n" }, { night: [1] }])
+    expect(() => doc({ runtime: { presets } }), JSON.stringify(presets)).toThrow();
+});
 it.each(["yolov8-tensorrt", "yolov8-tensorrt/single", "cuda-tool"])(
   "keeps %s intact and offers a typed v2 copy",
   (folder) => {

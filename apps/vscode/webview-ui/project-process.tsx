@@ -86,7 +86,7 @@ export function ProjectProcesses({
   send: (message: ViewMessage) => void;
 }) {
   if (!state.discovery?.allowed || !state.ssh) return null;
-  const { app, shell, entry, type, blocked, nativeBlocked, debugBlocked, shellBlocked, error } = process;
+  const { app, shell, entry, type, shellBlocked, error } = process;
   const connected = state.ssh.connected && !!state.ssh.host;
   const busy = !!state.discovery.busy;
   const delivery = state.foundation?.delivery;
@@ -94,8 +94,15 @@ export function ProjectProcesses({
   const label = (id: string) => (row ? deployedLabel(row, id) : id.slice(0, 12));
   const plan = buildBlocker(delivery?.build) ? undefined : delivery?.plan;
   const release = connected && plan?.current && plan.previous ? plan.previous : undefined;
+  // A start deploys these files first, in the same review. A shell still needs them on the device.
+  const pending = connected && plan && !plan.current ? process.waiting : undefined;
+  const { blocked, nativeBlocked, debugBlocked } = pending ?? process;
   const needsPreview =
-    !release || delivery?.blocked || delivery?.error || state.ssh.error || state.discovery.error;
+    (!release && !pending) ||
+    delivery?.blocked ||
+    delivery?.error ||
+    state.ssh.error ||
+    state.discovery.error;
   const waiting = !connected
     ? "Connect via SSH to run this project."
     : state.dirty
@@ -112,7 +119,8 @@ export function ProjectProcesses({
     if (blocked && (!hasApp || app?.mode === "run")) hints.add(blocked);
     if (nativeBlocked && (!hasApp || app?.native)) hints.add(nativeBlocked);
     if (type === "python" && debugBlocked && !nativeBlocked && !app?.native) hints.add(debugBlocked);
-    if (shellBlocked && !hasShell) hints.add(shellBlocked);
+    if (pending) hints.add("Starting deploys the changed files first. Deploy them to open a project shell.");
+    else if (shellBlocked && !hasShell) hints.add(shellBlocked);
   }
   return (
     <section aria-labelledby="project-processes-title">
@@ -195,7 +203,7 @@ export function ProjectProcesses({
             </div>
           )}
         </div>
-        {connected && !waiting && !hasApp && (
+        {connected && !waiting && !pending && !hasApp && (
           <DebugpyControls view={process.debugpy} disabled={busy || !!nativeBlocked} request={request} />
         )}
         <div className="row project-route">

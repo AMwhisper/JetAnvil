@@ -14,7 +14,7 @@ from fixture_wheel import wheel
 from test_runner_artifacts import session
 from test_runner_process import START, launch, read, stop
 from test_runner_project import FIRST, SECOND
-from test_runner_workspace import BOOTSTRAP, BUNDLE, DEV, INIT
+from test_runner_workspace import BOOTSTRAP, BUNDLE, DEV, INIT, packed
 
 INSPECT = "environment.inspect"
 INSTALL = "environment.install"
@@ -162,7 +162,7 @@ def test_shutdown_removes_only_incomplete_work(tmp_path, operation):
                           env={"HOME": str(tmp_path), "PATH": ""}, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
         try:
-            child.stdin.write(json.dumps(BUNDLE).encode() + b"\n")
+            child.stdin.write(packed(BUNDLE) + b"\n")
             for rid, (method, params) in enumerate((INIT, (operation, REQUEST))):
                 rpc = {"jsonrpc": "2.0", "id": rid, "method": method, "params": params}
                 child.stdin.write(json.dumps(rpc).encode() + b"\n")

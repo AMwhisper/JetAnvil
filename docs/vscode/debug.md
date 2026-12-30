@@ -12,7 +12,7 @@ JetAnvil 用 [VS Code 的调试扩展接口](https://code.visualstudio.com/api/e
 
 ## 检测和安装 debugpy
 
-0.2.36 起，选中 Python 成员并通过 **Preview changes** 核验当前发布，或成功发布后，扩展会通过独立 SSH 通道自动检查。检查使用与调试相同的远端解释器及 `-I -B` 参数，先检查解释器，再验证当前 SSH 账号的私有缓存。它不会下载软件、启动应用或占用应用运行位置。若项目虚拟环境本身尚未准备好，先在 **Python environment** 中安装项目依赖。
+0.2.36 起，选中 Python 成员并核验当前发布，或成功发布后，扩展会通过独立通道自动检查。检查使用与调试相同的远端解释器及 `-I -B` 参数，先检查解释器，再验证当前 SSH 账号的私有缓存。它不会下载软件、启动应用或占用应用运行位置。若项目虚拟环境本身尚未准备好，先在 **Python environment** 中安装项目依赖。
 
 1. 在 **Projects** 选择工程。右键或按 **Shift+F10** 查看当前可用的调试操作。要重新检查，可选 **More Run Options → Check Remote debugpy**。在 **Compare Projects → Session** 中也可以查看 **Python debugger · debugpy**。若为 **Ready**，可直接选择 **Debug in VS Code**。
 2. 缺少时点 **Install debugpy** 并核对 SSH 主机、工程和环境。选择 **Install debugpy from PyPI** 会由 SSH 主机从 `files.pythonhosted.org` 下载固定版本。选择 **Install debugpy offline** 则只读取远端 `~/.jetanvil/wheels/debugpy-1.8.20-py2.py3-none-any.whl`。取消选择不会写入。命令面板也提供 **JetAnvil: Install debugpy** 和 **JetAnvil: Check Remote debugpy**。
@@ -47,8 +47,8 @@ isolation:
 
 1. 在 VS Code 中打开仓库，运行 **JetAnvil: Open JetAnvil Workspace**，选择 [debug-lab](../../examples/debug/jetanvil.workspace.yaml) 的 `development` 组合，连接可信 SSH 主机。
 2. 在 [sensor/probe.py](../../examples/debug/sensor/probe.py) 和 [worker/src/probe.cpp](../../examples/debug/worker/src/probe.cpp) 的第 3 行按 F9。两处断点都设在加法语句上。
-3. 选择 `sensor`，执行 **Preview changes** 和 **Deploy Files**。回到已部署的成员时，先点 **Preview changes**，确认显示 **Up to date**。从 **Release Review**、侧栏或 **Compare Projects → Session** 选择 **Debug in VS Code**，也可以运行 **JetAnvil: Debug in VS Code**。核对设备、入口、环境和发布版本后确认。
-4. 让 `sensor` 暂停，切换到 `worker`。先执行 **Projects → Build**，再预览、部署和调试。在 **Compare Projects** 中只选中一行即可检查其他会话。需要切换部署目标时点 **Set Active Target**，再预览文件。
+3. 选择 `sensor`，从 **Release Review**、侧栏或 **Compare Projects → Session** 选择 **Debug in VS Code**，也可以运行 **JetAnvil: Debug in VS Code**。首次先确认部署，再核对设备、入口、环境和发布版本后确认启动。之后有改动时，同一次确认包含部署和调试。如果程序正在普通运行，它会在新文件核对后结束，由调试器重新启动。
+4. 让 `sensor` 暂停，切换到 `worker`。先执行 **Projects → Build**，再选择 **Debug in VS Code**。在 **Compare Projects** 中只选中一行即可检查其他会话。需要切换部署目标时点 **Set Active Target**。
 5. 两行均应显示 **Paused**。选择 **Show Run and Debug**，在 **Call Stack** 中按别名和环境切换会话。**Variables → Locals** 中的 `value` 应分别为 40 和 7。在各会话中按 F10 单步到第 4 行，应分别变为 42 和 10。也可用 F11 进入函数、Shift+F11 跳出、F5 继续。
 6. 在活动工程上选择 **Restart…** 重新核验并重启当前应用，或在 **Sessions** 的对应行点 **Stop**。Shift+F5 结束当前选中的 VS Code 调试会话。其他工程和独立 Bash 会话继续运行。
 

@@ -11,8 +11,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { expect, it } from "vitest";
-import { ProjectTransport, type ProjectTarget, type ProjectProgress } from "../src/index.ts";
+import { expect, it, vi } from "vitest";
+import {
+  LocalFilesChanged,
+  ProjectTransport,
+  type ProjectTarget,
+  type ProjectProgress,
+} from "../src/index.ts";
 
 const projectId = "2b990ff4-f2c5-44da-82be-b4e451cf039f";
 const secondId = "3bd091d2-ab4c-43b3-a3af-ba5a513cce31";
@@ -408,6 +413,78 @@ it("keeps unrelated device calls off the channel during a project transaction", 
   await expect(connection.inspect("local")).rejects.toThrow(/job is in progress/);
   await expect(transport.preview(target, sources, signal)).rejects.toThrow(/in progress/);
   expect((await pending).needed).toEqual([2]);
+});
+
+const waits = 'open("seen","w").close()\nwhile not os.path.exists("go"): time.sleep(.01)\n';
+const inspected = (id: number) =>
+  'assert read()["method"]=="device.inspect"\nsend({"deviceId":"local"},' + id + ")\nsys.stdin.read()";
+const compareQuietly = (transport: ProjectTransport, signal: AbortSignal) =>
+  transport.preview(target, sources, signal, undefined, undefined, undefined, undefined, true);
+
+it("compares in the background without reserving the connection", async () => {
+  const { connection, transport, dir } = await fixture(request + waits + "send(base,2)\n" + inspected(3));
+  const pending = compareQuietly(transport, signal);
+  await vi.waitFor(() => expect(existsSync(join(dir, "seen"))).toBe(true), 4000);
+  const other = connection.inspect("local");
+  writeFileSync(join(dir, "go"), "");
+  expect((await pending).needed).toEqual([2]);
+  await expect(other).resolves.toEqual({ deviceId: "local" });
+});
+
+it("discards a background comparison without closing the connection", async () => {
+  const { connection, transport, dir } = await fixture(request + waits + "send(base,2)\n" + inspected(3));
+  const control = new AbortController();
+  const pending = compareQuietly(transport, control.signal);
+  await vi.waitFor(() => expect(existsSync(join(dir, "seen"))).toBe(true), 4000);
+  control.abort();
+  writeFileSync(join(dir, "go"), "");
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  await expect(connection.inspect("local")).resolves.toEqual({ deviceId: "local" });
+});
+
+it("tells a file that is written during a comparison from any other failure", async () => {
+  const { transport, root } = await fixture();
+  const events: string[] = [];
+  const pending = transport.preview(target, sources, signal, ({ path, phase }) => {
+    // The first file was read already. Another program writes it now.
+    if (phase === "hash" && path === "运行 files/app.py" && !events.length) {
+      events.push(path);
+      writeFileSync(join(root, "data"), "written meanwhile");
+    }
+  });
+  await expect(pending).rejects.toBeInstanceOf(LocalFilesChanged);
+  await expect(transport.preview(target, sources, signal)).resolves.toMatchObject({ current: false });
+});
+
+it.each(["answers", "hangs"])("ends a canceled upload when the device %s", async (kind) => {
+  const answer =
+    'send({"index":2,"offset":len(__import__("base64").b64decode(first["params"]["data"]))},4)\n' +
+    'assert read()["method"]=="project.abort"\nsend({"aborted":True},5)\n' +
+    inspected(6);
+  const { connection, transport, dir } = await fixture(
+    chunk + (kind === "answers" ? waits + answer : 'open("seen","w").close()\nsys.stdin.read()'),
+  );
+  const plan = await transport.preview(target, sources, signal);
+  const control = new AbortController();
+  const sync = transport.sync(target, sources, plan, control.signal);
+  await vi.waitFor(() => expect(existsSync(join(dir, "seen"))).toBe(true), 4000);
+  if (kind === "answers") {
+    // One upload block answers at once, so the login and everything else on it stay.
+    control.abort();
+    writeFileSync(join(dir, "go"), "");
+    await expect(sync).rejects.toMatchObject({ name: "AbortError" });
+    await expect(connection.inspect("local")).resolves.toEqual({ deviceId: "local" });
+    return;
+  }
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const failed = expect(sync).rejects.toMatchObject({ name: "AbortError" });
+  control.abort();
+  await vi.advanceTimersByTimeAsync(4900);
+  expect(connection.connected).toBe(true);
+  await vi.advanceTimersByTimeAsync(200);
+  vi.useRealTimers();
+  await failed;
+  expect(connection.connected).toBe(false);
 });
 
 it("counts encoded manifest bytes and entries before sending a preview", async () => {

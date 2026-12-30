@@ -1,7 +1,9 @@
 """Fixed OpenSSH entry point. Only the extension supplies this first line."""
 
+import base64
 import json
 import sys
+import zlib
 
 
 def bootstrap():
@@ -9,7 +11,12 @@ def bootstrap():
     line = sys.stdin.buffer.readline(limit + 1)
     if len(line) > limit or not line.endswith(b"\n"):
         raise ValueError
-    bundle = json.loads(line.decode("utf-8"))
+    # Every terminal and debugger sends this again, so it travels compressed.
+    stream = zlib.decompressobj()
+    data = stream.decompress(base64.b64decode(line[:-1], validate=True), limit + 1)
+    if len(data) > limit or not stream.eof:
+        raise ValueError
+    bundle = json.loads(data.decode("utf-8"))
     if not isinstance(bundle, dict) or bundle.keys() != {"runner", "catalog", "sample"}:
         raise ValueError
     source = bundle.pop("runner")
@@ -25,5 +32,5 @@ def bootstrap():
 
 try:
     bootstrap()
-except (ValueError, RecursionError, SyntaxError):
+except (ValueError, RecursionError, SyntaxError, zlib.error):
     sys.exit("Invalid JetAnvil Runner bundle.")

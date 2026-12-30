@@ -1,16 +1,9 @@
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
-import { parseDocument } from "yaml";
-import {
-  isWebPath,
-  parseProjectV2,
-  webApps,
-  type ProjectDocument,
-  type ResolvedWebApp,
-} from "@jetanvil/core";
+import { isWebPath, webApps, type ProjectDocument, type ResolvedWebApp } from "@jetanvil/core";
 import { detectWebApps, type WebAppSuggestion } from "@jetanvil/discovery";
-import { readManifest } from "@jetanvil/discovery/import";
+import { editProject, projectChanged } from "./project-edit.ts";
 
 export type AppSpec = Pick<ResolvedWebApp, "name" | "port" | "path" | "protocol">;
 export type WebProject = {
@@ -23,7 +16,6 @@ export type WebProject = {
 };
 
 const key = (scope: string) => "webApps.v1." + scope;
-const changed = "The project changed. Refresh the project and try again.";
 
 function readLocal(store: vscode.Memento, scope: string): Record<string, AppSpec> {
   const value = store.get<Record<string, AppSpec>>(key(scope));
@@ -77,35 +69,20 @@ export async function saveLocal(store: vscode.Memento, target: WebProject, local
   const next = { ...local };
   // Keep hidden settings if YAML now declares the same application ID.
   for (const id of Object.keys(declaredIds(target))) {
-    if (Object.hasOwn(local, id)) throw Error(changed);
+    if (Object.hasOwn(local, id)) throw Error(projectChanged);
     if (Object.hasOwn(previous, id)) next[id] = previous[id]!;
     delete previous[id];
   }
-  if (!isDeepStrictEqual(target.local, previous)) throw Error(changed);
+  if (!isDeepStrictEqual(target.local, previous)) throw Error(projectChanged);
   await store.update(key(target.scope), Object.keys(next).length ? next : undefined);
   target.local = { ...local };
 }
 
 async function saveToProject(target: WebProject, id: string, spec: AppSpec, current: () => boolean) {
-  const uri = vscode.Uri.file(target.file);
-  const doc = await vscode.workspace.openTextDocument(uri);
-  const original = await readManifest(target.file);
-  if (!current() || !vscode.workspace.isTrusted) return;
-  if (doc.isDirty) throw Error("Save jetanvil.yaml before adding a web application.");
-  const project = parseProjectV2(original);
-  if (original !== doc.getText() || !isDeepStrictEqual(project.source, target.project.source))
-    throw Error(changed);
-  const yaml = parseDocument(original, { version: "1.2", schema: "core", resolveKnownTags: false });
-  const prefix = "environments" in project.source ? ["environments", target.env] : [];
-  yaml.setIn([...prefix, "web", "apps", id], spec);
-  // Validate every inheriting environment before editing a single byte.
-  const updated = yaml.toString({ lineWidth: 0 });
-  parseProjectV2(updated);
-  const edit = new vscode.WorkspaceEdit();
-  edit.replace(uri, new vscode.Range(doc.positionAt(0), doc.positionAt(original.length)), updated);
-  if (!(await vscode.workspace.applyEdit(edit)) || doc.getText().replaceAll("\r\n", "\n") !== updated)
-    throw Error("The edit was interrupted. Review jetanvil.yaml before saving.");
-  if (!(await doc.save())) throw Error("Could not save jetanvil.yaml. Review the editor for changes.");
+  await editProject(target, ["web", "apps", id], spec, {
+    current,
+    unsaved: "Save jetanvil.yaml before adding a web application.",
+  });
 }
 
 export async function addWebApp(target: WebProject, store: vscode.Memento, current: () => boolean) {

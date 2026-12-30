@@ -5,6 +5,7 @@ import { RemoteSession, profile } from "../src/remote.ts";
 
 const host = vi.hoisted(() => ({
   trusted: false,
+  shared: "",
   lost: (_message: string) => {},
   closed: vi.fn((_listener: (terminal: unknown) => void) => ({ dispose: vi.fn() })),
   create: vi.fn((_options: TerminalOptions) => ({ show: vi.fn(), dispose: vi.fn() })),
@@ -22,8 +23,18 @@ vi.mock("@jetanvil/controller", async (load) => ({
   ...(await load<typeof import("@jetanvil/controller")>()),
   SSHConnection: class {
     connected = true;
-    constructor(_dir: string, _profile: unknown, lost: typeof host.lost) {
+    constructor(
+      _dir: string,
+      private readonly profile: object,
+      lost: typeof host.lost,
+    ) {
       host.lost = lost;
+    }
+    shareLogin() {
+      host.shared = "/run/user/1000/jetanvil-a1/s";
+    }
+    get route() {
+      return { ...this.profile, ...(host.shared && { controlPath: host.shared }) };
     }
     async connect() {}
     async discover() {
@@ -55,7 +66,9 @@ it("binds the login to the trusted connected route and clears it on exit, connec
     name: "SSH · dev@board:2222",
   });
   const args = options.shellArgs!;
-  expect(args.slice(0, 3)).toEqual(["-tt", "-J", "lift"]);
+  // The terminal opens inside the login that the connection shares. OpenSSH uses the first value it reads.
+  expect(args.slice(0, 5)).toEqual(["-tt", "-J", "lift", "-o", "ControlPath=" + host.shared]);
+  expect(args).toContain("ControlMaster=no");
   expect(args).toContain("StrictHostKeyChecking=yes");
   expect(args.slice(-6)).toEqual(["-F", "/private/config", "-p", "2222", "--", "dev@board"]);
   const first = host.create.mock.results[0]!.value;

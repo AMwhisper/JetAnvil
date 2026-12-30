@@ -112,6 +112,8 @@ export type ProjectOperation = {
   binding?: DeploymentBinding;
   linkName?: string;
   metadata?: ReleaseMetadata;
+  /** Compare without reserving the connection. Ignored for a deployment. */
+  background?: boolean;
 };
 export type ProjectRequest = <T>(
   method: ProjectMethod,
@@ -522,6 +524,7 @@ export class ProjectTransport {
     binding?: DeploymentBinding,
     linkName?: string,
     metadata?: ReleaseMetadata,
+    background?: boolean,
   ) {
     return this.#client.transferProject({
       root: this.#root,
@@ -532,6 +535,7 @@ export class ProjectTransport {
       binding,
       linkName,
       metadata,
+      background,
     });
   }
   sync(

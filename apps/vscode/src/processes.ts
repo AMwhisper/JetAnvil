@@ -6,6 +6,7 @@ import type {
   RemoteProcessRequest,
   SSHConnection,
 } from "@jetanvil/controller";
+import { displayArguments, type LaunchArguments } from "./arguments.ts";
 import type { ProcessView, FoundationView } from "./protocol.ts";
 import type { ProjectDelivery } from "./project-delivery.ts";
 import { processControls } from "./process-request.ts";
@@ -23,11 +24,19 @@ export type SessionRef = {
 export type SessionSnapshot = SessionRef & {
   readonly label: string;
   readonly view: Readonly<ProcessView>;
+  readonly launch?: LaunchArguments;
 };
+/** How a program ended by itself. The last line can be private, so only the extension host sees it. */
+export type Ending = { key: string; seconds: number; output: string };
+/** A program that fails within this many seconds never really ran. */
+export const settled = 5;
 
 const keyFor = (identity: string, lane: Lane) => identity + "/" + lane;
 const active = (view: ProcessView) => ["starting", "running", "stopping"].includes(view.status);
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const plain = (text: string) =>
+  text.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-_])/g, "");
 
 /** Keep terminal input, shell traffic and debugger traffic private to the native PTY. */
 class ProjectTerminal implements vscode.Pseudoterminal {
@@ -41,13 +50,20 @@ class ProjectTerminal implements vscode.Pseudoterminal {
   private remote?: RemoteProcess;
   private readonly abort = new AbortController();
   private readonly finished = Promise.withResolvers<void>();
+  private startedAt = 0;
+  private interrupted = false;
+  private tail = "";
   readonly view: ProcessView;
+  launch?: LaunchArguments;
+  /** This start added its arguments to the ones used before. */
+  remembered?: boolean;
 
   constructor(
     readonly label: string,
     request: RemoteProcessRequest,
     private readonly notify: () => void,
     private readonly logs: SessionLogs,
+    private readonly ended?: (ending: Omit<Ending, "key">) => void,
   ) {
     this.view = { mode: request.mode, status: "starting", releaseId: request.releaseId };
   }
@@ -71,6 +87,8 @@ class ProjectTerminal implements vscode.Pseudoterminal {
       return;
     }
     if (this.view.status !== "running") return;
+    // Ctrl+C is the user's decision, whatever the exit code says afterwards.
+    if (text.includes("\x03")) this.interrupted = true;
     try {
       this.remote?.write(text);
     } catch (error) {
@@ -109,10 +127,13 @@ class ProjectTerminal implements vscode.Pseudoterminal {
       });
       // Applications can stream output while the user edits. Shells and pdb need input.
       this.terminal.show(request.mode === "run");
+      const used = this.launch && displayArguments(this.launch.args);
+      if (used) this.write("[JetAnvil] " + request.runtime?.entry + " " + used + "\r\n");
       const handle = await client.startProcess(
         request,
         (text) => {
           this.write(text);
+          this.tail = (this.tail + text).slice(-8192);
           if (this.view.mode === "run" && !this.closed) this.logs.append(this.view, text);
         },
         startup,
@@ -129,6 +150,7 @@ class ProjectTerminal implements vscode.Pseudoterminal {
         return;
       }
       this.view.status = "running";
+      this.startedAt = Date.now();
       if (this.dimensions) this.setDimensions(this.dimensions);
       this.notify();
     } catch (error) {
@@ -152,7 +174,12 @@ class ProjectTerminal implements vscode.Pseudoterminal {
           : "Session lost");
     this.write("\r\n[JetAnvil] " + reason + ". Press Enter to close.\r\n");
     this.finished.resolve();
+    // A program can end before the start is acknowledged. That counts as no time at all.
+    const seconds = this.startedAt ? (Date.now() - this.startedAt) / 1000 : 0;
+    if (exit.status === "exited" && exit.exitCode && this.ended && !this.interrupted && seconds < settled)
+      this.view.failed = { seconds };
     this.notify();
+    if (exit.status !== "lost") this.ended?.({ seconds, output: plain(this.tail) });
   }
   async stop() {
     if (!active(this.view)) return;
@@ -183,6 +210,7 @@ export class ProjectSessions {
     private readonly update: () => void,
     private readonly unconfirmed?: (label: string) => void,
     logsChanged?: () => void,
+    private readonly ended?: (ending: Ending) => void,
   ) {
     this.logs = new SessionLogs(logsChanged);
   }
@@ -200,9 +228,9 @@ export class ProjectSessions {
   list(): SessionSnapshot[] {
     const result: SessionSnapshot[] = [];
     for (const { ref, session } of this.sessions.values()) {
-      const { label, view } = session;
+      const { label, view, launch } = session;
       if (active(view) || (view.status === "lost" && view.pid))
-        result.push({ ...ref, label, view: { ...view } });
+        result.push({ ...ref, label, view: { ...view }, ...(launch && { launch }) });
     }
     return result;
   }
@@ -283,6 +311,7 @@ export class ProjectSessions {
     signal: AbortSignal,
     pythonLock?: string,
     native?: DebugSources,
+    launch?: LaunchArguments,
   ) {
     if (key !== request.projectId + "/" + request.environment) throw Error("Project identity changed.");
     const lane = request.mode === "shell" ? "shell" : "app";
@@ -301,13 +330,32 @@ export class ProjectSessions {
     };
     const session = native
       ? new NativeSession(label, request, notify, this.debugger, native)
-      : new ProjectTerminal(label, request, notify, this.logs);
+      : new ProjectTerminal(
+          label,
+          request,
+          notify,
+          this.logs,
+          // A shell or a terminal debugger ends when its user is done. That says nothing about the program.
+          request.mode === "run"
+            ? (ending) => {
+                if (this.sessions.get(id)?.session === session) this.ended?.({ key, ...ending });
+              }
+            : undefined,
+        );
     if (pythonLock) session.view.pythonLock = pythonLock;
+    if (launch) this.describe(session, launch);
     this.sessions.set(id, { ref: { key, lane, token: randomUUID() }, session });
     this.logs.lifecycle(key, session.view);
     this.update();
     await session.start(client, request, signal);
     return { ...session.view };
+  }
+
+  /** Name the arguments of a program. Their values never leave the extension host. */
+  describe(session: ProjectTerminal | NativeSession, launch: LaunchArguments) {
+    const { source, preset } = launch;
+    session.launch = launch;
+    session.view.launch = { source, ...(preset && { preset }) };
   }
 
   async pick(lane?: Lane, host?: string): Promise<SessionSnapshot | undefined> {

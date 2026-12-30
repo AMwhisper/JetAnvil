@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile, rm, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -146,6 +146,48 @@ it("rejects frozen deployments without evidence and invalidates an approval if t
   await expect(delivery.transfer(client, true, signal, progress)).rejects.toThrow(/changed/);
   expect(delivery.pending).toBeUndefined();
   expect(call).toHaveBeenCalledTimes(1);
+});
+
+it("tells a late save report from a new version, sizes the selection and maps deployed paths back", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ja-covers-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const text = JSON.stringify({
+    ...JSON.parse(yaml),
+    files: { groups: { code: { include: ["src/*.py"] } } },
+    deployment: { layout: "flat" },
+  });
+  const source = join(root, "src/main.py");
+  await mkdir(join(root, "src"));
+  await writeFile(join(root, "jetanvil.yaml"), text);
+  await writeFile(source, "x".repeat(1000));
+  const call = vi
+    .fn()
+    .mockResolvedValue({ current: false, files: [], needed: [], removed: [], previous: null });
+  const client = { transferProject: call } as unknown as SSHConnection;
+  const { signal } = new AbortController();
+  const delivery = new ProjectDelivery(
+    join(root, "jetanvil.yaml"),
+    text,
+    parseProjectV2(text),
+    "dev",
+    undefined,
+    "Not created",
+  );
+  // Without a plan every save counts.
+  expect(delivery.covers(source)).toBe(false);
+  await utimes(source, new Date(), new Date(Date.now() - 500));
+  await delivery.transfer(client, false, signal, vi.fn(), undefined, true);
+  expect(call.mock.lastCall![0]).toMatchObject({ background: true });
+  expect(Date.now() - delivery.comparedAt).toBeLessThan(5000);
+  expect(delivery.covers(source)).toBe(true);
+  await writeFile(source, "changed");
+  expect(delivery.covers(source)).toBe(false);
+  expect(delivery.covers(join(root, "src/gone.py"))).toBe(false);
+  expect(await delivery.exceeds(6)).toBe(true);
+  expect(await delivery.exceeds(7)).toBe(false);
+  // The device holds main.py at the top. A traceback names that path.
+  expect(await delivery.localFile("main.py")).toBe(source);
+  expect(await delivery.localFile("src/main.py")).toBeUndefined();
 });
 
 async function buildFixture(build: object) {

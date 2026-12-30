@@ -12,6 +12,7 @@ export {
   type WorkspaceParams,
   type RemoteWorkspace,
 } from "./ssh.ts";
+export { LocalFilesChanged } from "./local-input.ts";
 export type { ArtifactRole, Artifact, ArtifactPlan } from "./artifacts.ts";
 export { FileTransport, type ArtifactSource, type TransferProgress } from "./transport.ts";
 export { PortForwards, LocalPortBusy, type ForwardedPort } from "./forward.ts";

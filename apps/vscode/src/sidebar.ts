@@ -1,3 +1,4 @@
+import { argumentsTag, displayArguments, looksSecret } from "./arguments.ts";
 import type { SessionRef, SessionSnapshot } from "./processes.ts";
 import {
   deployedLabel,
@@ -68,6 +69,9 @@ const labels = {
   // The Python extension and Code Runner use the plain triangle for local runs in the same toolbar.
   processStart: ["Run Project", "vm-running"],
   processRestart: ["Restart…", "debug-restart"],
+  deployRun: ["Deploy and Run", "vm-running"],
+  deployRestart: ["Deploy and Restart", "debug-restart"],
+  goBack: ["Go Back and Run", "history"],
   processFocus: ["Show", "terminal"],
   nativeDebug: ["Debug in VS Code", "debug-alt"],
   installDebugpy: ["Install debugpy", "cloud-download"],
@@ -93,13 +97,27 @@ export function projectState(state: ViewState, foundation: FoundationView, row?:
   const app = process?.app;
   const running = app?.status === "running";
   const unconfirmed = app?.status === "lost" && !!app.pid;
+  const failed = app?.status === "exited" ? app.failed : undefined;
+  const stopped = "Stopped at start";
   const busy = !!state.discovery?.busy;
   const service = serviceRunning(row?.service?.status);
   const locked = service || !!row?.busy || app?.status === "starting" || app?.status === "stopping";
   const idle = !locked && !running && !unconfirmed;
+  // The button on the entry file has one place and follows the state like every other entry.
+  const pending = plan?.current === false;
+  const button: Action | undefined =
+    locked || unconfirmed
+      ? undefined
+      : running
+        ? pending
+          ? "deployRestart"
+          : "processRestart"
+        : pending
+          ? "deployRun"
+          : "processStart";
   const result = (status: string, next?: Action, detail?: string) => {
     if (next && !busy) flags.push("next-" + next);
-    return { status, next: busy ? undefined : next, flags, detail, idle };
+    return { status, next: busy ? undefined : next, flags, detail, button };
   };
   if (state.loading) return result("Checking…");
   if (!delivery || state.discovery?.allowed === false) return result("Read-only");
@@ -131,6 +149,8 @@ export function projectState(state: ViewState, foundation: FoundationView, row?:
   if (delivery.blocked) return result("Blocked", undefined, delivery.blocked);
   if (!online) return result("Offline", connect);
   flags.push("projectPreview");
+  // Reads in the background after a save. A start waits for it, so no button is needed meanwhile.
+  if (delivery.checking) return result("Checking files", undefined, "Comparing your files with the device.");
   if (!plan || delivery.error) return result("Preview", "projectPreview", delivery.error);
   const detail = [
     gitStatusLabel(plan.metadata, "preview"),
@@ -139,7 +159,16 @@ export function projectState(state: ViewState, foundation: FoundationView, row?:
   ].join(" · ");
   if (!plan.current) {
     flags.push("projectDeploy");
-    return result("Deploy", "projectDeploy", detail);
+    // One review can deploy and start. A service, an unknown process or files without an entry cannot.
+    const { waiting } = process ?? {};
+    const reason = running && app.native ? waiting?.nativeBlocked : waiting?.blocked;
+    if (!waiting || !button) return result("Deploy", "projectDeploy", detail);
+    if (!waiting.nativeBlocked) flags.push("nativeDebug", "debugArguments");
+    if (!waiting.debugBlocked) flags.push("processDebug");
+    if (reason) return result("Deploy", "projectDeploy", detail);
+    flags.push(button, "runArguments");
+    if (failed?.back) flags.push("goBack");
+    return result(failed ? stopped : "Deploy", button, detail);
   }
   if (!plan.previous) return result("Preview", "projectPreview");
   if (plan.linkPending && !plan.linkUpdated) flags.push("updateProjectLink");
@@ -152,10 +181,13 @@ export function projectState(state: ViewState, foundation: FoundationView, row?:
         : app.mode === "debug"
           ? process.debugBlocked
           : process.blocked;
-      if (!reason && !locked) flags.push("processRestart");
-    } else if (!locked && process.entry && !unconfirmed) {
-      if (!process.blocked) flags.push("processStart");
-      if (process.type === "python" && !process.debugBlocked) flags.push("processDebug");
+      if (!reason && !locked) flags.push("processRestart", "runArguments");
+    } else if (!locked && process.entry && !unconfirmed && !process.blocked)
+      flags.push("processStart", "runArguments");
+    // The debugger can also take the place of a program that runs now.
+    if (!locked && process.entry && !unconfirmed && !(running && app.native)) {
+      if (process.type === "python" && !process.debugBlocked && !(running && app.mode === "debug"))
+        flags.push("processDebug");
       if (!process.nativeBlocked) {
         const tool = process.debugpy;
         if (process.type === "python") flags.push("checkDebugpy");
@@ -165,7 +197,8 @@ export function projectState(state: ViewState, foundation: FoundationView, row?:
           (tool?.status === "error" && tool.retryInstall)
         )
           flags.push("installDebugpy");
-        else if (tool?.status !== "checking" && tool?.status !== "installing") flags.push("nativeDebug");
+        else if (tool?.status !== "checking" && tool?.status !== "installing")
+          flags.push("nativeDebug", "debugArguments");
       }
     }
   }
@@ -181,7 +214,11 @@ export function projectState(state: ViewState, foundation: FoundationView, row?:
   if (unconfirmed)
     return result("Unknown", undefined, "Check the host before reconnecting and previewing again.");
   if (locked) return result(rowStatus(row) ?? "Check sessions");
-  if (flags.includes("processStart")) return result("Ready", "processStart", detail);
+  if (failed?.back) {
+    flags.push("goBack");
+    return result(stopped, "goBack", "Start the last release that worked, with the same arguments.");
+  }
+  if (flags.includes("processStart")) return result(failed ? stopped : "Ready", "processStart", detail);
   if (flags.includes("nativeDebug")) return result("Debug", "nativeDebug", process?.blocked);
   if (flags.includes("installDebugpy")) return result("Install debugpy", "installDebugpy");
   return result("Review runtime", undefined, process?.blocked);
@@ -318,14 +355,21 @@ export function projectTree(state: ViewState, f: FoundationView) {
   return { projects: f.members.length ? [root] : projects, action, active };
 }
 
-export function sessionTree(state: ViewState, sessions: SessionSnapshot[], restart: boolean): SidebarNode[] {
+/** What the active project offers applies to its own running program too. */
+const sessionActions = ["processRestart", "deployRestart", "runArguments", "debugArguments"];
+
+export function sessionTree(
+  state: ViewState,
+  sessions: SessionSnapshot[],
+  actions: readonly string[] = [],
+): SidebarNode[] {
   const explorer = state.foundation?.explorer;
   const rows = new Map(explorer?.rows.map((row) => [row.key, row]));
   // Name the environment only where a project has more than one to choose from.
   const plural = (projectId: string) =>
     (state.foundation?.members.find((m) => m.projectId === projectId)?.environments ?? state.environments)
       .length > 1;
-  return sessions.map(({ key, lane, token, view, label }) => {
+  return sessions.map(({ key, lane, token, view, label, launch }) => {
     const row = rows.get(key);
     const live = view.status !== "lost";
     // An application is the usual case and has its own icon. Name the others.
@@ -341,6 +385,7 @@ export function sessionTree(state: ViewState, sessions: SessionSnapshot[], resta
       row && !row.member && "Session only",
       phase(view),
       version(view.releaseId),
+      view.launch && argumentsTag(view.launch),
       deployed && deployed !== view.releaseId && "Deployed " + version(deployed),
     ]
       .filter(Boolean)
@@ -350,7 +395,11 @@ export function sessionTree(state: ViewState, sessions: SessionSnapshot[], resta
     if (live && view.status !== "stopping") flags.push(lane);
     if (row?.member && live) {
       flags.push("inspect");
-      if (row.active && lane === "app" && restart) flags.push("processRestart");
+      if (row.active && lane === "app" && view.status === "running") {
+        flags.push(...sessionActions.filter((action) => actions.includes(action)));
+        if (launch?.source === "own" && !looksSecret(launch.args) && !state.dirty)
+          flags.push("saveArguments");
+      }
       if (lane === "app" && view.status === "running" && row.webApps?.length && !state.dirty)
         flags.push("openWebApp");
       if (explorer && lane === "app" && (!explorer.pinned || explorer.logKey === key)) {
@@ -372,6 +421,7 @@ export function sessionTree(state: ViewState, sessions: SessionSnapshot[], resta
         row?.environment,
         description,
         view.pid && (view.native ? "Adapter PID " : "PID ") + view.pid,
+        launch && "Arguments: " + (displayArguments(launch.args) || "none"),
         view.releaseId,
         deployed && "Deployed " + deployed,
         row && !row.member && "Switch back to this environment or profile to start a new session.",

@@ -13,3 +13,6 @@ files:
 runtime:
   type: python
   entry: worker.py
+  args: ["--every", "1"]
+  presets:
+    fast: ["--every", "0.2"]

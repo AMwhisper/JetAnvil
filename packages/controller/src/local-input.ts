@@ -31,8 +31,11 @@ export function verifyProjectRoot(root: string) {
     throw new Error("Expected an absolute Linux project root.");
 }
 
+/** A file was written while it was read. Reading it again soon is likely to work. */
+export class LocalFilesChanged extends Error {}
+
 export function changed() {
-  return new Error("Local artifacts changed. Preview the files again before syncing.");
+  return new LocalFilesChanged("Local artifacts changed. Preview the files again before syncing.");
 }
 
 function sameFile(a: BigIntStats, b: BigIntStats) {

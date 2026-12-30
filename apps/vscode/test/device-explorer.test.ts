@@ -280,6 +280,31 @@ it("keeps release numbers as labels after a preview without keeping the history 
   expect(view().rows.every((r) => !r.labels && !r.history)).toBe(true);
 });
 
+it("keeps an open page while files are compared in the background", async () => {
+  const { explorer, inspect, peer, row, view } = fixture();
+  const release = { releaseId, number: 8, createdAt: 1, files: 2, bytes: 41, kind: "source" as const };
+  const projectHistory = vi.fn<SSHConnection["projectHistory"]>(async (target) => ({
+    ...target,
+    current: releaseId,
+    releases: [release],
+    skipped: 0,
+  }));
+  Object.assign(peer, { projectHistory });
+  await inspect();
+  const events = view().events.length;
+  const changed = { ...plan, current: false, needed: [1] };
+  explorer.record(changed, false, true);
+  explorer.record(plan, false, true);
+  explorer.record(changed, false, true);
+  expect(row().history?.releases).toEqual([release]);
+  expect(row()).toMatchObject({ releaseId, integrity: "verified" });
+  expect(view().events).toHaveLength(events);
+  // Another computer deployed meanwhile. Nothing known about the old release may stay.
+  explorer.record({ ...changed, previous: "c".repeat(64) }, false, true);
+  expect(row().history).toBeUndefined();
+  expect(row().releaseId).toBeUndefined();
+});
+
 it("isolates member failures, clears stale releases and reports changes without duplicating events", async () => {
   const { inspect, peer, view, row, logs } = fixture();
   await inspect();

@@ -1,3 +1,5 @@
+import { statSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { InputBoxOptions, Memento } from "vscode";
 import {
@@ -120,6 +122,9 @@ export class ProjectDelivery {
   private verified?: ProjectPlan;
   private draft: Pick<ReleaseMetadata, "name" | "notes"> = {};
   processError?: string;
+  /** When the plan was read. An older one can miss files that changed outside VS Code. */
+  comparedAt = 0;
+  private readFrom = 0;
   python?: ProjectEnvironment;
   readonly build?: ProjectBuild;
   readonly settings;
@@ -250,6 +255,12 @@ export class ProjectDelivery {
     return join(this.root, entry.source);
   }
 
+  /** Map a deployed path back to its source on this computer. */
+  async localFile(path: string) {
+    const entry = (await projectInputs(this.root, this.settings)).find((file) => file.path === path);
+    return entry && join(this.root, entry.source);
+  }
+
   /** Never restart a running project on a stale local tree or a different remote release. */
   async recheck(client: SSHConnection, signal: AbortSignal) {
     const approved = this.verified;
@@ -353,15 +364,35 @@ export class ProjectDelivery {
     };
   }
 
+  /** VS Code reports a save after the file was written. The plan can cover that version already, and then the
+   * report changes nothing. File times lag a few milliseconds behind the clock. */
+  covers(file: string) {
+    try {
+      return !!this.view.plan && statSync(file).mtimeMs + 20 < this.readFrom;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Both sides read every selected file, so a large selection is compared only on request. */
+  async exceeds(limit: number) {
+    let total = 0;
+    for (const { source } of await projectInputs(this.root, this.settings))
+      if ((total += (await stat(join(this.root, source))).size) > limit) return true;
+    return false;
+  }
+
   async transfer(
     client: SSHConnection,
     write: boolean,
     signal: AbortSignal,
     progress: (event: ProjectProgress) => void,
     architecture?: string,
+    background?: boolean,
   ) {
     const approved = this.pending;
     if (this.view.blocked || (write && !approved)) throw Error(this.view.blocked ?? "Preview changes again.");
+    const started = Date.now();
     this.clear();
     const { target, sources, root } = await this.inputs(signal, client, architecture);
     const binding = await this.deploymentBinding();
@@ -381,8 +412,19 @@ export class ProjectDelivery {
           this.view.linkName,
           metadata,
         )
-      : await transport.preview(target, sources, signal, progress, binding, this.view.linkName, metadata);
+      : await transport.preview(
+          target,
+          sources,
+          signal,
+          progress,
+          binding,
+          this.view.linkName,
+          metadata,
+          background,
+        );
     signal.throwIfAborted();
+    this.comparedAt = Date.now();
+    this.readFrom = started;
     if (write && !approved?.current) this.clearDetails();
     if (!write) this.approved = plan;
     if (plan.current) this.verified = plan;

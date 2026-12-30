@@ -1,7 +1,13 @@
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import type { ExplorerRow, FoundationView, ProcessView, ViewState } from "../src/protocol.ts";
+import {
+  canceling,
+  type ExplorerRow,
+  type FoundationView,
+  type ProcessView,
+  type ViewState,
+} from "../src/protocol.ts";
 import { NextStep } from "../webview-ui/next-step.tsx";
 
 const [old, next] = ["a".repeat(64), "b".repeat(64)];
@@ -122,6 +128,50 @@ it("states where the project stands and offers one main action for it", () => {
   });
 });
 
+it("deploys and starts from one button while the running release stays in place", () => {
+  const waiting = { ...plan, current: false, needed: [0] };
+  expect(render({ plan: waiting }, { waiting: {} })).toMatchObject({
+    title: "1 file changed since #002",
+    main: "Deploy and Run",
+    more: ["Deploy Files"],
+  });
+  const update = render({ plan: waiting }, { app, waiting: {} });
+  expect(update).toMatchObject({ main: "Deploy and Restart", more: ["Deploy Files", "Show terminal"] });
+  expect(update.html).toContain("#002 keeps running until the new files are verified.");
+  // A program that cannot start afterwards only gets its files.
+  expect(render({ plan: waiting }, { waiting: { blocked: "Check runtime.entry." } }).main).toBe(
+    "Deploy Files",
+  );
+});
+
+it("explains a program that stopped right after its start and leads back to the last working release", () => {
+  const stopped = { ...app, status: "exited" as const, exitCode: 1, failed: { seconds: 0.42, back: old } };
+  const failed = render({ plan }, { app: stopped });
+  expect(failed).toMatchObject({
+    title: "#002 stopped right after the start",
+    main: "Go Back to #001 and Run",
+    more: ["Run Project"],
+  });
+  expect(failed.html).toContain("Exit code 1 after 0.4 s. The terminal shows the reason.");
+  const repaired = render({ plan: { ...plan, current: false, needed: [0] } }, { app: stopped, waiting: {} });
+  expect(repaired).toMatchObject({
+    title: "#002 stopped right after the start",
+    main: "Deploy and Run",
+    more: ["Deploy Files", "Go Back to #001 and Run"],
+  });
+  const first = render({ plan }, { app: { ...stopped, failed: { seconds: 0.42 } } });
+  expect(first).toMatchObject({ title: "#002 stopped right after the start", main: "Run Project" });
+});
+
+it("says that a comparison runs, or why it waits for a request", () => {
+  const checking = render({ checking: true });
+  expect(checking).toMatchObject({ title: "Checking files", main: undefined, more: [] });
+  expect(checking.html).toContain("Comparing your files with the device.");
+  const large = render({ large: true });
+  expect(large.main).toBe("Preview Changes");
+  expect(large.html).toContain("This project is large, so it is compared only when you ask.");
+});
+
 it("offers the restart where it says that an older release is running", () => {
   const behind = render({ plan }, { app: { ...app, releaseId: old } });
   expect(behind).toMatchObject({
@@ -155,6 +205,12 @@ it("replaces the action with progress and a single Cancel while the device is bu
   expect(busy.main).toBeUndefined();
   expect(busy.html).toContain("&lt;model&gt;.onnx");
   expect(busy.html.match(/>Cancel</g)).toHaveLength(1);
+  const stopping = { allowed: true, devices: [], busy: "process" as const, step: "Stopping #001" };
+  expect(render({ plan }, {}, { discovery: stopping }).html).toContain("Stopping #001…");
+  // The last block of an upload can take seconds. The click is answered at once and needs no second one.
+  const canceled = render({ plan }, {}, { discovery: { ...stopping, step: canceling } }).html;
+  expect(canceled).toContain("Canceling…");
+  expect(canceled).not.toContain(">Cancel<");
   expect(render({ plan }, {}, { discovery: { allowed: false, devices: [] } }).html).toBe("");
 });
 

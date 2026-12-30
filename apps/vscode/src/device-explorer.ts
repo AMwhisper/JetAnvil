@@ -282,9 +282,11 @@ export class DeviceExplorer {
     return this.projects.get(key)?.history;
   }
 
-  activated(key: string, history: ReleaseHistory, result: VerifiedRelease) {
+  /** A return to the last working release reads its own history. Any page history is out of date then. */
+  activated(key: string, history: ReleaseHistory | undefined, result: VerifiedRelease) {
     const project = this.projects.get(key);
-    if (!project || project.history !== history) return;
+    if (!project || (history && project.history !== history)) return;
+    if (!history) project.history = undefined;
     project.observed = {
       releaseId: result.current,
       integrity: "verified",
@@ -296,11 +298,13 @@ export class DeviceExplorer {
     this.sessions.logs.event(key, "Restored deployment " + result.current.slice(0, 12));
   }
 
-  record(plan: ProjectPlan, write: boolean | "link") {
+  /** A quiet comparison ran in the background. It leaves no line in the activity log and must not blank an
+   * open page, so what is known about a release that is still current stays. */
+  record(plan: ProjectPlan, write: boolean | "link", quiet = false) {
     const key = plan.projectId + "/" + plan.environment;
     const project = this.projects.get(key);
     if (!project || project.directory !== plan.directory) return;
-    project.history = undefined;
+    if (!quiet || project.history?.view.current !== plan.previous) project.history = undefined;
     if (plan.current && plan.previous) {
       project.observed = {
         releaseId: plan.previous,
@@ -310,6 +314,7 @@ export class DeviceExplorer {
         checkedAt: now(),
         busy: project.observed?.busy,
       };
+      if (quiet) return;
       this.sessions.logs.event(
         key,
         (write === "link"
@@ -323,7 +328,8 @@ export class DeviceExplorer {
       );
     } else {
       // A local file difference alone cannot diagnose remote integrity.
-      project.observed = undefined;
+      if (!quiet || project.observed?.releaseId !== plan.previous) project.observed = undefined;
+      if (quiet) return;
       this.sessions.logs.event(
         key,
         "Deployment preview · " +

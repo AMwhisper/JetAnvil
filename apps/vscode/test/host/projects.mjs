@@ -20,6 +20,7 @@ export async function prepareProjects(
   registry,
   debug,
   web,
+  run,
 ) {
   if (roots.length !== 2 || !/\/jetanvil-loopback-[^/]+\/remote-home$/.test(remote))
     throw Error("Use the isolated SSH test with exactly two project roots.");
@@ -117,6 +118,10 @@ export async function prepareProjects(
       configureWeb(config, dir, key, web[index]);
       counts[key]++;
     }
+    if (run) {
+      configureRun(config, dir, key);
+      counts[key]++;
+    }
     writeFileSync(join(dir, "jetanvil.yaml"), JSON.stringify(config));
     if (processes && !serviceIds && !index) {
       // Only this disposable copy has a repository. Never stage the imported project files.
@@ -190,7 +195,8 @@ function configureDebug(config, dir, index) {
   const example = new URL("../../../../examples/debug/", import.meta.url);
   config.debug = { type: index ? "lldb" : "debugpy", mode: "launch" };
   if (!index) {
-    config.runtime = { type: "python", entry: "ja-debug/probe.py", cwd };
+    const presets = { night: ["--source", "night run.mp4"] };
+    config.runtime = { type: "python", entry: "ja-debug/probe.py", cwd, presets };
     copyFileSync(new URL("sensor/probe.py", example), join(probe, "probe.py"));
     return;
   }
@@ -223,6 +229,21 @@ function configureWeb(config, dir, key, port) {
         routes: { status: "/status" },
       },
     },
+  };
+}
+
+// A program that only records its starts and stops, with arguments to choose from.
+function configureRun(config, dir, key) {
+  delete config.dependencies;
+  mkdirSync(join(dir, "ja-run"));
+  copyFileSync(new URL("./run-probe.py", import.meta.url), join(dir, "ja-run/app.py"));
+  config.runtime = {
+    type: "python",
+    entry: "ja-run/app.py",
+    args: ["--conf", "0.5"],
+    presets: { night: ["--source", "night run.mp4"] },
+    env: { JA_MEMBER: key },
+    restart: "never",
   };
 }
 

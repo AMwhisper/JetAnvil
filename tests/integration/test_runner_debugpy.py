@@ -16,7 +16,7 @@ from test_runner_debug import START, binary, exchange
 from test_runner_environment import SPEC
 from test_runner_process import launch, read, stop
 from test_runner_ros2 import retained
-from test_runner_workspace import BOOTSTRAP, BUNDLE
+from test_runner_workspace import BOOTSTRAP, BUNDLE, packed
 
 INSPECT, INSTALL = "debugpy.inspect", "debugpy.install"
 READY = {"status": "ready", "provider": "private"}
@@ -121,7 +121,7 @@ def test_disconnected_install_does_not_publish_private_debugpy(tmp_path):
                           env={"HOME": str(tmp_path), "PATH": ""}, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
         try:
-            child.stdin.write(json.dumps(bundle).encode() + b"\n" + INIT + b"\n")
+            child.stdin.write(packed(bundle) + b"\n" + INIT + b"\n")
             child.stdin.write(request(1, INSTALL, **app, source="wheelhouse") + b"\n")
             child.stdin.flush()
             deadline = time.monotonic() + 4

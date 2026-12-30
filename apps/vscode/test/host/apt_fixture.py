@@ -1,5 +1,4 @@
 """Rootless APT test database with an offline repository of inert, data-only packages."""
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -72,4 +71,4 @@ def isolated_bundle(expected, commands):
         if len(lines) != 1:
             raise ValueError("Missing test seam for " + name)
         source = source.replace(lines[0], f"{name} = {command!r}")
-    return (json.dumps({**expected, "runner": source}) + "\n").encode()
+    return {**expected, "runner": source}

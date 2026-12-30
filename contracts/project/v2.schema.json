@@ -687,9 +687,23 @@
           "$ref": "#/$defs/TextValue"
         },
         "args": {
+          "description": "Arguments of a plain start. Each item is passed as is, without a shell.",
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "presets": {
+          "description": "Named argument lists. Choosing one for a start replaces args for that run.",
+          "type": "object",
+          "propertyNames": {
+            "allOf": [{ "$ref": "#/$defs/EnvironmentName" }, { "not": { "const": "default" } }]
+          },
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "cwd": {

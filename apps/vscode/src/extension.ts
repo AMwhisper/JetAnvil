@@ -1,16 +1,20 @@
 import * as vscode from "vscode";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   Controller,
   FileTransport,
+  LocalFilesChanged,
   ProjectTransport,
   localRehearsal,
   type AptPlan,
   type ArtifactRole,
+  type ProjectPlan,
   type TransferProgress,
   type Execution,
+  type SSHConnection,
 } from "@jetanvil/controller";
 import {
   parseProject,
@@ -31,8 +35,10 @@ import { WorkspaceJetPack } from "./jetpack.ts";
 import { ProjectEnvironments, type ProjectEnvironment } from "./environments.ts";
 import { allowedServiceAction, serviceInstallBlock, servicePrompt } from "./service.ts";
 import {
+  canceling,
   deployedLabel,
   gitStatusLabel,
+  knownRelease,
   manageableRelease,
   projectSections,
   releaseDeleteProtection,
@@ -69,12 +75,19 @@ import { ProjectDelivery, directoryError, deliveryReview, deliverySummary } from
 import { LoginTerminal } from "./login-terminal.ts";
 import { example, findProjects, markIssue, pickProject, pickSource, same, textFile } from "./files.ts";
 import { executionHint, initialView, Inputs } from "./model.ts";
-import { ProjectSessions } from "./processes.ts";
+import { ProjectSessions, settled, type Ending } from "./processes.ts";
 import { destination } from "@jetanvil/discovery/deployment";
-import { deployedProcessRequest, processRequest } from "./process-request.ts";
+import { deployedProcessRequest, processRequest, waitingProblem } from "./process-request.ts";
 import { WorkspacePanel } from "./panel.ts";
 import { WebApplications } from "./web-apps.ts";
-import { deployReview, launchReview } from "./review-prompts.ts";
+import { ArgumentHistory, formatArguments, keepArguments, type LaunchArguments } from "./arguments.ts";
+import { askPresetName, editArguments } from "./arguments-editor.ts";
+import { BackgroundCheck } from "./background-check.ts";
+import { editProject } from "./project-edit.ts";
+import { askReview } from "./review-box.ts";
+import { argumentsIntro, deployReview, installReview, launchReview } from "./review-prompts.ts";
+import { lastLine, tracebackFrames } from "./failure.ts";
+import { ReleaseHistory } from "./release-history.ts";
 import { RemoteFiles } from "./remote-files.ts";
 import { RemoteSession, profile, endpoint, rememberedEndpoint, workspaceParams } from "./remote.ts";
 import type {
@@ -122,6 +135,30 @@ const logClock = new Intl.DateTimeFormat("en-GB", {
   hourCycle: "h23",
 });
 const configLimit = 256 * 1024;
+/** Both sides read every selected file. Above this size JetAnvil compares only when asked. */
+const automaticLimit = 200 * 1024 ** 2;
+/** Wait for the last of several saves. */
+const saveDelay = 800;
+/** Files can change outside VS Code. A start trusts a comparison only this long. */
+const freshFor = 10_000;
+type Probe = {
+  abort: AbortController;
+  kind: NonNullable<Discovery["busy"]>;
+  step?: string;
+  sourceChanged?: ProjectDelivery;
+};
+/** Every way to start the active project. They share one review and differ in the mode they start. */
+type LaunchKind = "run" | "restart" | "debug" | "native";
+const launches: Record<string, [kind: LaunchKind, ask?: boolean]> = {
+  processStart: ["run"],
+  deployRun: ["run"],
+  runArguments: ["run", true],
+  processRestart: ["restart"],
+  deployRestart: ["restart"],
+  processDebug: ["debug"],
+  nativeDebug: ["native"],
+  debugArguments: ["native", true],
+};
 const envKey = (file: vscode.Uri) => "environment:" + file.toString();
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -158,7 +195,12 @@ class Workspace {
   /** Local source of the active Python entry. Other runtimes have no reliable source file. */
   private entry?: string;
   private readonly debugpy = new DebugpySetup();
+  private readonly check = new BackgroundCheck((signal) => this.compareQuietly(signal));
+  private readonly usedArguments: ArgumentHistory;
+  /** The last release of each project that did not fail right after its start. */
+  private readonly worked = new Map<string, string>();
   private confirming = false;
+  private starting = false;
   private readonly wizard: ImportWizard;
   private yaml?: string;
   private inputs = new Inputs();
@@ -177,11 +219,7 @@ class Workspace {
   private enabled?: boolean;
   private readonly devices: DiscoveryService;
   private candidates: Discovery["devices"] = [];
-  private probe?: {
-    abort: AbortController;
-    kind: NonNullable<Discovery["busy"]>;
-    sourceChanged?: ProjectDelivery;
-  };
+  private probe?: Probe;
   private probeError?: string;
   private pendingProbe?: Promise<unknown>;
   private readonly remote: RemoteSession;
@@ -208,6 +246,7 @@ class Workspace {
       if (state?.tab === "device" && !state.loading && state.revision === this.revision)
         this.publish(state, false);
     },
+    (ending) => void this.safe(() => this.programEnded(ending)),
   );
   private readonly environments = new ProjectEnvironments();
   private readonly healthAlerts = new HealthAlerts();
@@ -237,6 +276,7 @@ class Workspace {
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.releaseDiff = new ReleaseDiffDocuments(context);
+    this.usedArguments = new ArgumentHistory(context.workspaceState);
     this.views = new NativeViews(context);
     this.serviceTimer = setInterval(() => void this.safe(() => this.pollServices()), 5000);
     this.wizard = new ImportWizard(context, this.output);
@@ -312,6 +352,12 @@ class Workspace {
         if (this.selection) this.changed(uri);
         else if (same(this.uri, uri)) void this.safe(() => this.discover());
       }),
+      workspace.onDidChangeConfiguration((event) => {
+        if (event.affectsConfiguration("jetanvil.checkFilesAutomatically")) {
+          this.planCheck();
+          this.redraw();
+        }
+      }),
       workspace.onDidChangeWorkspaceFolders(() => void this.safe(() => this.discover())),
       workspace.onDidGrantWorkspaceTrust(() => {
         if (this.current) this.publish(this.current);
@@ -350,7 +396,7 @@ class Workspace {
             return this.safe(() => this.sidebarAction(id, node, handler));
           }
           // The editor toolbar passes its file. Never start another project after the target changes.
-          if (arg instanceof vscode.Uri && ["processStart", "nativeDebug", "plan"].includes(id)) {
+          if (arg instanceof vscode.Uri && (Object.hasOwn(launches, id) || id === "plan")) {
             if (arg.scheme !== "file" || arg.fsPath !== this.entry) return;
             return this.safe(() => handler());
           }
@@ -380,6 +426,7 @@ class Workspace {
       "viewUninstall",
       "followSession",
       "unfollowSession",
+      "saveArguments",
     ])
       register(id, () => undefined);
     register("selectTarget", () => this.pickTarget());
@@ -420,7 +467,7 @@ class Workspace {
     register("inspect", (arg) =>
       arg === undefined ? this.pickDevice() : isDeviceId(arg) ? this.probeDevice(arg) : undefined,
     );
-    register("cancelProbe", () => this.cancelProbe());
+    register("cancelProbe", () => this.cancelOperation());
     register("sshConnect", () => this.connect(false));
     register("sshReconnect", () => this.connect(true));
     register("sshDisconnect", () => this.disconnect());
@@ -500,11 +547,12 @@ class Workspace {
         if (stamp === String(this.revision))
           return this.projectAction(lane === "app" ? "stop" : "closeShell");
       });
-    for (const action of ["start", "debug", "restart", "focus", "shell"] as const)
+    for (const action of ["focus", "shell"] as const)
       scoped("process" + action[0]!.toUpperCase() + action.slice(1), () => this.projectAction(action));
+    for (const [id, [kind, ask]] of Object.entries(launches)) scoped(id, () => this.runProject(kind, ask));
+    scoped("goBack", () => this.goBack());
     for (const action of ["checkDebugpy", "installDebugpy"] as const)
       scoped(action, () => this.projectAction(action));
-    scoped("nativeDebug", () => this.projectAction("native"));
     scoped("runDeployed", () => this.runDeployed());
     register("processList", () => {
       if (workspace.isTrusted && this.remote.connected) return this.sessions.manage(this.remote.label);
@@ -570,8 +618,13 @@ class Workspace {
         if ((id === "stopSession") !== (session.lane === "app")) return;
         return this.sessions.stop(session);
       }
-      if (id === "processRestart" && session.key === this.delivery?.key && flags?.includes(id))
-        return this.projectAction("restart");
+      const launch = Object.hasOwn(launches, id) ? launches[id] : undefined;
+      if (launch && session.key === this.delivery?.key && flags?.includes(id))
+        return this.runProject(...launch);
+      if (id === "saveArguments" && session.key === this.delivery?.key && flags?.includes(id)) {
+        const used = this.sessions.get(session.key, "app")?.launch;
+        return used && this.savePreset(used.args);
+      }
       if (id === "viewDetails" && flags?.includes("inspect"))
         return this.inspectMember(session.key, "project");
       if (id === "viewLogs" && flags?.includes("logs")) return this.inspectMember(session.key, "logs");
@@ -761,6 +814,9 @@ class Workspace {
   ready() {
     return this.panel.isReady;
   }
+  reviewing() {
+    return this.confirming;
+  }
 
   titles() {
     return this.views.titles();
@@ -768,6 +824,7 @@ class Workspace {
 
   async stop() {
     this.stopped = true;
+    this.check.cancel();
     this.web.reset();
     this.debugpy.clear();
     clearInterval(this.serviceTimer);
@@ -955,6 +1012,7 @@ class Workspace {
 
   private invalidate() {
     clearTimeout(this.timer);
+    this.check.cancel();
     this.remoteFiles.clear();
     this.explorer.leave();
     this.monitoring.bind(this.remote.client, false);
@@ -1002,6 +1060,8 @@ class Workspace {
       devices: this.candidates,
       allowed: workspace.isTrusted,
       busy: this.probe?.kind,
+      // The last request still has to finish, which can take seconds on a slow route.
+      step: this.probe?.abort.signal.aborted ? canceling : this.probe?.step,
       error: this.probeError,
     };
     const ssh = this.remote.view(state, workspace.isTrusted, this.lastHost);
@@ -1171,6 +1231,13 @@ class Workspace {
     return true;
   }
 
+  /** The same for a click, which needs an answer on the screen at once. */
+  private cancelOperation() {
+    const canceled = this.cancelProbe();
+    if (canceled) this.redraw();
+    return canceled;
+  }
+
   private async pickDevice() {
     if (!this.candidates.length) await this.probeDevice();
     if (!this.candidates.length || this.controller.activeId || this.probe) return;
@@ -1204,8 +1271,11 @@ class Workspace {
     if (!state || state.loading || state.revision !== this.revision || !state.environment) return;
     const revision = ++this.revision;
     const abort = new AbortController();
-    this.probe = { abort, kind };
+    const probe: Probe = { abort, kind };
+    this.probe = probe;
     this.probeError = undefined;
+    // This operation is what the user asked for. A comparison in the background gives way to it.
+    const dropped = this.check.cancel();
     void commands.executeCommand("setContext", "jetanvil.probing", true);
     // Project v2 operations report through native views, Output and terminals.
     if (focus && !state.foundation) this.panel.show();
@@ -1214,6 +1284,7 @@ class Workspace {
       if (this.pendingServices) await this.pendingServices;
       // A folder listing holds the project's shared lock. A deployment would find the project busy.
       await this.remoteFiles.idle;
+      await this.check.idle;
       abort.signal.throwIfAborted();
       const work = perform(abort.signal);
       this.pendingProbe = work;
@@ -1221,6 +1292,8 @@ class Workspace {
       if (!abort.signal.aborted && revision === this.revision) return { result, revision };
     } catch (error) {
       if (revision !== this.revision || this.stopped) return;
+      // A start that deploys first changes its kind on the way.
+      const { kind } = probe;
       const issue = abort.signal.aborted
         ? kind === "build"
           ? "Project build canceled."
@@ -1278,6 +1351,7 @@ class Workspace {
         this.pendingProbe = undefined;
         if (!this.stopped) {
           void commands.executeCommand("setContext", "jetanvil.probing", false);
+          if (dropped || changed) this.planCheck(changed ? saveDelay : 0);
           if (this.current) this.publish(this.current);
         }
       }
@@ -1304,7 +1378,9 @@ class Workspace {
     this.explorer.reset();
     this.environments.reset();
     void this.sessions.close();
+    this.worked.clear();
     this.delivery?.clear();
+    this.planCheck();
     this.engines.reset();
     this.candidates = [];
     this.probeError = undefined;
@@ -1650,8 +1726,10 @@ class Workspace {
           row.directory !== plan.directory ||
           (row.releaseId ?? null) !== plan.previous ||
           (plan.current && row.integrity !== "verified")
-        )
+        ) {
           delivery.clear("Could not confirm the release baseline. Preview changes again.");
+          this.planCheck();
+        }
       },
       false,
     );
@@ -2120,8 +2198,10 @@ class Workspace {
       if (entry.versions?.view.state === "invalid" || entry.versions?.view.proposal) return;
       const changed = entry.spec.source !== intent.source;
       this.environments.setSource(key, intent.source);
-      if (changed && entry.versions?.current && this.delivery?.key === key)
+      if (changed && entry.versions?.current && this.delivery?.key === key) {
         this.delivery.clear("Package source changed. Preview changes to verify the selected environment.");
+        this.planCheck();
+      }
       this.publish({ ...state, revision: ++this.revision });
       await this.rememberPythonSource(entry);
       return true;
@@ -2996,6 +3076,8 @@ class Workspace {
             request,
             signal,
             request.pythonEnvironment && release.lockDigest,
+            undefined,
+            keepArguments(delivery.settings.runtime),
           );
         } catch (error) {
           history.discard();
@@ -3623,7 +3705,10 @@ class Workspace {
   private explainLaunch(state: ViewState, delivery: ProjectDelivery) {
     const foundation = state.foundation!;
     const row = foundation.explorer?.rows.find((r) => r.active);
-    const { next, status, detail } = projectState(state, foundation, row);
+    const step = projectState(state, foundation, row);
+    const { status, detail } = step;
+    // A shell needs the deployed files only. Do not suggest a start in its place.
+    const next = step.next === "deployRun" || step.next === "deployRestart" ? "projectDeploy" : step.next;
     const problem = (!state.dirty && delivery.view.blocked) || (next ? undefined : (detail ?? status));
     if (problem || !next) {
       void window.showWarningMessage("JetAnvil · " + problem);
@@ -3671,6 +3756,9 @@ class Workspace {
   }
 
   private async projectAction(action: ProcessAction) {
+    if (action === "start") return this.runProject("run");
+    if (action === "goBack") return this.goBack();
+    if (action === "debug" || action === "native" || action === "restart") return this.runProject(action);
     const state = this.current;
     const delivery = this.delivery;
     const client = this.remote.client;
@@ -3687,91 +3775,50 @@ class Workspace {
     )
       return;
     if (!client || !host) {
-      if (["start", "debug", "native", "shell"].includes(action)) this.explainLaunch(state, delivery);
+      if (action === "shell") this.explainLaunch(state, delivery);
       return;
     }
-    const shell = action === "shell" || action === "closeShell";
     if (action === "checkDebugpy" || action === "installDebugpy")
       return this.debugpyAction(action === "installDebugpy");
-    const session = this.sessions.get(delivery.key, shell ? "shell" : "app");
+    const session = this.sessions.get(
+      delivery.key,
+      action === "stop" || action === "focus" ? "app" : "shell",
+    );
     if (action === "stop" || action === "closeShell") {
       await session?.stop();
       return session ? { ...session.view } : undefined;
     }
-    if (action === "focus" || (shell && session?.view.status === "running")) {
+    if (action === "focus" || session?.view.status === "running") {
       session?.focus();
       return;
     }
-    if (!shell && serviceRunning(this.explorer.service(delivery.key)?.view.status)) {
-      void window.showWarningMessage("JetAnvil · Stop the background service in Compare Projects first.");
-      return;
-    }
-    const restart = action === "restart";
-    if (restart && session?.view.status !== "running") return;
-    if (!restart && session && ["running", "starting", "stopping"].includes(session.view.status)) return;
+    if (session && ["starting", "stopping"].includes(session.view.status)) return;
     if (state.dirty || !delivery.release) {
       this.explainLaunch(state, delivery);
       return;
     }
-    const native = action === "native" || (restart && !!session?.view.native);
-    const mode = native
-      ? "native"
-      : restart
-        ? session!.view.mode
-        : shell
-          ? "shell"
-          : action === "debug"
-            ? "debug"
-            : "run";
-    const request = processRequest(delivery, mode, { host, project: state.project });
-    if (native && request.runtime?.type === "python") {
-      const tool = this.debugpy.view(client, request);
-      if (tool?.status === "missing" || tool?.status === "damaged") return this.debugpyAction(true);
-    }
-    const language = request.runtime?.type === "python" ? "Python" : "C++";
-    const python = request.pythonEnvironment ? delivery.python : undefined;
-    const install = !!python && python.view.status !== "ready";
-    const selection = this.selection;
-    const apps = shell ? [] : this.web.onRun(delivery.key);
-    const label = [
-      "JetAnvil",
-      state.foundation.alias ?? state.project,
-      state.environment,
-      native ? language : mode,
-      host,
-    ].join(" · ");
+    const request = processRequest(delivery, "shell", { host, project: state.project });
     const review = launchReview({
-      mode: native ? "native" : shell ? "shell" : mode === "debug" ? "debug" : "run",
-      restart,
-      install,
+      mode: "shell",
+      restart: false,
       name: this.targetName,
       host,
       request,
-      from: restart ? session!.view.releaseId : undefined,
       label: this.versionLabel(delivery.key),
       link: delivery.view.linkName,
-      pages: apps,
+      pages: [],
       ros: delivery.ros?.summary,
-      python: python?.summary,
+      python: request.pythonEnvironment && delivery.python?.summary,
     });
-    this.confirming = true;
-    try {
-      const answer = await window.showQuickPick([review.option, { label: "Cancel" }, ...review.details], {
-        title: review.title,
-        placeHolder: install
-          ? "Trust these packages and this release? Package code can run as the SSH user."
-          : native
-            ? "Debugging can evaluate code as the SSH user. Only proceed with trusted code and a trusted host."
-            : restart
-              ? "End the running program and start the deployed release?"
-              : "Only proceed with a trusted release and host. Disconnecting ends this session.",
-      });
-      if (answer !== review.option) return;
-    } finally {
-      this.confirming = false;
-    }
+    // A shell starts inside the project's environment, so its packages have to be there first.
+    if (request.pythonEnvironment && !(await this.preparePython(delivery, client, host))) return;
+    const act = await this.ask({
+      ...review,
+      icon: "terminal",
+      placeholder: "Only proceed with a trusted release and host. Disconnecting ends this session.",
+    });
+    if (act !== "start") return;
     if (
-      state.revision !== this.revision ||
       delivery !== this.delivery ||
       this.remote.client !== client ||
       !workspace.isTrusted ||
@@ -3780,43 +3827,591 @@ class Workspace {
       delivery.release?.previous !== request.releaseId
     )
       return this.dropped();
-    delivery.processError = undefined;
+    return this.launchSession({ delivery, client, host, mode: "shell", request });
+  }
+
+  /** Hold every other prompt and background change back while one review is open. */
+  private async ask(options: Parameters<typeof askReview>[0]) {
+    this.confirming = true;
+    try {
+      return await askReview(options);
+    } finally {
+      this.confirming = false;
+    }
+  }
+
+  /** VS Code saves open files before it starts a program. The device receives the saved files, so do the
+   * same here and follow the same setting. */
+  private async saveSources(delivery: ProjectDelivery) {
+    const unsaved = workspace.textDocuments.filter(
+      (d) => d.isDirty && d.uri.scheme === "file" && d.uri.fsPath.startsWith(delivery.root + "/"),
+    );
+    if (!unsaved.length) return true;
+    if (workspace.getConfiguration("debug").get<string>("saveBeforeStart") === "none") {
+      void window.showWarningMessage(
+        "JetAnvil · Save " + unsaved.map((d) => basename(d.uri.fsPath)).join(", ") + " first.",
+      );
+      return false;
+    }
+    for (const document of unsaved) {
+      if (await document.save()) continue;
+      // False also means that an earlier save is still on its way, perhaps with a formatter.
+      for (let i = 0; document.isDirty && i < 50; i++) await wait(100);
+      if (document.isDirty) throw Error("Could not save " + basename(document.uri.fsPath) + ".");
+    }
+    return true;
+  }
+
+  /** A second click while the first one still compares files must not start the same thing twice. */
+  private async runProject(kind: LaunchKind, edit = false) {
+    if (this.starting) return;
+    this.starting = true;
+    try {
+      return await this.reviewStart(kind, edit);
+    } finally {
+      this.starting = false;
+    }
+  }
+
+  /** One review covers the changed files, the running program and the start. The first deployment and
+   * package installations keep their own reviews, because they do more than replace a known program. */
+  private async reviewStart(requested: LaunchKind, edit: boolean) {
+    // A saved jetanvil.yaml is still being read. Wait for it instead of ignoring the key or click.
+    for (let i = 0; this.current?.loading && !this.stopped && i < 50; i++) await wait(100);
+    const delivery = this.delivery;
+    const client = this.remote.client;
+    const host = this.remote.label;
+    const ready = () =>
+      workspace.isTrusted &&
+      !this.stopped &&
+      !this.probe &&
+      !this.confirming &&
+      !this.controller.activeId &&
+      delivery === this.delivery &&
+      client === this.remote.client &&
+      !!this.current?.foundation &&
+      !this.current.loading &&
+      this.current.revision === this.revision;
+    if (!delivery || !ready()) return;
+    const build = delivery.view.build;
+    if (
+      !client ||
+      !host ||
+      this.current!.dirty ||
+      delivery.view.blocked ||
+      (build && build.status !== "built")
+    ) {
+      this.explainLaunch(this.current!, delivery);
+      return;
+    }
+    if (serviceRunning(this.explorer.service(delivery.key)?.view.status)) {
+      void window.showWarningMessage("JetAnvil · Stop the background service in Compare Projects first.");
+      return;
+    }
+    const session = this.sessions.get(delivery.key, "app");
+    if (session && ["starting", "stopping"].includes(session.view.status)) return;
+    const running = session?.view.status === "running" ? session : undefined;
+    // The program can end just before the click on Restart. Starting it is what remains of that wish.
+    const kind = requested === "restart" && !running ? "run" : requested;
+    if (!(await this.saveSources(delivery))) return;
+
+    // A start always shows the files as they are now, however they were changed.
+    if (
+      this.check.active ||
+      (!delivery.release && !delivery.pending) ||
+      (!delivery.view.large && Date.now() - delivery.comparedAt > freshFor)
+    ) {
+      delivery.view.checking = true;
+      this.redraw();
+      await this.check.run();
+      // A save in the meantime asked for another comparison. Only the last one counts.
+      while (ready() && this.check.active) await this.check.run();
+      if (!ready()) return this.dropped();
+      if (delivery.view.large && !delivery.release && !delivery.pending) await this.publishFiles(false);
+    }
+    if (!ready()) return this.dropped();
+    if (!delivery.release && !delivery.pending) {
+      void window.showErrorMessage(
+        "JetAnvil · " + this.targetName + " · " + (delivery.view.error ?? "Could not compare the files."),
+      );
+      return;
+    }
+    if (delivery.pending && !delivery.pending.current && !delivery.pending.previous) {
+      await this.publishFiles(true, "Step 1 of 2. ");
+      if (!delivery.release) return;
+      if (!ready()) return this.dropped();
+    }
+    const { settings } = delivery;
+    const waiting = delivery.pending?.current === false ? delivery.pending : undefined;
+    const mode = kind === "restart" ? (running!.view.native ? "native" : running!.view.mode) : kind;
+    // A restart, and a start after one that failed at once, go on with the same arguments.
+    const used = running || session?.view.failed ? session?.launch : undefined;
+    let launch = keepArguments(settings.runtime, used);
+    const request = () => {
+      if (!waiting) return processRequest(delivery, mode, undefined, launch.args);
+      const problem = waitingProblem(delivery, mode, launch.args);
+      if (problem) throw Error(problem);
+      const { entry, env = {} } = settings.runtime!;
+      const runtime = { type: "binary" as const, entry: entry!, args: [...launch.args], env };
+      return { directory: waiting.directory, releaseId: waiting.previous!, runtime };
+    };
+    // Find out what cannot run before anything is installed.
+    const { releaseId } = request();
+    const python = settings.runtime?.type === "python" ? delivery.python : undefined;
+    if (python && !(await this.preparePython(delivery, client, host, !!running))) return;
+    if (mode === "native" && settings.runtime?.type === "python" && !waiting) {
+      const tool = this.debugpy.view(client, processRequest(delivery, "native"));
+      if (tool?.status === "missing" || tool?.status === "damaged") return this.debugpyAction(true);
+    }
+    const stamp = this.revision;
+    const unchanged = () =>
+      ready() &&
+      stamp === this.revision &&
+      (waiting ? delivery.pending === waiting : delivery.release?.previous === releaseId) &&
+      (!running || running.view.status === "running");
+    if (!unchanged()) return this.dropped();
+
+    const name = this.targetName;
+    const apps = this.web.onRun(delivery.key);
+    // The debugger can take the place of a normal run. Everything else restarts what runs now.
+    const restart = !!running && mode === (running.view.native ? "native" : running.view.mode);
+    const active = running?.launch?.args;
+    const editor = () => {
+      const common = { launch, host, runtime: settings.runtime, running: active };
+      const recent = this.usedArguments.list(delivery.key);
+      if (!edit)
+        return editArguments({
+          ...common,
+          recent,
+          title: "Arguments for this run",
+          prompt: "Enter returns to the review. Escape keeps the earlier arguments.",
+          verb: "Use",
+        });
+      const intro = argumentsIntro({
+        name,
+        host,
+        debug: mode !== "run",
+        restart,
+        ends: !!running && !restart,
+        waiting,
+      });
+      return editArguments({ ...common, recent, ...intro });
+    };
+    const decide = async () => {
+      for (let editing = edit; ; editing = true) {
+        const answer = editing ? await editor() : undefined;
+        if (answer) launch = "save" in answer ? answer.save : answer.launch;
+        if (answer && "save" in answer) return "save";
+        if (edit) return answer && "start";
+        const review = launchReview({
+          mode,
+          restart,
+          name,
+          host,
+          request: request(),
+          from: running?.view.releaseId,
+          label: this.versionLabel(delivery.key),
+          link: delivery.view.linkName,
+          pages: apps,
+          ros: delivery.ros?.summary,
+          python: python?.spec && python.summary,
+          waiting,
+          launch,
+          running: active,
+        });
+        const act = await askReview({
+          ...review,
+          details: [...review.details, ...(waiting ? deliveryReview(waiting) : [])],
+          icon: mode !== "run" ? "debug-alt" : restart ? "debug-restart" : undefined,
+          placeholder:
+            mode === "native"
+              ? "Debugging can evaluate code as the SSH user. Only proceed with code you trust."
+              : "Nothing is sent or stopped before you press Enter. Only run code you trust.",
+        });
+        if (act !== "arguments") return act;
+      }
+    };
+    let act: Awaited<ReturnType<typeof decide>>;
+    // One review from the first question to the last. Background changes must not cancel it in between.
+    this.confirming = true;
+    try {
+      act = await decide();
+    } finally {
+      this.confirming = false;
+    }
+    if (!act) return;
+    if (act === "save") return this.savePreset(launch.args);
+    if (!unchanged()) return this.dropped();
+    if (act === "changes") {
+      this.show("plan");
+      return;
+    }
+    if (act === "compare") return this.comparePreview(waiting!.needed[0]!, true);
+    if (act === "deployOnly") return this.transferFiles(delivery, client, host, true);
+    return this.launchSession({
+      delivery,
+      client,
+      host,
+      mode,
+      request: waiting ? undefined : processRequest(delivery, mode, undefined, launch.args),
+      launch,
+      running,
+      waiting,
+      apps,
+    });
+  }
+
+  private async savePreset(args: readonly string[]) {
+    const delivery = this.delivery;
+    const environment = this.current?.environment;
+    const uri = this.uri;
+    if (!workspace.isTrusted || !delivery || !environment || !uri || this.confirming || this.probe) return;
+    const presets = Object.keys(delivery.settings.runtime?.presets ?? {});
+    this.confirming = true;
+    let name;
+    try {
+      name = await askPresetName(args, presets);
+    } finally {
+      this.confirming = false;
+    }
+    if (!name) return;
+    const current = () => delivery === this.delivery && !this.stopped && !this.probe;
+    if (!current()) return this.dropped();
+    const project = await delivery.savedProject();
+    const target = { file: uri.fsPath, project, env: environment };
+    if (
+      !(await editProject(target, ["runtime", "presets", name], [...args], {
+        current,
+        unsaved: "Save jetanvil.yaml before adding a preset.",
+      }))
+    )
+      return this.dropped();
+    // The running program now has a named preset. After a failed start, the preset takes the place of the
+    // arguments that did not work.
+    const used = this.sessions.get(delivery.key, "app");
+    if (used?.launch && (used.view.failed || formatArguments(used.launch.args) === formatArguments(args)))
+      this.sessions.describe(used, { args, source: "preset", preset: name });
+    void window
+      .showInformationMessage(
+        "JetAnvil · Saved " + name + " in jetanvil.yaml. Choose it in Run with Arguments.",
+        "Open YAML",
+      )
+      .then((choice) => choice && !this.stopped && commands.executeCommand("jetanvil.openYaml"));
+    return true;
+  }
+
+  /** Look first and ask only when packages are missing. Returns false when the start cannot go on. */
+  private async preparePython(
+    delivery: ProjectDelivery,
+    client: SSHConnection,
+    host: string,
+    running = false,
+  ) {
+    const python = delivery.python;
+    if (!python?.spec || python.view.status === "ready") return true;
+    if (python.blocked) throw Error(python.blocked);
+    const update = (install: boolean) =>
+      this.deviceOperation(
+        "environment",
+        async (signal) => {
+          this.step(install ? "Installing Python packages" : "Checking Python packages");
+          await this.validateEnvironment(python, signal);
+          return python.update(client, install, signal, () => this.publish(this.current!, false));
+        },
+        false,
+      );
+    const found = await update(false);
+    if (!found) {
+      if (python.view.error) throw Error(python.view.error);
+      return false;
+    }
+    if (found.result.status === "ready") return true;
+    if (python.view.status === "changed")
+      throw Error("Review the changed Python environment in Compare Projects.");
+    const review = installReview({
+      name: this.targetName,
+      host,
+      packages: python.view.requirements,
+      source: python.view.source === "pypi" ? "PyPI" : "~/.jetanvil/wheels on the device",
+      running,
+    });
+    const act = await this.ask({
+      ...review,
+      icon: "package",
+      placeholder: "Package code can run as the SSH user. Only install packages you trust.",
+    });
+    if (act !== "start") return false;
+    if (delivery !== this.delivery || client !== this.remote.client || this.probe || !workspace.isTrusted) {
+      this.dropped();
+      return false;
+    }
+    const installed = await update(true);
+    if (installed?.result.status === "ready") return true;
+    if (python.view.error) throw Error(python.view.error);
+    return false;
+  }
+
+  /** A failure right after the start is about the change just made. Say why and offer the way back. */
+  private async programEnded({ key, seconds, output }: Ending) {
+    const session = this.sessions.get(key, "app");
+    if (!session || this.stopped) return;
+    const { view, launch } = session;
+    if (!view.failed) {
+      if (seconds >= settled || view.exitCode === 0) this.worked.set(key, view.releaseId);
+      return;
+    }
+    // Arguments that never worked are not worth offering again. The next start still shows them.
+    if (session.remembered && launch) await this.usedArguments.forget(key, launch.args);
+    const delivery = this.delivery?.key === key ? this.delivery : undefined;
+    const row = this.explorer.view(true).rows.find((r) => r.key === key);
+    const back = delivery && (await this.lastWorking(key, view.releaseId).catch(() => undefined));
+    let source: { file: string; line: number } | undefined;
+    for (const { path, line } of delivery ? tracebackFrames(output, view.releaseId) : []) {
+      const file = await delivery!.localFile(path).catch(() => undefined);
+      if (file && (source = { file, line })) break;
+    }
+    // Another start may have replaced it meanwhile. Then nobody needs this message.
+    if (this.stopped || session !== this.sessions.get(key, "app")) return;
+    if (back) view.failed.back = back;
+    this.redraw();
+    const line = lastLine(output);
+    const name = row?.alias ?? row?.name ?? this.targetName;
+    const goBack = back && "Go Back to " + this.versionLabel(key)(back) + " and Run";
+    const edit = !back && delivery && launch && launch.source !== "default" ? "Edit Arguments" : undefined;
+    const show = source ? "Show Line " + source.line : "Show Terminal";
+    const choice = await window.showErrorMessage(
+      `JetAnvil · ${name} stopped ${seconds.toFixed(1)} s after the start, exit code ${view.exitCode}.` +
+        (line ? " " + line : ""),
+      ...[goBack, edit, show].filter((label) => label !== undefined),
+    );
+    if (!choice || this.stopped || session !== this.sessions.get(key, "app")) return;
+    if (choice === show) {
+      if (!source) return session.focus();
+      const document = await workspace.openTextDocument(vscode.Uri.file(source.file));
+      const position = new vscode.Position(Math.min(source.line, document.lineCount) - 1, 0);
+      const selection = new vscode.Range(position, position);
+      await window.showTextDocument(document, { preview: false, selection });
+      return;
+    }
+    if (delivery !== this.delivery) return this.dropped();
+    if (choice === goBack) await this.goBack();
+    else await this.runProject("run", true);
+  }
+
+  /** Only a release that worked in this connection, is still there and can be restored counts. */
+  private async lastWorking(key: string, failed: string) {
+    const releaseId = this.worked.get(key);
+    const client = this.remote.client;
+    const row = this.explorer.view(true).rows.find((r) => r.key === key);
+    if (!releaseId || releaseId === failed || !client || !row?.directory) return;
+    const { projectId, environment, directory } = row;
+    const history = new ReleaseHistory({ projectId, environment, directory });
+    await history.read(client, AbortSignal.timeout(15_000));
+    const { current, releases } = history.view;
+    const release = releases.find((item) => item.releaseId === releaseId);
+    const { settings, python } = this.delivery!;
+    if (
+      current !== failed ||
+      !release ||
+      !["locked", "source"].includes(release.kind) ||
+      (settings.lock?.mode === "frozen" && release.lockDigest !== python?.versions?.current?.digest)
+    )
+      return;
+    return releaseId;
+  }
+
+  /** The button names the release, so clicking it is the approval. Local files stay as they are. */
+  private async goBack() {
+    const state = this.current;
+    const delivery = this.delivery;
+    const client = this.remote.client;
+    const host = this.remote.label;
+    const session = delivery && this.sessions.get(delivery.key, "app");
+    const releaseId = session?.view.failed?.back;
+    const row = state?.foundation?.explorer?.rows.find((r) => r.active);
+    if (
+      !workspace.isTrusted ||
+      !delivery ||
+      !client ||
+      !host ||
+      !releaseId ||
+      !row?.directory ||
+      this.stopped ||
+      this.probe ||
+      this.confirming ||
+      this.controller.activeId ||
+      state!.loading ||
+      state!.dirty ||
+      state!.revision !== this.revision
+    )
+      return;
+    const { key } = delivery;
+    const { projectId, environment, directory } = row;
+    const selection = this.selection;
+    const launch = session!.launch;
+    const version = this.versionLabel(key)(releaseId);
+    const apps = this.web.onRun(key);
     const reply = await this.deviceOperation(
       "process",
       async (signal) => {
+        const guard = () => {
+          signal.throwIfAborted();
+          if (delivery !== this.delivery || client !== this.remote.client || !workspace.isTrusted)
+            throw Error("The workspace or SSH session changed. Refresh Compare Projects.");
+        };
+        this.step("Verifying " + version);
         await this.checkMember(delivery, selection);
-        let sources;
-        if (!python || install) sources = await delivery.recheck(client, signal);
-        if (!shell) await this.prepareTarget(delivery.key, "run", signal);
-        signal.throwIfAborted();
-        if (python) {
+        const history = new ReleaseHistory({ projectId, environment, directory });
+        await history.read(client, signal);
+        if (history.view.error) throw Error(history.view.error);
+        await history.verify(client, "verify", releaseId, signal);
+        guard();
+        try {
+          delivery.clear();
+          const release = await history.verify(client, "rollback", releaseId, signal);
+          this.explorer.activated(key, undefined, release);
+          const request = deployedProcessRequest(delivery, release, false, launch?.args);
+          await this.prepareTarget(key, "run", signal);
+          guard();
+          this.step("Starting " + version);
+          const label = ["JetAnvil", this.targetName, environment, "run", host].join(" · ");
+          return await this.sessions.launch(
+            client,
+            key,
+            label,
+            request,
+            signal,
+            request.pythonEnvironment && release.binding.kind === "locked"
+              ? release.binding.lockDigest
+              : undefined,
+            undefined,
+            launch,
+          );
+        } catch (error) {
+          // The device may have switched even if the acknowledgement was lost.
+          this.explorer.invalidate(key);
+          throw error;
+        }
+      },
+      false,
+    );
+    if (this.planCheck()) this.redraw();
+    const started = reply?.result;
+    if (apps.length && started?.status === "running" && started.sessionId && client === this.remote.client)
+      await this.web.launched(key, started.sessionId, apps);
+    return started;
+  }
+
+  /** Name the current step in the status bar and on the page. */
+  private step(text?: string, kind?: NonNullable<Discovery["busy"]>) {
+    if (!this.probe || !this.current) return;
+    this.probe.step = text;
+    if (kind) this.probe.kind = kind;
+    this.publish(this.current);
+  }
+
+  /** Runs an approved start. New files are uploaded and verified before the running program is stopped. */
+  private async launchSession({
+    delivery,
+    client,
+    host,
+    mode,
+    request: known,
+    launch,
+    running,
+    waiting,
+    apps = [],
+  }: {
+    delivery: ProjectDelivery;
+    client: SSHConnection;
+    host: string;
+    mode: "run" | "debug" | "native" | "shell";
+    /** Missing while files wait, because their release does not exist yet. */
+    request?: ReturnType<typeof processRequest>;
+    launch?: LaunchArguments;
+    running?: ReturnType<ProjectSessions["get"]>;
+    waiting?: ProjectPlan;
+    apps?: ReturnType<WebApplications["onRun"]>;
+  }) {
+    const state = this.current!;
+    const selection = this.selection;
+    const native = mode === "native";
+    const shell = mode === "shell";
+    const kind = delivery.settings.runtime?.type;
+    const python = (shell || kind === "python") && delivery.python?.spec ? delivery.python : undefined;
+    const version = this.versionLabel(delivery.key);
+    const label = [
+      "JetAnvil",
+      this.targetName,
+      state.environment,
+      native ? (kind === "python" ? "Python" : "C++") : mode,
+      host,
+    ].join(" · ");
+    const old = running && { session: running, version: version(running.view.releaseId) };
+    let canceled: AbortSignal | undefined;
+    delivery.processError = undefined;
+    if (waiting) this.debugpy.clear();
+    const reply = await this.deviceOperation(
+      waiting ? "project" : "process",
+      async (signal) => {
+        canceled = signal;
+        await this.checkMember(delivery, selection);
+        const prepared = async () => {
+          if (!python) return;
           await this.validateEnvironment(python, signal);
           if (this.remote.client !== client) throw Error("SSH connection changed.");
-          const result = await python.update(client, install, signal, () =>
-            this.publish(this.current!, false),
-          );
+          const result = await python.update(client, false, signal, () => this.publish(this.current!, false));
           if (this.remote.client !== client || this.environments.get(delivery.key) !== python)
             throw Error("SSH connection changed.");
           if (result.status !== "ready")
             throw Error("Python environment is no longer ready. Review dependencies in Compare Projects.");
-          this.sessions.logs.event(
-            delivery.key,
-            "Python environment · " + (!install || result.reused ? "reused" : "ready"),
-          );
-          // Both installation and content hashing can be slow on removable storage.
-          // Check the release and membership again before stopping a live process.
-          await this.checkMember(delivery, selection);
-          await this.validateEnvironment(python, signal);
-          sources = await delivery.recheck(client, signal);
+          this.sessions.logs.event(delivery.key, "Python environment · ready");
+        };
+        let sources;
+        if (waiting) {
+          try {
+            await prepared();
+            await this.moveFiles(delivery, client, host, { write: true, linkOnly: false }, selection, signal);
+          } catch (error) {
+            // The old program was not touched. Say so, because the upload failed and not the program.
+            if (signal.aborted || old?.session.view.status !== "running") throw error;
+            throw Error(message(error) + " " + old.version + " is still running.");
+          }
+          this.step(old ? "Restarting" : "Starting", "process");
+          // The transfer has just verified this release. Later edits belong to the next one, except for a
+          // debugger, whose breakpoints need the same lines on both sides.
+          if (native) sources = await delivery.recheck(client, signal);
+          await this.prepareTarget(delivery.key, "run", signal);
+        } else {
+          if (!python) sources = await delivery.recheck(client, signal);
+          if (!shell) await this.prepareTarget(delivery.key, "run", signal);
+          signal.throwIfAborted();
+          if (python) {
+            await prepared();
+            // Hashing can be slow on removable storage. Check the release and membership again before
+            // stopping a live process.
+            await this.checkMember(delivery, selection);
+            await this.validateEnvironment(python, signal);
+            sources = await delivery.recheck(client, signal);
+          }
         }
+        signal.throwIfAborted();
+        const request = known ?? processRequest(delivery, mode, undefined, launch?.args);
         if (native && !sources) throw Error("Verify the debug sources again.");
         // A newly prepared venv can differ from the interpreter observed at preview.
         // Detect missing tools before stopping a live debug session on restart.
         if (native && request.runtime?.type === "python") {
-          const status = await this.debugpy.update(client, request, this.notifyDebugpy, { signal });
+          const status = await this.debugpy.update(
+            client,
+            processRequest(delivery, "native"),
+            this.notifyDebugpy,
+            {
+              signal,
+            },
+          );
           signal.throwIfAborted();
-          if (!status && restart)
-            throw Error("Could not verify debugpy. The original debugger is still running.");
+          if (!status && running)
+            throw Error("Could not verify debugpy. The original program is still running.");
           if (status && status.status !== "ready") {
             void window.showWarningMessage(
               "JetAnvil · Select Install debugpy on the active Projects row before debugging.",
@@ -3825,9 +4420,10 @@ class Workspace {
           }
         }
         signal.throwIfAborted();
-        if (restart) {
-          if (session!.view.status !== "running") throw Error("The original process is no longer running.");
-          await session!.stop();
+        if (running) {
+          this.step("Stopping " + old!.version);
+          if (running.view.status !== "running") throw Error("The original process is no longer running.");
+          await running.stop();
           if (this.sessions.get(delivery.key, "app")?.view.status !== "stopped")
             throw Error("Stop could not be confirmed. Inspect the SSH host first.");
         }
@@ -3839,6 +4435,7 @@ class Workspace {
           this.stopped
         )
           throw Error("Session changed. Verify the release again.");
+        this.step("Starting " + this.versionLabel(delivery.key)(request.releaseId));
         const started = await this.sessions.launch(
           client,
           delivery.key,
@@ -3853,6 +4450,7 @@ class Workspace {
                   delivery.settings.debug?.sourceMap?.buildRoot ?? sources.compiledSourceRoot,
               }
             : undefined,
+          launch,
         );
         this.output.appendLine(
           label +
@@ -3865,7 +4463,21 @@ class Workspace {
       },
       false,
     );
+    if (canceled?.aborted && this.remote.client === client && waiting)
+      void window.showInformationMessage(
+        "JetAnvil · Canceled. " +
+          (old?.session.view.status === "running"
+            ? this.targetName + " still runs " + old.version + "."
+            : this.targetName + " was not started."),
+      );
+    // A failed transfer or a changed file leaves nothing to compare with. Read the device again.
+    if (this.planCheck()) this.redraw();
     const launched = reply?.result;
+    const started = this.sessions.get(delivery.key, "app");
+    if (launch && launched?.pid && started && !started.view.failed) {
+      started.remembered = !this.usedArguments.knows(delivery.key, launch.args);
+      await this.usedArguments.remember(delivery.key, launch);
+    }
     if (
       apps.length &&
       typeof launched === "object" &&
@@ -3952,10 +4564,12 @@ class Workspace {
       );
       return build.view.fingerprint;
     });
+    if (reply && this.planCheck()) this.redraw();
     if (reply?.revision === this.revision) return reply.result;
   }
 
-  private async comparePreview(index: number) {
+  /** From Release Review, or from a start review that shows a single changed file. */
+  private async comparePreview(index: number, review = false) {
     const state = this.current;
     const delivery = this.delivery;
     const plan = delivery?.pending;
@@ -3963,8 +4577,7 @@ class Workspace {
     if (
       !workspace.isTrusted ||
       !state?.foundation ||
-      state.tab === "device" ||
-      !this.panel.visible ||
+      (!review && (state.tab === "device" || !this.panel.visible)) ||
       !delivery ||
       !client ||
       !this.remote.connected ||
@@ -3988,12 +4601,11 @@ class Workspace {
           if (
             this.probe?.sourceChanged ||
             !workspace.isTrusted ||
-            !this.panel.visible ||
             this.remote.client !== client ||
             this.delivery !== delivery ||
             delivery.pending !== plan ||
             this.current?.dirty ||
-            this.current?.tab === "device"
+            (!review && (!this.panel.visible || this.current?.tab === "device"))
           )
             return;
           await this.releaseDiff.open(comparison, title, "preview");
@@ -4013,7 +4625,7 @@ class Workspace {
     return reply?.result;
   }
 
-  private async publishFiles(write: boolean) {
+  private async publishFiles(write: boolean, step = "") {
     const state = this.current;
     const delivery = this.delivery;
     const client = this.remote.client;
@@ -4036,10 +4648,8 @@ class Workspace {
       void window.showWarningMessage("JetAnvil · " + (delivery.view.blocked ?? "Connect via SSH first."));
       return;
     }
-    const selection = this.selection;
     const plan = delivery.pending;
     const linkOnly = !!(plan?.current && plan.linkPending);
-    const tag = [this.targetName, state.environment, host].join(" · ");
     let editDetails = false;
     if (write) {
       if (!plan) return;
@@ -4070,7 +4680,7 @@ class Workspace {
             matchOnDescription: true,
             placeHolder: linkOnly
               ? "Only the link will change. The current release and running processes stay in place."
-              : "Nothing is written to the device until you confirm.",
+              : step + "Nothing is written to the device until you confirm.",
           },
         );
         editDetails = answer === details;
@@ -4090,8 +4700,40 @@ class Workspace {
     )
       return this.dropped();
     if (editDetails) return this.chooseReleaseDetails();
-    this.debugpy.clear();
     this.output.show(true);
+    return this.transferFiles(delivery, client, host, write, linkOnly);
+  }
+
+  /** Compare or run an approved deployment. Its caller owns the review. */
+  private async transferFiles(
+    delivery: ProjectDelivery,
+    client: SSHConnection,
+    host: string,
+    write: boolean,
+    linkOnly = false,
+  ) {
+    const selection = this.selection;
+    this.debugpy.clear();
+    const reply = await this.deviceOperation("project", (signal) =>
+      this.moveFiles(delivery, client, host, { write, linkOnly }, selection, signal),
+    );
+    if (write && !reply && this.planCheck()) this.redraw();
+    if (reply?.revision === this.revision) {
+      if (reply.result.current && delivery.settings.runtime?.type === "python")
+        void this.debugpyAction(false);
+      return structuredClone(reply.result);
+    }
+  }
+
+  private async moveFiles(
+    delivery: ProjectDelivery,
+    client: SSHConnection,
+    host: string,
+    { write, linkOnly }: { write: boolean; linkOnly: boolean },
+    selection: Selection | undefined,
+    signal: AbortSignal,
+  ) {
+    const tag = [this.targetName, this.current?.environment, host].join(" · ");
     this.output.appendLine(
       tag +
         (write
@@ -4100,80 +4742,68 @@ class Workspace {
             : " · Deploying files"
           : " · Checking local and remote files"),
     );
-    const reply = await this.deviceOperation("project", async (signal) => {
-      await this.checkMember(delivery, selection);
-      if (write && !linkOnly) await this.prepareTarget(delivery.key, "deploy", signal);
+    await this.checkMember(delivery, selection);
+    if (write && !linkOnly) await this.prepareTarget(delivery.key, "deploy", signal);
+    signal.throwIfAborted();
+    let last = 0,
+      lastTree = 0;
+    const result = await delivery.transfer(
+      client,
+      write,
+      signal,
+      (progress) => {
+        const now = Date.now();
+        if (now - last < 100 || signal.aborted || !this.current || delivery !== this.delivery) return;
+        last = now;
+        delivery.view.progress = progress;
+        const updateTree = now - lastTree >= 350;
+        if (updateTree) lastTree = now;
+        this.publish(this.current, updateTree);
+      },
+      this.architecture,
+    );
+    if (client !== this.remote.client || delivery !== this.delivery)
+      throw Error("SSH session changed. Preview changes again.");
+    const scope = this.remote.checkpointScope;
+    if (scope && result.current && delivery.view.mode === "direct") {
+      const roots = new DirectRoots(this.context.workspaceState, scope, result.projectId);
+      try {
+        await roots.remember(result.environment, result.directory);
+      } catch {
+        this.output.appendLine("Could not remember the direct deployment directory in workspace settings.");
+      }
       signal.throwIfAborted();
-      let last = 0,
-        lastTree = 0;
-      const result = await delivery.transfer(
-        client,
-        write,
-        signal,
-        (progress) => {
-          const now = Date.now();
-          if (now - last < 100 || signal.aborted || !this.current || delivery !== this.delivery) return;
-          last = now;
-          delivery.view.progress = progress;
-          const updateTree = now - lastTree >= 350;
-          if (updateTree) lastTree = now;
-          this.publish(this.current, updateTree);
-        },
-        this.candidates.find((device) => device.id === "local")?.architecture,
-      );
       if (client !== this.remote.client || delivery !== this.delivery)
         throw Error("SSH session changed. Preview changes again.");
-      const scope = this.remote.checkpointScope;
-      if (scope && result.current && delivery.view.mode === "direct") {
-        const roots = new DirectRoots(this.context.workspaceState, scope, result.projectId);
-        try {
-          await roots.remember(result.environment, result.directory);
-        } catch {
-          this.output.appendLine("Could not remember the direct deployment directory in workspace settings.");
-        }
-        signal.throwIfAborted();
-        if (client !== this.remote.client || delivery !== this.delivery)
-          throw Error("SSH session changed. Preview changes again.");
-      }
-      this.explorer.record(result, write && linkOnly ? "link" : write);
-      if (write && !linkOnly) await this.explorer.label(client, delivery.key, signal);
-      if (!write && (!result.current || result.linkPending)) {
-        for (const row of deliveryReview(result))
-          this.output.appendLine("  " + row.label + " · " + row.description);
-      }
-      this.output.appendLine(
-        [
-          tag,
-          write
-            ? linkOnly
-              ? "Project link updated"
-              : "Published"
-            : result.current
-              ? "Up to date"
-              : "Preview",
-          ...(result.current && !result.linkPending ? ["~/JetAnvil/" + result.linkName] : []),
-          result.directory + "/current",
-          result.files.length + " files",
-          ...(!write && result.current && !result.linkPending
-            ? ["Local " + gitStatusLabel(result.metadata, "preview"), "Release history unchanged"]
-            : []),
-          ...(!write && (!result.current || result.linkPending)
-            ? [
-                deliverySummary(result, host).detail,
-                result.current
-                  ? "Select Update Project Link to review and confirm."
-                  : "Select Deploy Files to review and confirm.",
-              ]
-            : [(result.uploaded ?? result.needed).length + " uploads"]),
-        ].join(" · "),
-      );
-      return result;
-    });
-    if (reply?.revision === this.revision) {
-      if (reply.result.current && delivery.settings.runtime?.type === "python")
-        void this.debugpyAction(false);
-      return structuredClone(reply.result);
     }
+    this.explorer.record(result, write && linkOnly ? "link" : write);
+    if (write && !linkOnly) await this.explorer.label(client, delivery.key, signal);
+    else await this.nameRelease(client, delivery.key, result, signal);
+    if (!write && (!result.current || result.linkPending)) {
+      for (const row of deliveryReview(result))
+        this.output.appendLine("  " + row.label + " · " + row.description);
+    }
+    this.output.appendLine(
+      [
+        tag,
+        write ? (linkOnly ? "Project link updated" : "Published") : result.current ? "Up to date" : "Preview",
+        ...(result.current && !result.linkPending ? ["~/JetAnvil/" + result.linkName] : []),
+        result.directory + "/current",
+        result.files.length + " files",
+        ...(!write && result.current && !result.linkPending
+          ? ["Local " + gitStatusLabel(result.metadata, "preview"), "Release history unchanged"]
+          : []),
+        ...(!write && (!result.current || result.linkPending)
+          ? [
+              deliverySummary(result, host).detail,
+              result.current
+                ? "Select Update Project Link to review and confirm."
+                : "Select Deploy Files to review and confirm.",
+            ]
+          : [(result.uploaded ?? result.needed).length + " uploads"]),
+      ].join(" · "),
+    );
+    return result;
   }
 
   private async workspaceAction(write: boolean, focus = true) {
@@ -4689,19 +5319,106 @@ class Workspace {
       state.loading ||
       uri.scheme !== "file" ||
       !uri.fsPath.startsWith(delivery.root + "/") ||
-      uri.fsPath === join(delivery.root, "jetanvil.lock")
+      uri.fsPath === join(delivery.root, "jetanvil.lock") ||
+      delivery.covers(uri.fsPath)
     )
       return;
     if (this.probe) {
       if (delivery.view.plan || this.probe.kind === "project") this.probe.sourceChanged = delivery;
       return;
     }
-    if (!delivery.view.plan) return;
     // A new source file can enter the selection too. Invalidate only the active
     // member's approval and keep running processes pinned to their releases.
-    delivery.clear();
-    this.debugpy.clear();
-    this.publish({ ...state, revision: ++this.revision });
+    const known = !!delivery.view.plan;
+    if (known) {
+      delivery.clear();
+      this.debugpy.clear();
+    }
+    if (this.planCheck(saveDelay) || known) this.publish({ ...state, revision: ++this.revision });
+  }
+
+  /** Compare the active project soon, unless the user turned that off. It only reads, so nothing asks. */
+  private planCheck(delay = 0) {
+    const delivery = this.delivery;
+    if (!delivery) return false;
+    const { view } = delivery;
+    const wanted =
+      !this.stopped &&
+      workspace.isTrusted &&
+      this.remote.connected &&
+      !view.blocked &&
+      !view.plan &&
+      (!view.build || view.build.status === "built") &&
+      workspace.getConfiguration("jetanvil").get<boolean>("checkFilesAutomatically", true);
+    if (wanted) {
+      view.checking = true;
+      this.check.schedule(delay);
+    } else {
+      delete view.checking;
+      this.check.cancel();
+    }
+    return wanted;
+  }
+
+  /** The comparison behind the automatic check. It takes no exclusive slot, so every click still works. */
+  private async compareQuietly(signal: AbortSignal) {
+    const delivery = this.delivery;
+    const client = this.remote.client;
+    const live = () =>
+      !signal.aborted && !this.stopped && delivery === this.delivery && client === this.remote.client;
+    if (!delivery || !client) return;
+    try {
+      // A review or an operation owns the project now.
+      while (this.confirming || this.probe) await wait(100, undefined, { signal });
+      await this.remoteFiles.idle;
+      if (!live()) return;
+      if (await delivery.exceeds(automaticLimit)) {
+        if (live()) delivery.view.large = true;
+        return;
+      }
+      if (!live()) return;
+      delete delivery.view.large;
+      const read = async (left: number): Promise<ProjectPlan> => {
+        try {
+          return await delivery.transfer(client, false, signal, () => {}, this.architecture, true);
+        } catch (error) {
+          // A file can be written while it is read, long before VS Code reports the save. Other tools
+          // report nothing at all.
+          if (!live() || !left || !(error instanceof LocalFilesChanged)) throw error;
+          await wait(300, undefined, { signal });
+          return read(left - 1);
+        }
+      };
+      const plan = await read(4);
+      if (!live()) return;
+      this.explorer.record(plan, false, true);
+      await this.nameRelease(client, delivery.key, plan, signal);
+    } catch (error) {
+      if (!live()) return;
+      delivery.clear(message(error));
+      this.output.appendLine([this.targetName, "Automatic check", message(error)].join(" · "));
+    } finally {
+      if (live()) {
+        delete delivery.view.checking;
+        const state = this.current;
+        if (state && !state.loading && state.revision === this.revision)
+          this.publish({ ...state, revision: this.backgroundRevision() });
+        // The debugger of this release needs one look, not one after every comparison.
+        const { process } = this.current?.foundation ?? {};
+        if (delivery.release && process?.type === "python" && !process.debugpy)
+          void this.safe(() => this.debugpyAction(false));
+      }
+    }
+  }
+
+  /** After a new connection the number of the deployed release is unknown. Read it once. */
+  private async nameRelease(client: SSHConnection, key: string, plan: ProjectPlan, signal: AbortSignal) {
+    const row = this.explorer.view(true).rows.find((r) => r.key === key);
+    if (plan.previous && !knownRelease(row, plan.previous)) await this.explorer.label(client, key, signal);
+  }
+
+  private get architecture() {
+    return this.candidates.find((device) => device.id === "local")?.architecture;
   }
 
   private changed(uri: vscode.Uri) {
@@ -4822,6 +5539,7 @@ class Workspace {
             foundation.lock = this.delivery.lockStatus();
         }
         this.diagnostics.delete(file);
+        if (!dirty) this.planCheck();
         this.publish({
           revision,
           project: project.name,
@@ -5130,7 +5848,7 @@ class Workspace {
       case "inspect":
         return this.probeDevice(m.deviceId);
       case "cancelProbe":
-        return this.cancelProbe();
+        return this.cancelOperation();
       case "execute":
         return this.execute();
       case "cancel":
@@ -5167,6 +5885,7 @@ export async function activate(context: vscode.ExtensionContext) {
   return {
     getState: () => host.snapshot(),
     isPanelReady: () => host.ready(),
+    isReviewOpen: () => host.reviewing(),
     getViewTitles: () => host.titles(),
   };
 }

@@ -180,6 +180,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 | `npm run vscode:ros2` | [ROS 2 Humble 验收](vscode/ros2.md#工作站验收)，验证多包排序、colcon、两个工程的部署、并发消息编解码、终端路径与接口变更保护 |
 | `npm run vscode:builds` | 在 Ubuntu 构建 wheel、原生 ELF 和自定义 ZIP，验证分工程部署、摘要、切换环境、重复预览与过期构建拦截 |
 | `npm run vscode:remote-files` | 验证侧栏文件与端口入口、两个工程的远程浏览、分块传输、同名保护、OpenSSH 回环转发、端口占用、通道拒绝与断线清理 |
+| `npm run vscode:run` | 反复修改、部署和重启同一个工程。检查自动比较不写设备、一次确认完成更新、新文件核对后才停旧程序、参数预设、启动失败后退回、取消上传和一次 SSH 登录 |
 | `npm run vscode:web` | 两个工程各自提供页面，验证编辑器入口启动、监听进程归属、单独关闭与恢复转发、切换 Profile、Run Deployed Release 和断线清理 |
 | `npm run vscode:diagnostics` | 用两个临时 systemd 用户服务验证 HTTP 200 业务异常、告警确认、后台轮询、断线时心跳超时、独立重启和重连后的诊断时间线 |
 | `npm run vscode:orchestration` | 使用两个临时 systemd 用户服务验证 TCP 就绪、进程存活、依赖顺序、断开 SSH 后的故障恢复、日志和逆序停止。需要可用的用户管理器及本机空闲端口 |

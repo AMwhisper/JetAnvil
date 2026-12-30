@@ -2,32 +2,41 @@
 
 [简体中文](progress.md) · [Back to README](../README.en.md) · [User guide](guide.en.md) · [Development](development.en.md)
 
-Updated 2026-12-30. The current version is **0.2.47**. **9 of 12** main roadmap milestones have shipped.
+Updated 2026-12-30. The current version is **0.2.48**. **9 of 12** main roadmap milestones have shipped.
 
 | Status | Scope |
 | --- | --- |
 | Shipped | P2.25–P2.33, from background services to Web application access |
-| Next | One-step run, automated tests with packages, and a Python visualization SDK |
+| Next | Automated tests with packages, a Python visualization SDK and C++ visualization |
 | Planned | P2.34 container deployment, P2.35 universal AI runtime, P2.36 stability and release preparation |
 | Not verified yet | Full applications, cameras, serial devices, control paths and remote power cycling |
 
 ## Roadmap
 
-From VS Code you can already deploy, run and debug Python and C++ projects on one Jetson, open their Web pages and roll back at any time. The next steps are ordered by how much they help daily work. The order may change with feedback.
+From VS Code you can already deploy, run and debug Python and C++ projects on one Jetson. After an edit, one confirmation updates and restarts the program. You can open its Web pages and roll back at any time. The next steps are ordered by how much they help daily work. The order may change with feedback.
 
 | Order | Step | Result |
 | --- | --- | --- |
-| 1 | **One-step run** | When only existing files changed, one confirmation deploys and starts the program. Read-only checks run after saving, switching projects and connecting, and can be turned off. Web pages, terminals and debuggers on one device share a single SSH login, which shortens the wait |
-| 2 | **Automated tests and packages** | Every commit runs the tests. GitHub Releases offers a VSIX, so nobody has to build it |
-| 3 | **Python visualization SDK** | A few lines of code show images and numbers on a page and adjust parameters with sliders. It starts with one image stream, verified with video replay |
-| 4 | **C++ visualization** | The same interface publishes OpenCV images directly |
-| 5 | **P2.34 container deployment** | Docker and Compose isolate conflicting system dependencies, with GPU support on Jetson |
-| 6 | **P2.35 universal AI runtime** | More model formats and inference backends besides YOLOv8 and TensorRT. Dependency data starts with JetPack 7.2.2 |
-| 7 | **P2.36 stability and release preparation** | Long runs, automatic cleanup of old releases and a setup wizard |
+| 1 | **Automated tests and packages** | Every commit runs the tests. GitHub Releases offers a VSIX, so nobody has to build it |
+| 2 | **Python visualization SDK** | A few lines of code show images and numbers on a page and adjust parameters with sliders. It starts with one image stream, verified with video replay |
+| 3 | **C++ visualization** | The same interface publishes OpenCV images directly |
+| 4 | **P2.34 container deployment** | Docker and Compose isolate conflicting system dependencies, with GPU support on Jetson |
+| 5 | **P2.35 universal AI runtime** | More model formats and inference backends besides YOLOv8 and TensorRT. Dependency data starts with JetPack 7.2.2 |
+| 6 | **P2.36 stability and release preparation** | Long runs, automatic cleanup of old releases and a setup wizard |
 
-An open trial (Alpha) follows the first three steps.
+An open trial (Alpha) follows the first two steps.
 
 ## Recent versions
+
+**0.2.48 · One-step run and arguments**
+
+- After an edit, one confirmation deploys and starts the program. The old program stops only after the new files are verified, and an upload can be canceled. The first deployment, package installations, builds on the device and deletions still ask on their own.
+- Files are compared after you save, switch projects or connect. This only reads, uploads nothing and can be turned off in Settings.
+- **Run with Arguments…** and **Debug with Arguments…** are new, and a start review lets you edit the arguments too. Lists you use often can be saved in `jetanvil.yaml` as presets. A restart keeps the arguments in use.
+- If a program ends with an error right after its start, JetAnvil shows the exit code and the last line of output. Open the source line that failed, or return to the last release that worked with one click.
+- The run icon in the editor follows the state and stays while the program runs. The arrow beside it offers other ways to start. The debugger can take the place of a running program.
+- Terminals, Web pages and debuggers on one device share a single SSH login, and opening one sends only a third as much data as before. While programs are running, canceling an upload no longer disconnects SSH.
+- Unsaved files of the project are saved before a start, as in VS Code.
 
 **0.2.47 · Reliable confirmations**
 
@@ -82,6 +91,7 @@ An open trial (Alpha) follows the first three steps.
 | P2.33 follow-up | Unified Workspace UI | Three-view sidebar, project comparison, release review and editor actions, combined with Web application access | 0.2.43 |
 | P2.33 follow-up | Field Trial Fixes | Device terminal on its own row, one name and icon per action, quieter review notices, support for overlayfs roots | 0.2.44 |
 | P2.33 follow-up | Interface Cleanup | One next step everywhere, Web pages below their session, reviews that name the change, leaner workspace pages, shortcuts and a walkthrough | 0.2.45–0.2.47 |
+| P2.33 follow-up | One-Step Run | Automatic file comparison, one confirmation for deploy and start, arguments with presets, an explanation and a way back after a failed start, one shared SSH login | 0.2.48 |
 | P2.34 | Container Deployment | Docker, Compose and container isolation. Current deployments run natively and support Python virtual environments | Planned |
 | P2.35 | Universal AI Runtime | Extend the YOLOv8 ONNX and TensorRT workflow to other model types and inference backends | Planned |
 | P2.36 | Stability & Release Preparation | Reliability, resource cleanup, setup wizard and release preparation | Planned |
@@ -94,6 +104,7 @@ P2.33 covers existing Web services. An embedded remote desktop is out of scope. 
 
 | Platform and version | Verified | Still to verify |
 | --- | --- | --- |
+| [Orin Nano Super, 0.2.48](../README.en.md#illustrated-guide) | The same device through a bastion, with new project IDs, folders and ports. The [quickstart example](../examples/quickstart/jetanvil.workspace.yaml) followed the README from connecting to rollback, including one confirmation to deploy and restart, other arguments, breakpoints and files. When a program failed right after its start, the message pointed to the line that failed, and one click returned to the last release that worked. After an upload was canceled on the way, the running program and the connection stayed. Video replay copies of Autoaim_2026 and comm_node passed deployment, launch, a one-file update, restart, rollback and uninstall. Both ends verified 170 frames, and two Python projects paused at breakpoints together. Programs and the shared login were unchanged after five idle minutes. A new channel opened in 0.3 seconds instead of 2.5. After the shared login or every SSH process of the window was killed, the device ended the programs and released the port, and the deployments were intact after reconnecting. Files, links and the package list on the device matched the earlier state afterwards | C++ debugging was not repeated. Full applications, cameras, serial devices, control paths and remote power cycling |
 | [Orin Nano Super, 0.2.46](../README.en.md#illustrated-guide) | The same device through a bastion. The [quickstart example](../examples/quickstart/jetanvil.workspace.yaml), with new project IDs and another port, followed the README from connecting to rollback, including breakpoints, comparison and files. Video replay copies of Autoaim_2026 and comm_node passed deployment, launch, a one-file update, restart, rollback and uninstall. Both ends verified 170 frames, and two Python projects paused at breakpoints together. C++ programs were built on the device. After **System Packages** installed LLDB 18, one paused together with a Python program, and stepping, variables, the call stack, conditional breakpoints and the exit code were correct. After every SSH process of the window was killed, the window showed the loss within 0.2 seconds. The device ended the programs, released the port and kept the deployments for the next connection. An upload cut off halfway left no partial files and could be deployed again. The temporary projects and LLDB were removed afterwards, and files, links and the package list on the device matched the earlier state | Full applications, cameras, serial devices, control paths and remote power cycling |
 | [Orin Nano Super, 0.2.45](vscode/explorer.md) | Repeated the 0.2.44 scenario on the same device. Preview, deployment, file comparison, browsing and transfers, the rollback comparison, the device login terminal and uninstall all passed. Existing deployments and the package list were unchanged. With the file list of a verified release remembered, opening four nested folders through the bastion took about 3 seconds instead of 18 to 20 | No project program was started in this round. Video, debugging and disconnect cleanup rely on the 0.2.43 results |
 | [Orin Nano Super, 0.2.44](vscode/remote-files.md#0244-真机验证) | The same device, whose root filesystem is overlayfs. Checks in the installed extension covered **Compare**, browsing and downloading release files, uploading to `shared/` and reading it back, the rollback comparison and the device login terminal. SHA-256 matched before and after each transfer. The temporary project was uninstalled and existing deployments were unchanged | No project program was started in this round. Video, debugging and disconnect cleanup rely on the 0.2.43 results |
@@ -110,6 +121,7 @@ See [test the packaged extension](development.en.md#test-the-packaged-extension)
 
 | Version | Checked | Not covered |
 | --- | --- | --- |
+| 0.2.48 | Every window suite. The new `npm run vscode:run` checks that one confirmation deploys and starts, and that SSH stays connected after a canceled upload. The README steps ran from connecting to rollback against a real OpenSSH 8.9 server with only two logins in total. The same server was used to check the explanation and the way back after a failed start, edited arguments and saved presets. When only the shared login is killed, the programs started through it end at once and the main connection stays. After every SSH process was killed, the window showed the loss within 0.2 seconds, no program was left behind, and starts worked again after reconnecting. Quotes and backslashes in arguments matched bash on 4,000 random texts. The two-project video replay, two debuggers and all seven shortcuts passed again | The keys were not pressed on Windows or macOS. Device results are in the table above |
 | 0.2.47 | Every window suite, with three new checks. A confirmed start runs when another program exits during the review. Saving the program under review stops the start and explains why. A disconnect goes ahead when a listed program has ended in the meantime. The first check fails on 0.2.46. The two-project replay, two debuggers, all six shortcuts and quickstart recovery after a lost connection passed again, all over loopback SSH | Not repeated on a device |
 | 0.2.46 | Only the shortcuts changed. The program files are byte for byte the same as in 0.2.45. All six shortcuts in the README were pressed over loopback SSH in an isolated window next to Code Runner and LaTeX Workshop, and those extensions still answer Ctrl+Alt+J. Every window suite passed again | The keys were not pressed on Windows or macOS. Device results are in the table above |
 | 0.2.45 | Every window suite. The public [quickstart example](../examples/quickstart/jetanvil.workspace.yaml) followed every README step in an isolated window: deploy, run, open the page, update, breakpoints, comparison, rollback and files. The pictures come from that scenario. The walkthrough, pages during a breakpoint and both high contrast themes were checked too. Video replay copies of Autoaim_2026 and comm_node passed the two-project and two-debugger scenarios over loopback SSH | No project program was started on the device. The quickstart example has not run on a Jetson yet |

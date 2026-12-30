@@ -3,7 +3,7 @@
   "license": "MIT",
   "displayName": "JetAnvil",
   "description": "Edit local sources, build, deploy and debug Python and C++ on Jetson over SSH. Manage services, health and rollback in Compare Projects.",
-  "version": "0.2.47",
+  "version": "0.2.48",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -549,6 +549,26 @@
       },
       {
         "category": "JetAnvil",
+        "command": "jetanvil.runArguments",
+        "title": "Run with Arguments…",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.deployRun",
+        "title": "Deploy and Run",
+        "icon": "$(vm-running)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.deployRestart",
+        "title": "Deploy and Restart",
+        "icon": "$(debug-restart)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
         "command": "jetanvil.checkDebugpy",
         "title": "Check Remote debugpy",
         "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
@@ -565,6 +585,12 @@
         "command": "jetanvil.nativeDebug",
         "title": "Debug in VS Code",
         "icon": "$(debug-alt)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.debugArguments",
+        "title": "Debug with Arguments…",
         "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.projectV2"
       },
       {
@@ -586,6 +612,19 @@
         "command": "jetanvil.processRestart",
         "title": "Restart…",
         "icon": "$(debug-restart)",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.saveArguments",
+        "title": "Save Arguments as Preset…",
+        "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.goBack",
+        "title": "Go Back and Run",
+        "icon": "$(history)",
         "enablement": "isWorkspaceTrusted && !jetanvil.busy && jetanvil.sshConnected && jetanvil.projectV2"
       },
       {
@@ -825,6 +864,11 @@
         "when": "jetanvil.projectV2"
       },
       {
+        "command": "jetanvil.runArguments",
+        "key": "ctrl+alt+w a",
+        "when": "jetanvil.projectV2"
+      },
+      {
         "command": "jetanvil.nativeDebug",
         "key": "ctrl+alt+w d",
         "when": "jetanvil.projectV2"
@@ -878,7 +922,7 @@
           {
             "id": "run",
             "title": "Deploy and run",
-            "description": "Preview Changes compares your files with the device. Deploy Files copies them after you confirm. Run Project starts the program. The status bar always shows the next step.\n[Continue with Next Step](command:jetanvil.nextStep)",
+            "description": "JetAnvil compares your files with the device by itself. Deploy and Run copies them after you confirm and starts the program. After later changes, one confirmation is enough. The status bar always shows the next step.\n[Continue with Next Step](command:jetanvil.nextStep)",
             "media": {
               "svg": "resources/walkthrough/run.svg",
               "altText": "A project running on the Jetson"
@@ -914,6 +958,11 @@
         "label": "Inspect Project"
       },
       {
+        "id": "jetanvil.runMenu",
+        "label": "More Ways to Run",
+        "icon": "$(chevron-down)"
+      },
+      {
         "id": "jetanvil.runOptions",
         "label": "More Run Options"
       },
@@ -946,18 +995,33 @@
         },
         {
           "command": "jetanvil.processStart",
-          "when": "isWorkspaceTrusted && jetanvil.projectV2 && resourcePath in jetanvil.runEntry",
+          "when": "isWorkspaceTrusted && jetanvil.projectV2 && resourcePath in jetanvil.runEntry && jetanvil.runMode == processStart",
           "group": "navigation@1"
         },
         {
-          "command": "jetanvil.nativeDebug",
+          "command": "jetanvil.deployRun",
+          "when": "isWorkspaceTrusted && jetanvil.projectV2 && resourcePath in jetanvil.runEntry && jetanvil.runMode == deployRun",
+          "group": "navigation@1"
+        },
+        {
+          "command": "jetanvil.processRestart",
+          "when": "isWorkspaceTrusted && jetanvil.projectV2 && resourcePath in jetanvil.runEntry && jetanvil.runMode == processRestart",
+          "group": "navigation@1"
+        },
+        {
+          "command": "jetanvil.deployRestart",
+          "when": "isWorkspaceTrusted && jetanvil.projectV2 && resourcePath in jetanvil.runEntry && jetanvil.runMode == deployRestart",
+          "group": "navigation@1"
+        },
+        {
+          "submenu": "jetanvil.runMenu",
           "when": "isWorkspaceTrusted && jetanvil.projectV2 && resourcePath in jetanvil.runEntry",
-          "group": "1_jetanvil@1"
+          "group": "navigation@2"
         },
         {
           "command": "jetanvil.plan",
           "when": "isWorkspaceTrusted && jetanvil.projectV2 && resourcePath in jetanvil.runEntry",
-          "group": "1_jetanvil@2"
+          "group": "1_jetanvil@1"
         }
       ],
       "view/title": [
@@ -1234,6 +1298,21 @@
           "group": "inline@1"
         },
         {
+          "command": "jetanvil.deployRun",
+          "when": "view == jetanvil.project && viewItem =~ /:next-deployRun:/",
+          "group": "inline@1"
+        },
+        {
+          "command": "jetanvil.goBack",
+          "when": "view == jetanvil.project && viewItem =~ /:next-goBack:/",
+          "group": "inline@1"
+        },
+        {
+          "command": "jetanvil.deployRestart",
+          "when": "view == jetanvil.project && viewItem =~ /:next-deployRestart:/",
+          "group": "inline@1"
+        },
+        {
           "command": "jetanvil.nativeDebug",
           "when": "view == jetanvil.project && viewItem =~ /:nativeDebug(:[^:]+)*:next-processStart:/",
           "group": "inline@2"
@@ -1269,18 +1348,38 @@
           "group": "3_session@1"
         },
         {
-          "command": "jetanvil.nativeDebug",
-          "when": "view == jetanvil.project && viewItem =~ /:nativeDebug:/",
-          "group": "3_session@2"
-        },
-        {
-          "command": "jetanvil.installDebugpy",
-          "when": "view == jetanvil.project && viewItem =~ /:installDebugpy:/",
-          "group": "3_session@3"
+          "command": "jetanvil.deployRun",
+          "when": "view == jetanvil.project && viewItem =~ /:deployRun:/",
+          "group": "3_session@1"
         },
         {
           "command": "jetanvil.processRestart",
           "when": "view == jetanvil.project && viewItem =~ /:processRestart:/",
+          "group": "3_session@1"
+        },
+        {
+          "command": "jetanvil.deployRestart",
+          "when": "view == jetanvil.project && viewItem =~ /:deployRestart:/",
+          "group": "3_session@1"
+        },
+        {
+          "command": "jetanvil.runArguments",
+          "when": "view == jetanvil.project && viewItem =~ /:runArguments:/",
+          "group": "3_session@2"
+        },
+        {
+          "command": "jetanvil.goBack",
+          "when": "view == jetanvil.project && viewItem =~ /:goBack:/",
+          "group": "3_session@2"
+        },
+        {
+          "command": "jetanvil.nativeDebug",
+          "when": "view == jetanvil.project && viewItem =~ /:nativeDebug:/",
+          "group": "3_session@3"
+        },
+        {
+          "command": "jetanvil.installDebugpy",
+          "when": "view == jetanvil.project && viewItem =~ /:installDebugpy:/",
           "group": "3_session@4"
         },
         {
@@ -1290,7 +1389,7 @@
         },
         {
           "submenu": "jetanvil.runOptions",
-          "when": "view == jetanvil.project && viewItem =~ /:(processDebug|checkDebugpy|runDeployed):/",
+          "when": "view == jetanvil.project && viewItem =~ /:(debugArguments|processDebug|checkDebugpy|runDeployed):/",
           "group": "3_session@6"
         },
         {
@@ -1320,7 +1419,17 @@
         },
         {
           "command": "jetanvil.showSession",
-          "when": "view == jetanvil.sessions && viewItem =~ /:show:/",
+          "when": "view == jetanvil.sessions && viewItem =~ /:show:(?!.*:(process|deploy)Restart:)/",
+          "group": "inline@1"
+        },
+        {
+          "command": "jetanvil.processRestart",
+          "when": "view == jetanvil.sessions && viewItem =~ /:processRestart:/",
+          "group": "inline@1"
+        },
+        {
+          "command": "jetanvil.deployRestart",
+          "when": "view == jetanvil.sessions && viewItem =~ /:deployRestart:/",
           "group": "inline@1"
         },
         {
@@ -1377,6 +1486,26 @@
           "command": "jetanvil.processRestart",
           "when": "view == jetanvil.sessions && viewItem =~ /:processRestart:/",
           "group": "2_run@1"
+        },
+        {
+          "command": "jetanvil.deployRestart",
+          "when": "view == jetanvil.sessions && viewItem =~ /:deployRestart:/",
+          "group": "2_run@1"
+        },
+        {
+          "command": "jetanvil.runArguments",
+          "when": "view == jetanvil.sessions && viewItem =~ /:runArguments:/",
+          "group": "2_run@2"
+        },
+        {
+          "command": "jetanvil.debugArguments",
+          "when": "view == jetanvil.sessions && viewItem =~ /:debugArguments:/",
+          "group": "2_run@3"
+        },
+        {
+          "command": "jetanvil.saveArguments",
+          "when": "view == jetanvil.sessions && viewItem =~ /:saveArguments:/",
+          "group": "2_run@4"
         },
         {
           "command": "jetanvil.refreshDevice",
@@ -1505,6 +1634,12 @@
         { "command": "jetanvil.projectPreview", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
         { "command": "jetanvil.projectDeploy", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
         { "command": "jetanvil.processStart", "when": "jetanvil.projectV2" },
+        { "command": "jetanvil.runArguments", "when": "jetanvil.projectV2" },
+        { "command": "jetanvil.debugArguments", "when": "jetanvil.projectV2" },
+        { "command": "jetanvil.deployRun", "when": "false" },
+        { "command": "jetanvil.deployRestart", "when": "false" },
+        { "command": "jetanvil.saveArguments", "when": "false" },
+        { "command": "jetanvil.goBack", "when": "false" },
         { "command": "jetanvil.checkDebugpy", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
         { "command": "jetanvil.installDebugpy", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
         { "command": "jetanvil.nativeDebug", "when": "jetanvil.projectV2" },
@@ -1617,7 +1752,49 @@
           "group": "2_remote@5"
         }
       ],
+      "jetanvil.runMenu": [
+        {
+          "command": "jetanvil.processStart",
+          "when": "jetanvil.runMode == processStart",
+          "group": "1_run@1"
+        },
+        {
+          "command": "jetanvil.deployRun",
+          "when": "jetanvil.runMode == deployRun",
+          "group": "1_run@1"
+        },
+        {
+          "command": "jetanvil.processRestart",
+          "when": "jetanvil.runMode == processRestart",
+          "group": "1_run@1"
+        },
+        {
+          "command": "jetanvil.deployRestart",
+          "when": "jetanvil.runMode == deployRestart",
+          "group": "1_run@1"
+        },
+        {
+          "command": "jetanvil.runArguments",
+          "when": "jetanvil.projectV2",
+          "group": "1_run@2"
+        },
+        {
+          "command": "jetanvil.nativeDebug",
+          "when": "jetanvil.projectV2",
+          "group": "2_debug@1"
+        },
+        {
+          "command": "jetanvil.debugArguments",
+          "when": "jetanvil.projectV2",
+          "group": "2_debug@2"
+        }
+      ],
       "jetanvil.runOptions": [
+        {
+          "command": "jetanvil.debugArguments",
+          "when": "view == jetanvil.project && viewItem =~ /:debugArguments:/",
+          "group": "1_run@0"
+        },
         {
           "command": "jetanvil.processDebug",
           "when": "view == jetanvil.project && viewItem =~ /:processDebug:/",
@@ -1681,6 +1858,11 @@
           "scope": "machine",
           "default": "",
           "description": "Optional OpenSSH alias or [user@]host[:port] offered for the first connection. JetAnvil never connects automatically."
+        },
+        "jetanvil.checkFilesAutomatically": {
+          "type": "boolean",
+          "default": true,
+          "description": "Compare the active project with the connected device after you save, switch projects or connect. This only reads. Projects above 200 MB are compared when you run or preview them."
         },
         "jetanvil.showProjectAction": {
           "type": "boolean",

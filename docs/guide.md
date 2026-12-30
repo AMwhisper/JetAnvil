@@ -41,7 +41,7 @@
 
 新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
-| 目标 | 0.2.47 已支持 |
+| 目标 | 0.2.48 已支持 |
 | --- | --- |
 | 访问 Web 应用 | 按工程和环境管理页面，验证端口归属，记住本机端口，检查无显示器环境 |
 | 导入已有工程 | 静态检查源码和清单，预览 v2 配置，确认后创建新文件。已有 v1 文件保持原样 |
@@ -77,8 +77,8 @@
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。已有 VSIX 时，使用 **Extensions → … → Install from VSIX…** 选择安装包，或使用下面的校验和安装命令。若从源码构建，先在仓库根目录用 Node.js 24 或 26 运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.47.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.47.vsix
+(cd dist && sha256sum -c jetanvil-0.2.48.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.48.vsix
 ```
 
 ## 日常操作
@@ -93,9 +93,13 @@ code --install-extension ./dist/jetanvil-0.2.47.vsix
 
 每个工程行依次写着状态、部署版本和下一步。行尾的数字是等待部署的文件数。出现 `!` 时，新版本已部署但还没有运行，选择 **Restart…** 即可换到新版本。
 
-保存改动后，在活动工程行按需 **Build**，再执行 **Preview Changes**。有差异时核对 **Deploy Files** 或 **Update Project Link**。核验通过后按入口类型选择 **Run Project** 或 **Debug in VS Code**。切换目标或重连后需重新预览。构建和传输日志在 **Output → JetAnvil**。
+**保存、切换工程和连接后，JetAnvil 会自动比较文件。** 比较只读取，不上传，也不影响正在运行的程序。几次连续保存合并成一次。所选文件超过 200 MB 时不自动比较，运行或点 **Preview Changes** 时才读取。不需要时可在设置中关闭 `jetanvil.checkFilesAutomatically`。声明了构建的工程先执行 **Build**，成功后再自动比较。构建和传输日志在 **Output → JetAnvil**。
 
-打开活动工程的 Python 入口文件时，编辑器右上角会出现 **Run Project**，图标是带三角的显示器，程序在设备上运行。旁边的空心 ▷ 来自 Python 扩展或 Code Runner，只在工作站本地运行当前文件。**…** 菜单提供 **Debug in VS Code** 和发布审查。其他工程的文件和二进制工程不显示这些按钮，应用或后台服务运行期间也会隐藏。若还没有连接、构建或预览，点击后会提示下一步，每一步仍单独确认。
+**有改动时，确认一次就能更新并启动。** 选择 **Deploy and Run** 或 **Deploy and Restart**，确认框列出要上传的文件和启动参数。确认后依次上传、核对、停掉旧程序、启动新程序。核对完成前旧程序照常运行，点状态栏的进度可以取消。只想部署时，在确认框选 **Deploy without Restarting**，或使用右键菜单的 **Deploy Files**。以下操作仍单独确认：第一次部署到某台设备、安装 Python 或系统包、在设备上构建、删除设备上的内容。
+
+打开活动工程的 Python 入口文件时，编辑器右上角会出现运行图标，程序在设备上运行。它随状态变化：没有程序在运行时是带三角的显示器，运行中则是重启。旁边的小箭头打开更多方式，包括换参数运行和断点调试。空心 ▷ 来自 Python 扩展或 Code Runner，只在工作站本地运行当前文件。其他工程的文件和二进制工程不显示这些图标，后台服务运行期间也会隐藏。若还没有连接或构建，点击后会提示下一步。
+
+启动前，工程里还没保存的文件会先自动保存，与 VS Code 启动调试时一样，并遵守设置 `debug.saveBeforeStart`。文件若在 VS Code 之外被改动，启动时也会重新比较。
 
 想启动设备上已部署的版本，又不上传本地改动，可右键活动工程，选择 **More Run Options → Run Deployed Release**。扩展会先打开 **Releases** 显示版本，再请求确认。
 
@@ -110,17 +114,23 @@ code --install-extension ./dist/jetanvil-0.2.47.vsix
 3. 选择 **Projects → Preview Changes**。首次发布或文件有变化时，确认 **Deploy Files**。旧工程已是 **Up to date** 但缺少链接、或只改了名字时，确认 **Update Project Link**。这一步保留版本号且不重传文件。预览本身不会写入。遇到名称冲突时请另选名称，JetAnvil 会保留已有文件、目录和其他链接。
 4. 在登录终端运行 `ls -l ~/JetAnvil`，用 `cd ~/JetAnvil/comm_node` 进入当前版本。链接指向该环境的 `current`。发布或回滚后，重新执行这条 `cd` 命令即可进入切换后的版本。已经在旧目录中的 Shell 和进程会留在原版本。请在本机编辑源码再部署，直接改动发布文件会影响摘要校验。
 
+同一台设备的终端、网页和调试共用一次 SSH 登录，所以打开得更快。文件上传使用另一条连接，不会拖慢终端。上传若比平时慢很多，断开后重新连接一次，通常就能恢复。
+
 **Run Project** 为应用打开独立的工程终端。若需在工程环境中手动执行命令，核验后点 **Projects → Open Project Shell**。Bash 提示符保留设备、工程、环境和账号，在发布根目录显示 `.`，在子目录显示 `./src`。用 `pwd -P` 查看完整路径。两种 Shell 都拥有 SSH 账号的权限，工程环境隔离只影响运行配置和依赖。
 
 ### 在 VS Code 终端运行和调试工程
 
 1. 在受信任的 VS Code 窗口打开本仓库根目录，按 **Ctrl+Shift+P**，执行 **JetAnvil: Open JetAnvil Workspace**，选择 [examples/processes/jetanvil.workspace.yaml](../examples/processes/jetanvil.workspace.yaml)。如果当前工作区根目录或 VS Code 工作区文件旁已有同名清单，扩展会优先加载它。
 2. 在 **Projects** 选择 `clock`。在 **Device → Connect via SSH** 输入 OpenSSH 别名或 `[user@]host[:port]`。先核验主机密钥，使用公钥或 SSH agent 登录。目标 Linux 主机需有 `/usr/bin/python3` 3.10+。
-3. 点击 **Projects → Preview Changes**，在 **Output → JetAnvil** 检查差异。首次部署时选择 **Deploy Files**，在 Quick Pick 中核对目标、目录和唯一的 **Upload** 文件 `main.py`，选择 **Deploy Files** 确认。若显示 **Up to date**，直接进入下一步。**部署会写入远端，启动和终端命令使用 SSH 账号的权限。**
-4. 在活动工程行选择 **Run Project** 并确认。保持连接，切换到 `counter`，分别完成预览、部署和启动。两个工程都使用 `default` 环境，无需切换 Profile。
+3. 连接后会自动比较文件。在活动工程行选择 **Deploy and Run**。首次部署先核对目标、目录和唯一的 **Upload** 文件 `main.py`，选择 **Deploy Files** 确认，再确认启动。若文件已是最新，会直接显示 **Run Project**。**部署会写入远端，启动和终端命令使用 SSH 账号的权限。**
+4. 保持连接，切换到 `counter`，同样部署并启动。两个工程都使用 `default` 环境，无需切换 Profile。
 5. 在 `counter` 终端按 Enter 增加计数，右键活动工程选择 **Restart…** 并确认，检查计数是否归零。在 **Sessions** 的 `clock` 行点 **Show** 并按 Enter，运行时长应继续增长。两个程序均可输入 `q` 退出。
 
-**试一次断点调试。** 在 **Sessions** 的 `counter` 行点 **Stop**，再点 **Projects → Preview Changes** 核验已部署版本。选择 **More Run Options → Debug with pdb** 后，在 `(Pdb)` 提示符依次输入 `break 7`、`continue` 和 `p count`，应看到 `0`。再次输入 `continue`，等程序提示时按 Enter，下次断点处输入 `p count` 应看到 `1`。用 `quit` 退出调试器。详见[远程终端与进程管理](vscode/processes.md)。
+**启动参数。** 点编辑器运行图标旁的小箭头，或右键活动工程，选择 **Run with Arguments…**。也可以在启动确认框中选 **Arguments** 那一行修改。输入框里先是当前参数，下面列出工程默认、`jetanvil.yaml` 中的预设和最近用过的五组参数。含空格的内容加引号。参数不经过 Shell，`*`、`$` 和 `|` 会原样传给程序，输入时会提示。重启沿用正在使用的参数，停止后重新启动则使用工程默认。点星号把当前参数存成预设，只在 YAML 中增加一行。自己输入的参数只保存在本机。像密码或令牌的参数会给出提醒，也不会被记住，因为设备上的其他用户能看到启动参数。
+
+**启动失败。** 程序在启动后 5 秒内出错退出时，会显示退出码和最后一行输出。能对应到源码时可点 **Show Line** 打开那一行。如果刚换了新版本，点 **Go Back to #001 and Run** 会用同样的参数启动上一个能用的版本，本地文件保持不变。
+
+**试一次断点调试。** 选中 `counter`，选择 **More Run Options → Debug with pdb** 并确认，正在运行的程序会先结束。然后在 `(Pdb)` 提示符依次输入 `break 7`、`continue` 和 `p count`，应看到 `0`。再次输入 `continue`，等程序提示时按 Enter，下次断点处输入 `p count` 应看到 `1`。用 `quit` 退出调试器。详见[远程终端与进程管理](vscode/processes.md)。
 
 ### 在编辑器里并行调试两个工程
 
@@ -129,15 +139,15 @@ code --install-extension ./dist/jetanvil-0.2.47.vsix
 核验 Python 工程发布后，JetAnvil 自动检查远端解释器和当前 SSH 账号的调试器缓存。缺少时在活动工程行或 **Compare Projects → Session** 点击 **Install debugpy**，选择 PyPI 或设备上的离线 wheel。安装位置与系统 Python、项目虚拟环境和锁文件分开。同一 SSH 账号下的多个工程可共用。在 **More Run Options → Check Remote debugpy** 重新检测。**Run Project**、Bash 和 **Debug with pdb** 无需安装。详见[安装和离线准备](vscode/debug.md)。
 
 1. 在 [probe.py](../examples/debug/sensor/probe.py) 和 [probe.cpp](../examples/debug/worker/src/probe.cpp) 的第 3 行各打一个断点。
-2. 在 **Projects** 选择 `sensor`，在工程行依次执行 **Preview Changes**、**Deploy Files**。核验后点击 **Debug in VS Code** 并确认。让 Python 暂停在断点。
-3. 切换到 `worker`，先执行 **Projects → Build**，再预览、部署并启动调试。两个工程都应显示 **Paused**。从 **Run and Debug → Call Stack** 选择会话，在 **Variables → Locals** 中查看 `value`。按 F10 单步，Python 的值应从 40 变为 42，C++ 从 7 变为 10。
+2. 在 **Projects** 选择 `sensor`，选择 **Debug in VS Code**。首次会先确认部署，再确认启动。让 Python 暂停在断点。
+3. 切换到 `worker`，先执行 **Projects → Build**，再选择 **Debug in VS Code**。两个工程都应显示 **Paused**。从 **Run and Debug → Call Stack** 选择会话，在 **Variables → Locals** 中查看 `value`。按 F10 单步，Python 的值应从 40 变为 42，C++ 从 7 变为 10。
 4. 在 **Sessions** 的一个调试会话上点 **Stop**，另一个仍可单步或按 F5 继续。若要重启仍在运行的会话，在对应的活动工程上选择 **Restart…**。断开 SSH 会结束该连接的交互会话。
 
 原生调试会启动已核验发布中的新进程，暂不支持附加到已有 PID 或服务。无需手写 `launch.json` 或配置调试端口。调试表达式可使用 SSH 账号权限执行代码。参见[调试器配置、源码映射和工作站验收](vscode/debug.md)。
 
 ### 访问设备上的 Web 应用
 
-已有 Web 服务的工程可以直接接入。[clock 示例](../examples/diagnostics/clock/jetanvil.yaml)按后台服务配置，需要支持 systemd 用户服务的 SSH 主机。打开该工程并连接 SSH，在 **Projects** 中执行 **Preview Changes → Deploy Files**，再到 **Compare Projects → Service** 依次选择 **Install service** 和 **Start service**。自己的工程若在终端中运行，保持 `restart: never`，核验后直接点 **Run Project**。
+已有 Web 服务的工程可以直接接入。[clock 示例](../examples/diagnostics/clock/jetanvil.yaml)按后台服务配置，需要支持 systemd 用户服务的 SSH 主机。打开该工程并连接 SSH，在 **Projects** 中选择 **Deploy Files**，再到 **Compare Projects → Service** 依次选择 **Install service** 和 **Start service**。自己的工程若在终端中运行，保持 `restart: never`，直接点 **Deploy and Run**。
 
 1. 在 **Compare Projects** 选择工程，打开 **Session → Web applications**。示例已声明设备端口 `18766`。自己的服务可用 **Add Web Application…** 确认源码建议或手动填写端口、协议和路径。**Save Locally** 保留在当前工作区，**Save to Project** 写入 `jetanvil.yaml`。
 2. 点 **Check service**，再选 **Open in VS Code**、**Open in Browser** 或 **Copy URL**。确认 SSH 转发，选择 **Main page** 查看 `/time`，或选 **health** 查看 `/health`。两个页面共用一个端口。
@@ -176,7 +186,11 @@ code --install-extension ./dist/jetanvil-0.2.47.vsix
 2. 在 **Logs** 点 **Pin logs** 后选择 `counter`。**Pinned to** 仍指向 `clock`，**Session** 中的 **Show terminal** 和 **Stop** 则操作 `counter` 的对应会话。**Follow output** 仅适用于普通应用，确认后才显示后续输出，可能含终端回显。**Releases**、**Environment**、**Files** 和 **Service** 分别查看所选行的发布历史、环境、文件与服务。
 3. 要发布 `counter`，先确认它标有 **Target**。若未激活，选择 **Set Active Target**。从活动工程菜单打开 **Release Review**，也可执行 **JetAnvil: Open Release Review**。在 **Changes** 核对构建位置、部署目录、Git 和文件差异，从 **Dependencies** 和 **Releases** 可进入该目标的环境和历史详情。查看详情不会批准写入，部署、依赖安装和回滚各自确认。
 
-在 **Device** 中选择 **Disconnect SSH** 或改用其他工作区清单时，如果会结束交互会话、登录终端或端口转发，扩展会列出受影响的对象，默认选择 **Cancel**。重连后重新核对发布版本和 systemd 服务。启动交互式应用前需执行 **Projects → Preview Changes**。详见[多工程对照与发布审查指南](vscode/explorer.md)。
+   <img src="images/review.png" width="830" alt="Release Review 页面，标出了下一步按钮、Compare 和部署文件夹">
+
+   图中 1 是下一步，旁边用一句话说明现状。2 对比设备上的版本和本地文件。3 是工程在设备上的文件夹。
+
+在 **Device** 中选择 **Disconnect SSH** 或改用其他工作区清单时，如果会结束交互会话、登录终端或端口转发，扩展会列出受影响的对象，默认选择 **Cancel**。重连后会自动比较活动工程的文件。systemd 服务的状态请在 **Compare Projects** 核对。详见[多工程对照与发布审查指南](vscode/explorer.md)。
 
 ## 部署版本
 
@@ -230,11 +244,15 @@ JetAnvil 按工程 UUID 扫描所有托管环境。自定义目录依靠当前�
 runtime:
   type: python
   entry: main.py
+  args: ["--source", "day.mp4"]
+  presets:
+    night: ["--source", "night.mp4", "--conf", "0.35"]
 ```
 
+- `args` 是默认参数，`presets` 是可在 **Run with Arguments…** 中选择的几组参数，两者都可省略。每个列表元素是一个参数，含空格也不用另加引号。多环境配置会按名称合并 `defaults` 和各环境的预设。
 - **Run Project** 使用发布后的相对路径启动应用。预编译程序使用 `type: binary`，文件需具备执行权限。Python 入口可按声明准备虚拟环境。请提前安装原生库和 ROS 2 外部依赖。ROS 2 节点可使用 `type: ros2` 和 `package/executable` 入口。
 - **Projects → Open Project Shell** 在已核验的发布目录打开独立 Bash，无需配置 `runtime.entry`。每个工程和环境可同时拥有一个 Shell 和一个运行或调试中的应用。
-- **Restart…** 保持原运行或调试模式，使用当前已核验的版本。发布新文件不会重启旧进程。切换成员或重连后，先用 **Projects → Preview Changes** 核验版本，再启动或重启。
+- **Restart…** 保持原运行或调试模式和正在使用的参数。有改动时会先部署，确认框写明要上传的文件。单独部署新文件不会重启旧进程。
 - **Sessions** 和 **JetAnvil: Manage Remote Sessions** 均可跨工程查看 PID 和发布版本。在对应行选择 **Show**、**Stop** 或 **Close Shell**。切换成员会保留会话，关闭终端会结束对应会话。**Disconnect SSH** 会结束该连接管理的交互会话，后台服务由 systemd 管理。
 
 ### 将两个工程发布到同一台 SSH 主机
@@ -313,7 +331,7 @@ deployment:
 2. 默认从 SSH 账号的 `~/.jetanvil/wheels/` 读取可信的兼容 wheel，包括传递依赖。也可以选 **PyPI** 允许目标机联网。选择 **Install dependencies**，核对主机、成员、来源和版本后确认。对另一个成员重复操作。VS Code 在本工作区按 SSH 目标、配置文件路径、跳板、工程 ID 和环境分别记住来源。新组合默认离线，重连会重新检查环境。仅打开锁文件不会启用 PyPI。
 3. 两边都显示 **Ready** 后，展开 **Environment details** 对照解释器路径与实际版本。发布文件后，依次在 **Projects** 中选择并核验两个工程，分别在 **Projects → Open Project Shell** 中运行 `python -c "print(__import__('packaging').__version__)"`。
 
-有 Python 入口的工程也可以在 **Run Project**、**More Run Options → Debug with pdb** 或 **Restart…** 时确认自动准备依赖。Python 依赖保存在工程虚拟环境内。APT 依赖单独检查和确认。参见[环境配置、离线准备与故障排查](vscode/environments.md)。
+有 Python 入口的工程在启动或重启时会先检查依赖。缺少时会单独请你确认安装，再确认启动。Python 依赖保存在工程虚拟环境内。APT 依赖单独检查和确认。参见[环境配置、离线准备与故障排查](vscode/environments.md)。
 
 ### 锁定、更新和回滚 Python 环境
 

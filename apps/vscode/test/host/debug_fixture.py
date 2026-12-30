@@ -1,5 +1,4 @@
 """Optional local adapter paths for the private SSH relay, never accepted by the extension."""
-import json
 import os
 from pathlib import Path
 
@@ -37,4 +36,4 @@ def debug_resources(resources, env):
             overrides += f"        env['LD_LIBRARY_PATH'] = {library!r}\n"
         overrides += f"        return [{lldb!r}]\n"
     patched = source.replace(signature, signature + overrides)
-    return (*resources, (json.dumps({**expected, "runner": patched}) + "\n").encode())
+    return (*resources, {**expected, "runner": patched})

@@ -35,13 +35,31 @@ function nextStep(
   const act =
     (type: "projectBuild" | "projectPreview" | "projectDeploy" | "sshConnect" | "sshReconnect") => () =>
       send({ type });
-  const run = (action: "start" | "restart" | "focus" | "native" | "installDebugpy") => () =>
+  const run = (action: "start" | "restart" | "goBack" | "focus" | "native" | "installDebugpy") => () =>
     send({ type: "process", action });
   const preview: [string, () => void] = ["Preview Changes", act("projectPreview")];
   const terminal: [string, () => void] = [app?.native ? "Show Run and Debug" : "Show terminal", run("focus")];
   const debug: [string, () => void][] = flags.includes("nativeDebug")
     ? [["Debug in VS Code", run("native")]]
     : [];
+  const failed = app?.status === "exited" ? app.failed : undefined;
+  const failure = failed && {
+    tone: "failed" as const,
+    title: version(app!.releaseId) + " stopped right after the start",
+  };
+  const ended = failed && "Exit code " + app!.exitCode + " after " + failed.seconds.toFixed(1) + " s. ";
+  const back: [string, () => void][] = failed?.back
+    ? [["Go Back to " + version(failed.back) + " and Run", run("goBack")]]
+    : [];
+  const changes = (text = files(plan?.files.length ?? 0) + " in this release.") => {
+    const waiting = pendingFiles(view);
+    const title = !plan?.previous
+      ? "Not deployed to " + host + " yet"
+      : waiting
+        ? files(waiting) + " changed since " + deployed
+        : "A new version of " + deployed + " is ready";
+    return { tone: "info" as const, title, text };
+  };
   const steps: Partial<Record<Action, () => Step>> = {
     sshReconnect: () => ({
       tone: "muted",
@@ -67,25 +85,33 @@ function nextStep(
       title: running
         ? "Running " + running + ", not compared with your files"
         : "Not compared with " + host + " yet",
-      text: "Preview reads the device and writes nothing.",
+      text: view.delivery?.large
+        ? "This project is large, so it is compared only when you ask."
+        : "Preview reads the device and writes nothing.",
       main: preview,
     }),
-    projectDeploy: () => {
-      const waiting = pendingFiles(view);
-      return {
-        tone: "info",
-        title: !plan?.previous
-          ? "Not deployed to " + host + " yet"
-          : waiting
-            ? files(waiting) + " changed since " + deployed
-            : "A new version of " + deployed + " is ready",
-        text: running
-          ? running + " keeps running until you restart it."
-          : files(plan?.files.length ?? 0) + " in this release.",
-        main: ["Deploy Files", act("projectDeploy")],
-        more: [preview],
-      };
-    },
+    projectDeploy: () => ({
+      ...changes(running ? running + " keeps running until you restart it." : undefined),
+      main: ["Deploy Files", act("projectDeploy")],
+      more: [preview],
+    }),
+    deployRun: () => ({
+      ...changes(ended && ended + files(pendingFiles(view)) + " changed since."),
+      ...failure,
+      main: ["Deploy and Run", run("start")],
+      more: [["Deploy Files", act("projectDeploy")], ...back],
+    }),
+    goBack: () => ({
+      ...failure!,
+      text: ended + "The terminal shows the reason. Your files stay as they are.",
+      main: back[0],
+      more: [["Run Project", run("start")]],
+    }),
+    deployRestart: () => ({
+      ...changes(running + " keeps running until the new files are verified."),
+      main: ["Deploy and Restart", run("restart")],
+      more: [["Deploy Files", act("projectDeploy")], terminal],
+    }),
     updateProjectLink: () => ({
       tone: "info",
       title: "The project link needs an update",
@@ -95,7 +121,8 @@ function nextStep(
     processStart: () => ({
       tone: "succeeded",
       title: "Ready to run " + deployed,
-      text: "The files on " + host + " match yours.",
+      text: ended ? ended + "The terminal shows the reason." : "The files on " + host + " match yours.",
+      ...failure,
       main: ["Run Project", run("start")],
       more: debug,
     }),

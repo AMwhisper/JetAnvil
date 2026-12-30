@@ -463,9 +463,9 @@ export class NativeViews {
   #lastTarget?: string;
   #action?: vscode.Command;
   #entry?: string;
-  #launchable = false;
+  #launch?: string;
   readonly #contexts = new Map<string, string>();
-  private setContext(name: string, value: boolean | string[]) {
+  private setContext(name: string, value: boolean | string | string[]) {
     const key = JSON.stringify(value);
     if (this.#contexts.get(name) === key) return;
     this.#contexts.set(name, key);
@@ -475,7 +475,8 @@ export class NativeViews {
   /** Offer editor actions on one source file only. VS Code compares the path for each editor group. */
   setEntry(path?: string) {
     this.#entry = path;
-    this.setContext("runEntry", path && this.#launchable ? [path] : []);
+    this.setContext("runEntry", path && this.#launch ? [path] : []);
+    this.setContext("runMode", this.#launch ?? "");
   }
 
   titles() {
@@ -567,16 +568,16 @@ export class NativeViews {
         sessions.some((s) => s.lane === lane && ["running", "starting"].includes(s.view.status)),
       );
     if (!state || this.#legacy) this.#lastTarget = undefined;
-    this.#launchable = false;
+    this.#launch = undefined;
     if (state && this.#legacy) {
       for (const view of Object.keys(legacy) as (keyof typeof legacy)[])
         this.#roots.set(view, legacy[view](state));
     }
     if (state && f && !invalid) {
       const { projects, action, active } = projectTree(state, f);
-      this.#launchable = !!f.delivery && !state.loading && action.idle;
+      this.#launch = f.delivery && !state.loading ? action.button : undefined;
       this.#roots.set("project", projects);
-      this.#roots.set("sessions", sessionTree(state, sessions, action.flags.includes("processRestart")));
+      this.#roots.set("sessions", sessionTree(state, sessions, action.flags));
       this.#roots.set("target", deviceTree(state));
       const host = state.ssh?.connected ? state.ssh.host : "Offline";
       const target = (f.alias ?? state.project) + " · " + state.environment;
@@ -619,7 +620,7 @@ export class NativeViews {
           click: "openYaml",
         },
       ]);
-      this.#roots.set("sessions", sessionTree(state, sessions, false));
+      this.#roots.set("sessions", sessionTree(state, sessions));
       this.#roots.set("target", deviceTree(state));
     }
     this.setEntry(this.#entry);
@@ -658,26 +659,27 @@ export class NativeViews {
       operation.command = "jetanvil.cancelProbe";
       operation.text =
         "$(sync~spin) JetAnvil · " +
-        {
-          inspect: "Inspecting device",
-          environment: "Preparing Python environment",
-          apt: "Managing system packages",
-          rosInstall: "Managing ROS 2",
-          explorer: "Checking project releases",
-          service: "Managing background service",
-          files: "Accessing remote files",
-          discover: "Discovering devices",
-          connect: "Connecting via SSH",
-          workspace: "Remote workspace",
-          project: transferLabel(progress),
-          build: "Building project",
-          process: "Checking remote process",
-          artifacts: "Checking artifacts",
-          engine: "Remote engine task",
-          deployment: "Remote deployment task",
-          image: "Preparing image",
-          video: "Preparing video",
-        }[state.discovery.busy];
+        (state.discovery.step ??
+          {
+            inspect: "Inspecting device",
+            environment: "Preparing Python environment",
+            apt: "Managing system packages",
+            rosInstall: "Managing ROS 2",
+            explorer: "Checking project releases",
+            service: "Managing background service",
+            files: "Accessing remote files",
+            discover: "Discovering devices",
+            connect: "Connecting via SSH",
+            workspace: "Remote workspace",
+            project: transferLabel(progress),
+            build: "Building project",
+            process: "Checking remote process",
+            artifacts: "Checking artifacts",
+            engine: "Remote engine task",
+            deployment: "Remote deployment task",
+            image: "Preparing image",
+            video: "Preparing video",
+          }[state.discovery.busy]);
       operation.tooltip = [progress?.path, "Cancel the device operation"].filter(Boolean).join("\n");
       operation.show();
     }

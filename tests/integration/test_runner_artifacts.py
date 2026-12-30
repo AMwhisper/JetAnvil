@@ -12,7 +12,7 @@ from hashlib import sha256
 
 import pytest
 
-from test_runner_workspace import BASE, BOOTSTRAP, BUNDLE, DEV, INIT, KEY, PREPARE, RELEASE, rpc
+from test_runner_workspace import BASE, BOOTSTRAP, BUNDLE, DEV, INIT, KEY, PREPARE, RELEASE, packed, rpc
 
 STATUS = "artifact.status"
 BEGIN = "artifact.begin"
@@ -31,7 +31,7 @@ def session(home, bundle=BUNDLE, wrap=()):
     with subprocess.Popen([*wrap, "/usr/bin/python3", "-I", "-B", "-S", "-u", "-c", BOOTSTRAP],
                           cwd=home, env={"HOME": str(home), "PATH": ""}, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
-        process.stdin.write(json.dumps(bundle).encode() + b"\n")
+        process.stdin.write(packed(bundle) + b"\n")
         rid = 0
 
         def call(method, params, error=None):

@@ -6,15 +6,15 @@
 
 ![Projects and sessions on the left, source code and program output in the middle, a Web page served by the program on the device on the right](docs/images/page.png)
 
-Current version **0.2.47** · [Features](#features) · [Install](#install) · [Illustrated guide](#illustrated-guide) · [Your own project](#your-own-project) · [User guide](docs/guide.en.md) · [Progress report](docs/progress.en.md)
+Current version **0.2.48** · [Features](#features) · [Install](#install) · [Illustrated guide](#illustrated-guide) · [Your own project](#your-own-project) · [User guide](docs/guide.en.md) · [Progress report](docs/progress.en.md)
 
 ## Features
 
 | Feature | What you can do | Steps |
 | --- | --- | --- |
-| Incremental deployment | Files are compared by SHA-256 and only changed ones are uploaded. You see the list before anything is written | [Deploy](docs/guide.en.md#publish-two-projects-to-the-same-ssh-host) |
+| Incremental deployment | Files are compared with the device after every save, and only changed ones are uploaded. After an edit, one confirmation deploys and restarts the program | [Deploy](docs/guide.en.md#publish-two-projects-to-the-same-ssh-host) |
 | Releases and rollback | Every deployment has a number, a name and its Git state. Compare the differences and return to an earlier release that is still kept | [Deployed versions](docs/guide.en.md#restore-a-deployment) |
-| Running and terminals | Run several programs at once, each in its own terminal. A full login terminal for the device is separate | [Run](docs/guide.en.md#run-and-debug-projects-in-vs-code-terminals) · [Terminal](docs/guide.en.md#ssh-login-and-project-paths) |
+| Running and terminals | Run several programs at once, each in its own terminal. Choose other arguments for a start, and see the reason when one fails. A full login terminal for the device is separate | [Run](docs/guide.en.md#run-and-debug-projects-in-vs-code-terminals) · [Terminal](docs/guide.en.md#ssh-login-and-project-paths) |
 | Breakpoints | Set breakpoints in local source and step through Python and C++ on the device | [Debug](docs/guide.en.md#debug-two-projects-in-the-editor) |
 | Web pages | Open a page served by your program in VS Code or a browser. Ports are forwarded for you | [Web applications](docs/guide.en.md#access-a-web-application-on-the-device) |
 | Several projects | See on one page which release each project has deployed and which one is running | [Compare](docs/guide.en.md#compare-projects-and-review-a-release) |
@@ -38,7 +38,7 @@ Build and install the extension from the repository root with Node.js 24 or 26:
 ```sh
 npm ci
 npm run vsix
-code --install-extension ./dist/jetanvil-0.2.47.vsix
+code --install-extension ./dist/jetanvil-0.2.48.vsix
 ```
 
 If you already have the package, choose **Extensions → … → Install from VSIX…** in VS Code. JetAnvil needs no installation on the device.
@@ -60,11 +60,11 @@ Open the `examples/quickstart` folder in VS Code and click the JetAnvil icon in 
 
 ### 2. Deploy and run
 
-Select `board` and click **Preview Changes** in the status bar. This only compares files and writes nothing. Then click **Deploy Files**, review the list and confirm.
+After connecting, JetAnvil compares the files by itself. This only reads and writes nothing. Select `board` and click **Deploy and Run** in the status bar.
 
 <img src="docs/images/deploy.png" width="560" alt="The deployment prompt names the project and device and lists the files to upload">
 
-The files arrive in `~/JetAnvil/board` on the device. Click **Run Project** to start the program there. Switch to `worker` and repeat the three steps.
+The first deployment asks twice. Check the folder `~/JetAnvil/board` and the file list, then confirm the start. Switch to `worker` and do the same.
 
 Programs run with the permissions of your SSH account, so only deploy code you trust.
 
@@ -76,47 +76,58 @@ Programs run with the permissions of your SSH account, so only deploy code you t
 2. The Web pages of a program are listed in **Sessions**. Click one to open it in VS Code. Approve the port forward the first time.
 3. **Remote Terminal** opens a login terminal on the device, just like running `ssh` yourself.
 
-### 4. Change the code and update the device
+### 4. Change the code and confirm once
 
-In `worker.py`, change `count += 1` to `count += 10`. Save the file and click **Preview Changes**. The **Release Review** page lists what changed.
+In `worker.py`, change `count += 1` to `count += 10` and save. A **1** at the end of the project row means that one file waits to be deployed. Click the run icon at the top right of the editor, or **Deploy and Restart** in the status bar.
 
-<img src="docs/images/review.png" width="830" alt="The Release Review page with the next step, Compare and the project folder marked">
+<img src="docs/images/restart.png" width="560" alt="The restart prompt with the rows for deploy and restart, arguments and compare marked">
 
-1. One sentence describes the current state, next to a button for the next step.
-2. **Compare** shows the version on the device beside your local file.
-3. The folder of the project on the device.
+1. Press Enter. JetAnvil uploads and verifies the file, stops the old program and starts the new one. The old program keeps running until the files are verified. Click the progress in the status bar to cancel.
+2. The arguments of this start. Select the row to change them.
+3. **Compare** shows the version on the device beside your local file.
 
-Click **Deploy Files** to deploy the new release. The old program keeps running until you click **Restart…**. After that, the number on the page goes up in steps of 10.
+The page keeps its address, and the number goes up in steps of 10. If a new program stops right after its start, JetAnvil shows the reason and offers one click back to the last release that worked.
 
-<img src="docs/images/restart.png" width="560" alt="The restart prompt shows the change from #001 to #002">
+To see the whole list first, right-click the project row and open [**Release Review**](docs/guide.en.md#compare-projects-and-review-a-release).
 
-### 5. Debug with breakpoints
+### 5. Start with other arguments
 
-Stop `worker` in **Sessions**. Set a breakpoint on the line `count += 10`, press **Ctrl+Alt+W** and then **D**. If the device has no debugpy yet, click **Install debugpy** on the project row first.
+`worker` takes `--every` for the seconds between two numbers. Click the small arrow beside the run icon and choose **Run with Arguments…**.
+
+<img src="docs/images/arguments.png" width="560" alt="The arguments box with the typed arguments and the preset called fast marked">
+
+1. Edit the text. Put quotes around anything with spaces, as in a terminal. The star on the right saves it as a preset.
+2. Or choose a preset. `fast` is written in `worker/jetanvil.yaml`, so Git can share it.
+
+Choose `fast` and the number on the page changes faster. A restart keeps these arguments. After a stop, the next start returns to the project default.
+
+### 6. Debug with breakpoints
+
+Set a breakpoint on the line `count += 10`, press **Ctrl+Alt+W** and then **D**. The running `worker` ends and the debugger starts it again. If the device has no debugpy yet, click **Install debugpy** on the project row first.
 
 ![The program is paused at a breakpoint, with variables and the call stack on the left and the number on the page standing still](docs/images/debug.png)
 
 While the program is paused, the number on the page stands still. Press F5 to continue or F10 to step. `board` keeps running the whole time.
 
-### 6. Compare projects
+### 7. Compare projects
 
 Click the table icon in the **Projects** title bar to open **Compare Projects**.
 
 <img src="docs/images/compare.png" width="830" alt="Compare Projects shows worker running #001 while #002 is deployed">
 
 1. **Running** is the release that is running now.
-2. **Deployed** is the release on the device. If they differ, restart to use the new one.
+2. **Deployed** is the release on the device. Here the new release of `worker` is deployed but not running yet. Restart to use it.
 3. The tabs below show the session, releases, environment, files, logs and service of the selected project.
 
 Looking at another project here never changes the active one.
 
-### 7. Return to an earlier release
+### 8. Return to an earlier release
 
 Open **Releases** and click **Preview rollback** on an earlier release to see the differences. If they look right, click **Roll back deployment**, then **Restart deployed** to restart the program. If no releases are listed, click **View history** first.
 
 <img src="docs/images/rollback.png" width="830" alt="The rollback preview lists the files that would change">
 
-### 8. View and transfer files
+### 9. View and transfer files
 
 **Files** lists the current release on the device, and you can download from it. Keep long-lived data in **Shared files**. Updates and rollbacks never touch it.
 
@@ -129,7 +140,8 @@ Press **Ctrl+Alt+W**, release it, then press:
 | Key | Action |
 | --- | --- |
 | **N** | Run the next step |
-| **R** | Run the project |
+| **R** | Run or restart the project |
+| **A** | Run with other arguments |
 | **D** | Debug with breakpoints |
 | **W** | Open the program's Web page |
 | **T** | Open the device terminal |
@@ -152,6 +164,9 @@ files:
 runtime:
   type: python  # Or binary, ros2.
   entry: src/main.py
+  args: ["--source", "day.mp4"]  # Optional default arguments.
+  presets:  # Optional choices for Run with Arguments.
+    night: ["--source", "night.mp4"]
 web:  # Only when the program serves a page.
   apps:
     main:

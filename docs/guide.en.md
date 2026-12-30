@@ -41,7 +41,7 @@ Each section covers one task. If you are new here, follow the [illustrated guide
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in 0.2.47 |
+| Goal | Available in 0.2.48 |
 | --- | --- |
 | Access Web applications | Manage pages per project and environment, check port ownership, remember local ports and inspect headless devices |
 | Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
@@ -77,8 +77,8 @@ In the **Release packages installed** scenario in VS Code, the simulated device 
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. To build from source, use Node.js 24 or 26 and run `npm ci` and `npm run vsix` from the repository root. Git does not include the generated `dist/` directory. If you already have the VSIX, use **Extensions → … → Install from VSIX…** or verify and install it from the command line.
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.47.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.47.vsix
+(cd dist && sha256sum -c jetanvil-0.2.48.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.48.vsix
 ```
 
 ## Everyday work
@@ -93,9 +93,13 @@ In a trusted VS Code window, run **JetAnvil: Open JetAnvil Workspace** and selec
 
 Each project row shows its state, deployed release and next step. The number at the end counts files waiting to be deployed. A `!` means that a newer release is deployed but not running yet. Choose **Restart…** to switch to it.
 
-Save your changes. On the active project row, choose **Build** if required, then **Preview Changes**. Review **Deploy Files** or **Update Project Link** when changes are pending. After verification, choose **Run Project** or **Debug in VS Code** for a supported entry point. Preview again after switching targets or reconnecting. Follow builds and transfers in **Output → JetAnvil**.
+**JetAnvil compares files by itself after you save, switch projects or connect.** Comparing only reads. It uploads nothing and leaves running programs alone. Several saves in a row share one comparison. Selections above 200 MB are read only when you run the project or choose **Preview Changes**. The setting `jetanvil.checkFilesAutomatically` turns this off. Projects with a build need **Build** first and are compared afterwards. Follow builds and transfers in **Output → JetAnvil**.
 
-Open the active project's Python entry file to see **Run Project** in the editor toolbar. Its icon is a display with a small triangle, and the program runs on the device. The plain ▷ beside it comes from the Python extension or Code Runner and runs the file on your workstation. The **…** menu adds **Debug in VS Code** and the release review. Files from other projects and binary projects show no buttons, and they stay hidden while an application or service is running. Without a connection, build or preview, the button names the next step. Each step keeps its own confirmation.
+**After a change, one confirmation updates and starts the program.** Choose **Deploy and Run** or **Deploy and Restart**. The review lists the files to upload and the arguments. JetAnvil then uploads and verifies the files, stops the old program and starts the new one. The old program keeps running until the files are verified, and a click on the progress in the status bar cancels. To deploy only, choose **Deploy without Restarting** in the review or **Deploy Files** in the menu. Some actions always ask on their own: the first deployment to a device, installing Python or system packages, building on the device and deleting anything there.
+
+Open the active project's Python entry file to see the run icon in the editor toolbar. The program runs on the device. The icon follows the state. It is a display with a small triangle while nothing runs, and a restart arrow while the program runs. The small arrow beside it opens more ways to run, such as other arguments and breakpoints. The plain ▷ comes from the Python extension or Code Runner and runs the file on your workstation. Files from other projects and binary projects show no icons, and they stay hidden while a background service is running. Without a connection or build, a click names the next step.
+
+Unsaved files of the project are saved before a start, as VS Code does before debugging. The setting `debug.saveBeforeStart` applies here too. Files that changed outside VS Code are found as well, because a start compares again.
 
 To start the release already on the device without uploading local changes, right-click the active project and choose **More Run Options → Run Deployed Release**. JetAnvil opens **Releases** to show the version, then asks for confirmation.
 
@@ -110,17 +114,23 @@ Click the target in the status bar to switch projects or environments. If it sho
 3. Run **Projects → Preview Changes**. Confirm **Deploy Files** for a new release. If the files are **Up to date** and the link is missing or renamed, confirm **Update Project Link** to keep the same release ID with zero uploads. A preview alone makes no changes. If the name is taken, choose another one. Existing files, directories and unrelated links are preserved.
 4. In the login terminal, run `ls -l ~/JetAnvil` and `cd ~/JetAnvil/comm_node`. Each symlink points to the environment’s `current`. After a deployment or rollback, repeat the same `cd` to enter the newly active release. Existing shells and processes stay in their original directories. Edit local sources and redeploy to keep remote integrity checks valid.
 
+Terminals, Web pages and debuggers on one device share a single SSH login, so they open faster. File uploads use another connection and never slow down a terminal. If an upload is much slower than usual, disconnect and connect again. That usually helps.
+
 **Run Project** opens a separate application terminal. For interactive work with the verified project environment, use **Projects → Open Project Shell**. Its Bash prompt shows the host, project, environment and user, with `.` at the release root or `./src` in a subdirectory. Run `pwd -P` for the full path. Both shells have the SSH account’s permissions. Project isolation applies to runtime configuration and dependencies.
 
 ### Run and debug projects in VS Code terminals
 
 1. Open the repository root in a trusted VS Code window. Press **Ctrl+Shift+P**, run **JetAnvil: Open JetAnvil Workspace** and select [examples/processes/jetanvil.workspace.yaml](../examples/processes/jetanvil.workspace.yaml). If a workspace root or the directory containing the VS Code workspace file already contains a manifest with that name, the extension opens it first.
 2. Select `clock` under **Projects**. Under **Device → Connect via SSH**, enter an OpenSSH alias or `[user@]host[:port]`. Verify the host key first and use public key authentication or an SSH agent. The Linux target needs `/usr/bin/python3` 3.10 or later.
-3. Choose **Projects → Preview Changes** and check **Output → JetAnvil**. On the first deployment, choose **Deploy Files**. In the Quick Pick, check the host, destination and single **Upload** entry for `main.py`. Select **Deploy Files** to confirm. If you see **Up to date**, go straight to the next step. **Deployment writes files to the host. Applications and terminal commands run with the SSH account’s permissions.**
-4. Choose **Run Project** on the active row and confirm. Stay connected, switch to `counter` and repeat the preview, deployment and launch. Both projects use the `default` environment without profiles.
+3. JetAnvil compares the files after connecting. Choose **Deploy and Run** on the active row. For the first deployment, check the host, destination and single **Upload** entry for `main.py`, select **Deploy Files**, then confirm the start. If the files are already up to date, the row offers **Run Project** instead. **Deployment writes files to the host. Applications and terminal commands run with the SSH account’s permissions.**
+4. Stay connected, switch to `counter`, and deploy and run it in the same way. Both projects use the `default` environment without profiles.
 5. Press Enter in the `counter` terminal to increment the count. Right-click the active project, choose **Restart…** and confirm. Check that the count resets to zero. Under **Sessions**, choose **Show** on `clock` and press Enter. Its uptime should have kept increasing. Type `q` to exit either program.
 
-**Try a breakpoint.** Under **Sessions**, choose **Stop** on `counter`, then **Projects → Preview Changes** to verify the release. Select **More Run Options → Debug with pdb**. At successive `(Pdb)` prompts, enter `break 7`, `continue` and `p count`. Expect `0`. Enter `continue` again and press Enter at the application prompt. At the next breakpoint, `p count` should print `1`. Use `quit` to leave the debugger. See [remote terminals and process management](vscode/processes.md).
+**Arguments.** Click the small arrow beside the run icon or right-click the active project, then choose **Run with Arguments…**. You can also select the **Arguments** row in a start review. The box starts with the current arguments. Below it are the project default, the presets from `jetanvil.yaml` and the last five lists you used. Put quotes around anything with spaces. No shell is involved, so `*`, `$` and `|` reach the program unchanged, and the box points that out. A restart keeps the arguments in use. After a stop, the next start uses the project default. The star saves the arguments as a preset, which adds one line to the YAML. Arguments you type stay on this computer. Anything that looks like a password or token brings up a warning and is never remembered, because other users of the device can see the arguments of a program.
+
+**When a start fails.** If a program ends with an error within 5 seconds, JetAnvil shows the exit code and the last line of output. **Show Line** opens the source line if the traceback names one. After a new deployment, **Go Back to #001 and Run** starts the last release that worked, with the same arguments. Your local files stay as they are.
+
+**Try a breakpoint.** Select `counter` and choose **More Run Options → Debug with pdb**. The running program ends first. At successive `(Pdb)` prompts, enter `break 7`, `continue` and `p count`. Expect `0`. Enter `continue` again and press Enter at the application prompt. At the next breakpoint, `p count` should print `1`. Use `quit` to leave the debugger. See [remote terminals and process management](vscode/processes.md).
 
 ### Debug two projects in the editor
 
@@ -129,15 +139,15 @@ Open the [debug workspace](../examples/debug/jetanvil.workspace.yaml), select `d
 When a Python release is verified, JetAnvil checks for `debugpy` in the remote interpreter and the SSH account’s tool cache. If it is missing, choose **Install debugpy** on the active project row or in **Compare Projects → Session**. Choose PyPI or the offline wheel on the device. The private installation leaves system Python, project environments and lock files unchanged. Use **More Run Options → Check Remote debugpy** to repeat the check. **Run Project**, Bash and **Debug with pdb** work without it. [Installation and offline setup](../apps/vscode/README.md#debug-python-and-c).
 
 1. Set a breakpoint on line 3 in both [probe.py](../examples/debug/sensor/probe.py) and [probe.cpp](../examples/debug/worker/src/probe.cpp).
-2. Under **Projects**, select `sensor`. On its row, choose **Preview Changes** and **Deploy Files**. After verification, choose **Debug in VS Code**. Confirm the launch and leave Python paused.
-3. Switch to `worker`. Choose **Projects → Build**, preview, deploy and debug. Both projects should show **Paused**. Select a session in **Run and Debug → Call Stack** and check **Variables → Locals**. Press F10 to step over the addition. Expect `value` to change from 40 to 42 in Python and from 7 to 10 in C++.
+2. Under **Projects**, select `sensor` and choose **Debug in VS Code**. The first time, confirm the deployment and then the start. Leave Python paused.
+3. Switch to `worker`. Choose **Projects → Build**, then **Debug in VS Code**. Both projects should show **Paused**. Select a session in **Run and Debug → Call Stack** and check **Variables → Locals**. Press F10 to step over the addition. Expect `value` to change from 40 to 42 in Python and from 7 to 10 in C++.
 4. Choose **Stop** on one debugger in **Sessions**. You can still step through the other or press F5 to continue. To restart a running session, choose **Restart…** on its active project. Disconnecting ends interactive sessions on that connection.
 
 Launch mode starts a new process from the verified release. Attaching to existing PIDs or services is unavailable. No manual port configuration or `launch.json` is needed. Debug expressions can run code as the SSH user. See [debugger setup and source mapping](../apps/vscode/README.md#debug-python-and-c).
 
 ### Access a Web application on the device
 
-An existing HTTP service can use its current application code. The [clock example](../examples/diagnostics/clock/jetanvil.yaml) runs as a background service and needs an SSH host with systemd user services. Open its folder, connect over SSH and choose **Preview Changes → Deploy Files** in **Projects**. Then choose **Install service** and **Start service** in **Compare Projects → Service**. For your own terminal program, keep `restart: never` and choose **Run Project** after verification.
+An existing HTTP service can use its current application code. The [clock example](../examples/diagnostics/clock/jetanvil.yaml) runs as a background service and needs an SSH host with systemd user services. Open its folder, connect over SSH and choose **Deploy Files** in **Projects**. Then choose **Install service** and **Start service** in **Compare Projects → Service**. For your own terminal program, keep `restart: never` and choose **Deploy and Run**.
 
 1. Select a project in **Compare Projects** and open **Session → Web applications**. The example declares device port `18766`. For your own service, use **Add Web Application…** to review a source suggestion or enter a port, protocol and path. **Save Locally** keeps the entry in this workspace. **Save to Project** updates `jetanvil.yaml`.
 2. Choose **Check service**, then **Open in VS Code**, **Open in Browser** or **Copy URL**. Approve SSH forwarding and pick **Main page** for `/time` or **health** for `/health`. Both pages share a port.
@@ -176,7 +186,11 @@ Leave `clock` and `counter` running. Choose **Compare Projects** on the **Projec
 2. Choose **Pin logs** in **Logs**, then select `counter`. **Pinned to** still identifies `clock`. Under **Session**, **Show terminal** and **Stop** act on the selected `counter` session. Confirm **Follow output** only for a trusted application in run mode. New output can include terminal echo. Use **Releases**, **Environment**, **Files** and **Service** to inspect the selected row.
 3. To publish `counter`, check for **Target** and choose **Set Active Target** if needed. Open **Release Review** from the active project menu or run **JetAnvil: Open Release Review**. In **Changes**, check the build location, deployment directory, Git state and file changes. **Dependencies** and **Releases** link to environment and history details for this target. Deployment, dependency installation and rollback each require separate approval.
 
-When **Disconnect SSH** or a workspace change would close interactive sessions, the SSH login terminal or port forwards, JetAnvil lists the affected items and defaults to **Cancel**. Reconnect to check deployments and systemd services. Select **Projects → Preview Changes** before launching an interactive application again. See the [project comparison and release review guide](vscode/explorer.md).
+   <img src="images/review.png" width="830" alt="The Release Review page with the next step, Compare and the project folder marked">
+
+   In the picture, 1 is the next step beside one sentence about the current state. 2 compares the version on the device with your local file. 3 is the folder of the project on the device.
+
+When **Disconnect SSH** or a workspace change would close interactive sessions, the SSH login terminal or port forwards, JetAnvil lists the affected items and defaults to **Cancel**. After reconnecting, JetAnvil compares the files of the active project by itself. Check systemd services in **Compare Projects**. See the [project comparison and release review guide](vscode/explorer.md).
 
 ## Deployed versions
 
@@ -230,11 +244,15 @@ For a v2 project that publishes `main.py` at the release root, add the following
 runtime:
   type: python
   entry: main.py
+  args: ["--source", "day.mp4"]
+  presets:
+    night: ["--source", "night.mp4", "--conf", "0.35"]
 ```
 
+- `args` holds the default arguments. `presets` names other lists to choose in **Run with Arguments…**. Both are optional. Each list element is one argument, so spaces need no extra quotes. In configurations with several environments, the presets in `defaults` and in the environment are merged by name.
 - **Run Project** uses the entry path relative to the published files. For prebuilt programs, use `type: binary` and a file with execute permission. Python entries can use managed virtual environments. Install native libraries and external ROS 2 dependencies beforehand. For ROS 2 nodes, use `type: ros2` with a `package/executable` entry.
 - **Projects → Open Project Shell** starts Bash in the verified release directory even without `runtime.entry`. Each project and environment can have one shell alongside one running or debugging application.
-- **Restart…** keeps the run or debug mode and uses the currently verified release. Publishing new files leaves existing processes running. After switching members or reconnecting, use **Projects → Preview Changes** before starting or restarting an application.
+- **Restart…** keeps the run or debug mode and the arguments in use. If files changed, it deploys them first and the review lists them. Deploying files on their own leaves existing processes running.
 - **Sessions** and **JetAnvil: Manage Remote Sessions** list PIDs and release IDs across projects. Choose **Show**, **Stop** or **Close Shell** on a session row. Switching members preserves sessions. Closing a terminal ends that session. **Disconnect SSH** ends the interactive sessions. Systemd manages background services independently.
 
 ### Publish two projects to the same SSH host
@@ -313,7 +331,7 @@ Open the [dashboard and metrics workspace](../examples/workspace/jetanvil.worksp
 2. Place trusted compatible wheels, including transitive dependencies, in `~/.jetanvil/wheels/` on the SSH host. Alternatively, select **PyPI** to allow network downloads. Choose **Install dependencies**, review the host, member, source and requirements, then confirm. Repeat for the other member. VS Code remembers the choice in this workspace per SSH endpoint, config path, jump host, project ID and environment. A new combination defaults to offline wheels. Reconnecting rechecks the environment. A lock file alone never enables PyPI.
 3. When both show **Ready**, compare their interpreters and installed versions in **Environment details**. Once the files are deployed, select and verify each member in **Projects**. Use **Projects → Open Project Shell** and run `python -c "print(__import__('packaging').__version__)"` to compare versions.
 
-For projects with a Python entry point, **Run Project**, **More Run Options → Debug with pdb** and **Restart…** can prepare dependencies after confirmation. Python dependencies use project environments. APT packages have separate checks and approval. See [environment setup and troubleshooting](vscode/environments.md).
+For projects with a Python entry point, a start or restart checks the dependencies first. If some are missing, JetAnvil asks to install them and then asks for the start. Python dependencies use project environments. APT packages have separate checks and approval. See [environment setup and troubleshooting](vscode/environments.md).
 
 ### Lock, update and roll back Python environments
 

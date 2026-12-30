@@ -13,6 +13,7 @@ export function processRequest(
   delivery: ProjectDelivery,
   mode: ProcessView["mode"] | "native",
   shellPrompt?: RemoteProcessRequest["shellPrompt"],
+  args?: readonly string[],
 ): RemoteProcessRequest {
   const { release, settings } = delivery;
   if (delivery.view.blocked) throw Error(delivery.view.blocked);
@@ -58,11 +59,35 @@ export function processRequest(
         "For C++ use debug.sourceMap.buildRoot with the absolute source prefix in the debug symbols.",
       );
   }
-  return buildRequest(delivery, release, release.previous, mode, python?.spec, { shellPrompt });
+  return buildRequest(delivery, release, release.previous, mode, python?.spec, { shellPrompt, args });
+}
+
+/** Files that wait for deployment have no release yet. Check their entry and settings before the review,
+ * so a start never deploys something it could not run. */
+export function waitingProblem(
+  delivery: ProjectDelivery,
+  mode: ProcessView["mode"] | "native",
+  args?: readonly string[],
+) {
+  const plan = delivery.pending;
+  if (!plan || plan.current) return "Preview changes first.";
+  const python = delivery.settings.runtime?.type === "python" ? delivery.python : undefined;
+  if (python?.blocked) return python.blocked;
+  if (python?.view.status === "changed") return "Review the changed Python environment in Compare Projects.";
+  try {
+    buildRequest(delivery, plan, "0".repeat(64), mode, python?.spec, { args });
+  } catch (error) {
+    return (error as Error).message;
+  }
 }
 
 /** Use the remote release for files and pins only. Never run a command from a history record. */
-export function deployedProcessRequest(delivery: ProjectDelivery, release: VerifiedRelease, service = false) {
+export function deployedProcessRequest(
+  delivery: ProjectDelivery,
+  release: VerifiedRelease,
+  service = false,
+  args?: readonly string[],
+) {
   const { settings, view } = delivery;
   if (view.blocked) throw Error(view.blocked);
   if (
@@ -80,7 +105,7 @@ export function deployedProcessRequest(delivery: ProjectDelivery, release: Verif
     throw Error("Frozen mode requires the deployed Python lock to match the local lock.");
   const python =
     settings.runtime?.type === "python" && binding.kind === "locked" ? binding.pythonEnvironment : undefined;
-  return buildRequest(delivery, release, release.releaseId, "run", python, { service });
+  return buildRequest(delivery, release, release.releaseId, "run", python, { service, args });
 }
 
 function buildRequest(
@@ -89,7 +114,15 @@ function buildRequest(
   releaseId: string,
   mode: ProcessView["mode"] | "native",
   pythonEnvironment?: PythonEnvironmentSpec,
-  { service, shellPrompt }: { service?: boolean; shellPrompt?: RemoteProcessRequest["shellPrompt"] } = {},
+  {
+    service,
+    shellPrompt,
+    args,
+  }: {
+    service?: boolean;
+    shellPrompt?: RemoteProcessRequest["shellPrompt"];
+    args?: readonly string[];
+  } = {},
 ): RemoteProcessRequest {
   const { settings } = delivery;
   const ros2 = delivery.ros?.runtime();
@@ -147,7 +180,7 @@ function buildRequest(
     runtime: {
       type: runtime.type === "ros2" ? "binary" : runtime.type,
       entry,
-      args: runtime.args ?? [],
+      args: [...(args ?? runtime.args ?? [])],
       env: runtime.env ?? {},
       ...(runtime.cwd && { cwd: runtime.cwd }),
     },
@@ -171,5 +204,13 @@ export function processControls(delivery: ProjectDelivery, reason?: string): Pro
     debugBlocked: check("debug"),
     nativeBlocked: check("native"),
     shellBlocked: check("shell"),
+    ...(delivery.pending &&
+      !delivery.pending.current && {
+        waiting: {
+          blocked: reason ?? waitingProblem(delivery, "run"),
+          debugBlocked: reason ?? waitingProblem(delivery, "debug"),
+          nativeBlocked: reason ?? waitingProblem(delivery, "native"),
+        },
+      }),
   };
 }

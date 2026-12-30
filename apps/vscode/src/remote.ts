@@ -70,7 +70,6 @@ export function workspaceParams(uri: string, state: ViewState, write: boolean): 
 
 export class RemoteSession {
   private connection?: SSHConnection;
-  private settings?: SSHProfile;
   forwards?: PortForwards;
   private host?: string;
   private scope?: string;
@@ -98,7 +97,8 @@ export class RemoteSession {
   }
 
   openTerminal() {
-    if (this.connected && this.settings && this.host) this.login?.open(this.settings, this.host);
+    const client = this.client;
+    if (client && this.host) this.login?.open(client.route, this.host);
   }
 
   async connect(input: SSHProfile, signal: AbortSignal) {
@@ -111,7 +111,6 @@ export class RemoteSession {
       if (this.connection !== client) return;
       this.connection = undefined;
       this.host = undefined;
-      this.settings = undefined;
       this.login?.close();
       this.remote = undefined;
       void this.forwards?.close();
@@ -126,8 +125,9 @@ export class RemoteSession {
       signal.throwIfAborted();
       if (this.connection !== client || !client.connected)
         throw new Error("Connection closed during discovery.");
-      this.forwards = new PortForwards(settings, this.portsChanged);
-      this.settings = settings;
+      // The next terminals and pages open inside this login. Nothing waits for it.
+      client.shareLogin();
+      this.forwards = new PortForwards(settings, this.portsChanged, () => client.route);
       return this.labels(devices);
     } catch (error) {
       if (this.connection === client) await this.close();
@@ -143,7 +143,6 @@ export class RemoteSession {
     const connection = this.connection;
     this.connection = undefined;
     this.host = undefined;
-    this.settings = undefined;
     this.login?.close();
     this.remote = undefined;
     this.error = undefined;

@@ -194,6 +194,38 @@ module.exports = async function ({
     await ended(next);
     assert.equal(row("second").app.exitCode, 0);
     checks.push("Concurrent debug sessions · Python stop preserved C++ state · both remote adapters exited");
+
+    // The debugger takes a preset in the same way as a plain start.
+    await select("first");
+    assert((await preview()).current);
+    const known = new Set(sessions.keys());
+    const choosing = command("debugArguments");
+    await waitFor(() => api.isReviewOpen(), "arguments for the debugger");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    for (let i = 0; i < 2; i++) await vscode.commands.executeCommand("workbench.action.quickOpenSelectNext");
+    await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+    await choosing;
+    const extra = await waitFor(
+      () => [...sessions.values()].find(({ session }) => !known.has(session.id)),
+      "debug session with arguments",
+    );
+    extra.alias = "first";
+    assert.equal((await stopped(extra, 1)).reason, "breakpoint");
+    const stack = await extra.session.customRequest("stackTrace", {
+      threadId: extra.stops[0].threadId,
+      levels: 1,
+    });
+    const { result } = await extra.session.customRequest("evaluate", {
+      expression: "__import__('sys').argv[1:]",
+      frameId: stack.stackFrames[0].id,
+      context: "watch",
+    });
+    assert.equal(result, "['--source', 'night run.mp4']");
+    extra.app = row("first").app;
+    assert.deepEqual(extra.app.launch, { source: "preset", preset: "night" });
+    await vscode.debug.stopDebugging(extra.session);
+    await ended(extra);
+    checks.push("Debug with Arguments · the preset reached the paused program unchanged");
   } finally {
     for (const record of sessions.values())
       if (!record.ended) await vscode.debug.stopDebugging(record.session);

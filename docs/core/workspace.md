@@ -66,7 +66,7 @@ project:
 | `files`、`models` | 文件选择规则和可选的具名模型资源。模型必须有工程相对路径 |
 | `inference` | `model` 引用 `models` 中的键。构建 Engine 时必须选择模型。识别模型文件本身不启用推理 |
 | `build`、`deployment` | 按环境选择 [Python、CMake 或自定义构建](../vscode/builds.md)，声明部署选项。绝对部署目录仅允许用于 `direct` 模式。引用的文件组必须存在 |
-| `runtime`、`debug`、`tasks` | 描述运行、调试和自定义任务。检查未知前置任务、禁用的前置任务及环，不执行命令 |
+| `runtime`、`debug`、`tasks` | 描述运行、调试和自定义任务。`runtime.args` 是默认启动参数，`runtime.presets` 按名称列出可选的几组参数，见[启动参数](../vscode/processes.md#启动参数)。检查未知前置任务、禁用的前置任务及环，不执行命令 |
 | `isolation`、`lock` | 描述隔离与版本管理策略。当前仅分析，详见[锁文件说明](lock.md) |
 
 前三行是工程级字段。其余字段在单环境时直接写在根节点，环境名默认为 `default`，可用 `environment` 指定。多环境时在 `defaults` 里放公共字段，在 `environments.<name>` 里放差异。两个形式不能混用。

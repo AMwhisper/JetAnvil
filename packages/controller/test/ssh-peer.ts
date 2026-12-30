@@ -47,12 +47,12 @@ function setup(script?: string) {
 }
 
 const prelude = String.raw`
-import json,sys,os,time,select
+import base64,json,sys,os,time,select,zlib
 def read():
     return json.loads(sys.stdin.buffer.readline())
 def send(result,idx=1):
     print(json.dumps({"jsonrpc":"2.0","id":idx,"result":result}))
-bundle=read()
+bundle=json.loads(zlib.decompress(base64.b64decode(sys.stdin.buffer.readline())))
 assert set(bundle)=={"runner","catalog","sample"}
 assert bundle["sample"]["deviceId"]=="orin-sample"
 assert read()=={"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}

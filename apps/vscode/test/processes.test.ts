@@ -3,7 +3,7 @@ import type { Pseudoterminal } from "vscode";
 import type { SSHConnection, RemoteProcess, RemoteProcessExit } from "@jetanvil/controller";
 import type { ProjectDelivery } from "../src/project-delivery.ts";
 import { parseMessage } from "../src/bridge.ts";
-import { processControls, processRequest } from "../src/process-request.ts";
+import { processControls, processRequest, waitingProblem } from "../src/process-request.ts";
 import { ProjectSessions } from "../src/processes.ts";
 import { processActions, type FoundationView } from "../src/protocol.ts";
 
@@ -466,4 +466,96 @@ it("validates native debugger types, symbol prefixes and application identity se
     delivery({ type: "ros2" }),
   ])
     expect(processControls(invalid).nativeBlocked).toBeTruthy();
+});
+
+it("keeps argument values in the extension host and shows them without secrets in the terminal", async () => {
+  const p = delivery();
+  const sessions = new ProjectSessions(vi.fn());
+  const { client } = clientFixture();
+  const launch = { args: ["--source", "night.mp4", "--token", "abc123"], source: "own" as const };
+  const request = processRequest(p, "run", undefined, launch.args);
+  expect(request.runtime?.args).toEqual(launch.args);
+  const { signal } = new AbortController();
+  host.output.mockClear();
+  await sessions.launch(client, p.key, "metrics", request, signal, undefined, undefined, launch);
+  const app = sessions.get(p.key, "app")!;
+  expect(app.view.launch).toEqual({ source: "own" });
+  expect(sessions.list()[0]!.launch).toEqual(launch);
+  host.terminals.at(-1)!.open(undefined);
+  const shown = host.output.mock.calls.map(([text]) => text).join("");
+  expect(shown).toContain("[JetAnvil] src/main.py --source night.mp4 --token •••");
+  expect(shown).not.toContain("abc123");
+  // The page and other extensions learn which arguments run, never their values.
+  const state = sessions.decorate({ members: [] } as unknown as FoundationView, p);
+  expect(state.process.app?.launch).toEqual({ source: "own" });
+  expect(JSON.stringify(state)).not.toMatch(/night\.mp4|abc123/);
+  // A preset saved meanwhile gives the running program its new name.
+  sessions.describe(app, { args: launch.args, source: "preset", preset: "night" });
+  expect(sessions.list()[0]!.view.launch).toEqual({ source: "preset", preset: "night" });
+  await sessions.close();
+});
+
+it("tells a failure right after the start from a program that ran", async () => {
+  const p = delivery();
+  const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+  const ended = vi.fn();
+  const run = async (
+    after: number,
+    exit: RemoteProcessExit,
+    output = "",
+    mode: "run" | "debug" | "shell" = "run",
+    typed?: string,
+  ) => {
+    const sessions = new ProjectSessions(vi.fn(), undefined, undefined, ended);
+    const { client, finished, startProcess } = clientFixture();
+    now.mockReturnValue(1000);
+    await sessions.launch(client, p.key, "metrics", processRequest(p, mode), new AbortController().signal);
+    startProcess.mock.calls[0]![1](output);
+    if (typed) host.terminals.at(-1)!.handleInput!(typed);
+    now.mockReturnValue(1000 + after);
+    finished.resolve(exit);
+    const { view } = sessions.get(p.key, mode === "shell" ? "shell" : "app")!;
+    await vi.waitFor(() => expect(view.status).toBe(exit.status));
+    return view.failed;
+  };
+  const error = "\r\n\x1b[31mTraceback\x1b[0m\r\nAttributeError: sorce\r\n";
+  expect(await run(400, { status: "exited", exitCode: 1 }, error)).toEqual({ seconds: 0.4 });
+  expect(ended).toHaveBeenLastCalledWith({
+    key: p.key,
+    seconds: 0.4,
+    output: "early output\r\nTraceback\r\nAttributeError: sorce\r\n",
+  });
+  // A finished script, a later crash and a stopped program are no failed start.
+  expect(await run(400, { status: "exited", exitCode: 0 })).toBeUndefined();
+  expect(await run(6000, { status: "exited", exitCode: 1 })).toBeUndefined();
+  expect(await run(400, { status: "stopped" })).toBeUndefined();
+  expect(ended).toHaveBeenCalledTimes(4);
+  // A lost connection says nothing about the program, and neither does a user who presses Ctrl+C.
+  expect(await run(400, { status: "lost" })).toBeUndefined();
+  expect(ended).toHaveBeenCalledTimes(4);
+  expect(await run(400, { status: "exited", exitCode: 130 }, "", "run", "\x03")).toBeUndefined();
+  expect(ended).toHaveBeenCalledTimes(5);
+  // Leaving a shell or a terminal debugger is no failure of the program either.
+  for (const mode of ["shell", "debug"] as const)
+    expect(await run(400, { status: "exited", exitCode: 1 }, "", mode)).toBeUndefined();
+  expect(ended).toHaveBeenCalledTimes(5);
+  now.mockRestore();
+});
+
+it("checks waiting files before a start would deploy them", () => {
+  const p = delivery();
+  const plan = { ...p.release!, current: false };
+  const pending = { ...p, release: undefined, pending: plan } as unknown as ProjectDelivery;
+  expect(processControls(pending)).toMatchObject({
+    blocked: expect.stringContaining("Preview changes"),
+    waiting: { blocked: undefined, debugBlocked: undefined, nativeBlocked: undefined },
+  });
+  expect(waitingProblem(pending, "run", ["x".repeat(5000)])).toBeTruthy();
+  const missing = {
+    ...pending,
+    settings: { runtime: { type: "python", entry: "gone.py" } },
+  } as ProjectDelivery;
+  expect(processControls(missing).waiting?.blocked).toMatch(/runtime\.entry/);
+  expect(processControls(pending, "Save first").waiting?.blocked).toBe("Save first");
+  expect(waitingProblem(p, "run")).toBe("Preview changes first.");
 });

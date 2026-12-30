@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import { lifecycleGraph, parseProject, planLifecycle } from "@jetanvil/core";
 import { scenarioLabels, type FoundationView, type ViewState } from "../src/protocol.ts";
 import { shortcut, type SidebarNode } from "../src/sidebar.ts";
+import type { LaunchArguments } from "../src/arguments.ts";
 import type { SessionSnapshot } from "../src/processes.ts";
 import { NativeViews, pickEnvironment } from "../src/views.ts";
 
@@ -575,23 +576,36 @@ it("offers the verified deployed release without a local build or preview, only 
   expect(options.find((item) => item.command === "jetanvil.runDeployed")?.when).toContain("/:runDeployed:/");
 });
 
-it("limits editor actions to one mapped source and hides them while the target is in use", () => {
+it("limits editor actions to one mapped source, with one run button that follows the state", () => {
   const { views } = setup();
-  const { current, process } = workspaceState();
+  const { current, process, delivery } = workspaceState();
   const entry = "/work/autoaim/RV_Autoaim_2026/start.py";
-  const mapped = () =>
-    host.execute.mock.calls.findLast(([, key]) => key === "jetanvil.runEntry")?.[2] as string[];
+  const context = (name: string) =>
+    host.execute.mock.calls.findLast(([, key]) => key === "jetanvil." + name)?.[2] as string[];
+  const mapped = () => context("runEntry");
+  const button = () => (mapped().length ? context("runMode") : undefined);
   const toolbar: Menu[] = manifest.contributes.menus["editor/title"];
   const items = toolbar.filter((item) => item.when.includes("resourcePath"));
   // The JetAnvil page keeps its device actions in its own toolbar. No other editor shows them.
   for (const { when } of toolbar.filter((item) => !items.includes(item)))
     expect(when).toMatch(/^activeWebviewPanelId == 'jetanvil.workspace' && jetanvil.projectV2/);
-  expect(items.map((item) => item.command)).toEqual([
-    "jetanvil.processStart",
-    "jetanvil.nativeDebug",
-    "jetanvil.plan",
+  const modes = ["processStart", "deployRun", "processRestart", "deployRestart"];
+  expect(items.map((item) => (item.command ?? item.submenu!).replace("jetanvil.", ""))).toEqual([
+    ...modes,
+    "runMenu",
+    "plan",
   ]);
-  expect(items.filter((item) => item.group.startsWith("navigation"))).toHaveLength(1);
+  // Only one of the four shows at a time, always in the same place, with the other ways to run beside it.
+  const shown = items.filter((item) => item.group.startsWith("navigation"));
+  expect(shown.map((item) => item.when.split("jetanvil.runMode == ")[1])).toEqual([...modes, undefined]);
+  expect(shown.map((item) => item.group.split("@")[1])).toEqual(["1", "1", "1", "1", "2"]);
+  const more: Menu[] = manifest.contributes.menus["jetanvil.runMenu"];
+  expect(more.slice(0, 4).map((item) => item.when)).toEqual(modes.map((id) => "jetanvil.runMode == " + id));
+  expect(more.slice(4).map((item) => item.command)).toEqual([
+    "jetanvil.runArguments",
+    "jetanvil.nativeDebug",
+    "jetanvil.debugArguments",
+  ]);
   // The Python extension and Code Runner add plain triangles here, and those run the file on the workstation.
   const { icon } = manifest.contributes.commands.find(
     (c: { command: string }) => c.command === "jetanvil.processStart",
@@ -604,16 +618,28 @@ it("limits editor actions to one mapped source and hides them while the target i
   views.update(current);
   expect(mapped()).toEqual([]);
   views.setEntry(entry);
-  expect(mapped()).toEqual([entry]);
+  expect(button()).toBe("processStart");
   // A missing connection or preview keeps the action. The host explains the next step.
   views.update({ ...current, ssh: { connected: false } });
-  expect(mapped()).toEqual([entry]);
+  expect(button()).toBe("processStart");
+  delivery.plan = { ...confirmed, current: false, needed: [0] };
+  views.update(current);
+  expect(button()).toBe("deployRun");
   process.app = session().view;
   views.update(current);
-  expect(mapped()).toEqual([]);
+  expect(button()).toBe("deployRestart");
+  delivery.plan = confirmed;
+  views.update(current);
+  expect(button()).toBe("processRestart");
+  // The state is unclear while a program starts, stops or lost its connection.
+  for (const status of ["starting", "stopping", "lost"] as const) {
+    process.app = { ...session().view, status };
+    views.update(current);
+    expect(mapped(), status).toEqual([]);
+  }
   process.app = { ...session().view, status: "exited" };
   views.update(current);
-  expect(mapped()).toEqual([entry]);
+  expect(button()).toBe("processStart");
   views.update({ ...current, loading: true });
   expect(mapped()).toEqual([]);
   views.update({ ...current, foundation: undefined, issues: [{ code: "x", path: "", message: "Invalid" }] });
@@ -640,6 +666,10 @@ it("shows one name and icon for an action in menus, tooltips, the status bar and
     "projectDeploy",
     "updateProjectLink",
     "processStart",
+    "processRestart",
+    "deployRun",
+    "deployRestart",
+    "goBack",
     "nativeDebug",
     "installDebugpy",
     "viewService",
@@ -747,6 +777,118 @@ it("shares build, preview, deploy, link, run and debug gates with the optional s
   expectActions("processStart");
   process.debugpy = { status: "ready", provider: "private" };
   expectActions("processStart", "nativeDebug");
+});
+
+it("offers one review for changed files and the start, wherever the program stands", () => {
+  const { views, projects, rows } = setup();
+  const { current, f, delivery, process } = workspaceState();
+  host.enabled = true;
+  const row = f.explorer!.rows[0]!;
+  const show = () => {
+    views.update(current, process.app ? [{ ...session(), view: process.app }] : []);
+    return projects()[0]!;
+  };
+  const next = () => menu("project", show());
+  delivery.plan = { ...confirmed, current: false, needed: [0] };
+  process.waiting = {};
+  expect(next()).toEqual(["deployRun"]);
+  expect(host.shortcut.command?.command).toBe("jetanvil.deployRun");
+  expect(menu("project", show(), false)).toEqual(
+    expect.arrayContaining(["deployRun", "runArguments", "nativeDebug", "projectDeploy", "runOptions"]),
+  );
+  expect(menu("project", show(), false)).not.toContain("processStart");
+  // The first deployment asks twice, but it still starts from the same place.
+  delivery.plan.previous = null;
+  expect(next()).toEqual(["deployRun"]);
+  delivery.plan.previous = confirmed.previous;
+
+  const using = (launch: LaunchArguments) => {
+    row.app = process.app = { ...session().view, launch };
+    views.update(current, [{ ...session(), view: process.app, launch }]);
+    return rows("sessions")[0]!;
+  };
+  using({ args: [], source: "default" });
+  expect(next()).toEqual(["deployRestart"]);
+  const running = using({ args: ["--fast"], source: "own" });
+  // A click on the row shows the terminal, so the restart takes the first place.
+  expect(menu("sessions", running)).toEqual(["deployRestart", "stopSession"]);
+  expect(menu("sessions", running, false)).toEqual(
+    expect.arrayContaining([
+      "showSession",
+      "deployRestart",
+      "runArguments",
+      "debugArguments",
+      "saveArguments",
+    ]),
+  );
+  expect(running.description).toBe("Running · dddddddddddd · own arguments");
+  expect(running.tooltip).toContain("Arguments: --fast");
+  const secret = using({ args: ["--token", "abc"], source: "own" });
+  expect(secret.tooltip).toContain("Arguments: --token •••");
+  expect(menu("sessions", secret, false)).not.toContain("saveArguments");
+  const night = using({ args: ["--source", "night.mp4"], source: "preset", preset: "night" });
+  expect(night.description).toBe("Running · dddddddddddd · night");
+  const plain = using({ args: [], source: "default" });
+  expect(plain.description).toBe("Running · dddddddddddd");
+  expect(plain.tooltip).toContain("Arguments: none");
+
+  // Files that could not run afterwards are only deployed.
+  process.waiting = { blocked: "Check runtime.entry." };
+  expect(next()).toEqual(["projectDeploy"]);
+  delete process.app;
+  delete row.app;
+  expect(next()).toEqual(["projectDeploy"]);
+  process.waiting = {};
+  row.service = { status: { state: "active" } } as unknown as typeof row.service;
+  expect(next()).toEqual(["projectDeploy"]);
+});
+
+it("offers the last working release after a program stopped right at its start", () => {
+  const { views, projects } = setup();
+  const { current, f, delivery, process } = workspaceState();
+  host.enabled = true;
+  const row = f.explorer!.rows[0]!;
+  delivery.plan = confirmed;
+  const next = () => {
+    row.app = process.app;
+    views.update(current);
+    return menu("project", projects()[0]!);
+  };
+  process.app = { ...session().view, status: "exited", exitCode: 1, failed: { seconds: 0.4 } };
+  expect(next()).toContain("processStart");
+  process.app.failed!.back = "c".repeat(64);
+  expect(next()).toEqual(["goBack"]);
+  expect(host.shortcut.command?.command).toBe("jetanvil.goBack");
+  expect(host.status.text).toContain("Stopped at start");
+  // After a repair the new files come first, and the way back stays in the menu.
+  delivery.plan = { ...confirmed, current: false, needed: [0] };
+  process.waiting = {};
+  expect(next()).toEqual(["deployRun"]);
+  expect(menu("project", projects()[0]!, false)).toContain("goBack");
+  delete process.app.failed;
+  expect(next()).toEqual(["deployRun"]);
+  expect(menu("project", projects()[0]!, false)).not.toContain("goBack");
+});
+
+it("shows that files are compared in the background without taking the run button away", () => {
+  const { views, projects } = setup();
+  const { current, delivery } = workspaceState();
+  host.enabled = true;
+  views.setEntry("/work/start.py");
+  delivery.checking = true;
+  views.update(current);
+  const row = projects()[0]!;
+  expect(row.description).toBe("Checking files");
+  expect(menu("project", row)).toEqual([]);
+  expect(menu("project", row, false)).toContain("projectPreview");
+  expect(host.shortcut.command).toBeUndefined();
+  expect(host.execute).toHaveBeenLastCalledWith("setContext", "jetanvil.runMode", "processStart");
+  // The status bar names the current step of a start.
+  views.update({
+    ...current,
+    discovery: { allowed: true, devices: [], busy: "process", step: "Stopping #001" },
+  });
+  expect(host.progress.text).toBe("$(sync~spin) JetAnvil · Stopping #001");
 });
 
 it("puts the state ahead of the version, which narrow sidebars cut first", () => {
@@ -897,7 +1039,7 @@ it("binds mixed versions and cross-environment controls to the original session"
   expect(debug!.tooltip).toContain("Adapter PID 105");
   expect(projects()[0]?.description).toContain("Paused · dddddddddddd · Deployed eeeeeeeeeeee");
   expect(menu("project", projects()[0]!)).toEqual(["processFocus"]);
-  expect(menu("sessions", debug!)).toEqual(["showSession", "stopSession"]);
+  expect(menu("sessions", debug!)).toEqual(["processRestart", "stopSession"]);
   expect(menu("sessions", debug!, false)).toContain("processRestart");
   expect(other!.label).toContain("release · Shell");
   expect(other!.description).toContain("Session only");
@@ -1053,4 +1195,9 @@ it("keeps menu contributions resolvable and the palette scoped to the workflow",
   expect(palette.get("jetanvil.nativeDebug")).toBe("jetanvil.projectV2");
   expect(palette.get("jetanvil.runDeployed")).toContain("jetanvil.sshConnected");
   expect(palette.get("jetanvil.stopSession")).toBe("false");
+  expect(configuration.properties["jetanvil.checkFilesAutomatically"].default).toBe(true);
+  expect(palette.get("jetanvil.runArguments")).toBe("jetanvil.projectV2");
+  // Run Project and Restart lead to the same review, so the palette lists each action once.
+  expect(palette.get("jetanvil.deployRun")).toBe("false");
+  expect(palette.get("jetanvil.deployRestart")).toBe("false");
 });
