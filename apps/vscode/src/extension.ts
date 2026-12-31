@@ -1334,6 +1334,8 @@ class Workspace {
       // A folder listing holds the project's shared lock. A deployment would find the project busy.
       await this.remoteFiles.idle;
       await this.check.idle;
+      // So does the look at the debugger after every deployment. A plain start shares that lock.
+      if (kind !== "process") await this.debugpy.idle;
       abort.signal.throwIfAborted();
       const work = perform(abort.signal);
       this.pendingProbe = work;
