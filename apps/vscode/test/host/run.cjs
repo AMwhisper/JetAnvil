@@ -1364,10 +1364,17 @@ async function test() {
     assert.equal(api.getState().foundation.alias, "dashboard");
     await vscode.commands.executeCommand("list.select");
     await waitFor(() => api.getState()?.foundation?.alias === "metrics", "activate the last Projects row");
-    const restore = command("selectTarget");
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
-    await restore;
+    // VS Code is still redrawing the tree after the switch. If that takes the focus back, the list closes
+    // without a choice. Open it again, as a user would.
+    for (let attempt = 1; ; attempt++) {
+      let open = true;
+      const restore = command("selectTarget").then(() => (open = false));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      if (!open && attempt < 3) continue;
+      await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+      await restore;
+      break;
+    }
     assert.equal(api.getState()?.foundation?.alias, "dashboard");
     const cancel = command("switchProfile", "interfaces-only");
     await new Promise((resolve) => setTimeout(resolve, 400));

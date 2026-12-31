@@ -45,7 +45,7 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - name: Install system packages
-        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends cmake ffmpeg python3-apt python3-pil python3-pip python3-venv
+        run: .github/install-packages.sh cmake ffmpeg python3-apt python3-pil python3-pip python3-venv
       - run: npm ci
       - run: npm run typecheck
       - name: Test
@@ -71,7 +71,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - name: Install system packages
-        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends cmake dpkg-dev ffmpeg python3-apt python3-pil python3-pip python3-venv
+        run: .github/install-packages.sh cmake dpkg-dev ffmpeg python3-apt python3-pil python3-pip python3-venv
       - run: npm ci
       - name: Install the Registry package
         run: |
@@ -152,7 +152,7 @@ jobs:
           echo "110b9a462d55252decb8b7c816f61c2ba0d9890ce5fb93ac504e97cae5860d76  /tmp/ros2-apt-source.deb" | sha256sum --check --quiet
           sudo dpkg -i /tmp/ros2-apt-source.deb
       - name: Install system packages
-        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends python3-paramiko ${{ matrix.packages }}
+        run: .github/install-packages.sh python3-paramiko ${{ matrix.packages }}
       - name: Install VS Code
         env:
           # The version that the last release was accepted with, unless this run asks for another one.
