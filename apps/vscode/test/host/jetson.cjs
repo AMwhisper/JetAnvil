@@ -192,7 +192,10 @@ module.exports = async function jetson({ api, command, checks, waitFor, expected
         return editor?.document.uri.fsPath === other.fsPath && editor;
       }, "jetanvil.yaml of the other project");
     };
+    // Every change of the project ends with a comparison in the background, which counts as one more change.
+    const settled = () => !state().loading && !state().foundation.delivery.checking;
     const { document: shown } = await show();
+    await waitFor(settled, "comparison after the save");
     const known = state().revision;
     await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
     await waitFor(() => shown.isClosed, "closed jetanvil.yaml");
@@ -200,10 +203,10 @@ module.exports = async function jetson({ api, command, checks, waitFor, expected
     assert.equal(state().revision, known, "closing a saved file must not reload the project");
     const edited = await show();
     assert(await edited.edit((change) => change.insert(new vscode.Position(0, 0), "# not saved\n")));
-    await waitFor(() => state().revision > known && !state().loading, "unsaved change");
+    await waitFor(() => state().revision > known && settled(), "unsaved change");
     const typed = state().revision;
     await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
-    await waitFor(() => state().revision > typed && !state().loading, "discarded change");
+    await waitFor(() => state().revision > typed && settled(), "discarded change");
     assert.equal(readFileSync(other.fsPath, "utf8"), content);
     checks.push("Closing jetanvil.yaml reloads the project only when changes were discarded");
 

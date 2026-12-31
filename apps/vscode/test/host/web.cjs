@@ -10,6 +10,8 @@ const loopback = "127.0.0.1";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function get(port, path = "/") {
+  // An error of the socket names no line of this file. This one knows who asked.
+  const asked = Error("No answer from " + port + path);
   return new Promise((resolve, reject) => {
     const request = http.get({ host: loopback, port, path, agent: false, timeout: 8000 }, (response) => {
       let text = "";
@@ -19,7 +21,10 @@ function get(port, path = "/") {
       response.on("end", () => resolve({ status: response.statusCode, text }));
     });
     request.on("timeout", () => request.destroy(Error("No page response")));
-    request.on("error", reject);
+    request.on("error", (error) => {
+      asked.message += " · " + error.message;
+      reject(asked);
+    });
   });
 }
 
