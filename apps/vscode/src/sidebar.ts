@@ -98,7 +98,7 @@ export function checkStep(
   check: CheckState | undefined,
   host: string,
 ): [status: string, next: Action, detail: string] | undefined {
-  if (!check?.suggested) return;
+  if (!check?.suggested && !check?.recheck) return;
   const { view } = check;
   if (!view || check.error)
     return [
@@ -117,6 +117,17 @@ export function checkStep(
     ];
   if (!view.saved)
     return ["Save packages", "openCheck", "Everything is clear. Save the result to jetanvil.yaml."];
+  if (check.recheck)
+    return ["Check again", "checkDevice", "The connection is new. Packages on the device are used again."];
+}
+
+/** The combined setup is the next step until the deployed release is current or has its packages. Other
+ * ways to deploy ask for the packages separately and download them once more. */
+export function setupPending({ check, delivery }: FoundationView, row?: ExplorerRow) {
+  // The row forgets its release while changed files wait. The comparison still knows it.
+  const deployed = delivery?.plan?.previous ?? row?.releaseId;
+  const done = deployed && (delivery?.plan?.current || row?.dependencies?.status === "ready");
+  return !!check?.setup && !check.setupBlocked && !done;
 }
 
 // Presentation only. ProjectDelivery and ProjectSessions still authorize every operation.
@@ -186,7 +197,12 @@ export function projectState(state: ViewState, foundation: FoundationView, row?:
   // Reads in the background after a save. A start waits for it, so no button is needed meanwhile.
   if (delivery.checking) return result("Checking files", undefined, "Comparing your files with the device.");
   // The check comes first for a new project. It needs no comparison, which a large project starts by hand.
-  const first = !plan?.previous && checkStep(foundation.check, state.ssh?.host ?? "the device");
+  const { check } = foundation;
+  const first =
+    (!plan?.previous && checkStep(check, state.ssh?.host ?? "the device")) ||
+    (setupPending(foundation, row) &&
+      !openItems(check).length &&
+      (["Set up", "openCheck", "Install the packages, deploy and start with one confirmation."] as const));
   if (!plan || delivery.error)
     return first && !delivery.error ? result(...first) : result("Preview", "projectPreview", delivery.error);
   const detail = [

@@ -11,7 +11,7 @@
 - [Python Registry](../python/registry) 整理软件包、版本和文件证据，生成可离线核验的[快照](../data/snapshots/registry-v2-jetpack-6.2.1.json)。
 - [Discovery](../packages/discovery/src/index.ts) 在工作区宿主机静态收集工程证据，生成配置草案和文件清单。[fit.ts](../packages/discovery/src/fit.ts) 对照电脑和设备，给出适配检查的结果，[python-packages.ts](../packages/core/src/python-packages.ts) 按设备的 Python 和架构求解包版本。
 - [Core](../packages/core/src/index.ts) 展开环境配置，将所需能力（Capability）匹配到具体实现（Provider），求解依赖并预览任务。
-- [Controller](../packages/controller/src/index.ts) 管理文件传输和任务调度，为每个[交互终端](../packages/controller/src/process.ts)和[原生调试会话](../packages/controller/src/debug.ts)建立独立 SSH 连接。
+- [Controller](../packages/controller/src/index.ts) 管理文件传输和任务调度，为每个[交互终端](../packages/controller/src/process.ts)和[原生调试会话](../packages/controller/src/debug.ts)建立独立 SSH 连接。[python-setup.ts](../packages/controller/src/python-setup.ts) 按 PyPI 的索引为一次确认选出要装的文件，扩展里的 [setup-run.ts](../apps/vscode/src/setup-run.ts) 记下进行到哪一步，中断后据此补完或清掉。
 - [Runner](../python/runner/runner.py) 在目标端按需启动，探测设备、校验发布文件、启动伪终端或调试适配器并回收会话子进程。确认安装服务时，它会为 systemd 用户管理器保存独立启动器和固定版本信息。
 
 ## 从源码打包
@@ -21,7 +21,7 @@
 ```sh
 npm ci
 npm run vsix
-code --install-extension ./dist/jetanvil-0.2.51.vsix
+code --install-extension ./dist/jetanvil-0.2.52.vsix
 ```
 
 安装包和它的 SHA-256 文件在 `dist/`，这个目录不进 Git。
@@ -194,7 +194,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 | `npm run vscode:ros2` | [ROS 2 Humble 验收](vscode/ros2.md#工作站验收)，验证多包排序、colcon、两个工程的部署、并发消息编解码、终端路径与接口变更保护 |
 | `npm run vscode:builds` | 在 Ubuntu 构建 wheel、原生 ELF 和自定义 ZIP，验证分工程部署、摘要、切换环境、重复预览与过期构建拦截 |
 | `npm run vscode:remote-files` | 验证侧栏文件与端口入口、两个工程的远程浏览、分块传输、同名保护、OpenSSH 回环转发、端口占用、通道拒绝与断线清理 |
-| `npm run vscode:check` | 用模拟的 Jetson 和内存中的包索引走完适配检查。检查生成并保存 `requirements.txt`、SDK 从缺失到装好、写入 `jetanvil.yaml`、清单变化后的提示和取消，这些步骤都不写设备。最后部署再卸载，确认会重新推荐检查 |
+| `npm run vscode:check` | 用模拟的 Jetson 和内存中的包索引走完适配检查。检查生成并保存 `requirements.txt`、SDK 从缺失到装好、写入 `jetanvil.yaml`、清单变化后的提示和取消，这些步骤都不写设备。随后部署再卸载，确认会重新推荐检查。最后用两个测试包走完一次确认：取消、下载时断线、换预设、安装启动、沿用环境，以及中途出现后台服务 |
 | `npm run vscode:run` | 反复修改、部署和重启同一个工程。检查自动比较不写设备、一次确认完成更新、新文件核对后才停旧程序、参数预设、启动失败后退回、取消上传和一次 SSH 登录 |
 | `npm run vscode:web` | 两个工程各自提供页面，验证编辑器入口启动、监听进程归属、单独关闭与恢复转发、切换 Profile、Run Deployed Release 和断线清理 |
 | `npm run vscode:diagnostics` | 用两个临时 systemd 用户服务验证 HTTP 200 业务异常、告警确认、后台轮询、断线时心跳超时、独立重启和重连后的诊断时间线 |

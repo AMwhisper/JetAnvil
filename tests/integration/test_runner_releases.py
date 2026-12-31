@@ -1,6 +1,7 @@
 """Exercise the SSH release history and rollback protocol with disposable projects and wheelhouses."""
 
 import json
+import os
 from hashlib import sha256
 from pathlib import Path
 
@@ -292,3 +293,45 @@ show()
         call(VERIFY, request, -32022)
         call(ROLLBACK, request, -32022)
         assert call(HISTORY, TARGET)["current"] == third
+
+
+def test_begin_identifies_release_even_if_sync_fails_after_switch(tmp_path, monkeypatch):
+    from test_runner import runner
+
+    wheel(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(runner, "environment_guard", lambda install: lambda: None)
+    with session(tmp_path) as call:
+        binding = locked({**SPEC, "lock": call(RESOLVE, REQUEST)["lock"]})
+        # A candidate binding may be reviewed before creating its environment.
+        initial = {**plan(DATA), "binding": binding}
+        assert call(STATUS, initial)["previous"] is None
+        call(COMMIT, upload(call, initial, DATA, [0]), -32022)
+        assert call(HISTORY, TARGET)["current"] is None
+        call(INSTALL, {**REQUEST, **binding["pythonEnvironment"]})
+        first = publish(call, binding=binding)
+
+    # The second deployment uses the same lock, with only an empty file added.
+    request = {**plan({**DATA, "empty": b""}), "binding": binding}
+    transfer = runner.ProjectTransfer(request)
+    sync = os.fsync
+
+    def fail_after_switch(fd):
+        if fd == transfer.root:
+            raise OSError("lost confirmation after pointer switch")
+        sync(fd)
+
+    try:
+        pending = transfer.plan(True)
+        expected = pending["releaseId"]
+        assert pending["previous"] == first and expected != first
+        monkeypatch.setattr(runner.os, "fsync", fail_after_switch)
+        with pytest.raises(OSError, match="lost confirmation"):
+            transfer.commit()
+    finally:
+        transfer.close()
+    with session(tmp_path) as call:
+        verified = call(VERIFY, selection(expected, expected))
+        assert verified == {**request, "current": expected, "releaseId": expected}
+        call(VERIFY, selection(first, first), -32015)
+        assert call(BEGIN, request) == call(STATUS, request)

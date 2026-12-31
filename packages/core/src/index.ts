@@ -97,10 +97,12 @@ export {
 export {
   cudaRelease,
   planPackages,
+  resolvePythonWheels,
   type PackagePlan,
   type PlanReason,
   type PlannedPackage,
   type PythonFile,
   type PythonIndex,
+  type ResolvedWheel,
   type WantedPackage,
 } from "./python-packages.ts";

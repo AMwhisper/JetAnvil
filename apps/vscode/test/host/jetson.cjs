@@ -1,6 +1,8 @@
 // The adaptation check in the installed VSIX, with a simulated Jetson and a package index in memory.
 const assert = require("node:assert/strict");
-const { existsSync, readFileSync, readdirSync, writeFileSync } = require("node:fs");
+const { execFileSync } = require("node:child_process");
+const { createHash } = require("node:crypto");
+const { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } = require("node:fs");
 const { dirname, join } = require("node:path");
 const vscode = require("vscode");
 
@@ -9,6 +11,8 @@ const published = {
   numpy: { "1.26.4": [], "2.6.0": [] },
   torch: { "2.7.1": ["numpy"], "2.16.0": ["numpy", 'cuda-toolkit==13.2.2; platform_system == "Linux"'] },
   "cuda-toolkit": { "13.2.2": [] },
+  "ja-fixture": { "1.0": ["ja-leaf==1.0"] },
+  "ja-leaf": { "1.0": [] },
 };
 function packageIndex() {
   const original = globalThis.fetch;
@@ -29,8 +33,8 @@ function packageIndex() {
       const versions = published[name];
       if (!versions) return new Response("", { status: 404 });
       const list = Object.keys(versions).map((version) => {
-        const filename =
-          name.replaceAll("-", "_") + "-" + version + "-cp312-cp312-manylinux_2_28_aarch64.whl";
+        const tags = name.startsWith("ja-") ? "py3-none-any" : "cp312-cp312-manylinux_2_28_aarch64";
+        const filename = name.replaceAll("-", "_") + "-" + version + "-" + tags + ".whl";
         return { filename, url: files + name + "/" + filename, size: 1_000_000 };
       });
       return new Response(JSON.stringify({ files: list }));
@@ -268,7 +272,213 @@ module.exports = async function jetson({ api, command, checks, waitFor, expected
       readdirSync(root).sort(),
       [".venv", "extra.py", "jetanvil.yaml", "main.py", "requirements.txt", "setup.py"].sort(),
     );
+    await setupAndRun({
+      api,
+      command,
+      checks,
+      waitFor,
+      workspace,
+      home,
+      wire,
+      state,
+      check,
+      pause,
+      next,
+      accept,
+    });
   } finally {
     index.restore();
   }
 };
+
+/** The first member checked simulated Jetson metadata. This one runs the real local Python over SSH. */
+async function setupAndRun({
+  api,
+  command,
+  checks,
+  waitFor,
+  workspace,
+  home,
+  wire,
+  state,
+  check,
+  pause,
+  next,
+  accept,
+}) {
+  const scenario = (name) => writeFileSync(join(dirname(home), "jetson-scenario"), name);
+  const member = join(workspace, "second");
+  const entry = join(member, "ja-probe/check.py");
+  const lock = join(member, "jetanvil.lock");
+  const manifest = readFileSync(join(member, "jetanvil.yaml"), "utf8");
+  const published = join(home, "custom projects/second/current");
+  const marker = join(home, "probe-second.json");
+  const log = () =>
+    readFileSync(join(dirname(home), "setup-wire"), "utf8")
+      .trim()
+      .split("\n");
+  const app = () => state().foundation.process.app;
+  const ready = () => !state().loading && !state().discovery.busy && !state().foundation.delivery.checking;
+  const request = (action) =>
+    command("deviceExplorer", { type: "check", action, revision: state().revision });
+  const review = async (action, choice) => {
+    let ended = false;
+    const pending = request(action).finally(() => {
+      ended = true;
+    });
+    await waitFor(() => api.isReviewOpen() || ended, action + " review");
+    assert(
+      api.isReviewOpen(),
+      "No " +
+        action +
+        " review · " +
+        JSON.stringify({
+          check: check(),
+          status: state().discovery,
+          delivery: state().foundation.delivery.error,
+        }),
+    );
+    await pause(400);
+    if (choice === "cancel" || choice === "arguments") {
+      await next("quickOpenSelectNext");
+      if (choice === "cancel") await next("quickOpenSelectNext");
+      else {
+        await accept();
+        await pause(400);
+        // Choose the video preset instead of editing jetanvil.yaml or launching the camera default.
+        await next("quickOpenSelectNext");
+        await next("quickOpenSelectNext");
+        await accept();
+        await pause(400);
+      }
+    }
+    if (choice === "service") scenario("service");
+    try {
+      await accept();
+      await pending;
+    } finally {
+      if (choice === "service") scenario("local");
+    }
+    await waitFor(ready, "operation complete");
+  };
+  const started = async () => {
+    assert.equal(app()?.status, "running", JSON.stringify(state().foundation.process));
+    const { pid, releaseId } = app();
+    const record = await waitFor(() => {
+      if (!existsSync(marker)) return;
+      const data = JSON.parse(readFileSync(marker, "utf8"));
+      return data.pid === pid && data.phase === "ready" && data;
+    }, "isolated Python probe");
+    assert.equal(record.version, "1.0");
+    assert.equal(record.source, createHash("sha256").update(readFileSync(entry)).digest("hex"));
+    assert.equal(readFileSync(join(published, "ja-probe/check.py"), "utf8"), readFileSync(entry, "utf8"));
+    assert.match(releaseId, /^[a-f0-9]{64}$/);
+    assert.equal(check()?.recovery, undefined);
+    return { ...record, releaseId };
+  };
+
+  await command("sshDisconnect");
+  scenario("local");
+  await command("selectMember", "second");
+  await command("sshReconnect");
+  assert(state().ssh.connected, state().ssh.error);
+  await waitFor(() => state().foundation.alias === "second" && ready(), "second project");
+  await review("run");
+  assert(check().setup && check().view.saved, JSON.stringify(check()));
+  const before = wire();
+  await review("setup", "cancel");
+  assert.deepEqual(log(), ["preview 0"]);
+  assert(!existsSync(lock) && !existsSync(published) && !existsSync(marker));
+  assert(!existsSync(join(home, ".jetanvil/environments")));
+  assert.equal(wire(), before);
+  checks.push("Set Up and Run · cancel after wheel preview leaves no lock, environment, upload or process");
+
+  // Lose the connection while the second package is on its way. VS Code stays open and cleans up by itself.
+  const hold = join(dirname(home), "setup-hold");
+  writeFileSync(hold, "");
+  const interrupted = review("setup");
+  await waitFor(() => log().filter((line) => line === "fetch 2").length === 2, "second package");
+  for (const line of execFileSync("/usr/bin/ps", ["-o", "pid=,comm=", "--ppid", String(process.pid)], {
+    encoding: "utf8",
+  }).split("\n")) {
+    const [pid, name] = line.trim().split(/\s+/);
+    if (name === "ssh") process.kill(Number(pid), "SIGKILL");
+  }
+  await interrupted;
+  await waitFor(() => !state().ssh.connected, "lost connection");
+  rmSync(hold);
+  assert.equal(check().recovery, undefined);
+  assert(!existsSync(lock) && !existsSync(published));
+  await command("sshReconnect");
+  await waitFor(() => state().ssh.connected && ready(), "connection after the loss");
+  assert(check().recheck && !check().setup, JSON.stringify(check()));
+  await request("run");
+  await waitFor(ready, "check on the new connection");
+  assert(check().setup && !check().recheck, JSON.stringify(check()));
+  checks.push("Set Up and Run · a connection lost while packages download leaves nothing to clean up");
+
+  const lost = log().length;
+  await review("setup", "arguments");
+  const first = await started();
+  assert.deepEqual(first.args, ["second", "--video", "night run.mp4"]);
+  const bytes = readFileSync(lock, "utf8");
+  const pins = JSON.parse(bytes).python["orin-nano-dev"];
+  assert.equal(pins.source, "wheelhouse");
+  assert.equal(pins.mode, "isolated");
+  assert.deepEqual(
+    pins.lock.packages.map((p) => p.name),
+    ["ja-fixture", "ja-leaf"],
+  );
+  assert(pins.lock.packages.every((p) => /^[a-f0-9]{64}$/.test(p.sha256)));
+  assert.deepEqual(log().slice(lost), ["preview 0", "fetch 2", "fetch 2", "install 2"]);
+  const reused = readFileSync(join(dirname(home), "setup-reused"), "utf8")
+    .trim()
+    .split("\n");
+  assert.deepEqual(reused, ["false", "true", "false"], "The first package must not be read again");
+  assert(wire() > before);
+  checks.push(
+    "Set Up and Run · choose a video preset, install two verified wheels, publish, save the lock and run",
+  );
+
+  const uploaded = wire();
+  writeFileSync(entry, readFileSync(entry, "utf8") + "\n# updated source\n");
+  await command("projectPreview");
+  assert.equal(state().foundation.delivery.plan?.current, false);
+  await review("setup", "service");
+  assert(
+    existsSync(join(dirname(home), "jetson-service")),
+    "The service must be checked again after approval",
+  );
+  assert.equal(app().pid, first.pid);
+  assert(process.kill(first.pid, 0));
+  assert.equal(wire(), uploaded);
+  assert.equal(readFileSync(lock, "utf8"), bytes);
+  assert.equal(log().length, lost + 4);
+  checks.push(
+    "A service appearing after review blocks setup and keeps the previous foreground process alive",
+  );
+
+  await review("setup");
+  const second = await started();
+  assert.notEqual(first.pid, second.pid);
+  assert.notEqual(first.releaseId, second.releaseId);
+  assert.equal(first.prefix, second.prefix);
+  assert.notEqual(first.source, second.source);
+  assert.equal(readFileSync(lock, "utf8"), bytes);
+  assert(wire() > uploaded);
+  const updated = wire();
+  await review("setup");
+  const again = await started();
+  assert.notEqual(again.pid, second.pid);
+  assert.equal(again.releaseId, second.releaseId);
+  assert.equal(again.prefix, second.prefix);
+  assert.deepEqual(again.args, first.args);
+  assert.deepEqual(log().slice(lost + 4), ["install 0", "install 0"]);
+  assert.equal(wire(), updated);
+  assert.equal(readFileSync(lock, "utf8"), bytes);
+  assert.equal(readFileSync(join(member, "jetanvil.yaml"), "utf8"), manifest);
+  assert(!existsSync(join(workspace, "first/jetanvil.lock")));
+  await command("processStop");
+  await command("sshDisconnect");
+  checks.push("Source update and unchanged restart · same lock, verified environment, no repeated transfers");
+}

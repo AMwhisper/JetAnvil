@@ -85,6 +85,16 @@ it("hides values that look like secrets wherever arguments are only shown", () =
   expect(displayArguments(["--source", "a b.mp4"])).toBe("--source 'a b.mp4'");
   expect(displayArguments(["--token", "abc", "--conf", "0.5"])).toBe("--token ••• --conf 0.5");
   expect(displayArguments(["--password=hunter2", "DB_PASS=x"])).toBe("--password=••• DB_PASS=•••");
+  expect(displayArguments(["--video", "a b.mp4", "--token=abc", ""])).toBe(
+    "--video 'a b.mp4' --token=••• ''",
+  );
+  expect(displayArguments(["--token", "my-secret-token", "--video", "a b.mp4"])).toBe(
+    "--token ••• --video 'a b.mp4'",
+  );
+  expect(displayArguments(["--token", "secret=abc", "--password", "pass"])).toBe(
+    "--token ••• --password •••",
+  );
+  expect(displayArguments(["--token", "--password", "abc"])).toBe("--token ••• •••");
   expect(displayArguments([])).toBe("");
 });
 

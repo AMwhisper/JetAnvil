@@ -2,7 +2,7 @@
 
 [简体中文](progress.md) · [Back to README](../README.md) · [User guide](guide.en.md) · [Development](development.en.md)
 
-Updated 2026-12-31. The current version is **0.2.51**. **9 of 12** main roadmap milestones have shipped.
+Updated 2026-12-31. The current version is **0.2.52**. **9 of 12** main roadmap milestones have shipped.
 
 | Status | Scope |
 | --- | --- |
@@ -13,7 +13,7 @@ Updated 2026-12-31. The current version is **0.2.51**. **9 of 12** main roadmap 
 
 ## Roadmap
 
-From VS Code you can already deploy, run and debug Python and C++ projects on one Jetson. After an edit, one confirmation updates and restarts the program. You can open its Web pages and roll back at any time. The next steps are ordered by how much they help daily work. The order may change with feedback.
+From VS Code you can already deploy, run and debug Python and C++ projects on one Jetson. One confirmation installs the packages of a Python project on a new device and starts it. After an edit, one confirmation updates and restarts the program. You can open its Web pages and roll back at any time. The next steps are ordered by how much they help daily work. The order may change with feedback.
 
 | Order | Step | Result |
 | --- | --- | --- |
@@ -27,6 +27,15 @@ An open trial (Alpha) follows the first step.
 
 ## Recent versions
 
+**0.2.52 · Install, deploy and start with one confirmation**
+
+- Once the result of the Jetson check is saved, **Set Up and Run…** asks once. Then it installs the Python packages on the device, deploys the project and starts it. The confirmation shows the packages, the download size and whether the space is enough. You can also change the arguments there.
+- The exact version of every package is known before you confirm, so you see what gets installed. The device no longer downloads everything once just to find out.
+- The device downloads and checks the packages one by one. After a lost connection or a cancel, the next try keeps what is already there. Then the device imports the packages that your code uses. If an installation or an import fails, nothing is deployed and the old program keeps running.
+- A connection that breaks halfway never leaves half a deployment behind. Reconnect and go on. If VS Code closed unexpectedly, or the deployment was being submitted, the check page asks you to verify and finish it, or to clear it and start again. The steps are in the [user guide](guide.en.md#set-up-and-run-with-one-confirmation).
+- Before the first deployment, the status bar and the side bar suggest this step too. After a reconnect they suggest another check first, so that nothing is downloaded twice.
+- When the dependencies did not change, using the button again only checks the environment.
+
 **0.2.51 · A program can write files and still start again and roll back**
 
 - After a program has written logs, recordings, calibration files or a database into its own folder, the same release starts again, rolls back and can be marked stable. Before, it had to be deployed once more, and a background service could not restart at all.
@@ -35,7 +44,7 @@ An open trial (Alpha) follows the first step.
 - Python started from Run, a background service or the project shell no longer leaves `__pycache__` in the release.
 - A log that the old program creates during an upload no longer makes the deployment fail.
 - Fixed: after saving `jetanvil.yaml`, a late file notification could cancel a running check or installation.
-- From this version on, [Releases](https://github.com/AMwhisper/JetAnvil/releases) offers the VSIX, and every push runs all tests.
+- Every push to `main` runs the test suite. The release workflow publishes the VSIX and checksum to [Releases](https://github.com/AMwhisper/JetAnvil/releases) after the checks pass.
 - Background services installed earlier need one update to use the new rules: **Stop service → Update service → Start service**.
 
 **0.2.50 · A more accurate Jetson check, and imports that can start**
@@ -123,8 +132,9 @@ An open trial (Alpha) follows the first step.
 | P2.33 follow-up | Interface Cleanup | One next step everywhere, Web pages below their session, reviews that name the change, leaner workspace pages, shortcuts and a walkthrough | 0.2.45–0.2.47 |
 | P2.33 follow-up | One-Step Run | Automatic file comparison, one confirmation for deploy and start, arguments with presets, an explanation and a way back after a failed start, one shared SSH login | 0.2.48 |
 | P2.33 follow-up | Jetson Check | Read-only comparison of dependencies and compiled files before the first deployment, a comparison of ROS 2 distributions, a draft of the dependency list, a record of SDKs installed by hand | 0.2.49–0.2.50 |
-| P2.33 follow-up | Automated Tests & Releases | Every push runs [all tests](development.en.md#automated-tests-and-releases), including the Runner tests on ARM64 and the window suites with the packaged extension. [Releases](https://github.com/AMwhisper/JetAnvil/releases) offers a VSIX to install directly | from 0.2.51 |
+| P2.33 follow-up | Automated Tests & Releases | Every push to `main` runs [all tests](development.en.md#automated-tests-and-releases), including the Runner tests on ARM64 and the window suites with the packaged extension. The release workflow uploads the VSIX to [Releases](https://github.com/AMwhisper/JetAnvil/releases) | from 0.2.51 |
 | P2.33 follow-up | Runtime Output & Worker Processes | Releases that hold logs and data start again and roll back. Every start method of multiprocessing works | 0.2.51 |
+| P2.33 follow-up | One-Step Setup | After the check, one confirmation installs the Python packages, deploys and starts. An interrupted setup can be picked up again | 0.2.52 |
 | P2.34 | Container Deployment | Docker, Compose and container isolation. Current deployments run natively and support Python virtual environments | Planned |
 | P2.35 | Universal AI Runtime | Extend the YOLOv8 ONNX and TensorRT workflow to other model types and inference backends | Planned |
 | P2.36 | Stability & Release Preparation | Reliability, resource cleanup, setup wizard and release preparation | Planned |
@@ -156,7 +166,8 @@ See [test the packaged extension](development.en.md#test-the-packaged-extension)
 
 | Version | Checked | Not covered |
 | --- | --- | --- |
-| 0.2.51 | Every window suite. After writing each of 22 common kinds of output, 16 start again, while code, links, executables and files without a suffix are refused. A release with logs passed starting again, rollback, stable marks and a service restart. `spawn`, `forkserver` and scripts beside the entry passed with a Python entry and a shell script entry. The two-project suites still pass when every file notification arrives 1.5 seconds late | A real device. `spawn` and `forkserver` under pdb, which plain `python3 -m pdb` does not support either |
+| 0.2.52 | Every window suite. `npm run vscode:check` now also covers the combined setup. A cancel after the review leaves the device, the lock file and the processes unchanged. A connection lost during the second package leaves no pending record, and the first package is used again after the reconnect. With a video preset it installs two packages, deploys, saves the lock and starts. After a source change it reuses the same environment. A background service that appears after the confirmation stops the setup, and the old program keeps running. Four more interruptions were simulated on a workstation: VS Code gone during the installation, a lost connection after the submission, a restart of the device after the release, and another release deployed in between. Each could be finished or cleared. For seven real dependency lists, the chosen packages match the ranking rules of pip. On an Orin Nano Super, video replay copies of Autoaim_2026 and comm_node ran together. All nine installed packages (about 44 MB) matched the lock. After an SSH disconnect and then a forced VS Code exit during downloads, the next attempts reused two and seven verified packages respectively. Neither interruption published files or wrote a lock. Updating one Autoaim script reused the same environment and left the comm_node process and port unchanged. Both projects agreed on an 85-frame digest before and after the update | A power cut, losing SSH during the deployment commit on hardware, multi-GB downloads, a camera or a serial device |
+| 0.2.51 | Every window suite. After writing each of 22 common kinds of output, 16 start again, while code, links, executables and files without a suffix are refused. A release with logs passed starting again, rollback, stable marks and a service restart. `spawn`, `forkserver` and scripts beside the entry passed with a Python entry and a shell script entry. The two-project suites still pass when every file notification arrives 1.5 seconds late. On an Orin Nano Super, each of two video replay projects restarted, updated incrementally and rolled back independently. Each stage produced a fresh matching 85-frame receipt. Slow startup required another Web service check | Hardware tests of background service restarts, camera and serial I/O. `spawn` and `forkserver` under pdb, which plain `python3 -m pdb` does not support either |
 | 0.2.50 | Every window suite. `npm run vscode:check` now also deploys and uninstalls, and the check is suggested again. The quick comparison of installed environments was tested case by case. Changed content with the same size and time of modification, an extra `__pycache__` and a damaged or redirected note all lead to a complete check | The import wizard has unit tests and a manual walkthrough, but no window suite. The device results are in the table above |
 | 0.2.49 | Every window suite. The new `npm run vscode:check` walks through the adaptation check with a simulated Jetson. It also confirms that closing a saved `jetanvil.yaml` no longer reloads the project, which failed before the fix. The resolved versions match those of uv one by one, for 61 and 42 packages | conda and pyenv layouts of other computers. The device results are in the table above |
 | 0.2.48 | Every window suite. The new `npm run vscode:run` checks that one confirmation deploys and starts, and that SSH stays connected after a canceled upload. The README steps ran from connecting to rollback against a real OpenSSH 8.9 server with only two logins in total. The same server was used to check the explanation and the way back after a failed start, edited arguments and saved presets. When only the shared login is killed, the programs started through it end at once and the main connection stays. After every SSH process was killed, the window showed the loss within 0.2 seconds, no program was left behind, and starts worked again after reconnecting. Quotes and backslashes in arguments matched bash on 4,000 random texts. The two-project video replay, two debuggers and all seven shortcuts passed again | The keys were not pressed on Windows or macOS. Device results are in the table above |

@@ -208,3 +208,20 @@ it("takes packages from PyPI after an adaptation check, unless the user chose an
   await offline.usePyPI(first);
   expect(offline.get(first)!.view.source).toBe("wheelhouse");
 });
+
+it("snapshots the selected member, source, and only its mapped setup imports", () => {
+  const { env } = fixture();
+  const project = env.get(first)!;
+  const checks = [
+    { name: "packaging", module: "packaging.version" },
+    { name: "other", module: "foreign_sdk" },
+  ];
+  const before = project.setupInput(checks);
+  expect(before.request.projectId + "/" + before.request.environment).toBe(first);
+  expect(before.imports).toEqual(["packaging.version"]);
+  expect(project.setupInput(undefined).imports).toEqual([]);
+  env.setSource(first, "pypi");
+  expect(before.request.source).toBe("wheelhouse");
+  expect(project.setupInput(checks).request.source).toBe("pypi");
+  expect(env.get(second)!.spec?.source).toBe("wheelhouse");
+});

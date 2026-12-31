@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
   planPackages,
+  resolvePythonWheels,
   targetReleases,
   type PythonFile,
   type PythonIndex,
@@ -243,4 +244,187 @@ test("ignores withdrawn and early releases unless they are asked for", async () 
     ).map(({ source, wheel }) => [source, wheel]),
     [[true, undefined]],
   );
+});
+
+const wheel = (filename: string, overrides: Partial<PythonFile> = {}): PythonFile => ({
+  filename,
+  sha256: "a".repeat(64),
+  url: "https://files.pythonhosted.org/packages/ab/cd/" + filename,
+  ...overrides,
+});
+
+function strictIndex(
+  available: Record<string, PythonFile[]>,
+  dependencies: Record<string, string[]> = {},
+): PythonIndex {
+  return {
+    async files(name) {
+      return available[name];
+    },
+    async requires(file, strict) {
+      assert.equal(strict, true);
+      return dependencies[file.filename] ?? [];
+    },
+  };
+}
+
+test("resolves direct and indirect wheels for the device without relaxing an exact requirement", async () => {
+  const root = wheel("record_view-1.0-py3-none-any.whl", { size: 52 });
+  const indirect = wheel("draw-1.0-" + arm);
+  const index = strictIndex(
+    {
+      "record-view": [root, wheel("record_view-2.0-py3-none-any.whl")],
+      draw: [
+        wheel("draw-1.2-cp312-cp312-manylinux_2_17_x86_64.whl"),
+        wheel("draw-1.1-" + arm, { requiresPython: ">=3.13" }),
+        indirect,
+      ],
+    },
+    {
+      [root.filename]: ["draw>=1; python_version >= '3.12'", "old; python_version < '3.11'"],
+    },
+  );
+  assert.deepEqual(await resolvePythonWheels({ index, target, requirements: ["record-view==1.0"] }), [
+    { name: "draw", version: "1.0", ...indirect },
+    { name: "record-view", version: "1.0", ...root },
+  ]);
+  await assert.rejects(
+    resolvePythonWheels({ index, target, requirements: ["record-view==1.0", "draw<1"] }),
+    /draw/,
+  );
+  await assert.rejects(
+    resolvePythonWheels({ index, target, requirements: ["record-view==1.3"] }),
+    /No compatible wheel/,
+  );
+});
+
+test("a lock pins one compatible file and the exact reachable package set", async () => {
+  const root = wheel("a-1.0-py3-none-any.whl");
+  const portable = wheel("b-1.0-py3-none-any.whl");
+  const specific = wheel("b-1.0-" + arm, { sha256: "c".repeat(64) });
+  const index = strictIndex(
+    { a: [root], b: [portable, specific, wheel("b-2.0-" + arm)] },
+    { [root.filename]: ["b>=1"] },
+  );
+  const a = { name: "a", version: "1.0", sha256: root.sha256! };
+  const b = { name: "b", version: "1.0", sha256: specific.sha256! };
+  const solve = (locked: (typeof a)[]) => resolvePythonWheels({ index, target, requirements: ["a"], locked });
+  assert.deepEqual(await solve([a, b]), [
+    { ...a, ...root },
+    { ...b, ...specific },
+  ]);
+  await assert.rejects(solve([a]), /Missing dependency.*lock/);
+  await assert.rejects(solve([a, b, { ...b, name: "extra" }]), /unrelated/);
+  await assert.rejects(solve([a, { ...b, sha256: "d".repeat(64) }]), /SHA-256/);
+  await assert.rejects(solve([a, a, b]), /Invalid Python dependency lock/);
+});
+
+test("file approval cannot be inherited from another wheel or URL", async () => {
+  const first = wheel("tool-1.0-py3-none-any.whl", { yanked: true });
+  const other = wheel("tool-1.0-" + arm, { sha256: "c".repeat(64) });
+  const resolve = (...files: PythonFile[]) =>
+    resolvePythonWheels({ index: strictIndex({ tool: files }), target, requirements: ["tool==1"] });
+  assert.equal((await resolve(first, other))[0]?.filename, other.filename);
+  await assert.rejects(resolve(first), /yanked/);
+  await assert.rejects(resolve({ ...other, sha256: undefined }), /SHA-256/);
+  await assert.rejects(resolve({ ...other, size: -1 }), /size/);
+  await assert.rejects(resolve(wheel("foreign-1.0-" + arm)), /No compatible wheel/);
+  for (const url of [
+    first.url,
+    "undefined" + other.filename,
+    other.url + "?redirect",
+    other.url.replace("org/", "org.evil/"),
+    other.url.replace("/ab/", "/../"),
+    other.url.replace("https:", "http:"),
+  ])
+    await assert.rejects(resolve({ ...other, url }), /Untrusted/);
+});
+
+test("only an existing pin of the exact bytes can restore a yanked wheel, also for indirect dependencies", async () => {
+  const app = wheel("app-1.0-py3-none-any.whl");
+  const lib = wheel("lib-1.0-py3-none-any.whl", { yanked: true });
+  const alternative = wheel("lib-1.0-" + arm, { sha256: "b".repeat(64) });
+  const index = strictIndex({ app: [app], lib: [alternative, lib] }, { [app.filename]: ["lib>=1"] });
+  const a = { name: "app", version: "1.0", sha256: app.sha256! };
+  const b = { name: "lib", version: "1.0", sha256: lib.sha256! };
+  const resolve = (locked?: (typeof a)[]) =>
+    resolvePythonWheels({ index, target, requirements: ["app"], locked });
+  assert.deepEqual(await resolve(), [
+    { ...a, ...app },
+    { ...b, ...alternative },
+  ]);
+  assert.deepEqual(await resolve([a, b]), [
+    { ...a, ...app },
+    { ...b, ...lib, yanked: true },
+  ]);
+  await assert.rejects(resolve([a, { ...b, sha256: "c".repeat(64) }]), /SHA-256/);
+  await assert.rejects(resolve([a, { ...b, version: "1.1" }]), /No compatible wheel/);
+  await assert.rejects(resolve([a, { ...b, name: "others" }]), /Missing dependency/);
+  await assert.rejects(
+    resolvePythonWheels({ index: strictIndex({ lib: [lib] }), target, requirements: ["lib==1.0"] }),
+    /yanked/,
+  );
+});
+
+test("ranks CPython and ABI before platform, then the best compatible manylinux tag within one release", async () => {
+  const best = async (...tags: string[]) => {
+    const files = tags.map((tag) => wheel("lib-1.0-" + tag + ".whl"));
+    const pick = async () =>
+      (await resolvePythonWheels({ index: strictIndex({ lib: files }), target, requirements: ["lib"] }))[0]!
+        .filename;
+    const answer = await pick();
+    files.reverse();
+    assert.equal(await pick(), answer, "index order must not affect tag preference");
+    return answer;
+  };
+  for (const pair of ["cp312-cp312", "cp37-abi3", "cp39-abi3", "cp312-none"]) {
+    const expected = pair + "-manylinux_2_34_aarch64.manylinux_2_28_aarch64";
+    assert.equal(
+      await best(
+        pair + "-manylinux2014_aarch64.manylinux_2_17_aarch64",
+        pair + "-manylinux_2_28_aarch64",
+        pair + "-manylinux_2_40_aarch64",
+        expected,
+      ),
+      "lib-1.0-" + expected + ".whl",
+    );
+  }
+  assert.equal(
+    await best("py3-none-any", "cp312-abi3-manylinux_2_39_aarch64", "cp312-cp312-linux_aarch64"),
+    "lib-1.0-cp312-cp312-linux_aarch64.whl",
+  );
+  assert.equal(
+    await best("cp37-abi3-manylinux_2_39_aarch64", "cp39-abi3-manylinux2014_aarch64"),
+    "lib-1.0-cp39-abi3-manylinux2014_aarch64.whl",
+  );
+  assert.equal(
+    await best("py3-none-any", "2-py3-none-any", "10-py3-none-any"),
+    "lib-1.0-10-py3-none-any.whl",
+  );
+});
+
+test("rejects unsupported saved requirements and unreadable transitive metadata", async () => {
+  const first = wheel("tool-1.0-py3-none-any.whl");
+  const resolve = (requirement: string, dependencies: string[]) =>
+    resolvePythonWheels({
+      index: strictIndex({ tool: [first] }, { [first.filename]: dependencies }),
+      target,
+      requirements: [requirement],
+    });
+  for (const req of [
+    "tool===1",
+    "tool==1.*",
+    "tool[extra]",
+    "tool @ https://invalid.org/file.whl",
+    "tool; os_name == 'nt'",
+  ])
+    await assert.rejects(resolve(req, []), /saved Python requirement/);
+  for (const dependency of [
+    "??",
+    "other @ https://invalid.org/other.whl",
+    "other; future_name == 'a'",
+    "other; sys_platform ?== 'nt'",
+  ])
+    await assert.rejects(resolve("tool", [dependency]), /metadata|marker/);
+  await assert.rejects(resolve("tool", ["tool>1"]), /tool.*needs tool/);
 });

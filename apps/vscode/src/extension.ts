@@ -69,7 +69,7 @@ import {
   type Selection,
 } from "./foundation.ts";
 import { PreviewClient } from "./client.ts";
-import { inspectProjectRos } from "./ros-workspace.ts";
+import { inspectProjectRos, setupRosProblem } from "./ros-workspace.ts";
 import { RosInstallation } from "./ros-install.ts";
 import { WorkspaceBuilds } from "./project-build.ts";
 import { ProjectDelivery, directoryError, deliveryReview, deliverySummary } from "./project-delivery.ts";
@@ -84,6 +84,10 @@ import { WebApplications } from "./web-apps.ts";
 import { ArgumentHistory, formatArguments, keepArguments, type LaunchArguments } from "./arguments.ts";
 import { askPresetName, editArguments } from "./arguments-editor.ts";
 import { BackgroundCheck } from "./background-check.ts";
+import { checkSetupEntry } from "./process-request.ts";
+import { SetupJournal } from "./setup-journal.ts";
+import { checkSetupService, discardSetup, publishSetup, recoverSetup } from "./setup-run.ts";
+import { setupProgress, setupReview } from "./setup-review.ts";
 import { DeviceCheck } from "./device-check.ts";
 import { editProject } from "./project-edit.ts";
 import { askReview } from "./review-box.ts";
@@ -164,6 +168,7 @@ const launches: Record<string, [kind: LaunchKind, ask?: boolean]> = {
 };
 const envKey = (file: vscode.Uri) => "environment:" + file.toString();
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const checkFirst = "Save the project and run Check on this connection before setup.";
 
 // Keep the default choice inert. Show each digest as a separate, searchable
 // row and require an explicit choice of the named action.
@@ -1118,6 +1123,21 @@ class Workspace {
       // Whoever deployed here before knows what the device needs.
       if (ssh.connected && ssh.host && this.delivery.view.plan?.previous) this.adaptation.settle(ssh.host);
       foundation.check = this.adaptation.state(ssh.host, ssh.connected && this.differs);
+      if (this.delivery.setupRecovery && !state.dirty) {
+        (foundation.check ??= {}).recovery = this.delivery.setupRecovery;
+      } else if (foundation.check && ssh.host && this.remote.client && !state.dirty) {
+        if (foundation.check.view && this.delivery.settings.runtime?.type === "python") {
+          const ready = this.setupReady(this.delivery, ssh.host, this.remote.client);
+          if (typeof ready === "string") {
+            foundation.check.setupBlocked = ready;
+            // Once something is deployed, the usual steps stay first and the check does not stand in the way.
+            const deployed =
+              this.delivery.view.plan?.previous || observed.rows.find((item) => item.active)?.releaseId;
+            if (ready === checkFirst && !deployed && this.adaptation.outdated(ssh.host, this.remote.client))
+              foundation.check.recheck = true;
+          } else foundation.check.setup = true;
+        }
+      }
       const app = foundation.process;
       if (app?.type === "python" && !app.nativeBlocked && this.remote.client)
         app.debugpy = this.debugpy.view(this.remote.client, processRequest(this.delivery, "native"));
@@ -2165,7 +2185,12 @@ class Workspace {
   }
 
   /** Check declared deployment/runtime prerequisites before writes or stopping an existing process. */
-  private async prepareTarget(key: string, phase: "build" | "deploy" | "run", signal: AbortSignal) {
+  private async prepareTarget(
+    key: string,
+    phase: "build" | "deploy" | "run",
+    signal: AbortSignal,
+    readOnly = false,
+  ) {
     const apt = this.environments.apt;
     await this.requireTarget(signal, apt?.affects(key, phase) ? apt : undefined);
     if (!apt?.affects(key, phase)) return;
@@ -2186,6 +2211,7 @@ class Workspace {
     // Do not install unrelated packages when this member's phase is already satisfied.
     const needed = apt.definition.declarations.filter((d) => d.owner === key && d.phase === phase);
     if (needed.every((d) => plan.packages.some((p) => p.name === d.name && p.status === "installed"))) return;
+    if (readOnly) throw Error("Install system packages separately in Compare Projects before setup.");
     if (!(await this.approveApt(apt, plan.digest, signal)))
       throw Error("System package installation canceled. Review System packages in Compare Projects.");
   }
@@ -4353,6 +4379,7 @@ class Workspace {
     launch,
     running,
     waiting,
+    setupGuard,
     apps = [],
   }: {
     delivery: ProjectDelivery;
@@ -4364,6 +4391,7 @@ class Workspace {
     launch?: LaunchArguments;
     running?: ReturnType<ProjectSessions["get"]>;
     waiting?: ProjectPlan;
+    setupGuard?: (signal: AbortSignal) => Promise<void>;
     apps?: ReturnType<WebApplications["onRun"]>;
   }) {
     const state = this.current!;
@@ -4417,7 +4445,7 @@ class Workspace {
           await this.prepareTarget(delivery.key, "run", signal);
         } else {
           if (!python) sources = await delivery.recheck(client, signal);
-          if (!shell) await this.prepareTarget(delivery.key, "run", signal);
+          if (!shell) await this.prepareTarget(delivery.key, "run", signal, !!setupGuard);
           signal.throwIfAborted();
           if (python) {
             await prepared();
@@ -4453,6 +4481,10 @@ class Workspace {
           }
         }
         signal.throwIfAborted();
+        if (setupGuard) {
+          await setupGuard(signal);
+          signal.throwIfAborted();
+        }
         if (running) {
           this.step("Stopping " + old!.version);
           if (running.view.status !== "running") throw Error("The original process is no longer running.");
@@ -4574,6 +4606,382 @@ class Workspace {
     return done?.result;
   }
 
+  private setupJournal(delivery: ProjectDelivery) {
+    const lock = delivery.python?.versions;
+    if (!lock) throw Error("Review this project's Python dependencies first.");
+    return new SetupJournal(this.context.globalStorageUri.fsPath, lock.path);
+  }
+
+  private async pendingSetup(delivery: ProjectDelivery) {
+    if (!delivery.python?.versions || !this.context.globalStorageUri) return;
+    try {
+      const record = await this.setupJournal(delivery).read();
+      delivery.setupRecovery = record
+        ? "Pending setup · " +
+          record.environment +
+          " · " +
+          (record.phase === "preparing" ? "Not submitted" : "Verify the release and lock before continuing")
+        : undefined;
+    } catch (error) {
+      delivery.setupRecovery = message(error);
+    }
+  }
+
+  private setupReady(delivery: ProjectDelivery, host: string, client: SSHConnection) {
+    const python = delivery.python;
+    const runtime = delivery.settings.runtime;
+    if (!client.setupTargetId) return "Reconnect to a device with a compatible Runner.";
+    if (delivery.view.blocked || delivery.setupRecovery)
+      return delivery.view.blocked || delivery.setupRecovery!;
+    if (runtime?.type !== "python" || !runtime.entry) return "Save a Python entry in jetanvil.yaml.";
+    if (runtime.terminal === false || (runtime.restart && runtime.restart !== "never"))
+      return "Use Service for background runs and automatic restarts.";
+    if (runtime.ros2 && !delivery.ros?.view.enabled) return "Check the ROS 2 runtime before setup.";
+    if (delivery.build?.plan?.location === "target") return "Build on the device and deploy separately.";
+    if (delivery.build && delivery.build.view.status !== "built") return "Build this project first.";
+    if (!python?.versions || python.spec?.mode !== "isolated")
+      return "Set Up and Run needs an isolated Python environment with saved dependencies.";
+    if (python.blocked) return python.blocked;
+    if (python.view.status === "changed") return "Review the changed Python environment first.";
+    const fit = this.adaptation.setupFit(host, client);
+    if (!fit) return checkFirst;
+    return setupRosProblem(delivery.ros?.view, fit.ros) ?? fit;
+  }
+
+  /** The page can request a review. The only executable plan is built here from saved project data. */
+  private async setupAndRun(delivery: ProjectDelivery, recover: boolean) {
+    const { client, label: host } = this.remote;
+    const python = delivery.python;
+    const versions = python?.versions;
+    if (!python || !versions || this.starting || this.controller.activeId) return;
+    const selection = this.selection;
+    const journal = this.setupJournal(delivery);
+    const target = delivery.setupTarget;
+    const name = this.targetName;
+    this.starting = true;
+    try {
+      const reply = await this.deviceOperation(
+        "project",
+        async (signal) => {
+          const revision = this.revision;
+          const guard = () => {
+            signal.throwIfAborted();
+            if (
+              !workspace.isTrusted ||
+              this.stopped ||
+              this.revision !== revision ||
+              this.current?.dirty ||
+              this.probe?.sourceChanged ||
+              delivery !== this.delivery ||
+              client !== this.remote.client ||
+              this.environments.get(delivery.key) !== python ||
+              !isDeepStrictEqual(delivery.setupTarget, target) ||
+              workspace.textDocuments.some(
+                (d) =>
+                  d.isDirty &&
+                  d.uri.scheme === "file" &&
+                  (d.uri.fsPath.startsWith(delivery.root + "/") || d.uri.fsPath === selection?.path),
+              )
+            )
+              throw Error("The project or SSH connection changed. Save your work and review setup again.");
+          };
+          const local = { target, journal, signal, guard };
+          guard();
+          await this.checkMember(delivery, selection);
+          await delivery.checkSaved();
+          const pending = await journal.read();
+          if (recover) {
+            if (!pending) return;
+            const before = pending.phase === "preparing";
+            const option = before ? "Clear Pending Setup" : "Verify and Finish";
+            const discard = "Discard Record…";
+            const sameTarget =
+              pending.target === client?.setupTargetId && pending.directory === target.directory;
+            const details = [
+              pending.directory,
+              "Previous release " + (pending.previous?.slice(0, 12) ?? "none"),
+              "Expected release " + (pending.releaseId?.slice(0, 12) ?? "not assigned"),
+              "Python lock " + pending.lock.binding.lockDigest.slice(0, 12),
+            ];
+            const choice = await window.showWarningMessage(
+              "JetAnvil · Review Pending Setup · " +
+                name +
+                " · " +
+                pending.environment +
+                (client && host ? " on " + host : " · Offline"),
+              {
+                modal: true,
+                detail: [
+                  ...details,
+                  before
+                    ? "No commit was sent. Clearing this record prevents another window from completing this setup."
+                    : sameTarget
+                      ? "Verify the current release and Python binding before finishing the original lock update. If they differ, review deployment history."
+                      : "The SSH destination or deployment folder differs. Reconnect to the original target to finish setup.",
+                  "This does not start a program, install packages or switch releases.",
+                ].join("\n"),
+              },
+              ...(before ? [option] : sameTarget ? [option, discard] : [discard]),
+            );
+            if (!choice) return;
+            if (choice === discard) {
+              const confirmed = await window.showWarningMessage(
+                "JetAnvil · Discard the local setup record for " + name + " · " + pending.environment + "?",
+                {
+                  modal: true,
+                  detail: [
+                    ...details,
+                    "The device may already be running a different release. Wait for other windows to finish, then compare deployment history with jetanvil.lock.",
+                    "Only the local recovery record will be removed. The device and lock file will not change.",
+                  ].join("\n"),
+                },
+                "Discard Record",
+              );
+              if (confirmed !== "Discard Record") return;
+            } else if (choice !== option) return;
+            await this.checkMember(delivery, selection);
+            await delivery.checkSaved();
+            if (!before && choice !== discard && !sameTarget) return;
+            const result =
+              choice === discard || before || !client
+                ? await discardSetup(local, pending)
+                : await recoverSetup({ ...local, versions, client }, pending);
+            if (result === "recovered") python.bindLock();
+            delivery.clear();
+            this.explorer.invalidate(delivery.key);
+            void window.showInformationMessage(
+              result === "recovered"
+                ? "JetAnvil · Release verified and lock reconciled. Run when ready."
+                : before
+                  ? "JetAnvil · Cleared the unsubmitted setup. The lock is unchanged."
+                  : "JetAnvil · Discarded the local setup record. Compare the release and lock before running.",
+            );
+            return;
+          }
+          if (pending) throw Error("Review Pending Setup in Check before continuing.");
+          if (!host || !client?.setupTargetId) throw Error("Reconnect and run Check before setup.");
+          const scope = { ...local, client, versions };
+          const inspected = this.adaptation.state(host, false)?.view;
+          if (!inspected?.saved || inspected.items.some((item) => !item.done && !item.id.startsWith("sdk:")))
+            throw Error("Save the project and finish the open checks before setup.");
+          const runtime = delivery.settings.runtime;
+          const fit = this.setupReady(delivery, host, client);
+          if (typeof fit === "string") throw Error(fit);
+          if (!runtime?.entry) throw Error("Save the Python project and run Check again.");
+          const ros2 = delivery.ros?.runtime();
+          const checkRos = async (signal: AbortSignal) => {
+            if (!ros2) return;
+            const { ros } = await client.inspectRuntime({ imports: [], packages: [] }, signal);
+            if (!Object.hasOwn(ros, ros2.distribution) || !isDeepStrictEqual(ros2, delivery.ros?.runtime()))
+              throw Error("Verify the system ROS 2 " + ros2.distribution + " runtime before setup.");
+          };
+          const input = python.setupInput(fit.importChecks);
+          const session = this.sessions.get(delivery.key, "app");
+          if (session && ["lost", "starting", "stopping"].includes(session.view.status))
+            throw Error("Review the existing session before starting setup.");
+          const running = session?.view.status === "running" ? session : undefined;
+          const previous = running && {
+            id: running.view.sessionId,
+            pid: running.view.pid,
+            release: running.view.releaseId,
+          };
+          let launch = keepArguments(runtime, running || session?.view.failed ? session?.launch : undefined);
+          const apps = this.web.onRun(delivery.key);
+          const sameSession = () => {
+            if (
+              this.sessions.get(delivery.key, "app") !== session ||
+              (running &&
+                (running.view.status !== "running" ||
+                  previous?.id !== running.view.sessionId ||
+                  previous?.pid !== running.view.pid ||
+                  previous?.release !== running.view.releaseId)) ||
+              !isDeepStrictEqual(apps, this.web.onRun(delivery.key))
+            )
+              throw Error("The current session or Web applications changed. Review setup again.");
+          };
+          const beforeWrite = () => {
+            guard();
+            sameSession();
+            if (
+              fit !== this.setupReady(delivery, host, client) ||
+              !isDeepStrictEqual(input, python.setupInput(fit.importChecks))
+            )
+              throw Error("Dependencies or their source changed. Run Check again.");
+          };
+          const check = async () => {
+            beforeWrite();
+            await this.checkMember(delivery, selection);
+            await this.validateEnvironment(python, signal);
+            await checkRos(signal);
+            await this.prepareTarget(delivery.key, "deploy", signal, true);
+            await this.prepareTarget(delivery.key, "run", signal, true);
+            await checkSetupService(client, target, signal);
+            beforeWrite();
+          };
+          this.step("Checking target and Python requirements");
+          await check();
+          const setup = await client.previewPythonSetup(input.request, input.imports, signal);
+          if (setup.target.python !== fit.device.python || setup.target.machine !== fit.device.machine)
+            throw Error("The device Python platform changed. Run Check again.");
+          const lock = versions.setupLock(setup.request);
+          this.step("Comparing local and deployed files");
+          const files = await delivery.setupFiles(
+            client,
+            lock.binding,
+            signal,
+            (event) => {
+              if (event.phase === "upload") this.step("Uploading " + event.path);
+            },
+            this.architecture,
+          );
+          const { plan } = files;
+          this.confirming = true;
+          try {
+            for (;;) {
+              beforeWrite();
+              checkSetupEntry(delivery, plan, launch.args);
+              const choice = await askReview(
+                setupReview({
+                  name,
+                  host,
+                  plan,
+                  setup,
+                  fit,
+                  entry: runtime.entry,
+                  launch,
+                  env: runtime.env,
+                  cwd: runtime.cwd,
+                  pages: apps,
+                  ros2,
+                  running: running?.view,
+                  originalLock: versions.current?.digest,
+                }),
+              );
+              if (choice === "start") break;
+              if (choice !== "arguments") return;
+              // Saving a preset edits the manifest. This approval only covers this run.
+              const answer = await editArguments({
+                launch,
+                host,
+                runtime,
+                running: running?.launch?.args,
+                recent: this.usedArguments.list(delivery.key),
+                title: "Arguments for this run",
+                verb: "Use",
+                allowSave: false,
+                prompt: "Enter returns to setup. Escape keeps the earlier arguments.",
+              });
+              if (answer && "launch" in answer) launch = answer.launch;
+            }
+          } finally {
+            this.confirming = false;
+          }
+          await check();
+          await files.check();
+          beforeWrite();
+          let environmentReady = false;
+          const result = await publishSetup(
+            { ...scope, guard: beforeWrite },
+            {
+              lock,
+              plan,
+              sync: files.sync,
+              prepare: async () => {
+                const installed = await client.installPythonSetup(
+                  setup,
+                  (event) => {
+                    const text = setupProgress(event, setup);
+                    this.step(text);
+                    this.output.appendLine("JetAnvil · " + name + " · " + text);
+                  },
+                  signal,
+                );
+                if (installed.status !== "ready")
+                  throw Error("The isolated Python environment is not ready.");
+                environmentReady = true;
+                await check();
+                this.step("Verifying and deploying project files");
+              },
+            },
+          ).catch((error: unknown) => {
+            if (!environmentReady) throw error;
+            throw Error(
+              message(error) + " The Python environment was prepared. Setup will check it for reuse.",
+            );
+          });
+          python.bindLock();
+          this.debugpy.clear();
+          delivery.clear();
+          if (!plan.current) delivery.clearDetails();
+          this.explorer.record(result, !plan.current ? true : plan.linkPending ? "link" : false);
+          if (this.current?.foundation) this.current.foundation.lock = delivery.lockStatus();
+          guard();
+          await this.moveFiles(delivery, client, host, { write: false, linkOnly: false }, selection, signal);
+          if (
+            !delivery.release ||
+            delivery.release.previous !== result.previous ||
+            !isDeepStrictEqual(delivery.release.binding, lock.binding)
+          )
+            throw Error(
+              "The saved project no longer matches the published release. Review deployment history.",
+            );
+          guard();
+          sameSession();
+          return { launch, running, apps, sameSession, checkRos, id: result.previous };
+        },
+        false,
+      );
+      const next = reply?.result;
+      if (next?.id && host && client && delivery === this.delivery && client === this.remote.client) {
+        const verify = async (signal: AbortSignal) => {
+          next.sameSession();
+          await next.checkRos(signal);
+          await checkSetupService(client, target, signal);
+          next.sameSession();
+          if (
+            delivery !== this.delivery ||
+            client !== this.remote.client ||
+            this.current?.dirty ||
+            delivery.release?.previous !== next.id ||
+            this.probe?.sourceChanged ||
+            !(await versions.unchanged())
+          )
+            throw Error("Review the published release before starting.");
+          next.sameSession();
+        };
+        const launched = await this.launchSession({
+          delivery,
+          client,
+          host,
+          mode: "run",
+          launch: next.launch,
+          running: next.running,
+          apps: next.apps,
+          setupGuard: verify,
+        });
+        if (!launched && !this.stopped && this.delivery === delivery && this.remote.client === client)
+          void window
+            .showWarningMessage(
+              "JetAnvil · The release was deployed but startup was not confirmed. Review history to restore a previous release.",
+              "Review History",
+            )
+            .then((answer) => {
+              if (answer && !this.stopped && delivery === this.delivery)
+                void this.inspectMember(delivery.key, "history");
+            });
+      }
+    } finally {
+      this.starting = false;
+      if (!this.stopped && this.delivery === delivery) {
+        await this.pendingSetup(delivery);
+        if (delivery.setupRecovery)
+          this.output.appendLine("JetAnvil · " + delivery.setupRecovery + ". Review Pending Setup in Check.");
+        this.planCheck();
+        this.redraw();
+      }
+    }
+  }
+
   private async checkAction(intent: CheckMessage) {
     const { action } = intent;
     if (action === "run" || action === "python") return this.checkDevice(action === "python");
@@ -4584,7 +4992,6 @@ class Workspace {
       !workspace.isTrusted ||
       !state?.foundation ||
       !delivery ||
-      !host ||
       this.stopped ||
       this.probe ||
       this.confirming ||
@@ -4592,6 +4999,9 @@ class Workspace {
       state.revision !== this.revision
     )
       return;
+    if (action === "recoverSetup") return this.setupAndRun(delivery, true);
+    if (!host) return;
+    if (action === "setup") return this.setupAndRun(delivery, false);
     if (action === "terminal") return this.remote.connected ? this.remote.openTerminal() : undefined;
     if (action === "environment") return this.inspectMember(delivery.key, "environment");
     this.confirming = true;
@@ -5687,6 +6097,8 @@ class Workspace {
           await this.environments.loadLocks(this.context.workspaceState);
           if (revision !== this.revision) return;
           this.delivery.python = this.environments.get(this.delivery.key);
+          await this.pendingSetup(this.delivery);
+          if (revision !== this.revision) return;
           if (this.delivery.python?.versions?.view.state === "locked")
             foundation.lock = this.delivery.lockStatus();
         }

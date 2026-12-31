@@ -6,13 +6,13 @@
 
 ![Projects and sessions on the left, source code and program output in the middle, a Web page served by the program on the device on the right](docs/images/page.png)
 
-Current version **0.2.51** · [Features](#features) · [Install](#install) · [Illustrated guide](#illustrated-guide) · [Your own project](#your-own-project) · [User guide](docs/guide.en.md) · [Progress report](docs/progress.en.md)
+Current version **0.2.52** · [Features](#features) · [Install](#install) · [Illustrated guide](#illustrated-guide) · [Your own project](#your-own-project) · [User guide](docs/guide.en.md) · [Progress report](docs/progress.en.md)
 
 ## Features
 
 | Feature | What you can do | Steps |
 | --- | --- | --- |
-| Jetson check | Before the first deployment, compare the project on your computer with the device: which packages install with the same version, what your list misses and what you have to install by hand. It only reads | [Check](docs/guide.en.md#check-whether-a-project-can-run-on-jetson) |
+| Jetson check and setup | Before the first deployment, compare the project on your computer with the device: which packages install with the same version, what your list misses and what you have to install by hand. The check only reads. After that, one confirmation installs the Python packages, deploys and starts the program | [Check](docs/guide.en.md#check-whether-a-project-can-run-on-jetson) · [Set up and run](docs/guide.en.md#set-up-and-run-with-one-confirmation) |
 | Incremental deployment | Files are compared with the device after every save, and only changed ones are uploaded. After an edit, one confirmation deploys and restarts the program | [Deploy](docs/guide.en.md#publish-two-projects-to-the-same-ssh-host) |
 | Releases and rollback | Every deployment has a number, a name and its Git state. Compare the differences and return to an earlier release that is still kept | [Deployed versions](docs/guide.en.md#restore-a-deployment) |
 | Running and terminals | Run several programs at once, each in its own terminal. Choose other arguments for a start, and see the reason when one fails. A full login terminal for the device is separate | [Run](docs/guide.en.md#run-and-debug-projects-in-vs-code-terminals) · [Terminal](docs/guide.en.md#ssh-login-and-project-paths) |
@@ -34,13 +34,13 @@ The [user guide](docs/guide.en.md#what-works-today) has a more detailed list.
 | Workstation | Ubuntu, desktop VS Code 1.150 or later in the 1.x series, and an OpenSSH client |
 | Device | A Jetson or another Linux host with `/usr/bin/python3` 3.10 or later that accepts a public key or SSH agent |
 
-Download `jetanvil-0.2.51.vsix` from [Releases](https://github.com/AMwhisper/JetAnvil/releases/latest) and install it from that folder:
+Download `jetanvil-0.2.52.vsix` from [Releases](https://github.com/AMwhisper/JetAnvil/releases) and install it from that folder:
 
 ```sh
-code --install-extension jetanvil-0.2.51.vsix
+code --install-extension jetanvil-0.2.52.vsix
 ```
 
-You can also choose **Extensions → … → Install from VSIX…** in VS Code. JetAnvil needs no installation on the device. To compile it yourself, see [build from source](docs/development.en.md#build-from-source).
+You can also choose **Extensions → … → Install from VSIX…** in VS Code. JetAnvil needs no installation on the device. If this version is not listed yet, [build it from source](docs/development.en.md#build-from-source).
 
 ## Illustrated guide
 
@@ -175,7 +175,7 @@ web:  # Only when the program serves a page.
 
 To manage several projects together, add a `jetanvil.workspace.yaml` in the folder above them, as in the [quickstart example](examples/quickstart/jetanvil.workspace.yaml). For other fields see [application entry points](docs/guide.en.md#configure-an-application-entry-point), [projects and workspaces](docs/core/workspace.md) (Chinese) and [Web applications](docs/vscode/web-apps.md).
 
-With the file in place, connect the device and run **JetAnvil: Check for Jetson** to see what is missing first. The steps are in [the check](docs/guide.en.md#check-whether-a-project-can-run-on-jetson).
+With the file in place, connect the device and run **JetAnvil: Check for Jetson** to see what is missing first. The steps are in [the check](docs/guide.en.md#check-whether-a-project-can-run-on-jetson). Once the result is saved, **Set Up and Run…** asks once and then [installs the packages, deploys and starts](docs/guide.en.md#set-up-and-run-with-one-confirmation).
 
 ## More documentation
 

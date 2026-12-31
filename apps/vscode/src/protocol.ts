@@ -270,6 +270,8 @@ export type ProcessAction = (typeof processActions)[number];
 /** Everything the page of the adaptation check can ask for. An item names what it is about. */
 export const checkActions = [
   "run",
+  "setup",
+  "recoverSetup",
   "python",
   "list",
   "saveList",
@@ -332,6 +334,14 @@ export type CheckView = {
   saved: boolean;
 };
 export type CheckState = {
+  /** The host can preview a combined setup for this active project. Plans stay in the host. */
+  setup?: true;
+  /** Why this result needs the separate setup steps or another check. */
+  setupBlocked?: string;
+  /** Only the connection is new. Another check makes the combined setup possible again. */
+  recheck?: true;
+  /** Review an earlier publication before starting another one, even after a reload. */
+  recovery?: string;
   view?: CheckView;
   running?: true;
   error?: string;

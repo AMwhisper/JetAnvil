@@ -81,6 +81,12 @@ export function waitingProblem(
   }
 }
 
+/** Check the same command and selected paths before the candidate has a release ID. */
+export function checkSetupEntry(delivery: ProjectDelivery, plan: ProjectPlan, args: readonly string[]) {
+  if (plan.binding?.kind !== "locked") throw Error("Review the Python environment binding.");
+  buildRequest(delivery, plan, "0".repeat(64), "run", plan.binding.pythonEnvironment, { args });
+}
+
 /** Use the remote release for files and pins only. Never run a command from a history record. */
 export function deployedProcessRequest(
   delivery: ProjectDelivery,

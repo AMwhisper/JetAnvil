@@ -29,6 +29,7 @@ type Target = {
   settings: EnvironmentPatchV2;
 };
 type Result = {
+  connection?: WeakRef<Pick<SSHConnection, "inspectRuntime">>;
   fit: Fit;
   python?: DesktopPython;
   /** Entered addresses that are not in jetanvil.yaml yet. */
@@ -103,6 +104,30 @@ export class DeviceCheck {
   private async choose(change: Partial<Choices>) {
     const { key } = this.target!;
     await this.storage.update("deviceCheck.v1:" + key, { ...this.choices(key), ...change });
+  }
+
+  /** A page snapshot, including one from another SSH login, cannot authorize setup. */
+  setupFit(host: string, client: SSHConnection) {
+    const result = this.results.get(this.id(host));
+    if (
+      !result ||
+      result.connection?.deref() !== client ||
+      this.running ||
+      this.error ||
+      this.draft ||
+      result.stale ||
+      result.fit.conflict ||
+      !this.target ||
+      deviceChanges(result.fit, this.context(result, host, this.target)).length
+    )
+      return;
+    return result.fit;
+  }
+
+  /** The result belongs to an earlier login on this device. */
+  outdated(host: string, client: SSHConnection) {
+    const result = this.results.get(this.id(host));
+    return !!result && result.connection?.deref() !== client;
   }
 
   /** The user asked for the page. It returns to its next step even if it was open before. */
@@ -329,6 +354,7 @@ export class DeviceCheck {
       if (this.target !== target) return;
       const old = this.results.get(id);
       this.results.set(id, {
+        connection: new WeakRef(client),
         fit,
         ...(python && { python }),
         pages: old?.pages ?? {},

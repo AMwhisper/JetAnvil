@@ -15,6 +15,7 @@ import { expect, it, vi } from "vitest";
 import {
   LocalFilesChanged,
   ProjectTransport,
+  type ProjectCommitHooks,
   type ProjectTarget,
   type ProjectProgress,
 } from "../src/index.ts";
@@ -145,6 +146,9 @@ it.each([
   request + 'send({**base,"removed":["../secret"]},2)',
   request + 'send({**base,"current":True},2)',
   request + 'send({**base,"token":"a"*32},2)',
+  request + 'send({**base,"releaseId":"a"*64},2)',
+  begin + 'send({**base,"token":"a"*32,"releaseId":"a"*32},3)',
+  begin + 'send({**base,"token":"a"*32,"releaseId":base["previous"]},3)',
   begin + "send(base,3)",
   chunk + 'send({"index":1,"offset":262144},4)',
   chunk + 'send({"index":2,"offset":1},4)',
@@ -168,6 +172,7 @@ send({**base,"needed":[],"removed":[],"current":True},6)
 it.each([
   'send({**pending,"linkPending":False},2)',
   "send(pending,2); read(); send(pending,3)",
+  'send(pending,2); read(); send({**pending,"token":"a"*32,"releaseId":"d"*64},3)',
   "commit(); send(pending,4)",
   'commit(); send({**base,"previous":"e"*64},4)',
 ])("rejects malformed link-only transactions and unexpected release switches %#", async (script) => {
@@ -587,4 +592,135 @@ sys.stdin.read()
   await expect(sync).rejects.not.toThrow(/private path/);
   await expect(transport.sync(target, sources, plan, signal)).rejects.toThrow(/Preview/);
   expect((await transport.preview(target, sources, signal)).current).toBe(true);
+});
+
+it("reports the exact pending release before upload and skips hooks for a no-op", async () => {
+  const { connection, transport, dir } = await fixture();
+  expect(connection.setupTargetId).toMatch(/^[a-f0-9]{64}$/);
+  const seen: string[] = [];
+  const hooks: ProjectCommitHooks = {
+    async onBegin(id) {
+      expect(existsSync(join(dir, target.directory, "releases", id, "files"))).toBe(true);
+      seen.push(id);
+    },
+    async beforeCommit() {
+      seen.push("commit");
+    },
+  };
+  const deploy = async (name?: string) => {
+    const plan = await transport.preview(target, sources, signal, undefined, undefined, name);
+    const track = (p: ProjectProgress) => {
+      if (p.phase === "upload" && !seen.includes("upload")) seen.push("upload");
+    };
+    return transport.sync(target, sources, plan, signal, track, undefined, name, undefined, hooks);
+  };
+  const first = await deploy();
+  expect(seen).toEqual([first.previous, "upload", "commit"]);
+  expect(first).not.toHaveProperty("releaseId");
+  expect(first).not.toHaveProperty("token");
+  seen.length = 0;
+  expect((await deploy()).previous).toBe(first.previous);
+  expect(seen).toEqual([]);
+  expect((await deploy("comm_node")).previous).toBe(first.previous);
+  expect(seen).toEqual([first.previous, "commit"]);
+  await connection.close();
+  expect(connection.setupTargetId).toBeUndefined();
+});
+
+it.each(["onBegin", "beforeCommit", "edit"])("aborts an unpublished draft on %s", async (failure) => {
+  const { connection, transport, root } = await fixture();
+  const plan = await transport.preview(target, sources, signal);
+  const events: string[] = [];
+  const notSubmitted = vi.fn();
+  const hooks: ProjectCommitHooks = {
+    notSubmitted,
+    async onBegin() {
+      events.push("begin");
+      if (failure === "onBegin") throw Error("Pending write failed");
+    },
+    async beforeCommit() {
+      events.push("commit");
+      if (failure === "beforeCommit") throw Error("Pending write failed");
+      writeFileSync(join(root, "data"), "changed during pending write");
+    },
+  };
+  const progress = (event: ProjectProgress) => {
+    if (event.phase === "upload" && !events.includes("upload")) events.push("upload");
+  };
+  const sync = transport.sync(
+    target,
+    sources,
+    plan,
+    signal,
+    progress,
+    undefined,
+    undefined,
+    undefined,
+    hooks,
+  );
+  if (failure === "edit") await expect(sync).rejects.toBeInstanceOf(LocalFilesChanged);
+  else await expect(sync).rejects.toThrow("Pending write failed");
+  expect(notSubmitted).toHaveBeenCalledTimes(failure === "onBegin" ? 0 : 1);
+  expect(events).toEqual(failure === "onBegin" ? ["begin"] : ["begin", "upload", "commit"]);
+  expect(await connection.projectHistory(target)).toMatchObject({
+    current: null,
+    releases: [],
+    skipped: 0,
+  });
+});
+
+it("aborts before invoking recovery hooks if an old peer supplies only a transfer token", async () => {
+  const { transport, connection } = await fixture(
+    begin +
+      String.raw`
+send({**base,"token":"a"*32},3)
+assert read()["method"]=="project.abort"
+send({"aborted":True},4)
+sys.stdin.read()
+`,
+  );
+  expect(connection.setupTargetId).toBeUndefined();
+  const plan = await transport.preview(target, sources, signal);
+  const hooks = { onBegin: vi.fn(), beforeCommit: vi.fn() };
+  await expect(
+    transport.sync(target, sources, plan, signal, undefined, undefined, undefined, undefined, hooks),
+  ).rejects.toThrow("did not identify");
+  expect(hooks.onBegin).not.toHaveBeenCalled();
+  expect(hooks.beforeCommit).not.toHaveBeenCalled();
+  expect(connection.connected).toBe(true);
+});
+
+it("rejects a commit reply for a different new release even without recovery hooks", async () => {
+  const { transport, connection } = await fixture(
+    request +
+      String.raw`
+delta={**base,"needed":[]}
+send(delta,2)
+assert read()["method"]=="project.begin"
+send({**delta,"token":"a"*32,"releaseId":"c"*64},3)
+assert read()["method"]=="project.commit"
+send({**delta,"current":True,"previous":"d"*64,"removed":[]},4)
+sys.stdin.read()
+`,
+  );
+  const plan = await transport.preview(target, sources, signal);
+  await expect(transport.sync(target, sources, plan, signal)).rejects.toThrow("different project release");
+  expect(connection.connected).toBe(false);
+});
+
+it("blocks a foreground setup if a service appears before the exclusive deployment lock", async () => {
+  const { connection, transport, dir } = await fixture();
+  await connection.serviceStatus(target, signal, true);
+  const plan = await transport.preview(target, sources, signal);
+  const units = join(dir, ".config/systemd/user");
+  mkdirSync(units, { recursive: true, mode: 0o700 });
+  writeFileSync(join(units, "jetanvil-" + projectId + "-dev.service"), "");
+  await expect(connection.serviceStatus(target, signal, true)).rejects.toThrow(/background service/);
+  const hooks = { foregroundOnly: true as const, onBegin: vi.fn(), beforeCommit: vi.fn() };
+  await expect(
+    transport.sync(target, sources, plan, signal, undefined, undefined, undefined, undefined, hooks),
+  ).rejects.toThrow(/background service/);
+  expect(hooks.onBegin).not.toHaveBeenCalled();
+  expect(hooks.beforeCommit).not.toHaveBeenCalled();
+  expect((await transport.preview(target, sources, signal)).previous).toBeNull();
 });

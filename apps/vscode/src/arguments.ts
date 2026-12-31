@@ -83,17 +83,18 @@ export const looksSecret = (args: readonly string[]) =>
 /** For rows and tooltips. A value that looks like a secret stays hidden, also when it is in jetanvil.yaml. */
 export function displayArguments(args: readonly string[]) {
   let hide = false;
-  return formatArguments(args).length && looksSecret(args)
-    ? args
-        .map((value) => {
-          const secret = looksSecret([value]);
-          const [name, ...rest] = value.split("=");
-          const shown = hide && !secret ? "•••" : secret && rest.length ? name + "=•••" : value;
-          hide = secret && !rest.length;
-          return shown === "•••" ? shown : formatArguments([shown]).replace("'" + shown + "'", shown);
-        })
-        .join(" ")
-    : formatArguments(args);
+  return args
+    .map((value) => {
+      const redact = hide;
+      const secret = looksSecret([value]);
+      const equals = value.indexOf("=");
+      // A value can itself contain "token" or "secret". Never reveal it as another option.
+      hide = secret && equals < 0 && (!redact || value.startsWith("-"));
+      if (redact) return "•••";
+      if (secret && equals >= 0) return formatArguments([value.slice(0, equals)]) + "=•••";
+      return formatArguments([value]);
+    })
+    .join(" ");
 }
 
 /** Give arguments the name the project knows them by, so a preset stays a preset after editing. */

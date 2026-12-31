@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { CheckAction, CheckItemView, CheckView, ViewMessage, ViewState } from "../src/protocol.ts";
-import { openItems } from "../src/sidebar.ts";
+import { openItems, setupPending } from "../src/sidebar.ts";
 import { DiscoveryControl } from "./device.tsx";
 import { NextStep } from "./next-step.tsx";
 import { WorkspaceHeader } from "./workspace-header.tsx";
@@ -20,9 +20,18 @@ type Step = {
 
 /** The first open item decides what the button at the top does, so that nobody has to look for it. */
 function nextStep(state: ViewState, act: Act): Step | undefined {
-  const { view, error, stale } = state.foundation?.check ?? {};
+  const { foundation } = state;
+  const { view, error, stale, recovery, recheck, running } = foundation?.check ?? {};
   const host = state.ssh?.host ?? "the device";
-  if (!state.ssh?.connected || state.dirty) return;
+  if (state.dirty) return;
+  if (recovery && state.discovery?.allowed)
+    return {
+      tone: "warning",
+      title: "A previous setup needs review",
+      text: recovery,
+      main: ["Review Pending Setup", act("recoverSetup")],
+    };
+  if (!state.ssh?.connected) return;
   if (error)
     return {
       tone: "failed",
@@ -64,6 +73,24 @@ function nextStep(state: ViewState, act: Act): Step | undefined {
       title: "The dependency list changed after this check",
       main: ["Check Again", act("run")],
     };
+  if (recheck && view.saved)
+    return {
+      tone: "info",
+      title: "Connected to " + host + " again",
+      text: "Check once more before setup. Packages that are already on the device are used again.",
+      main: ["Check Again", act("run")],
+    };
+  // Afterwards this page follows the same next step as the others.
+  const canSetup =
+    foundation &&
+    setupPending(
+      foundation,
+      foundation.explorer?.rows.find((row) => row.active),
+    ) &&
+    view.saved &&
+    !running &&
+    state.discovery?.allowed &&
+    state.ssh.host === view.host;
   const [first, ...rest] = openItems(state.foundation?.check);
   if (first) {
     const { tried, steps, actions } = first;
@@ -78,6 +105,11 @@ function nextStep(state: ViewState, act: Act): Step | undefined {
       title: (count === 1 ? "1 thing needs" : count + " things need") + " you before this can run on " + host,
       text: button ? "Nothing has been changed on the device." : "Answer below: " + first.title + ".",
       ...(button && { main: [button.label, act(button.action, first.id)] }),
+      // A missing manual SDK may only affect some launch modes, such as using a live camera.
+      ...(canSetup &&
+        [first, ...rest].every((item) => item.id.startsWith("sdk:")) && {
+          more: ["Set Up and Run…", act("setup")],
+        }),
     };
   }
   if (!view.saved)
@@ -88,6 +120,13 @@ function nextStep(state: ViewState, act: Act): Step | undefined {
         ? "Save the result, and JetAnvil asks for exactly these versions there."
         : "Save the result, and the project uses what this device has.",
       main: ["Save to Project…", act("project")],
+    };
+  if (canSetup)
+    return {
+      tone: "succeeded",
+      title: "Ready to review setup on " + host,
+      text: "Review Python packages, deployment and launch together. Nothing changes until you confirm.",
+      main: ["Set Up and Run…", act("setup")],
     };
 }
 
@@ -320,6 +359,11 @@ export function DeviceCheck({ state, send }: { state: ViewState; send: Send }) {
         </section>
       ) : (
         <NextStep state={state} view={foundation} row={row} disabled={disabled} send={send} />
+      )}
+      {check?.setupBlocked && !check.recovery && !check.recheck && !busy && (
+        <p className="muted" role="status">
+          <strong>Set Up and Run unavailable.</strong> {check.setupBlocked}
+        </p>
       )}
       {view && (
         <>

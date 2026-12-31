@@ -1370,11 +1370,7 @@ async function test() {
       let open = true;
       const restore = command("selectTarget").then(() => (open = false));
       await new Promise((resolve) => setTimeout(resolve, 400));
-      if (!open && attempt < 3) {
-        console.log("REOPENED");
-        if (process.env.PROBE_NOTES) require("node:fs").appendFileSync(process.env.PROBE_NOTES, "REOPENED\n");
-        continue;
-      }
+      if (!open && attempt < 3) continue;
       await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
       await restore;
       break;
