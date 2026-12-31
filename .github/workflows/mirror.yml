@@ -1,0 +1,23 @@
+# Temporary. Force the slow path of install-packages.sh on every image that the tests use.
+name: Slow mirror
+on:
+  push:
+    branches: [ci-repeat]
+permissions:
+  contents: read
+jobs:
+  install:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-22.04-arm, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cat /etc/apt/apt-mirrors.txt || true; grep -rn 'azure\|mirror' /etc/apt --include='*.list' --include='*.sources' | head -5
+      - run: MIRROR_SECONDS=2 .github/install-packages.sh cmake dpkg-dev ffmpeg python3-apt python3-pil python3-pip python3-venv
+      - run: ffmpeg -version | head -1 && /usr/bin/python3 -c "import PIL, apt; print('PIL', PIL.__version__)" && cat /etc/apt/apt-mirrors.txt || true

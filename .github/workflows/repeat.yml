@@ -1,8 +1,7 @@
 # Temporary. Repeat one window suite on the oldest VS Code until the reason for an occasional failure is known.
 name: Repeat
 on:
-  push:
-    branches: [ci-repeat]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
