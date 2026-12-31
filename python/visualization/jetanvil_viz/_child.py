@@ -1,0 +1,181 @@
+"""Read-only loopback service. Spawned by the publisher using an isolated interpreter."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+import select
+import signal
+import socket
+import socketserver
+import sys
+import threading
+import time
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import _wire as wire
+else:
+    from . import _wire as wire
+
+
+class Samples:
+    def __init__(self):
+        self._latest = {}
+        self._lock = threading.Lock()
+
+    def publish(self, h):
+        with self._lock:
+            self._latest[h["stream"]] = h
+
+    def snapshot(self):
+        with self._lock:
+            return list(self._latest.values())
+
+
+class LocalHTTP(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    # TCPServer avoids a hostname lookup on bind. No wildcard or IPv6 bindings.
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 8
+
+    def __init__(self, port, session, samples):
+        self.slots = threading.BoundedSemaphore(8)
+        self.session = session
+        self.samples = samples
+        self.assets = {}
+        for name, kind in (("index.html", "text/html"), ("view.js", "text/javascript"),
+                           ("view.css", "text/css")):
+            key = "/" if name == "index.html" else "/" + name
+            self.assets[key] = kind, Path(__file__).with_name(name).read_bytes()
+        super().__init__(("127.0.0.1", port), Request)
+
+    def process_request(self, request, addr):
+        if not self.slots.acquire(False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, addr)
+        except Exception:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, addr):
+        try:
+            super().process_request_thread(request, addr)
+        finally:
+            self.slots.release()
+
+
+class Request(socketserver.BaseRequestHandler):
+    """Accept one small GET or HEAD per connection. Never map URL paths to files."""
+
+    def handle(self):
+        try:
+            deadline = time.monotonic() + 2
+            data = bytearray()
+            while b"\r\n\r\n" not in data:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or len(data) >= 8192:
+                    return
+                self.request.settimeout(remaining)
+                part = self.request.recv(8192 - len(data))
+                if not part:
+                    return
+                data.extend(part)
+            self.request.settimeout(1)
+            lines = bytes(data).split(b"\r\n\r\n", 1)[0].split(b"\r\n")
+            tokens = lines[0].split(b" ")
+            if len(tokens) != 3 or tokens[2] not in (b"HTTP/1.0", b"HTTP/1.1"):
+                return self.reply("400 Bad Request")
+            method, path, _ = tokens
+            self.head = method == b"HEAD"
+            if method not in (b"GET", b"HEAD"):
+                return self.reply("405 Method Not Allowed")
+            hosts = []
+            for line in lines[1:]:
+                name, sep, value = line.partition(b":")
+                if not sep or not re.fullmatch(rb"[a-zA-Z0-9_-]+", name):
+                    return self.reply("400 Bad Request")
+                if name.lower() == b"host":
+                    hosts.append(value.strip().lower())
+            if len(hosts) != 1 or not re.fullmatch(
+                    rb"(?:localhost|127\.0\.0\.1)(?::[0-9]{1,5})?", hosts[0]):
+                return self.reply("403 Forbidden")
+            if path == b"/api/snapshot":
+                payload = dict(session=self.server.session, samples=self.server.samples.snapshot())
+                return self.reply("200 OK", "application/json", json.dumps(payload, allow_nan=False).encode())
+            asset = self.server.assets.get(path.decode("ascii"))
+            if not asset:
+                return self.reply("404 Not Found")
+            self.reply("200 OK", *asset)
+        except (OSError, UnicodeError):
+            return
+
+    def reply(self, status, kind="text/plain", body=b""):
+        head = (
+            f"HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\n"
+            f"Content-Length: {len(body)}\r\nConnection: close\r\n"
+            "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+            "Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'none'\r\n"
+            "Referrer-Policy: no-referrer\r\n\r\n"
+        )
+        self.request.sendall(head.encode("ascii"))
+        if not getattr(self, "head", False):
+            self.request.sendall(body)
+
+
+def collect(link, parent, samples):
+    """Prefer control when both descriptors are readable, including at exit."""
+    poller = select.poll()
+    for sock in link.sockets.values():
+        poller.register(sock, select.POLLIN)
+    while link.active:
+        if not wire.parent_alive(parent):
+            return False
+        draining = link.drain_deadline is not None
+        if draining:
+            channel = wire.CONTROL
+        else:
+            readable = dict(poller.poll(100))
+            if not readable:
+                continue
+            channel = wire.CONTROL if link.sockets[wire.CONTROL].fileno() in readable else wire.PREVIEW
+        try:
+            h, _ = link.receive(channel)
+        except wire.PreviewEnded:
+            continue
+        if h["type"] == "close":
+            return h["reason"] == "done"
+        samples.publish(h)
+    return False
+
+
+def main(parent, port, control, preview):
+    link = wire.Link(socket.socket(fileno=control), socket.socket(fileno=preview), previews=())
+    try:
+        for sock in link.sockets.values():
+            sock.set_inheritable(False)
+            sock.settimeout(1)
+        samples = Samples()
+        with LocalHTTP(port, None, samples) as http:
+            if not wire.parent_alive(parent):
+                return 1
+            link.handshake()
+            http.session = link.session
+            thread = threading.Thread(target=http.serve_forever, args=(.05,), daemon=True)
+            thread.start()
+            try:
+                return 0 if collect(link, parent, samples) else 1
+            finally:
+                http.shutdown()
+                thread.join(.2)
+    except (OSError, EOFError, wire.ProtocolError):
+        return 1
+    finally:
+        link.abort()
+
+
+if __name__ == "__main__":
+    sys.exit(main(*map(int, sys.argv[1:])))
