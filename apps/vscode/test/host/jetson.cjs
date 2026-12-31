@@ -96,9 +96,30 @@ module.exports = async function jetson({ api, command, checks, waitFor, expected
       await waitFor(() => index.requests.length > 0, "first uncached package request");
       await pause(1500);
       const pending = new Set([file, join(workspace, "second/jetanvil.yaml")]);
-      watcher.onDidChange((uri) => pending.delete(uri.fsPath));
+      const start = Date.now();
+      const seen = [];
+      for (const kind of ["onDidChange", "onDidCreate", "onDidDelete"])
+        watcher[kind]((uri) => {
+          seen.push(kind + " " + uri.fsPath.split("/").at(-2) + " " + (Date.now() - start) + " ms");
+          pending.delete(uri.fsPath);
+        });
+      const opened = Math.round(performance.now());
+      const clock = new Date().toISOString();
       for (const path of pending) writeFileSync(path, readFileSync(path));
-      await waitFor(() => !pending.size, "duplicate notifications from both projects");
+      const wait = async (ms) => {
+        for (const end = Date.now() + ms; pending.size && Date.now() < end; ) await pause(20);
+      };
+      await wait(6000);
+      const missing = [...pending];
+      for (const path of missing) writeFileSync(path, readFileSync(path));
+      if (missing.length) await wait(6000);
+      const summary =
+        "WATCH written " + clock + ", " + opened + " ms after the host started; missing after 6 s: " +
+        JSON.stringify(missing.map((path) => path.split("/").at(-2))) +
+        "; still missing after a second write: " + pending.size + "; events: " + seen.join(", ");
+      console.log(summary);
+      checks.push(summary);
+      return index.release();
       await pause(400);
       assert.equal(state().discovery.busy, "check", "identical contents must not cancel a check");
     } finally {

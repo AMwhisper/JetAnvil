@@ -271,6 +271,7 @@ try {
       "--wait",
       "--skip-welcome",
       "--skip-release-notes",
+      ...(process.env.JA_TRACE ? ["--log", "trace"] : []),
       "--extensionDevelopmentPath=" + dir("driver"),
       ...(video
         ? []
@@ -327,5 +328,6 @@ try {
     );
   }
 } finally {
+  if (process.env.JA_KEEP) cpSync(dir("profile/logs"), process.env.JA_KEEP, { recursive: true });
   rmSync(temp, { recursive: true, force: true, maxRetries: 4 });
 }
