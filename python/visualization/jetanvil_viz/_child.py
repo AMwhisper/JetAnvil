@@ -34,13 +34,80 @@ class Samples:
             return list(self._latest.values())
 
 
+class Frames:
+    """Publish one immutable JPEG to all subscribers, with no per-client queues."""
+
+    def __init__(self):
+        self.condition = threading.Condition()
+        self.count = 0
+        self.latest = None
+        self.ended = False
+
+    def finish(self):
+        with self.condition:
+            self.ended = True
+            self.latest = None
+            self.condition.notify_all()
+
+    def read(self, lane):
+        sock = lane.sockets[wire.PREVIEW]
+        try:
+            poller = select.poll()
+            poller.register(sock, select.POLLIN)
+            while not self.ended:
+                if not poller.poll(200):
+                    continue
+                h, data = lane.receive(wire.PREVIEW)
+                with self.condition:
+                    if self.count and not self.ended:
+                        self.latest = h["seq"], data
+                        self.condition.notify_all()
+        except (OSError, EOFError, wire.ProtocolError, ValueError):
+            pass
+        finally:
+            lane.abort()
+            self.finish()
+
+    def stream(self, client):
+        with self.condition:
+            if self.ended or self.count >= 3:
+                return False
+            self.count += 1
+        try:
+            client.sendall(
+                b"HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=ja-frame\r\n"
+                b"Cache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n"
+                b"Cross-Origin-Resource-Policy: same-origin\r\n\r\n")
+            last = -1
+            while not select.select([client], [], [], 0)[0]:
+                with self.condition:
+                    if self.ended:
+                        break
+                    if not self.latest or self.latest[0] == last:
+                        self.condition.wait(.2)
+                        continue
+                    last, jpeg = self.latest
+                head = f"--ja-frame\r\nContent-Type: image/jpeg\r\nContent-Length: {len(jpeg)}\r\n\r\n"
+                client.sendall(head.encode("ascii"))
+                client.sendall(jpeg)
+                client.sendall(b"\r\n")
+                del jpeg
+            return True
+        finally:
+            with self.condition:
+                self.count -= 1
+                if not self.count:
+                    self.latest = None
+
+
 class LocalHTTP(socketserver.ThreadingMixIn, socketserver.TCPServer):
     # TCPServer avoids a hostname lookup on bind. No wildcard or IPv6 bindings.
     daemon_threads = True
     allow_reuse_address = True
     request_queue_size = 8
 
-    def __init__(self, port, session, samples):
+    def __init__(self, port, session, samples, frames=None):
+        self.frames = frames
         self.slots = threading.BoundedSemaphore(8)
         self.session = session
         self.samples = samples
@@ -94,17 +161,31 @@ class Request(socketserver.BaseRequestHandler):
             if method not in (b"GET", b"HEAD"):
                 return self.reply("405 Method Not Allowed")
             hosts = []
+            cross_site = False
             for line in lines[1:]:
                 name, sep, value = line.partition(b":")
                 if not sep or not re.fullmatch(rb"[a-zA-Z0-9_-]+", name):
                     return self.reply("400 Bad Request")
+                if name.lower() == b"sec-fetch-site" and value.strip() not in (b"same-origin", b"none"):
+                    cross_site = True
                 if name.lower() == b"host":
                     hosts.append(value.strip().lower())
             if len(hosts) != 1 or not re.fullmatch(
                     rb"(?:localhost|127\.0\.0\.1)(?::[0-9]{1,5})?", hosts[0]):
                 return self.reply("403 Forbidden")
+            frames = self.server.frames
+            if frames and path in (b"/stream.mjpg", f"/stream.mjpg?session={self.server.session}".encode()):
+                if cross_site:
+                    return self.reply("403 Forbidden")
+                if self.head:
+                    return self.reply("405 Method Not Allowed")
+                if not frames.stream(self.request):
+                    return self.reply("503 Service Unavailable")
+                return
             if path == b"/api/snapshot":
                 payload = dict(session=self.server.session, samples=self.server.samples.snapshot())
+                if frames:
+                    payload["preview"] = "ended" if frames.ended else "ready"
                 return self.reply("200 OK", "application/json", json.dumps(payload, allow_nan=False).encode())
             asset = self.server.assets.get(path.decode("ascii"))
             if not asset:
@@ -126,19 +207,28 @@ class Request(socketserver.BaseRequestHandler):
             self.request.sendall(body)
 
 
-def collect(link, parent, samples):
+def collect(link, parent, samples, frames=None):
     """Prefer control when both descriptors are readable, including at exit."""
     poller = select.poll()
-    for sock in link.sockets.values():
-        poller.register(sock, select.POLLIN)
+    requested = False
+    poller.register(link.sockets[wire.CONTROL], select.POLLIN)
+    if not frames:
+        poller.register(link.sockets[wire.PREVIEW], select.POLLIN)
     while link.active:
         if not wire.parent_alive(parent):
             return False
+        if frames and not frames.ended and requested != bool(frames.count):
+            requested = not requested
+            try:
+                link.send_demand(requested)
+            except OSError:
+                frames.finish()
+                link.sockets[wire.PREVIEW].close()
         draining = link.drain_deadline is not None
         if draining:
             channel = wire.CONTROL
         else:
-            readable = dict(poller.poll(100))
+            readable = dict(poller.poll(50 if frames else 100))
             if not readable:
                 continue
             channel = wire.CONTROL if link.sockets[wire.CONTROL].fileno() in readable else wire.PREVIEW
@@ -152,23 +242,34 @@ def collect(link, parent, samples):
     return False
 
 
-def main(parent, port, control, preview):
-    link = wire.Link(socket.socket(fileno=control), socket.socket(fileno=preview), previews=())
+def main(parent, port, control, preview, enabled=0):
+    link = wire.Link(socket.socket(fileno=control), socket.socket(fileno=preview),
+                     previews=("video",) if enabled else ())
     try:
         for sock in link.sockets.values():
             sock.set_inheritable(False)
             sock.settimeout(1)
         samples = Samples()
-        with LocalHTTP(port, None, samples) as http:
+        frames = Frames() if enabled else None
+        with LocalHTTP(port, None, samples, frames) as http:
             if not wire.parent_alive(parent):
                 return 1
             link.handshake()
             http.session = link.session
+            if frames:
+                lane = link.preview_lane()
+                try:
+                    threading.Thread(target=frames.read, args=(lane,), daemon=True).start()
+                except RuntimeError:
+                    lane.abort()
+                    frames.finish()
             thread = threading.Thread(target=http.serve_forever, args=(.05,), daemon=True)
             thread.start()
             try:
-                return 0 if collect(link, parent, samples) else 1
+                return 0 if collect(link, parent, samples, frames) else 1
             finally:
+                if frames:
+                    frames.finish()
                 http.shutdown()
                 thread.join(.2)
     except (OSError, EOFError, wire.ProtocolError):

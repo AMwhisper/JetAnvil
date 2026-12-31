@@ -221,3 +221,200 @@ def test_publisher_offers_latest_while_writer_is_paused(monkeypatch):
             release.set()
         wait(lambda: latest(s).get("counter", {}).get("value") == 1000)
     assert not s.error
+
+
+def watch(s, status=200):
+    client = http.client.HTTPConnection("127.0.0.1", s.port, timeout=3)
+    client.request("GET", "/stream.mjpg")
+    response = client.getresponse()
+    assert response.status == status
+    if status == 200:
+        assert response.getheader("Cross-Origin-Resource-Policy") == "same-origin"
+    return response
+
+
+def part(response):
+    assert response.readline().strip() == b"--ja-frame"
+    assert response.readline().strip() == b"Content-Type: image/jpeg"
+    size = int(response.readline().split(b":")[1])
+    assert not response.readline().strip()
+    data = response.read(size)
+    assert response.read(2) == b"\r\n"
+    return data
+
+
+def test_watch_limits_and_retirement():
+    with viz.start(port=port()) as s:
+        assert get(s, "/stream.mjpg")[0] == 404
+        assert not s.image(None)
+    with viz.start(port=port(), preview=True) as s:
+        assert not s.value("video", 1)
+        assert not s.image(None) and not s.image_error
+        assert get(s, "/stream.mjpg", host="other.invalid")[0] == 403
+        with watch(s) as a, watch(s), watch(s), watch(s, 503):
+            wait(lambda: s._encoder.enabled)
+            assert s.value("demo", 7)
+            wait(lambda: latest(s))
+            s.close()
+            assert a.read() == b""
+        assert not s.error and s._proc.returncode == 0
+
+
+def test_demand_changes_and_preview_loss_preserve_values():
+    with viz.start(port=port(), preview=True) as s:
+        with watch(s):
+            wait(lambda: s._encoder.enabled)
+        wait(lambda: not s._encoder.enabled)
+        with watch(s):
+            wait(lambda: s._encoder.enabled)
+            s._encoder.lane.abort()
+            wait(lambda: json.loads(get(s)[1])["preview"] == "ended")
+        with watch(s, 503):
+            assert s.value("x", 3)
+            wait(lambda: latest(s))
+    assert not s.error
+
+
+def test_real_jpeg_noncontiguous_and_shared():
+    np = pytest.importorskip("numpy")
+    cv2 = pytest.importorskip("cv2")
+    with viz.start(port=port(), preview=True) as s, watch(s) as a, watch(s) as b:
+        wait(lambda: s._encoder.enabled)
+        for invalid in (None, np.zeros((8, 8)), np.zeros((8, 8, 4), np.uint8),
+                        np.zeros((4097, 3), np.uint8), np.zeros((0, 2), np.uint8)):
+            assert not s.image(invalid) and s.image_error
+        data = np.full((20, 32, 3), 123, np.uint8)
+        assert s.image(data[:, ::2])
+        data.fill(0)
+        assert not s.image(data)
+        first = part(a)
+        assert first == part(b)
+        frame = cv2.imdecode(np.frombuffer(first, np.uint8), cv2.IMREAD_COLOR)
+        assert frame.shape == (20, 16, 3) and abs(frame.mean() - 123) < 2
+        wait(lambda: s.image(data[:, :, 0]))
+        assert part(b) != first
+    assert not s.error
+
+
+def test_missing_encoder_preserves_values(monkeypatch):
+    np = pytest.importorskip("numpy")
+    monkeypatch.setitem(sys.modules, "cv2", None)
+    with viz.start(port=port(), preview=True) as s, watch(s):
+        wait(lambda: s.image(np.zeros((3, 3), np.uint8)))
+        wait(lambda: s.image_error)
+        assert not s.image(None) and s.value("x", 42)
+        wait(lambda: latest(s))
+        wait(lambda: json.loads(get(s)[1])["preview"] == "ended")
+    assert not s.error
+
+
+def test_stuck_encoder_never_blocks_shutdown_or_process_exit():
+    script = """
+import http.client, sys, threading, time
+sys.path.insert(0, sys.argv[1])
+from jetanvil_viz import start, _preview
+busy = threading.Event()
+def hang(frame):
+    busy.set()
+    threading.Event().wait()
+_preview._jpeg = hang
+with start(port=int(sys.argv[2]), preview=True) as s:
+    client = http.client.HTTPConnection("127.0.0.1", s.port, timeout=2)
+    client.request("GET", "/stream.mjpg")
+    response = client.getresponse()
+    assert response.status == 200
+    deadline = time.monotonic() + 2
+    while not s._encoder.enabled and time.monotonic() < deadline:
+        time.sleep(.01)
+    assert s._encoder.enabled
+    with s._encoder.condition:
+        s._encoder.pending = (0, 0, None)
+        s._encoder.condition.notify()
+    assert busy.wait(2)
+    assert s.value("still_alive", 1)
+assert not s.error and s._proc.returncode == 0
+"""
+    result = subprocess.run([sys.executable, "-I", "-c", script, str(SDK), str(port())],
+                            capture_output=True, timeout=6, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_slow_viewer_does_not_hold_up_others(monkeypatch):
+    from jetanvil_viz import _preview
+
+    monkeypatch.setattr(_preview, "_jpeg", lambda item: b"\xff\xd8" + bytes([item]) * 3_000_000)
+    with viz.start(port=port(), preview=True) as s, watch(s), watch(s) as fast:
+        wait(lambda: s._encoder.enabled)
+        for n in range(4):
+            with s._encoder.condition:
+                s._encoder.pending = (n, n, n)
+                s._encoder.condition.notify()
+            assert part(fast)[-1] == n
+            assert s.value("received", n)
+            wait(lambda: latest(s).get("received", {}).get("value") == n)
+    assert not s.error
+
+
+def test_partial_reverse_message_only_disables_video(monkeypatch):
+    def broken(_):
+        raise _wire.ProtocolError("truncated")
+
+    monkeypatch.setattr(_wire.Link, "read_demand", broken)
+    with viz.start(port=port(), preview=True) as s, watch(s):
+        wait(lambda: s.image_error)
+        assert s.value("ok", 1)
+        wait(lambda: latest(s))
+    assert not s.error
+
+
+def test_cross_site_navigation_and_stale_subscriber():
+    with viz.start(port=port(), preview=True) as s:
+        for path, status in (("/", 200), ("/stream.mjpg", 403), ("/stream.mjpg?session=old", 404)):
+            client = http.client.HTTPConnection("127.0.0.1", s.port, timeout=2)
+            client.request("GET", path, headers={"Sec-Fetch-Site": "cross-site"})
+            with client.getresponse() as res:
+                assert res.status == status
+            client.close()
+
+
+def test_preview_timeout_does_not_retire_control():
+    from concurrent.futures import ThreadPoolExecutor
+
+    a, b = socket.socketpair()
+    c, d = socket.socketpair()
+    with a, b, c, d, ThreadPoolExecutor(1) as pool:
+        pub = _wire.Link(a, c, "4" * 32)
+        child = _wire.Link(b, d)
+        future = pool.submit(child.handshake)
+        pub.handshake()
+        future.result()
+        lane = child.preview_lane()
+        d.settimeout(.05)
+        c.sendall(b"\x00\x00")
+        with pytest.raises(TimeoutError):
+            lane.receive("preview")
+        assert lane.closed and child.active
+        b.sendall(b"\x00\x00")
+        b.shutdown(socket.SHUT_WR)
+        with pytest.raises(_wire.ProtocolError, match="truncated"):
+            pub.read_demand()
+        fields = dict(v=1, session=pub.session, payload_length=0)
+        pub.send("control", dict(fields, type="sample", stream="x", label="X",
+                                 t_us=1, seq=0, unit="", value=23))
+        pub.send("control", dict(fields, type="close", reason="done"))
+        assert child.receive("control")[0]["value"] == 23
+        assert child.receive("control")[0]["type"] == "close"
+
+
+def test_no_numpy_and_oversize_frame(monkeypatch):
+    from jetanvil_viz import _preview
+    with viz.start(port=port(), preview=True) as s, watch(s):
+        wait(lambda: s._encoder.enabled)
+        monkeypatch.setitem(sys.modules, "numpy", None)
+        assert not s.image(None) and "NumPy" in s.image_error
+        monkeypatch.setattr(_preview, "_jpeg", lambda frame: None)
+        with s._encoder.condition:
+            s._encoder.pending = (0, 0, None)
+            s._encoder.condition.notify()
+        wait(lambda: s.images_dropped)
+        assert "4 MiB" in s.image_error and s.active

@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import secrets
+import select
 import socket
 import subprocess
 import sys
@@ -16,6 +17,7 @@ import time
 import weakref
 
 from . import _wire as wire
+from ._preview import Encoder
 
 _instances = weakref.WeakSet()
 
@@ -47,17 +49,21 @@ def _stop_child(proc):
     return None
 
 
-def start(*, port: int) -> Session:
+def start(*, port: int, preview: bool = False) -> Session:
     """Start a local read-only dashboard. Check session.error if active is false."""
-    return Session(port)
+    return Session(port, preview=preview)
 
 
 class Session:
     """All socket writes after start run on a worker. Each stream retains one pending sample."""
 
-    def __init__(self, port: int):
+    def __init__(self, port: int, *, preview: bool = False):
         if type(port) is not int or not 1024 <= port <= 65535:
             raise ValueError("Choose a device port from 1024 to 65535.")
+        if type(preview) is not bool:
+            raise ValueError("Set preview to True or False.")
+        self._preview = preview
+        self._encoder = None
         self.port = port
         self.session_id = secrets.token_hex(16)
         self.error = None
@@ -92,18 +98,24 @@ class Session:
             control.close()
             parent.close()
             raise
-        self._link = wire.Link(parent, preview_parent, self.session_id, previews=())
+        self._link = wire.Link(parent, preview_parent, self.session_id, previews=("video",) if self._preview else ())
         with control, preview:
             fds = control.fileno(), preview.fileno()
             script = Path(__file__).resolve().with_name("_child.py")
             self._proc = subprocess.Popen(
                 [sys.executable, "-I", "-B", "-S", str(script), str(self._owner),
-                 str(self.port), *map(str, fds)],
+                 str(self.port), *map(str, fds), str(int(self._preview))],
                 pass_fds=fds, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
         self._link.handshake()
         parent.settimeout(.3)
+        if self._preview:
+            self._encoder = Encoder(self._link, self._created)
+            try:
+                self._encoder.start()
+            except RuntimeError:
+                self._encoder.stop("Preview worker unavailable. Restart the session.")
         worker = threading.Thread(target=self._run, name="jetanvil-viz", daemon=True)
         worker.start()
         self._worker = worker
@@ -111,6 +123,18 @@ class Session:
     @property
     def active(self) -> bool:
         return self._owner == os.getpid() and not self._stopping and self._worker is not None
+
+    @property
+    def image_error(self):
+        return self._encoder.error if self._encoder else None
+
+    @property
+    def images_dropped(self):
+        return self._encoder.dropped if self._encoder else 0
+
+    def image(self, frame) -> bool:
+        """True if queued, not a delivery receipt. Never encode on the calling thread."""
+        return self.active and self._encoder is not None and self._encoder.offer(frame)
 
     def value(self, stream: str, value: float | int | None, *, label=None, unit="") -> bool:
         """Offer a sample. False means disabled, invalid, metadata changed or stream limit reached."""
@@ -125,7 +149,9 @@ class Session:
         with self._condition:
             if self._stopping:
                 return False
-            if stream not in self._streams and len(self._streams) >= wire.MAX_STREAMS:
+            if self._preview and stream == "video":
+                return False
+            if stream not in self._streams and len(self._streams) >= wire.MAX_STREAMS - self._preview:
                 return False
             old_label, old_unit, seq = self._streams.get(stream, (label, unit, 0))
             if (label, unit) != (old_label, old_unit):
@@ -145,10 +171,18 @@ class Session:
 
     def _run(self):
         try:
+            if self._encoder:
+                poller = select.poll()
+                poller.register(self._link.sockets[wire.CONTROL], select.POLLIN)
             while True:
+                if self._encoder and not self._encoder.closed and poller.poll(0):
+                    try:
+                        self._encoder.demand(self._link.read_demand())
+                    except (OSError, EOFError, wire.ProtocolError):
+                        self._encoder.stop("Lost preview demand. Restart the session.")
                 with self._condition:
                     if not self._pending and not self._stopping:
-                        self._condition.wait(.1)
+                        self._condition.wait(.05 if self._encoder else .1)
                     if not self._pending and self._stopping:
                         break
                     item = self._pending.popitem(last=False)[1] if self._pending else None
@@ -157,6 +191,8 @@ class Session:
                     return
                 if item:
                     self._link.send(wire.CONTROL, item)
+            if self._encoder:
+                self._encoder.stop()
             self._link.send(wire.CONTROL, dict(v=1, session=self.session_id, type="close",
                                               reason="done", payload_length=0))
         except (OSError, wire.ProtocolError):
@@ -173,6 +209,10 @@ class Session:
             self._link.after_fork()
 
     def _cleanup(self):
+        if self._encoder:
+            self._encoder.stop()
+            if self._encoder.worker:
+                self._encoder.worker.join(.1)
         if self._link:
             self._link.abort()
         if self._proc and _stop_child(self._proc) != 0 and not self.error:

@@ -23,3 +23,11 @@ Open the [existing Web application](../../docs/vscode/web-apps.md) on device por
 - A background thread sends samples to a child in the same process group. The browser requests the latest values once per second. On process replacement, reload the page. Forked workers cannot reuse the parent session.
 - Use a context manager or call `close()`. The child exits with the session. No values persist after exit. A stalled child may lose pending samples during bounded shutdown.
 - Convert NumPy scalars with float() or .item() before calling value().
+
+## Optional live preview
+
+Use `viz.start(port=5100, preview=True)` and call `dashboard.image(frame)` from the frame loop. The publisher needs NumPy and OpenCV with JPEG support. There is no camera dependency. Reserve the stream name `video` and one stream slot. **Users on either loopback host can see every published image.** Use non-sensitive footage and trusted hosts.
+
+- Submit a uint8 NumPy array, grayscale (H × W) or BGR (H × W × 3), at most 4096 per side and 8,294,400 pixels total. Strided views work. After acceptance the array can be reused. One frame may be encoding and one waiting. Newer pending frames replace older ones. Check `images_dropped` for replacements and JPEG size drops.
+- No viewer, invalid input, a busy copy, disabled preview or the 10 fps cap returns False. True means queued. JPEG encoding runs asynchronously at quality 75. Frames above 4 MiB are skipped. See `image_error` for invalid inputs, oversize images and encoder errors. Restart the session after a permanent failure. A stalled native encoder can retain a daemon thread after close.
+- Up to three viewers share the MJPEG stream. A slow viewer skips frames or disconnects. Click **Retry preview** to try again. The last viewer leaving turns off demand after a short delay. An in-flight encode may finish. Metrics continue if preview fails.

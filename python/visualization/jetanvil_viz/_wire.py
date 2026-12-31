@@ -161,6 +161,28 @@ class Link:
             self.demand[name] = False
         self.drain_deadline = None
 
+    def preview_lane(self):
+        """Opt in after handshake. Only this state machine accesses the preview stream."""
+        _require(self.active and list(self.demand) == ["video"], "state")
+        lane = Link(None, self.sockets[PREVIEW], self.session if self.publisher else None)
+        lane.sockets.pop(CONTROL)
+        lane.session = self.session
+        lane.active = True
+        return lane
+
+    def send_demand(self, enabled):
+        # A failed reverse write must not discard queued samples or a final close.
+        h = dict(v=1, type="demand", session=self.session, payload_length=0,
+                 stream="video", enabled=enabled)
+        self._check(h, CONTROL, True)
+        self.sockets[CONTROL].sendall(encode(h))
+
+    def read_demand(self):
+        def check(h):
+            _require(h["type"] == "demand", "direction")
+            self._check(h, CONTROL, False)
+        return decode(self.sockets[CONTROL], deadline=time.monotonic() + .15, check=check)[0]["enabled"]
+
     def after_fork(self):
         """Drop copies only. Shutdown here would also tear down the original connection."""
         self._retire(False)
