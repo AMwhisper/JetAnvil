@@ -14,7 +14,7 @@ def mark(phase):
     temp = path.with_suffix(".tmp")
     assert sys.prefix == os.environ["VIRTUAL_ENV"] and sys.prefix != sys.base_prefix
     assert ja_leaf.version == "1.0"
-    temp.write_text(json.dumps(dict(pid=os.getpid(), checked=checked, errors=errors, phase=phase,
+    temp.write_text(json.dumps(dict(pid=os.getpid(), args=sys.argv[1:], checked=checked, errors=errors, phase=phase,
                                     prefix=sys.prefix, version=ja_fixture.version,
                                     source=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())))
     temp.replace(path)

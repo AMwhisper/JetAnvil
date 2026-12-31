@@ -104,6 +104,15 @@ export const projectMethods = [
 ] as const;
 export type ProjectMethod = (typeof projectMethods)[number];
 type Progress = (event: ProjectProgress) => void;
+/** These callbacks run under the deployment lock. Throwing aborts the draft before publication. */
+export type ProjectCommitHooks = {
+  /** Recheck the foreground-only setup policy while holding the deployment lock. */
+  foregroundOnly?: true;
+  onBegin(releaseId: string): Promise<void>;
+  beforeCommit(): Promise<void>;
+  /** A local check failed before dispatch. Never use a remote error to infer this. */
+  notSubmitted?(): void;
+};
 export type ProjectOperation = {
   root: string;
   target: ProjectTarget;
@@ -111,6 +120,7 @@ export type ProjectOperation = {
   signal: AbortSignal;
   onProgress?: Progress;
   approved?: ProjectPlan;
+  hooks?: ProjectCommitHooks;
   binding?: DeploymentBinding;
   linkName?: string;
   metadata?: ReleaseMetadata;
@@ -254,7 +264,7 @@ function status(
   method: "project.status" | "project.begin" | "project.commit",
   selection: ProjectSelection,
   value: unknown,
-): Status & { token?: string } {
+): Status & { token?: string; releaseId?: string } {
   const invalid = () => new Error("Unexpected SSH Runner project manifest response.");
   if (
     !fields(value, [
@@ -266,11 +276,12 @@ function status(
       "untracked",
       "linkPending",
       "token",
+      "releaseId",
     ])
   )
     throw invalid();
   const { files, linkName } = selection;
-  const { directory, current, previous, needed, removed, untracked, linkPending, token } = value;
+  const { directory, current, previous, needed, removed, untracked, linkPending, token, releaseId } = value;
   const starts = method === "project.begin" && (!current || linkPending === true);
   if (
     directory !== selection.directory ||
@@ -285,6 +296,8 @@ function status(
     ("untracked" in value && (untracked !== true || current || previous === null)) ||
     ("linkPending" in value && (linkPending !== true || !linkName || method === "project.commit")) ||
     (method === "project.commit" && !current) ||
+    ("releaseId" in value &&
+      (!starts || !digest(releaseId) || (current ? releaseId !== previous : releaseId === previous))) ||
     (starts ? !id(token) : "token" in value)
   )
     throw invalid();
@@ -306,6 +319,7 @@ function status(
     ...(untracked === true ? { untracked } : {}),
     ...(linkPending === true ? { linkPending } : {}),
     ...(starts && id(token) ? { token } : {}),
+    ...(digest(releaseId) ? { releaseId } : {}),
   };
 }
 
@@ -315,7 +329,7 @@ export async function transferProject(
   rpc: ProjectRequest,
   operation: ProjectOperation,
 ): Promise<ProjectPlan> {
-  const { root, signal, onProgress, approved, binding, linkName } = operation;
+  const { root, signal, onProgress, approved, binding, linkName, hooks } = operation;
   signal.throwIfAborted();
   verifyProjectRoot(root);
   const target = destination(operation.target);
@@ -388,9 +402,9 @@ export async function transferProject(
     return plan;
   }
 
-  const { token, ...begin } = await rpc(
+  const { token, releaseId, ...begin } = await rpc(
     "project.begin",
-    request,
+    hooks?.foregroundOnly ? { ...request, foregroundOnly: true } : request,
     (v) => status("project.begin", request, v),
     signal,
   );
@@ -413,6 +427,13 @@ export async function transferProject(
       await checkInputs(root, inputs, signal);
       signal.throwIfAborted();
       return { ...request, ...begin, uploaded };
+    }
+    if (hooks) {
+      // Older peers can deploy without hooks. Never persist a guess for recovery.
+      if (!releaseId) throw new Error("SSH Runner did not identify the pending project release.");
+      signal.throwIfAborted();
+      await hooks.onBegin(releaseId);
+      signal.throwIfAborted();
     }
     all.total = begin.needed.reduce((sum, index) => sum + files[index]!.size, 0);
     for (const index of begin.needed) {
@@ -447,6 +468,18 @@ export async function transferProject(
     }
     verify(false);
     await checkInputs(root, inputs, signal);
+    if (hooks) {
+      signal.throwIfAborted();
+      try {
+        await hooks.beforeCommit();
+        // Persisting the pending operation can take time. Cover edits during that write too.
+        await checkInputs(root, inputs, signal);
+        signal.throwIfAborted();
+      } catch (error) {
+        hooks.notSubmitted?.();
+        throw error;
+      }
+    }
     const result = await rpc(
       "project.commit",
       { token },
@@ -457,6 +490,8 @@ export async function transferProject(
           throw new Error("SSH Runner changed the project release during a link update.");
         if (!current && active.previous === previous)
           throw new Error("SSH Runner returned the old project release.");
+        if (releaseId !== undefined && active.previous !== releaseId)
+          throw new Error("SSH Runner committed a different project release. Verify the active release.");
         return active;
       },
       signal,
@@ -558,6 +593,7 @@ export class ProjectTransport {
     binding?: DeploymentBinding,
     linkName?: string,
     metadata?: ReleaseMetadata,
+    hooks?: ProjectCommitHooks,
   ) {
     if (!plan) return Promise.reject(new Error("Preview this project before deploying."));
     return this.#client.transferProject({
@@ -565,6 +601,7 @@ export class ProjectTransport {
       target,
       sources,
       approved: plan,
+      hooks,
       signal,
       onProgress,
       binding,

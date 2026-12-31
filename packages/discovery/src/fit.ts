@@ -103,6 +103,8 @@ export type Fit = {
   unknown: ({ module: string; others?: string[] } & Place)[];
   sdks: HandInstalled[];
   packages: PlannedPackage[];
+  /** Required source imports with a known distribution, never a name guessed from a wheel. */
+  importChecks?: { name: string; module: string }[];
   extras: PackagePlan["extras"];
   count: number;
   downloadBytes: number;
@@ -562,6 +564,21 @@ export async function checkFit(request: FitRequest): Promise<Fit> {
     here: await rosDistributions({ system }),
     there: Object.keys(there).sort(),
   };
+  // Keep this evidence separate from the SDK guesses shown in Check. A distribution
+  // can expose several modules, and one module may come from multiple distributions.
+  const importChecks: NonNullable<Fit["importChecks"]> = [];
+  const planned = result.packages.filter((item) => !item.foreign);
+  for (const { name } of planned) {
+    const modules = new Set(
+      own
+        .filter(
+          (item) =>
+            !item.optional && (owners.get(item.module)?.owners.includes(name) || covers(name, item.module)),
+        )
+        .map((item) => item.module),
+    );
+    for (const module of modules) importChecks.push({ name, module });
+  }
   return {
     device: {
       python: runtime.python,
@@ -574,7 +591,8 @@ export async function checkFit(request: FitRequest): Promise<Fit> {
     omitted: [...omitted.values()].filter((item) => !without.has(item.name) && (alone || !item.present)),
     unknown: unknown.filter((item) => !without.has(item.module)),
     sdks,
-    packages: result.packages.filter((item) => !item.foreign),
+    packages: planned,
+    ...(importChecks.length && { importChecks }),
     extras: result.extras,
     count: result.all.length,
     downloadBytes: result.downloadBytes,

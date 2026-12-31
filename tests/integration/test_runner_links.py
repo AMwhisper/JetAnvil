@@ -24,6 +24,7 @@ def link_only(call, request, release):
                        "previous": release, "needed": [], "removed": []}
     begin = call(BEGIN, request)
     token = begin.pop("token")
+    assert begin.pop("releaseId") == release
     assert begin == preview
     return {"token": token}
 

@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +23,13 @@ const wheel = (version: string, hash = "a") => ({
   pythonVersion: "3.10.12",
   platform: "linux-x86_64",
   packages: [{ name: "demo", version, sha256: hash.repeat(64) }],
+});
+const setup = (version = "1.0") => ({
+  ...spec,
+  projectId,
+  environment,
+  requirements: ["demo>=1"],
+  lock: wheel(version),
 });
 afterEach(async () => {
   for (const dir of roots.splice(0)) await rm(dir, { recursive: true, force: true });
@@ -201,6 +209,106 @@ it("limits local history to five previous locks", async () => {
     "demo 3",
     "demo 2",
   ]);
+});
+
+it("prepares an exact setup binding without publishing it and recovers an interrupted first write", async () => {
+  const { versions, path, guard, fresh, stored } = await fixture();
+  const lock = versions.setupLock(setup());
+  expect(lock.original).toBeNull();
+  expect(versions.current).toBeUndefined();
+  expect(await versions.checkSetup(lock, guard)).toBe("pending");
+  await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
+  const reopened = await fresh();
+  await reopened.saveSetup(structuredClone(lock), guard);
+  expect(reopened.current?.digest).toBe(lock.binding.lockDigest);
+  const text = await readFile(path, "utf8");
+  expect(createHash("sha256").update(text).digest("hex")).toBe(lock.candidateHash);
+  expect(await versions.checkSetup(lock, guard)).toBe("current");
+  await versions.saveSetup(lock, guard);
+  expect(await readFile(path, "utf8")).toBe(text);
+  expect(versions.current?.digest).toBe(lock.binding.lockDigest);
+  expect(stored.size).toBe(0);
+});
+
+it("keeps other environments and records one prior lock even after repeated recovery", async () => {
+  const { path, guard, fresh } = await fixture();
+  const base = withPythonLock(undefined, projectId, "release", {
+    ...spec,
+    requirements: ["demo>=1"],
+    lock: wheel("3.0"),
+  });
+  await writeFile(path, JSON.stringify(base));
+  const versions = await fresh();
+  const first = versions.setupLock(setup());
+  await versions.saveSetup(first, guard);
+  const second = versions.setupLock(setup("2.0"));
+  expect(second.original).toBe(first.candidateHash);
+  await (await fresh()).saveSetup(second, guard);
+  const reopened = await fresh();
+  await reopened.saveSetup(second, guard);
+  expect(reopened.view.history.map((p) => p.digest)).toEqual([first.binding.lockDigest]);
+  expect(reopened.activeDocument?.python?.release).toEqual(base.python?.release);
+  expect(reopened.current?.digest).toBe(second.binding.lockDigest);
+});
+
+it("refuses unsaved changes, concurrent edits and forged setup candidates without writing", async () => {
+  const { versions, guard, path } = await fixture();
+  expect(() => versions.setupLock({ ...setup(), environment: "other" })).toThrow();
+  const first = versions.setupLock(setup());
+  await expect(versions.saveSetup({ ...first, candidateHash: "f".repeat(64) }, guard)).rejects.toThrow(
+    /pending/,
+  );
+  const dirty = vi
+    .fn()
+    .mockImplementationOnce(() => {})
+    .mockImplementationOnce(() => {})
+    .mockImplementationOnce(() => {})
+    .mockImplementationOnce(() => {
+      throw Error("Unsaved lock");
+    });
+  await expect(versions.saveSetup(first, dirty)).rejects.toThrow("Unsaved lock");
+  await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
+  await versions.saveSetup(first, guard);
+  const text = await readFile(path, "utf8");
+  const next = versions.setupLock(setup("2"));
+  const changedPartition = withPythonLock(parseLock(text), projectId, "release", {
+    ...spec,
+    requirements: ["demo>=1"],
+    lock: wheel("1"),
+  });
+  for (const other of [text + " ", "\ufeff" + text, JSON.stringify(changedPartition)]) {
+    await writeFile(path, other);
+    await expect(versions.saveSetup(next, guard)).rejects.toThrow(/jetanvil.lock/);
+    expect(await readFile(path, "utf8")).toBe(other);
+  }
+});
+
+it("keeps the original source and formatting for frozen wheels installed from another source", async () => {
+  const { path, fresh, guard, versions } = await fixture();
+  const frozen = { ...request, settings: { ...request.settings, lock: { mode: "frozen" as const } } };
+  const pending = versions.setupLock(setup());
+  const missing = await fresh(frozen);
+  expect(() => missing.setupLock(setup())).toThrow(/Frozen/);
+  await expect(missing.saveSetup(pending, guard)).rejects.toThrow();
+  const old = withPythonLock(undefined, projectId, environment, {
+    ...spec,
+    source: "pypi",
+    requirements: ["demo>=1"],
+    lock: wheel("1.0"),
+  });
+  const text = JSON.stringify(old) + "\n\n";
+  await writeFile(path, text);
+  const locked = await fresh(frozen);
+  const same = locked.setupLock(setup());
+  expect(same.binding).toMatchObject({
+    lockDigest: old.python!.dev!.digest,
+    lockSource: "pypi",
+    pythonEnvironment: { source: "wheelhouse" },
+  });
+  expect(same.candidateHash).toBe(same.original);
+  expect(() => locked.setupLock(setup("2.0"))).toThrow(/Frozen/);
+  await locked.saveSetup(same, guard);
+  expect(await readFile(path, "utf8")).toBe(text);
 });
 it("allows only a revisioned opaque digest, never pins, local paths or commands, in apply requests", () => {
   const key = projectId + "/dev",

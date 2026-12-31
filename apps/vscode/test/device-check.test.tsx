@@ -283,3 +283,89 @@ it("accepts only known requests from the page", () => {
     expect(read(bad)).toBeUndefined();
   expect(parseMessage({ type: "check", action: "run", revision: 2 }, 1)).toBeUndefined();
 });
+
+it("makes setup the single primary step only for an approved, current and saved result", () => {
+  const saved = view({ saved: true });
+  const eligible = { setup: true, view: saved } as const;
+  const label = "Set Up and Run…";
+  const markup = renderToStaticMarkup(<DeviceCheck state={state(eligible)} send={() => {}} />);
+  expect(markup).toContain('<button class="primary">Set Up and Run…</button>');
+  expect(text(markup).split(label)).toHaveLength(2);
+  expect(page(eligible)).not.toContain("Not deployed to orin-nano yet");
+  expect(page({ view: saved })).toContain("Not deployed to orin-nano yet");
+  for (const change of [
+    { setup: undefined },
+    { view: undefined },
+    { view: view() },
+    { view: view({ saved: true, draft: "project" }) },
+    { running: true },
+    { stale: true },
+    { error: "Check again." },
+  ] satisfies CheckState[])
+    expect(page({ ...eligible, ...change })).not.toContain(label);
+  expect(page(eligible, { dirty: true })).not.toContain(label);
+  expect(page(eligible, { ssh: { connected: true, host: "other" } })).not.toContain(label);
+  expect(page(eligible, { ssh: { connected: false, host: "orin-nano" } })).not.toContain(label);
+  expect(page(eligible, { discovery: { devices: [], allowed: false } })).not.toContain(label);
+  expect(page(eligible, { discovery: { devices: [], allowed: true, busy: "check" } })).not.toContain(label);
+});
+
+it("returns to the shared next step after setup has finished", () => {
+  const current = state({ setup: true, view: view({ saved: true }) });
+  const row = current.foundation!.explorer!.rows[0]!;
+  const show = (status: "ready" | "unchecked", releaseId?: string) => {
+    Object.assign(row, { releaseId, dependencies: { status, requirements: [], assessments: [] } });
+    return text(renderToStaticMarkup(<DeviceCheck state={current} send={() => {}} />));
+  };
+  expect(show("ready", "a".repeat(64))).not.toContain("Set Up and Run…");
+  // New packages or a missing release still need the combined review.
+  expect(show("unchecked", "a".repeat(64))).toContain("Set Up and Run…");
+  expect(show("ready")).toContain("Set Up and Run…");
+});
+
+it("keeps SDK instructions primary and lets a user explicitly review alternatives", () => {
+  const sdk = item({ id: "sdk:camera", actions: [{ action: "page", label: "Open Download Page" }] });
+  const current = state({ setup: true, view: view({ saved: true, items: [sdk] }) });
+  const markup = renderToStaticMarkup(<DeviceCheck state={current} send={() => {}} />);
+  expect(markup).toContain('<button class="primary">Open Download Page</button>');
+  expect(markup).toContain('<button class="secondary">Set Up and Run…</button>');
+  expect(page({ setup: true, view: view({ saved: true, items: [sdk, item()] }) })).not.toContain(
+    "Set Up and Run…",
+  );
+  expect(page({ setup: true, view: view({ saved: false, items: [sdk] }) })).not.toContain("Set Up and Run…");
+});
+
+it("explains unavailable setup while keeping the separate step", () => {
+  const setupBlocked = "Run Check again after reconnecting.";
+  const result = page({ setup: true, view: view({ saved: true }), setupBlocked });
+  expect(result).toContain("Set Up and Run unavailable. " + setupBlocked);
+  expect(result).toContain("Not deployed to orin-nano yet");
+  expect(result).not.toContain("Set Up and Run…");
+  expect(page({ setupBlocked, recovery: "Review the pending release." })).not.toContain(setupBlocked);
+});
+
+it("prioritizes recovery even before a new check and never offers both actions together", () => {
+  const recovery = "Check whether the previous deployment finished.";
+  for (const check of [
+    { recovery },
+    { recovery, view: view({ saved: true }), setup: true },
+    { recovery, stale: true, error: "Connection lost." },
+  ] satisfies CheckState[]) {
+    expect(page(check)).toContain("A previous setup needs review " + recovery + " Review Pending Setup");
+    expect(page(check)).not.toContain("Set Up and Run…");
+  }
+  expect(page({ recovery }, { ssh: { connected: false, host: "orin-nano" } })).toContain(
+    "Review Pending Setup",
+  );
+  expect(page({ recovery }, { discovery: { devices: [], allowed: false } })).not.toContain(
+    "Review Pending Setup",
+  );
+});
+
+it.each(["setup", "recoverSetup"])("accepts %s only as a current action without arguments", (action) => {
+  const intent = { type: "check", action, revision: 7 };
+  expect(parseMessage(intent, 7)).toEqual({ type: "check", action });
+  expect(parseMessage(intent, 8)).toBeUndefined();
+  for (const extra of [{ item: "sdk" }, { index: 0 }, { approved: true }, { host: "other" }, { plan: {} }])
+    expect(parseMessage({ ...intent, ...extra }, 7)).toBeUndefined();
+});

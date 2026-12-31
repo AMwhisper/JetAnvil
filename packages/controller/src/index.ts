@@ -46,8 +46,10 @@ export {
   type ProjectSource,
   type ProjectFile,
   type ProjectProgress,
+  type ProjectCommitHooks,
   type ProjectPlan,
 } from "./project.ts";
+export { deploymentBinding } from "./releases.ts";
 export type {
   DeploymentBinding,
   ProjectHistory,
@@ -95,3 +97,4 @@ export type { WorkspacePin, WorkspaceMember } from "./workspace-recovery.ts";
 export type { WebProbeRequest, WebProbeResult, HeadlessDiagnostics } from "./web-probe.ts";
 export { PyPI } from "./pypi.ts";
 export type { DeviceRuntime, DeviceRuntimeRequest } from "./device-runtime.ts";
+export type { PythonSetupPlan, PythonSetupProgress } from "./python-setup.ts";

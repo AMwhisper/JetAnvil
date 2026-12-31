@@ -229,14 +229,24 @@ def registry_observation(root, result):
 
 def jetson_answer(root, method, result):
     """Show the adaptation check a Jetson. The Runner has answered the same request on this computer before."""
+    scenario = (root / "jetson-scenario").read_text(encoding="ascii")
+    if scenario == "local" or (scenario == "service" and method != "service.status"):
+        # Setup must target the real loopback interpreter that will install the wheels.
+        return result
+    if method == "service.status" and scenario != "service":
+        return result
     response = json.loads(result)
     value = response["result"]
-    if method == "device.discover":
+    if method == "service.status":
+        # Simulate a service appearing between the review and approval. Never touch systemd.
+        value.update(available=True, state="inactive", revision="a" * 64, releaseId="b" * 64, enabled=True)
+        (root / "jetson-service").touch()
+    elif method == "device.discover":
         for device in value["devices"]:
             if device["id"] == "local":
                 device["architecture"] = "arm64"
     else:
-        ready = (root / "jetson-scenario").read_text(encoding="ascii") == "ready"
+        ready = scenario == "ready"
         value.update(python="3.12.3", machine="aarch64", glibc="2.39", l4t="39.2.2", ros={"jazzy": ["rclpy"]})
         for row in value["imports"]:
             name = row["name"]
@@ -373,6 +383,10 @@ def handle(chan, state, remote, resources, trace, services, echo, registry, priv
                     if method == "files.list":
                         with (remote.parent / "files-wire").open("a") as record:
                             record.write(f"{params['root']}\n")
+                    if registry == "jetson" and method == "environment.prepare":
+                        # Record operation names and counts only, never the lock or launch parameters.
+                        with (remote.parent / "setup-wire").open("a") as record:
+                            record.write(f"{params['action']} {len(params.get('wheels', []))}\n")
                     if method == "project.chunk":
                         size = len(base64.b64decode(params["data"], validate=True))
                         with (remote.parent / "project-wire").open("a") as record:
@@ -389,7 +403,7 @@ def handle(chan, state, remote, resources, trace, services, echo, registry, priv
                     result = process.stdout.readline(8 * 1024 * 1024 + 1)
                     if not result:
                         break
-                    if registry == "jetson" and method in ("device.discover", "device.runtime"):
+                    if registry == "jetson" and method in ("device.discover", "device.runtime", "service.status"):
                         result = jetson_answer(remote.parent, method, result)
                     if registry is True and method == "device.inspect" and params == {"deviceId": "local"}:
                         result = registry_observation(remote.parent, result)
@@ -685,13 +699,14 @@ Host ja-loopback ja-untrusted
             env["JETANVIL_DIAGNOSTIC_TEST"] = "1"
         if args.workspace_rollback:
             env["JETANVIL_WORKSPACE_ROLLBACK_TEST"] = "1"
-        if args.processes or args.services:
+        if args.processes or args.services or args.jetson:
             sys.path.insert(0, str(ROOT / "tests/integration"))
             from fixture_wheel import wheel
 
             wheel(remote, "ja_leaf")
-            for version in ("1.0", "2.0"):
-                wheel(remote, "ja_fixture", version, "ja-leaf==1.0")
+            wheel(remote, "ja_fixture", "1.0", "ja-leaf==1.0")
+        if args.processes or args.services:
+            wheel(remote, "ja_fixture", "2.0", "ja-leaf==1.0")
             wheel(remote, "ja_fixture", "1.1", "ja-leaf==1.0").rename(remote / "next.whl")
             env["JETANVIL_PROCESS_TEST"] = "1"
         if args.projects is not None:

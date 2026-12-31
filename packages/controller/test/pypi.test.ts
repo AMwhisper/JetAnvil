@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { resolvePythonWheels } from "@jetanvil/core";
 import { test } from "vitest";
 import { PyPI, requiresDist } from "../src/pypi.ts";
 
@@ -95,4 +97,74 @@ test("limits how many requests run at the same time", async () => {
   }) as typeof fetch);
   await Promise.all(Array.from({ length: 60 }, (_, i) => pypi.files("p" + i)));
   assert.equal(most, 16);
+});
+
+const target = { python: "3.12.3", machine: "aarch64", glibc: [2, 39] } as const;
+const root = file("demo_pkg-1.0-py3-none-any.whl");
+const url = "https://pypi.org/simple/demo-pkg/";
+const metadata = "Metadata-Version: 2.1\r\nName: Demo-Pkg\r\nVersion: 1.0\r\n\r\n";
+const hashes = { sha256: "f".repeat(64) };
+
+test("a strict preview reads only the index and the selected wheel's verified metadata", async () => {
+  const answer = {
+    ...root,
+    hashes,
+    size: 42,
+    "core-metadata": { sha256: createHash("sha256").update(metadata).digest("hex") },
+  };
+  const { pypi, calls } = server({ [url]: { files: [answer] }, [root.url + ".metadata"]: metadata });
+  const resolved = await resolvePythonWheels({ index: pypi(), target, requirements: ["demo-pkg"] });
+  assert.deepEqual(resolved, [
+    { ...root, name: "demo-pkg", version: "1.0", size: 42, sha256: hashes.sha256 },
+  ]);
+  assert.deepEqual(calls, [url, root.url + ".metadata"]);
+  const corrupt = server({ [url]: { files: [answer] }, [root.url + ".metadata"]: metadata + "changed" });
+  await assert.rejects(
+    resolvePythonWheels({ index: corrupt.pypi(), target, requirements: ["demo-pkg"] }),
+    /metadata SHA-256 mismatch/,
+  );
+  const incompatible = server({
+    [url]: { files: [{ ...root, hashes }] },
+    [root.url + ".metadata"]: "Requires-Python: >=3.13\r\n" + metadata,
+  });
+  await assert.rejects(
+    resolvePythonWheels({ index: incompatible.pypi(), target, requirements: ["demo-pkg"] }),
+    /Requires-Python/,
+  );
+});
+
+test("an older check's cached release-wide answer cannot stand in for missing wheel metadata", async () => {
+  const { pypi, calls } = server({
+    [url]: { files: [{ ...root, hashes }] },
+    ["https://pypi.org/pypi/demo_pkg/1.0/json"]: { info: { requires_dist: ["other"] } },
+  });
+  const index = pypi();
+  assert.deepEqual(await index.requires(root), ["other"]);
+  calls.length = 0;
+  await assert.rejects(
+    resolvePythonWheels({ index, target, requirements: ["demo-pkg"] }),
+    /metadata unavailable/,
+  );
+  assert.deepEqual(calls, [url, root.url + ".metadata"]);
+  for (const bad of ["", metadata.replace("Demo-Pkg", "other"), metadata.replace("1.0", "2.0")]) {
+    const invalid = server({ [url]: { files: [{ ...root, hashes }] }, [root.url + ".metadata"]: bad });
+    await assert.rejects(
+      resolvePythonWheels({ index: invalid.pypi(), target, requirements: ["demo-pkg"] }),
+      /Invalid wheel metadata/,
+    );
+  }
+});
+
+test("a yanked file with no reason and a file without a digest are both blocked before metadata", async () => {
+  for (const [entry, error] of [
+    [{ ...root, hashes, yanked: "" }, /yanked/],
+    [root, /SHA-256/],
+  ] as const) {
+    const { pypi, calls } = server({ [url]: { files: [entry] } });
+    await assert.rejects(
+      resolvePythonWheels({ index: pypi(), target, requirements: ["demo-pkg==1.0"] }),
+      error,
+    );
+    assert.deepEqual(calls, [url]);
+  }
 });

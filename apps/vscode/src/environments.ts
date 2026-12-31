@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { Fit } from "@jetanvil/discovery/fit";
 import type { Memento } from "vscode";
 import {
   analyzeDependencies,
@@ -115,6 +116,21 @@ export class ProjectEnvironment {
       ...(this.versions?.current ? ["Lock " + this.versions.current.digest.slice(0, 12)] : []),
       ...this.view.requirements,
     ].join(" · ");
+  }
+
+  /** Capture source and pins independently of the live configuration. A successful
+   * preview must not publish a lock or change the currently observed environment. */
+  setupInput(checks: Fit["importChecks"]) {
+    if (this.blocked) throw Error(this.blocked);
+    if (!this.spec || this.spec.mode !== "isolated" || this.view.status === "changed")
+      throw Error("Review the isolated Python environment before setup.");
+    const { projectId, environment } = this.request;
+    const names = new Set(this.spec.requirements.map((r) => r.split(/[<>=]/, 1)[0]!));
+    const imports = (checks ?? []).filter((c) => names.has(c.name)).map((c) => c.module);
+    return {
+      request: { projectId, environment, ...structuredClone(this.spec) },
+      imports: [...new Set(imports)].sort(),
+    };
   }
 
   async update(
