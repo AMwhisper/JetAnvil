@@ -11,6 +11,8 @@ import { WebApplications as WebSection, Headless } from "../webview-ui/web-apps.
 import type { RemoteSession } from "../src/remote.ts";
 
 const host = vi.hoisted(() => ({
+  remote: undefined as string | undefined,
+  kind: 1,
   pick: vi.fn(),
   warning: vi.fn(),
   external: vi.fn(),
@@ -23,15 +25,31 @@ vi.mock("vscode", () => ({
   workspace: { isTrusted: true },
   window: { showWarningMessage: host.warning, showQuickPick: host.pick },
   commands: { executeCommand: host.open, getCommands: host.commands },
-  env: { openExternal: host.external, asExternalUri: host.resolve, clipboard: { writeText: host.copy } },
+  UIKind: { Desktop: 1, Web: 2 },
+  env: {
+    get remoteName() {
+      return host.remote;
+    },
+    get uiKind() {
+      return host.kind;
+    },
+    openExternal: host.external,
+    asExternalUri: host.resolve,
+    clipboard: { writeText: host.copy },
+  },
   ViewColumn: { Beside: 2 },
   Uri: { parse: (s: string) => s },
 }));
 
 const uuid = "0194c12a-2d17-4c88-b827-93a0c93bb840",
   key = uuid + "/dev";
-const request = { type: "webApp" as const, action: "start" as const, key, id: "monitor" };
-function setup() {
+const request = {
+  type: "webApp" as const,
+  action: "start" as const,
+  key,
+  id: "monitor",
+};
+function setup(path = "/video", open: "manual" | "browser" | "vscode" = "manual", protocol = "http") {
   const config = parseProjectV2(
     JSON.stringify({
       version: 2,
@@ -41,7 +59,9 @@ function setup() {
         apps: {
           monitor: {
             port: 5000,
-            path: "/video",
+            path,
+            open,
+            protocol,
             readiness: "http",
             forward: "onRun",
             routes: { stats: "/stats" },
@@ -59,10 +79,18 @@ function setup() {
       storage.set(key, v);
     },
   } as Memento;
-  const probe = vi.fn().mockResolvedValue({ status: "verified", pid: 451, httpStatus: 200, wildcard: false });
+  const probe = vi.fn().mockResolvedValue({
+    status: "verified",
+    pid: 451,
+    httpStatus: 200,
+    wildcard: false,
+  });
   const port = { localPort: 15000, remotePort: 5000, connections: 0 };
+  const forward = new AbortController();
   const forwards = {
     ports: [] as (typeof port)[],
+    lifetime: (local: number, remote: number) =>
+      local === port.localPort && remote === port.remotePort ? forward.signal : undefined,
     startAvailable: vi.fn(async () => {
       forwards.ports.push(port);
       return port;
@@ -76,7 +104,12 @@ function setup() {
       return true;
     }),
   };
-  const remote = { forwards, client: { probeWebApp: probe }, checkpointScope: "host", label: "jetson" };
+  const remote = {
+    forwards,
+    client: { probeWebApp: probe },
+    checkpointScope: "host",
+    label: "jetson",
+  };
   const row: ExplorerRow = {
     key,
     name: "Replay",
@@ -84,10 +117,18 @@ function setup() {
     member: true,
     environment: "dev",
     projectId: uuid,
-    app: { pid: 451, mode: "run", status: "running", releaseId: "a", sessionId: "s1" },
+    app: {
+      pid: 451,
+      mode: "run",
+      status: "running",
+      releaseId: "a",
+      sessionId: "s1",
+    },
   };
   const refresh = () => manager.decorate({ rows: [row] } as ExplorerView);
-  const manager = new WebApplications(remote as unknown as RemoteSession, store, refresh);
+  const dashboard = vi.fn();
+  const lookup = vi.fn(() => dashboard);
+  const manager = new WebApplications(remote as unknown as RemoteSession, store, refresh, lookup);
   manager.configure(config, "dev", "/src/jetanvil.yaml");
   refresh();
   return {
@@ -95,6 +136,9 @@ function setup() {
     storage,
     row,
     forwards,
+    forward,
+    dashboard,
+    lookup,
     probe,
     refresh,
     remote,
@@ -103,8 +147,13 @@ function setup() {
 }
 beforeEach(() => {
   vi.resetAllMocks();
+  host.remote = undefined;
+  host.kind = 1;
   host.pick.mockImplementation(async (list) => list[0]);
-  host.resolve.mockResolvedValue({ scheme: "https", toString: () => "https://forward.test/workspace" });
+  host.resolve.mockResolvedValue({
+    scheme: "https",
+    toString: () => "https://forward.test/workspace",
+  });
   host.external.mockResolvedValue(true);
   host.commands.mockResolvedValue([]);
 });
@@ -156,14 +205,178 @@ it("allocates on approved launch, reuses for declared routes and tears down at e
   expect(row.webApps?.[0]?.local).toBeUndefined();
   expect(row.webApps?.[0]?.preferred).toBe(15000);
 });
+const main = "http://127.0.0.1:15000/";
+const grant = { session: "a".repeat(32), ticket: "e".repeat(64) };
+const address = main + "#ja-v1-" + grant.session + "-" + grant.ticket;
+const browser = { ...request, action: "browser" as const };
+it("grants only the explicit browser main page and never copies or displays the ticket", async () => {
+  const { start, manager, row, storage, lookup, dashboard, probe, refresh } = setup("/", "browser");
+  probe.mockResolvedValue({ status: "verified", pid: 657, wildcard: false });
+  dashboard.mockResolvedValue(grant);
+  await start();
+  expect(host.external).toHaveBeenCalledWith(main);
+  await manager.open(key, request.id);
+  expect(await manager.execute({ ...request, action: "copy" })).toBe(true);
+  await manager.execute({ ...request, action: "check" });
+  host.pick.mockImplementationOnce(async (list) => list[1]);
+  await manager.execute(browser);
+  expect(host.external).toHaveBeenLastCalledWith(main + "stats");
+  expect(dashboard).not.toHaveBeenCalled();
+  await manager.execute(browser);
+  expect(lookup).toHaveBeenCalledWith(key, "s1", 451);
+  expect(dashboard).toHaveBeenCalledWith(5000, 657);
+  expect(host.external).toHaveBeenLastCalledWith(address);
+  const displayed = [
+    row,
+    [...storage],
+    host.warning.mock.calls,
+    host.resolve.mock.calls,
+    host.copy.mock.calls,
+    host.open.mock.calls,
+  ];
+  expect(JSON.stringify(displayed)).not.toContain(grant.ticket);
+  row.active = false;
+  refresh();
+  expect(dashboard).toHaveBeenCalledTimes(1);
+});
+
+it.each(["ordinary Web", "debug", "wildcard", "https", "subpath", "unmanaged", "remote SSH", "web host"])(
+  "keeps a %s browser URL free of credentials",
+  async (kind) => {
+    const { manager, row, dashboard, probe, refresh } = setup(
+      kind === "subpath" ? "/video" : "/",
+      "manual",
+      kind === "https" ? "https" : "http",
+    );
+    dashboard.mockResolvedValue(kind === "ordinary Web" ? undefined : grant);
+    if (kind === "remote SSH") host.remote = "ssh-remote";
+    if (kind === "web host") host.kind = 2;
+    if (kind === "debug") row.app!.mode = "debug";
+    if (kind === "wildcard") probe.mockResolvedValue({ status: "verified", pid: 657, wildcard: true });
+    if (kind === "unmanaged") {
+      row.app = undefined;
+      probe.mockResolvedValue({ status: "unverified", wildcard: false });
+      host.warning.mockResolvedValueOnce("Continue");
+    }
+    refresh();
+    await manager.execute(browser);
+    expect(dashboard).toHaveBeenCalledTimes(kind === "ordinary Web" ? 1 : 0);
+    expect(host.external).toHaveBeenCalledWith(
+      (kind === "https" ? main.replace("http:", "https:") : main) + (kind === "subpath" ? "video" : ""),
+    );
+  },
+);
+
+it.each(["cancel", "browser error"])(
+  "revokes an unredeemed ticket on %s and hides the address",
+  async (fault) => {
+    const { start, manager, row, dashboard } = setup("/");
+    dashboard.mockResolvedValue(grant);
+    await start();
+    if (fault === "cancel") host.external.mockResolvedValueOnce(false);
+    else host.external.mockRejectedValueOnce(Error("open failed " + address));
+    await manager.execute(browser);
+    expect(host.external).toHaveBeenCalledWith(address);
+    expect(dashboard).toHaveBeenLastCalledWith(5000, 451, grant.ticket);
+    expect(row.webApps?.[0]?.error).toMatch(/Unable to open/);
+    expect(JSON.stringify([host.warning.mock.calls, row])).not.toContain(grant.ticket);
+  },
+);
+
+it("preserves the clicked session across active-project changes and reuses the clean editor address", async () => {
+  const { start, manager, row, dashboard, refresh } = setup("/", "vscode");
+  host.resolve.mockResolvedValue({ scheme: "http", toString: () => main });
+  const integrated = "workbench.action.browser.open";
+  host.commands.mockResolvedValue([integrated]);
+  await start();
+  expect(dashboard).not.toHaveBeenCalled();
+  expect(host.open).toHaveBeenCalledWith(integrated, {
+    url: main,
+    reuseUrlFilter: main + "*",
+    openToSide: true,
+  });
+  const pending = Promise.withResolvers<typeof grant>();
+  const issuing = Promise.withResolvers<void>();
+  dashboard.mockImplementationOnce(() => {
+    issuing.resolve();
+    return pending.promise;
+  });
+  const opening = manager.open(key, request.id);
+  await issuing.promise;
+  row.active = false;
+  refresh();
+  pending.resolve(grant);
+  expect(await opening).toBe(true);
+  expect(dashboard).toHaveBeenCalledTimes(1);
+  expect(host.open).toHaveBeenLastCalledWith(integrated, {
+    url: address,
+    reuseUrlFilter: main + "*",
+    openToSide: true,
+  });
+  expect(JSON.stringify(host.resolve.mock.calls)).not.toContain(grant.ticket);
+  expect(host.external).not.toHaveBeenCalled();
+});
+
+it("uses the external browser for a signed dashboard if the editor only has an iframe", async () => {
+  const { manager, dashboard } = setup("/");
+  dashboard.mockResolvedValue(grant);
+  host.resolve.mockResolvedValue({ scheme: "http", toString: () => main });
+  await manager.open(key, request.id);
+  expect(host.external).toHaveBeenCalledWith(address);
+  expect(host.open).not.toHaveBeenCalled();
+});
+
+it("cancels a failed integrated browser open without exposing the ticket", async () => {
+  const { manager, dashboard, row } = setup("/");
+  dashboard.mockResolvedValueOnce(grant).mockResolvedValue(undefined);
+  host.commands.mockResolvedValue(["workbench.action.browser.open"]);
+  host.resolve.mockResolvedValue({ scheme: "http", toString: () => main });
+  host.open.mockRejectedValueOnce(Error(address));
+  await manager.open(key, request.id);
+  expect(dashboard).toHaveBeenLastCalledWith(5000, 451, grant.ticket);
+  expect(JSON.stringify([host.warning.mock.calls, row])).not.toContain(grant.ticket);
+  expect(host.external).not.toHaveBeenCalled();
+});
+
+it.each(["stop", "replace", "forward", "reset"])(
+  "revokes a late ticket on the original Run channel after %s",
+  async (change) => {
+    const { start, manager, row, dashboard, refresh, forward } = setup("/");
+    const issuing = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<typeof grant>();
+    dashboard
+      .mockImplementationOnce(() => {
+        issuing.resolve();
+        return answer.promise;
+      })
+      .mockResolvedValue(undefined);
+    await start();
+    const action = manager.execute(browser);
+    await issuing.promise;
+    if (change === "stop") row.app!.status = "stopping";
+    if (change === "replace") row.app!.sessionId = "s2";
+    if (change === "forward") forward.abort();
+    if (change === "reset") manager.reset();
+    refresh();
+    answer.resolve(grant);
+    await action;
+    expect(dashboard).toHaveBeenLastCalledWith(5000, 451, grant.ticket);
+    expect(host.external).not.toHaveBeenCalled();
+  },
+);
+
 it("keeps the integrated browser beside the source and reuses the tab of an open page", async () => {
   const { manager, start } = setup();
   await start();
   const browser = "workbench.action.browser.open";
   const url = "https://forward.test/workspace";
   host.commands.mockResolvedValue([browser]);
-  await manager.execute({ ...request, action: "vscode" });
-  expect(host.open).toHaveBeenLastCalledWith(browser, { url, reuseUrlFilter: url, openToSide: true });
+  expect(await manager.execute({ ...request, action: "vscode" })).toBe(true);
+  expect(host.open).toHaveBeenLastCalledWith(browser, {
+    url,
+    reuseUrlFilter: url,
+    openToSide: true,
+  });
   expect(host.open).not.toHaveBeenCalledWith("simpleBrowser.api.open", expect.anything(), expect.anything());
   // The most common main page ends with a slash, which VS Code would not match with itself.
   expect(sameAddress("http://127.0.0.1:15000/")).toBe("http://127.0.0.1:15000/*");

@@ -186,6 +186,81 @@ poll=read()
 assert poll["method"]=="process.poll" and poll["params"]=={"sessionId":identity["sessionId"]}
 `;
 
+const withDashboard = started.replace(
+  "send(hello)",
+  `
+hello["capabilities"].append("process.dashboard")
+hello["workerTarget"]="d"*64
+send(hello)`,
+);
+
+it("uses the original Run channel for dashboard tickets, including revocation and rejected requests", async () => {
+  const { connection } = setup(
+    withDashboard +
+      String.raw`
+send(update,3)
+turn=0
+while True:
+    request=read()
+    idx=request["id"]
+    if request["method"]=="process.poll":
+        send(update,idx)
+        continue
+    if request["method"]=="process.stop":
+        assert turn==7
+        send({"sessionId":identity["sessionId"],"stopped":True},idx)
+        break
+    assert request["method"]=="process.dashboard"
+    expected={"sessionId":"c"*32,"port":5100,"listenerPid":456}
+    if turn==1:
+        expected["cancel"]="e"*64
+    assert request["params"]==expected
+    grant={"session":"a"*32,"ticket":"e"*64}
+    if turn==6:
+        print(json.dumps({"jsonrpc":"2.0","id":idx,"error":{"code":-32018,"message":"private"}}))
+    else:
+        send([grant, {}, {}, {**grant,"ticket":"x"*64}, {**grant,"session":"a"}, {**grant,"extra":0}][turn],idx)
+    turn+=1
+sys.stdin.read()
+`,
+  );
+  await connection.connect();
+  const output = vi.fn();
+  const terminal = await connection.startProcess(run, output);
+  const issue = terminal.dashboard!;
+  expect(await issue(1023, 456)).toBeUndefined();
+  expect(await issue(5100, 0)).toBeUndefined();
+  expect(await issue(5100, 456, "invalid")).toBeUndefined();
+  expect(await issue(5100, 456)).toEqual({ session: "a".repeat(32), ticket: "e".repeat(64) });
+  expect(await issue(5100, 456, "e".repeat(64))).toBeUndefined();
+  for (let i = 0; i < 5; i++) expect(await issue(5100, 456)).toBeUndefined();
+  expect(await terminal.stop()).toEqual({ status: "stopped" });
+  expect(output).not.toHaveBeenCalled();
+  expect(connection.connected).toBe(true);
+});
+
+it.each(["legacy", "shell", "debug", "different target", "missing target"])(
+  "preserves terminal access without dashboard authority on a %s session",
+  async (kind) => {
+    let script = withDashboard;
+    if (kind === "legacy") script = started;
+    if (kind === "different target") script = withDashboard.replace('"d"*64', '("%064x" % os.getpid())');
+    if (kind === "missing target") script = withDashboard.replace('"d"*64', "None");
+    const { connection } = setup(
+      script +
+        String.raw`
+send({**update,"status":"exited","exitCode":0},3)
+sys.stdin.read()
+`,
+    );
+    await connection.connect();
+    const input = kind === "shell" ? shell : kind === "debug" ? { ...run, mode: "debug" as const } : run;
+    const terminal = await connection.startProcess(input, vi.fn());
+    expect(terminal.dashboard).toBeUndefined();
+    expect(await terminal.done).toEqual({ status: "exited", exitCode: 0 });
+  },
+);
+
 it.each([
   [-32040, /^ROS 2 distribution unavailable/],
   [-32041, /^ROS 2 overlay missing or invalid/],

@@ -1,11 +1,22 @@
 /** Build an ephemeral import from two roots. Never modify them or inherit deployment endpoints. */
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readdirSync, rmSync, writeFileSync, lstatSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+  lstatSync,
+} from "node:fs";
+import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { stringify } from "yaml";
+import { parseProjectDocument, parseWorkspace, resolveWorkspace } from "@jetanvil/core";
 import { draftProject, discoverProject } from "@jetanvil/discovery";
 import { projectInputs } from "@jetanvil/discovery/deployment";
+import { visualizationFiles } from "@jetanvil/discovery/needs";
 
 export async function prepareProjects(
   workspace,
@@ -26,6 +37,21 @@ export async function prepareProjects(
 ) {
   if (roots.length !== 2 || !/\/jetanvil-loopback-[^/]+\/remote-home$/.test(remote))
     throw Error("Use the isolated SSH test with exactly two project roots.");
+  const visualization = web && process.env.JETANVIL_VIZ_TEST === "1";
+  if (visualization) {
+    const generated = join(dirname(workspace), "visualization");
+    const prepare = fileURLToPath(new URL("../../../../examples/visualization/prepare.py", import.meta.url));
+    execFileSync("/usr/bin/python3", ["-I", "-B", prepare, generated, "--controls", "--ports", ...web.map(String)]);
+    const source = parseWorkspace(readFileSync(join(generated, "jetanvil.workspace.yaml"), "utf8"));
+    const projects = new Map();
+    for (const [alias, member] of Object.entries(source.projects)) {
+      const path = join(generated, member.path, "jetanvil.yaml");
+      projects.set(alias, parseProjectDocument(readFileSync(path, "utf8")));
+    }
+    const resolved = resolveWorkspace(source, projects);
+    if (!resolved.ok || resolved.members.length !== 2) throw Error("Invalid visualization demo workspace");
+    roots = ["replay", "receiver"].map((name) => join(generated, name));
+  }
   const projects = {};
   const counts = {};
   const target = registry
@@ -35,7 +61,9 @@ export async function prepareProjects(
     const key = index ? "second" : "first";
     const dir = join(workspace, key);
     const report = await discoverProject(root);
-    let config = draftProject(report, serviceIds?.[index] ?? randomUUID());
+    let config = visualization
+      ? JSON.parse(readFileSync(join(root, "jetanvil.yaml"), "utf8"))
+      : draftProject(report, serviceIds?.[index] ?? randomUUID());
     config.environment = "orin-nano-dev";
     config.target = { ...target };
     config.deployment = index
@@ -116,7 +144,7 @@ export async function prepareProjects(
       configureDebug(config, dir, index);
       counts[key] += index ? 3 : 1;
     }
-    if (web) {
+    if (web && !visualization) {
       configureWeb(config, dir, key, web[index]);
       counts[key]++;
     }
@@ -263,15 +291,24 @@ function configureJetson(config, dir, key) {
   let packages;
   if (key === "second") {
     // Only the second member runs. Its Python probe and wheels are local fixtures.
-    mkdirSync(join(dir, "ja-probe"));
+    const port = Number(process.env.JETANVIL_SETUP_PORT);
+    const sdk = new URL("../../../../python/visualization/jetanvil_viz/", import.meta.url);
+    const destination = join(dir, "ja-probe/jetanvil_viz");
+    mkdirSync(destination, { recursive: true });
+    for (const file of visualizationFiles) copyFileSync(new URL(file, sdk), join(destination, file));
     copyFileSync(new URL("./probe.py", import.meta.url), join(dir, "ja-probe/check.py"));
+    config.web = {
+      apps: {
+        dashboard: { name: "Setup probe", port, readiness: "http", forward: "onRun", open: "vscode" },
+      },
+    };
     config.runtime = {
       type: "python",
       entry: "ja-probe/check.py",
       cwd: "ja-probe",
       args: [key],
       presets: { replay: [key, "--video", "night run.mp4"] },
-      env: { JA_MEMBER: key },
+      env: { JA_MEMBER: key, JA_SETUP_PORT: String(port) },
       terminal: true,
     };
     config.dependencies = {

@@ -41,9 +41,10 @@ Each section covers one task. If you are new here, follow the [illustrated guide
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in 0.2.52 |
+| Goal | Available in 0.2.53 |
 | --- | --- |
 | Access Web applications | Manage pages per project and environment, check port ownership, remember local ports and inspect headless devices |
+| Python dashboards | Show a live preview and charts over the same SSH connection. Use the [Python SDK](../python/visualization/README.md) for display settings confirmed by the application |
 | Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
 | Check a project for Jetson | Before the first deployment, compare the dependency list, the imports and the compiled files with the device. Find forgotten packages, SDKs to install by hand and different versions, and draft a `requirements.txt` |
 | Set up and run with one confirmation | Turn the checked result into exact package versions. After one confirmation, download, install and import them on the device, then deploy and start. An interrupted setup can be picked up again |
@@ -76,11 +77,11 @@ In the **Release packages installed** scenario in VS Code, the simulated device 
 
 ### Try the VS Code extension offline
 
-Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. Download the VSIX and its `.sha256` file from [Releases](https://github.com/AMwhisper/JetAnvil/releases), verify it and install it. You can also choose it under **Extensions → … → Install from VSIX…**. If this version is not listed yet, [build it from source](development.en.md#build-from-source).
+Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. For the current source version, [build the VSIX](development.en.md#build-from-source) and open the `dist` directory. For published versions, download the VSIX and its `.sha256` file from [Releases](https://github.com/AMwhisper/JetAnvil/releases). After verification, install it with the command below or choose **Extensions → … → Install from VSIX…**.
 
 ```sh
-sha256sum -c jetanvil-0.2.52.vsix.sha256
-code --install-extension jetanvil-0.2.52.vsix
+sha256sum -c jetanvil-0.2.53.vsix.sha256
+code --install-extension jetanvil-0.2.53.vsix
 ```
 
 ## Everyday work
@@ -158,6 +159,10 @@ An existing HTTP service can use its current application code. The [clock exampl
 3. A program paused at a breakpoint cannot answer. Its page row then shows **Waits at the breakpoint** until you continue. Set a preferred local port with **Change port…**. **Stop forwarding** leaves the program running. Switching projects keeps other running members accessible. To forward on launch, set `forward: onRun` for the app and review the ports in the launch confirmation.
 
 The automatic check can finish before a slow application starts listening. If the program is still running and you see `No service is listening on the device port.`, check the terminal for startup messages. Once the service is ready, choose **Check service** under **Session → Web applications** and open the page again. You can keep the program running.
+
+For a Python project without its own Web server, copy the [visualization SDK](../python/visualization/README.md) beside the entry script. **Check for Jetson** lists missing SDK files. **Add Web Application…** can suggest a literal device port from an unambiguous top-level import and a call such as `viz.start(port=5100)`, including inside a function or a with-block. For dynamic ports, enter the port manually. Keep the path at `/`. For writable display settings choose **Open in VS Code** or **Open in Browser** and verify the forwarded address starts with `http://127.0.0.1:`. Use a regular Run in local desktop VS Code. Only manually opening the verified HTTP home page can issue a single-use invitation. A new grant revokes the previous token. Choose **Release control** when done. Invitations can remain in browser history and expire unused after 30 seconds. The extension does not handle the write key.
+
+In the [two-project example](../examples/visualization/README.md), the tabs show **Autoaim_2026** and **comm_node** with their device ports. Set `title` in `viz.start` to choose your own name. The first two charts open automatically. Choose **History** to show up to four. Hover over a measurement for its full value.
 
 Each entry point has a fixed scope. **Device → Web Applications** and the **Projects** menu use the active project. The page rows and menus in **Sessions** use the project that owns that application. The controls in **Compare Projects** use the project and environment marked **Inspecting**. If a profile switch removes a member or changes its environment, its forward closes and the program keeps running. The review lists affected pages before you confirm.
 

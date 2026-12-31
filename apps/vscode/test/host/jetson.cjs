@@ -60,6 +60,16 @@ module.exports = async function jetson({ api, command, checks, waitFor, expected
   const root = join(workspace, "first");
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const accept = () => vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+  /** Press Enter until the list is answered. It opens only after a look at every Python of this computer. */
+  const answer = async (done) => {
+    for (const end = Date.now() + 20_000; !done() && Date.now() < end; await pause(150)) await accept();
+  };
+  const explained = () =>
+    readdirSync(expected.logs, { recursive: true })
+      .filter((name) => /JetAnvil\.log$/.test(name))
+      .map((name) => readFileSync(join(expected.logs, name), "utf8"))
+      .join("")
+      .split("Nothing was done because").length - 1;
   const state = () => api.getState();
   const check = () => state().foundation.check;
   const items = () => check().view.items.map((item) => (item.done ? "done " : "") + item.id);
@@ -91,14 +101,17 @@ module.exports = async function jetson({ api, command, checks, waitFor, expected
     try {
       first = command("nextStep");
       await waitFor(() => api.isReviewOpen(), "choice of a Python");
-      await pause(400);
-      await accept();
+      await answer(() => index.requests.length > 0);
       await waitFor(() => index.requests.length > 0, "first uncached package request");
       await pause(1500);
       const pending = new Set([file, join(workspace, "second/jetanvil.yaml")]);
       watcher.onDidChange((uri) => pending.delete(uri.fsPath));
-      for (const path of pending) writeFileSync(path, readFileSync(path));
-      await waitFor(() => !pending.size, "duplicate notifications from both projects");
+      // VS Code can miss a change now and then. This test needs a notice of both files, whichever write it is for.
+      for (let i = 0; pending.size && i < 10; i++) {
+        for (const path of pending) writeFileSync(path, readFileSync(path));
+        for (let j = 0; pending.size && j < 20; j++) await pause(100);
+      }
+      assert(!pending.size, "VS Code reported no change of " + [...pending].join(", "));
       await pause(400);
       assert.equal(state().discovery.busy, "check", "identical contents must not cancel a check");
     } finally {
@@ -192,7 +205,10 @@ module.exports = async function jetson({ api, command, checks, waitFor, expected
         return editor?.document.uri.fsPath === other.fsPath && editor;
       }, "jetanvil.yaml of the other project");
     };
+    // Every change of the project ends with a comparison in the background, which counts as one more change.
+    const settled = () => !state().loading && !state().foundation.delivery.checking;
     const { document: shown } = await show();
+    await waitFor(settled, "comparison after the save");
     const known = state().revision;
     await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
     await waitFor(() => shown.isClosed, "closed jetanvil.yaml");
@@ -200,12 +216,29 @@ module.exports = async function jetson({ api, command, checks, waitFor, expected
     assert.equal(state().revision, known, "closing a saved file must not reload the project");
     const edited = await show();
     assert(await edited.edit((change) => change.insert(new vscode.Position(0, 0), "# not saved\n")));
-    await waitFor(() => state().revision > known && !state().loading, "unsaved change");
+    await waitFor(() => state().revision > known && settled(), "unsaved change");
     const typed = state().revision;
     await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
-    await waitFor(() => state().revision > typed && !state().loading, "discarded change");
+    await waitFor(() => state().revision > typed && settled(), "discarded change");
     assert.equal(readFileSync(other.fsPath, "utf8"), content);
     checks.push("Closing jetanvil.yaml reloads the project only when changes were discarded");
+
+    // The project is read again while the list of Pythons is open. The answer starts nothing, and JetAnvil says why.
+    const told = explained();
+    const asked = act("python");
+    await waitFor(() => api.isReviewOpen(), "list of Pythons");
+    const draft = await show();
+    const opened = state().revision;
+    assert(await draft.edit((change) => change.insert(new vscode.Position(0, 0), "# not saved\n")));
+    await waitFor(() => state().revision > opened && !state().loading, "project read again behind the list");
+    await answer(() => !api.isReviewOpen());
+    await asked;
+    await waitFor(() => explained() === told + 1, "an explanation for the dropped choice");
+    await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+    await waitFor(settled, "comparison after the dropped choice");
+    checks.push(
+      "The project was read again behind the list of Pythons · nothing started and the output says why",
+    );
 
     // A changed list makes the result old. A canceled check keeps it.
     const document = await vscode.workspace.openTextDocument(list);
@@ -376,6 +409,33 @@ async function setupAndRun({
     assert.equal(check()?.recovery, undefined);
     return { ...record, releaseId };
   };
+  const invitations = () => readFileSync(join(dirname(home), "dashboard-wire"), "utf8");
+  const memberRow = () => state().foundation.explorer.rows.find((row) => row.alias === "second");
+  const dashboard = () => memberRow().webApps[0];
+  const snapshot = async () => {
+    const response = await fetch("http://127.0.0.1:" + dashboard().local + "/api/snapshot", {
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const readOnly = async (pid) => {
+    const page = dashboard();
+    assert(page.local && page.status?.status === "verified", JSON.stringify(page));
+    assert.equal(page.status.httpStatus, 200);
+    assert(page.status.pid && page.status.pid !== pid);
+    let data = await snapshot();
+    // A successful HTTP readiness probe can precede the first sample from the new Python process.
+    for (let attempt = 0; !data.samples.length && attempt < 30; attempt++) {
+      await pause(100);
+      data = await snapshot();
+    }
+    assert.equal(data.port, page.devicePort);
+    assert.equal(data.samples.find((sample) => sample.stream === "pid")?.value, pid);
+    assert.equal(data.parameters.items[0].name, "display");
+    assert.equal(data.parameters.grant, 0, "Automatic opening must be read-only");
+    return data.session;
+  };
 
   await command("sshDisconnect");
   scenario("local");
@@ -440,6 +500,27 @@ async function setupAndRun({
     "Set Up and Run · choose a video preset, install two verified wheels, publish, save the lock and run",
   );
 
+  // In headless Code a hidden tab can suspend polling. Check its script request on the SSH relay instead.
+  assert(dashboard()?.local, JSON.stringify(dashboard()));
+  await waitFor(
+    () => existsSync(join(dirname(home), "dashboard-loaded")),
+    "automatically opened setup dashboard",
+  );
+  const session = await readOnly(first.pid);
+  assert.equal(invitations(), "", "Setup must not request a dashboard invitation");
+  // Explicitly open this session's dashboard, independent of terminal or sidebar keyboard focus.
+  const send = (message) => command("deviceExplorer", { ...message, revision: state().revision });
+  const { key } = memberRow();
+  assert.equal(await send({ type: "explorer", action: "select", key }), true);
+  assert.equal(await send({ type: "webApp", action: "vscode", key, id: dashboard().id }), true);
+  assert.equal(invitations(), "request\n", "Manual dashboard invitation");
+  for (let attempt = 0; attempt < 100 && !(await snapshot()).parameters.grant; attempt++) await pause(100);
+  const claimed = await snapshot();
+  assert.equal(claimed.session, session);
+  assert.equal(claimed.parameters.grant, 1);
+  assert.equal(invitations(), "request\n");
+  checks.push("Setup opened a read-only dashboard. Explicitly opening it in VS Code granted control once");
+
   const uploaded = wire();
   writeFileSync(entry, readFileSync(entry, "utf8") + "\n# updated source\n");
   await command("projectPreview");
@@ -460,6 +541,8 @@ async function setupAndRun({
 
   await review("setup");
   const second = await started();
+  const replacement = await readOnly(second.pid);
+  assert.notEqual(replacement, session);
   assert.notEqual(first.pid, second.pid);
   assert.notEqual(first.releaseId, second.releaseId);
   assert.equal(first.prefix, second.prefix);
@@ -469,6 +552,8 @@ async function setupAndRun({
   const updated = wire();
   await review("setup");
   const again = await started();
+  assert.notEqual(await readOnly(again.pid), replacement);
+  assert.equal(invitations(), "request\n", "Restart must not reissue dashboard control");
   assert.notEqual(again.pid, second.pid);
   assert.equal(again.releaseId, second.releaseId);
   assert.equal(again.prefix, second.prefix);
@@ -479,6 +564,7 @@ async function setupAndRun({
   assert.equal(readFileSync(join(member, "jetanvil.yaml"), "utf8"), manifest);
   assert(!existsSync(join(workspace, "first/jetanvil.lock")));
   await command("processStop");
+  await waitFor(() => !dashboard().local, "setup dashboard forward cleanup");
   await command("sshDisconnect");
   checks.push("Source update and unchanged restart · same lock, verified environment, no repeated transfers");
 }

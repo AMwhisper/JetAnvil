@@ -10,6 +10,7 @@ const suites = {
   projects: ["vscode:projects"],
   "remote-files": ["vscode:remote-files"],
   web: ["vscode:web"],
+  visualization: ["vscode:visualization"],
   run: ["vscode:run"],
   check: ["vscode:check"],
   processes: ["vscode:processes"],
@@ -32,7 +33,7 @@ const groups = {
   editor: ["smoke", "restricted", "ssh-smoke", "projects", "remote-files", "web", "run", "check"],
   programs: ["processes", "debug", "builds", "registry"],
   services: ["services", "orchestration", "diagnostics", "workspace-rollback"],
-  media: ["video", "video-release", "live"],
+  media: ["video", "video-release", "live", "visualization"],
   ros: ["ros2", "apt", "apt-check"],
 };
 const usage =

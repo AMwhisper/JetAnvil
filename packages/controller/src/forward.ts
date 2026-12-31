@@ -4,7 +4,8 @@ import { sshDestination, validateSSHProfile, type SSHProfile } from "./ssh.ts";
 
 const loopback = "127.0.0.1";
 const maxListeners = 8;
-const maxConnections = 8;
+// A dashboard can hold separate snapshot and preview streams per viewer.
+const maxConnections = 16;
 const channelFailure = "Connection failed. Check the device listener and SSH forwarding policy.";
 export class LocalPortBusy extends Error {}
 export type ForwardedPort = {
@@ -45,6 +46,12 @@ export class PortForwards {
     return [...this.#listeners.values()]
       .filter((item) => item.server.listening)
       .map(({ port }) => ({ ...port }));
+  }
+
+  /** Pin this exact forward. Rebinding the same port pair cannot revive an expired grant. */
+  lifetime(localPort: number, remotePort: number) {
+    const item = this.#listeners.get(localPort);
+    if (item?.server.listening && item.port.remotePort === remotePort) return item.cancel.signal;
   }
 
   /** Reserve the port by binding the real listener. A separate availability

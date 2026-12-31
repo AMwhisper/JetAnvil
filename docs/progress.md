@@ -2,14 +2,16 @@
 
 [English](progress.en.md) · [返回 README](../README.zh-CN.md) · [操作手册](guide.md) · [开发与测试](development.md)
 
-更新于 2026-12-31。当前版本 **0.2.52**，路线上的 12 个主里程碑已交付 **9 个**。
+更新于 2026-12-31。当前版本 **0.2.53**，路线上的 12 个主里程碑已交付 **9 个**。
 
 | 状态 | 内容 |
 | --- | --- |
-| 已交付 | P2.25–P2.33，从后台服务到 Web 应用访问，以及自动测试与安装包 |
-| 接下来 | Python 可视化 SDK、C++ 可视化接口 |
+| 已交付 | P2.25–P2.33，从后台服务到 Web 应用访问，以及自动测试、安装包和 Python 看板 |
+| 接下来 | C++ 可视化接口 |
 | 待开发 | P2.34 容器部署、P2.35 通用 AI 运行时、P2.36 稳定性与发布准备 |
 | 尚未验证 | 完整业务应用、相机、串口、控制链路和远程断电重启 |
+
+**Python 可视化** 已在 Ubuntu 工作站验证[合成双工程示例](../examples/visualization/README.zh-CN.md)。隔离 VS Code 和回环 SSH 验证部署、端口归属和独立停止，独立进程测试验证 AVI 回放、曲线和显示增益确认。看板已显示工程名和设备端口，支持 NumPy 实数标量，标签页可记住曲线选择。
 
 ## 后续路线
 
@@ -17,15 +19,23 @@
 
 | 顺序 | 做什么 | 完成后 |
 | --- | --- | --- |
-| 1 | **Python 可视化 SDK** | 几行代码就能在网页上显示图像和数值，并用滑块调整参数。先支持一路图像，用视频回放验证 |
-| 2 | **C++ 可视化接口** | 沿用同一套接口，直接发布 OpenCV 图像 |
-| 3 | **P2.34 容器部署** | 用 Docker 和 Compose 隔离互相冲突的系统依赖，支持 Jetson GPU |
-| 4 | **P2.35 通用 AI 运行时** | 在 YOLOv8 和 TensorRT 之外支持更多模型格式与推理后端。依赖数据先补 JetPack 7.2.2 |
-| 5 | **P2.36 稳定性与发布准备** | 长时间运行、旧版本自动清理和安装向导 |
+| 1 | **C++ 可视化接口** | 沿用同一套接口，直接发布 OpenCV 图像 |
+| 2 | **P2.34 容器部署** | 用 Docker 和 Compose 隔离互相冲突的系统依赖，支持 Jetson GPU |
+| 3 | **P2.35 通用 AI 运行时** | 在 YOLOv8 和 TensorRT 之外支持更多模型格式与推理后端。依赖数据先补 JetPack 7.2.2 |
+| 4 | **P2.36 稳定性与发布准备** | 长时间运行、旧版本自动清理和安装向导 |
 
-第一项完成后开放试用（Alpha）。
+开放试用（Alpha）的时间另定。
 
 ## 最近几版
+
+**0.2.53 · 通过 SSH 打开 Python 看板**
+
+- 将 [Python SDK](../python/visualization/README.zh-CN.md) 复制到入口脚本旁，即可发送实时图像和数值。[双工程示例](../examples/visualization/README.zh-CN.md)无需相机。
+- 看板标明工程和设备端口。通过 **History** 最多可同时查看四条曲线，悬停查看数值完整精度。
+- 普通 **Run** 后，从 **Sessions** 主动打开已核验的看板主页即可获得调参权限。自动打开时只读。应用响应较慢时，页面会继续等待结果，不会重发修改。
+- 部署后立即卸载时，JetAnvil 会等待后台调试器检查完成，避免误报工程占用。
+- 选择工程、Python、环境或输入 SSH 主机时，后台比较完成或程序退出不会打断选择。若工程配置已重新读取，JetAnvil 会说明为什么需要重新选择，并为原工程记住选好的 Python。
+- 启动网页时，如果监听进程在首次检查期间才出现，JetAnvil 会重新核验归属，再发送 HTTP 请求。
 
 **0.2.52 · 一次确认，装好依赖并启动**
 
@@ -135,6 +145,7 @@
 | P2.33 增补 | Automated Tests & Releases | 推送到 `main` 时自动运行[全部测试](development.md#自动测试与发布)，包括 ARM64 上的 Runner 测试和安装版的窗口测试。发布流程将 VSIX 上传到 [Releases](https://github.com/AMwhisper/JetAnvil/releases) | 0.2.51 起 |
 | P2.33 增补 | Runtime Output & Worker Processes | 写过日志和数据的版本可以再启动和回滚，支持 multiprocessing 的各种启动方式 | 0.2.51 |
 | P2.33 增补 | One-Step Setup | 适配检查之后，确认一次就装好 Python 依赖、部署并启动，中途断开可以接着处理 | 0.2.52 |
+| P2.33 增补 | Python Visualization | 复用工程 Web 转发，查看实时预览、数值曲线并按需调整显示参数 | 0.2.53 |
 | P2.34 | Container Deployment | Docker、Compose 和容器隔离。当前支持原生部署与 Python 虚拟环境 | 待开发 |
 | P2.35 | Universal AI Runtime | 将现有 YOLOv8 ONNX 与 TensorRT 流程扩展到更多模型类型及推理后端 | 待开发 |
 | P2.36 | Stability & Release Preparation | 稳定性、资源清理、安装向导与发布准备 | 待开发 |

@@ -41,9 +41,10 @@
 
 新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
-| 目标 | 0.2.52 已支持 |
+| 目标 | 0.2.53 已支持 |
 | --- | --- |
 | 访问 Web 应用 | 按工程和环境管理页面，验证端口归属，记住本机端口，检查无显示器环境 |
+| Python 看板 | 通过已有 SSH 连接查看实时画面和曲线，用 [Python SDK](../python/visualization/README.zh-CN.md) 让应用确认显示参数的修改 |
 | 导入已有工程 | 静态检查源码和清单，预览 v2 配置，确认后创建新文件。已有 v1 文件保持原样 |
 | 检查能否在 Jetson 上运行 | 首次部署前只读对照依赖清单、代码里的导入和编译好的文件，指出漏写的包、要手动安装的 SDK 和版本差别，生成 `requirements.txt` 草稿 |
 | 一次确认装好并启动 | 按检查结果算出每个包的准确版本，确认一次后在设备上下载、安装、试导入，再部署并启动。中途断开可以接着处理 |
@@ -76,11 +77,11 @@
 
 ### 在 VS Code 里离线试用
 
-在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。从 [Releases](https://github.com/AMwhisper/JetAnvil/releases) 下载安装包和同名的 `.sha256` 文件，核对后安装，也可以用 **Extensions → … → Install from VSIX…** 选择安装包。若 Releases 暂无对应版本，可[从源码打包](development.md#从源码打包)。
+在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。要体验当前源码版本，请先[从源码打包](development.md#从源码打包)，再进入 `dist` 目录。已公开的版本可从 [Releases](https://github.com/AMwhisper/JetAnvil/releases) 下载安装包和同名的 `.sha256` 文件。核对后运行下面的安装命令，也可以用 **Extensions → … → Install from VSIX…** 选择安装包。
 
 ```sh
-sha256sum -c jetanvil-0.2.52.vsix.sha256
-code --install-extension jetanvil-0.2.52.vsix
+sha256sum -c jetanvil-0.2.53.vsix.sha256
+code --install-extension jetanvil-0.2.53.vsix
 ```
 
 ## 日常操作
@@ -158,6 +159,10 @@ code --install-extension jetanvil-0.2.52.vsix
 3. 程序停在断点时无法响应，网页行会显示 **Waits at the breakpoint**，继续运行后恢复。**Change port…** 可指定本机端口。**Stop forwarding** 只关闭访问通道。切换到另一工程时，已运行工程的页面仍可使用。需要随启动转发时，在应用声明中设置 `forward: onRun`，并在启动确认框核对端口。
 
 程序启动较慢时，自动检查可能先结束。若程序仍在运行但提示 `No service is listening on the device port.`，请查看终端输出。等服务开始监听后，在 **Session → Web applications** 中选择 **Check service**，再打开页面，无需重启程序。
+
+对于没有自建 Web 服务的 Python 工程，将[可视化 SDK](../python/visualization/README.zh-CN.md) 完整复制到入口脚本旁。**Check for Jetson** 会列出部署时漏选的 SDK 文件。顶层明确导入 SDK 且用 `viz.start(port=5100)` 等常量端口调用时，**Add Web Application…** 可建议设备端口，也能识别函数和 with 块中的调用。端口动态计算时请手动填写，路径保留 `/`。调整显示参数请选 **Open in VS Code** 或 **Open in Browser**，核对转发地址以 `http://127.0.0.1:` 开头。在本地桌面使用普通 Run，只有手动打开已核验的 HTTP 主页才会带上一次性票据。新页兑换后旧页失去修改权限。用完请点 **Release control**。票据可能留在浏览器历史中，未用时 30 秒过期。扩展不接触写入密钥。
+
+在[双工程示例](../examples/visualization/README.zh-CN.md)中，两个标签页分别显示 **Autoaim_2026** 和 **comm_node** 及各自的设备端口。在 `viz.start` 中指定 `title` 可自定义标题。前两条曲线会自动展开，点 **History** 最多可同时查看四条。悬停在数值上可看完整精度。
 
 打开页面的入口各有明确的作用对象。**Device → Web Applications** 和 **Projects** 右键菜单针对活动工程，**Sessions** 中的网页行和右键菜单针对该行应用所属的工程，对照页中的操作针对 **Inspecting** 标出的工程和环境。切换 Profile 时，若某个成员被移出或更换环境，它的转发会关闭，确认前会列出受影响的页面，程序继续运行。
 

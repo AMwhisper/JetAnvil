@@ -2,14 +2,16 @@
 
 [简体中文](progress.md) · [Back to README](../README.md) · [User guide](guide.en.md) · [Development](development.en.md)
 
-Updated 2026-12-31. The current version is **0.2.52**. **9 of 12** main roadmap milestones have shipped.
+Updated 2026-12-31. The current version is **0.2.53**. **9 of 12** main roadmap milestones have shipped.
 
 | Status | Scope |
 | --- | --- |
-| Shipped | P2.25–P2.33, from background services to Web application access, plus automated tests and packages |
-| Next | A Python visualization SDK and C++ visualization |
+| Shipped | P2.25–P2.33, from background services to Web application access, plus automated tests, packages and Python dashboards |
+| Next | C++ visualization |
 | Planned | P2.34 container deployment, P2.35 universal AI runtime, P2.36 stability and release preparation |
 | Not verified yet | Full applications, cameras, serial devices, control paths and remote power cycling |
+
+**Python visualization** passed [synthetic two-project tests](../examples/visualization/README.md) on Ubuntu. Isolated VS Code and loopback SSH covered deployment, port ownership and independent shutdown. Separate process tests covered AVI playback, history and confirmed display gain. Dashboards now show project names and device ports, accept NumPy real scalars and remember chart choices in the tab.
 
 ## Roadmap
 
@@ -17,15 +19,23 @@ From VS Code you can already deploy, run and debug Python and C++ projects on on
 
 | Order | Step | Result |
 | --- | --- | --- |
-| 1 | **Python visualization SDK** | A few lines of code show images and numbers on a page and adjust parameters with sliders. It starts with one image stream, verified with video replay |
-| 2 | **C++ visualization** | The same interface publishes OpenCV images directly |
-| 3 | **P2.34 container deployment** | Docker and Compose isolate conflicting system dependencies, with GPU support on Jetson |
-| 4 | **P2.35 universal AI runtime** | More model formats and inference backends besides YOLOv8 and TensorRT. Dependency data starts with JetPack 7.2.2 |
-| 5 | **P2.36 stability and release preparation** | Long runs, automatic cleanup of old releases and a setup wizard |
+| 1 | **C++ visualization** | The same interface publishes OpenCV images directly |
+| 2 | **P2.34 container deployment** | Docker and Compose isolate conflicting system dependencies, with GPU support on Jetson |
+| 3 | **P2.35 universal AI runtime** | More model formats and inference backends besides YOLOv8 and TensorRT. Dependency data starts with JetPack 7.2.2 |
+| 4 | **P2.36 stability and release preparation** | Long runs, automatic cleanup of old releases and a setup wizard |
 
-An open trial (Alpha) follows the first step.
+An open trial (Alpha) will follow. The date is not set yet.
 
 ## Recent versions
+
+**0.2.53 · Python dashboards over SSH**
+
+- Copy the [Python SDK](../python/visualization/README.md) next to your entry script. Publish a live image and numeric samples. The [two-project example](../examples/visualization/README.md) works without a camera.
+- Each page identifies the project and device port. Use **History** to compare up to four streams. Hover over a value to see its full precision.
+- A regular **Run** can grant control when you explicitly open the verified home page from **Sessions**. Automatic opens stay read only. Slow changes report their result without being resent.
+- Uninstalling right after deployment now waits for the background debugger check to finish, avoiding a false warning that the project is in use.
+- You can finish choosing a project, Python interpreter or environment, or entering an SSH host, even if a comparison finishes or a program exits. If the project was reloaded meanwhile, JetAnvil explains why you need to choose again and remembers the Python choice for the original project.
+- If a Web service starts listening during the first startup check, JetAnvil checks ownership again before sending an HTTP request.
 
 **0.2.52 · Install, deploy and start with one confirmation**
 
@@ -135,6 +145,7 @@ An open trial (Alpha) follows the first step.
 | P2.33 follow-up | Automated Tests & Releases | Every push to `main` runs [all tests](development.en.md#automated-tests-and-releases), including the Runner tests on ARM64 and the window suites with the packaged extension. The release workflow uploads the VSIX to [Releases](https://github.com/AMwhisper/JetAnvil/releases) | from 0.2.51 |
 | P2.33 follow-up | Runtime Output & Worker Processes | Releases that hold logs and data start again and roll back. Every start method of multiprocessing works | 0.2.51 |
 | P2.33 follow-up | One-Step Setup | After the check, one confirmation installs the Python packages, deploys and starts. An interrupted setup can be picked up again | 0.2.52 |
+| P2.33 follow-up | Python Visualization | Live previews, numeric history and optional display controls over the project’s existing Web forward | 0.2.53 |
 | P2.34 | Container Deployment | Docker, Compose and container isolation. Current deployments run natively and support Python virtual environments | Planned |
 | P2.35 | Universal AI Runtime | Extend the YOLOv8 ONNX and TensorRT workflow to other model types and inference backends | Planned |
 | P2.36 | Stability & Release Preparation | Reliability, resource cleanup, setup wizard and release preparation | Planned |

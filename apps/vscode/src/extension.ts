@@ -217,6 +217,8 @@ class Workspace {
   private yaml?: string;
   private inputs = new Inputs();
   private revision = 0;
+  /** Counts reloads of the project. A program that ends or a finished comparison raises only the revision. */
+  private generation = 0;
   private reviewRequest = 0;
   private timer?: NodeJS.Timeout;
   private current?: ViewState;
@@ -325,7 +327,12 @@ class Workspace {
       () => this.updateAccess(),
       this.login,
     );
-    this.web = new WebApplications(this.remote, context.workspaceState, () => this.redraw());
+    this.web = new WebApplications(
+      this.remote,
+      context.workspaceState,
+      () => this.redraw(),
+      (key, sessionId, pid) => this.sessions.dashboard(key, sessionId, pid),
+    );
     this.lastHost =
       rememberedEndpoint(context.workspaceState.get("sshHost")) ??
       rememberedEndpoint(
@@ -606,9 +613,8 @@ class Workspace {
     register("openExample", () => this.load(example, true));
     register("selectProject", async () => {
       if (this.controller.activeId) return;
-      const revision = this.revision;
-      const file = await pickProject();
-      if (file && revision === this.revision) return this.load(file, true);
+      const file = await this.chosen(() => pickProject());
+      if (file) return this.load(file, true);
     });
     register("openYaml", (arg) => this.openYaml(typeof arg === "string" ? arg : undefined));
     register("selectEnvironment", (arg) => this.select(typeof arg === "string" ? arg : undefined));
@@ -795,16 +801,19 @@ class Workspace {
         }),
       ),
     );
-    const choice = await window.showQuickPick(choices, {
-      title: "JetAnvil · Select Active Target",
-      matchOnDescription: true,
-      matchOnDetail: true,
-      placeHolder: [f.workspace, f.profile, state.ssh?.connected ? state.ssh.host : "Offline"]
-        .filter(Boolean)
-        .join(" · "),
-    });
-    if (choice && this.revision === state.revision && !this.probe && !this.stopped)
-      return this.chooseMember(choice.label, choice.environment);
+    const choice = await this.chosen(() =>
+      window.showQuickPick(choices, {
+        title: "JetAnvil · Select Active Target",
+        matchOnDescription: true,
+        matchOnDetail: true,
+        placeHolder: [f.workspace, f.profile, state.ssh?.connected ? state.ssh.host : "Offline"]
+          .filter(Boolean)
+          .join(" · "),
+      }),
+    );
+    if (!choice) return;
+    if (this.probe) return this.dropped();
+    return this.chooseMember(choice.label, choice.environment);
   }
 
   snapshot() {
@@ -883,16 +892,16 @@ class Workspace {
 
   private async openGroup(selection: Selection, review = false) {
     if (this.probe || this.controller.activeId || !workspace.isTrusted || this.confirming) return;
-    const stamp = this.revision;
+    const generation = this.generation;
     const before = this.current?.foundation;
     const catalog = await loadCatalog(selection, this.approvedRoots);
-    if (stamp !== this.revision || this.stopped) return;
+    if (generation !== this.generation || this.stopped) return;
     let alias = selection.alias;
     if (before && selection.path === this.selection?.path && alias) {
       if (catalog.plan.profile !== before.profile) {
         if (review || !retainedProfileAlias(before, catalog)) {
-          alias = await reviewProfile(before, catalog, this.remote.label);
-          if (!alias || stamp !== this.revision || this.probe || this.stopped || !workspace.isTrusted) return;
+          alias = await this.chosen(() => reviewProfile(before, catalog, this.remote.label));
+          if (!alias || this.probe || !workspace.isTrusted) return;
         }
       } else {
         const old = before.members.find((m) => m.alias === alias);
@@ -920,12 +929,12 @@ class Workspace {
   private async switchProfile(name?: string, review = name === undefined) {
     const previous = this.selection;
     const view = this.current?.foundation;
-    const stamp = this.revision;
+    const generation = this.generation;
     if (!previous || !view?.profiles.length || this.confirming || this.current?.loading) return;
-    const profile = name ?? (await pickProfile(view));
+    const profile = name ?? (await this.chosen(() => pickProfile(view)));
     if (
       !profile ||
-      stamp !== this.revision ||
+      generation !== this.generation ||
       previous !== this.selection ||
       profile === previous.profile ||
       !view.profiles.includes(profile)
@@ -937,15 +946,17 @@ class Workspace {
   private async chooseMember(name?: string, environment?: string) {
     const previous = this.selection;
     const f = this.current?.foundation;
-    const stamp = this.revision;
+    const generation = this.generation;
     if (!previous || !f || this.current?.loading || this.confirming) return;
     const alias =
       name ??
-      (await window.showQuickPick(
-        f.members.map((m) => m.alias),
-        { title: "JetAnvil · Switch Project" },
+      (await this.chosen(() =>
+        window.showQuickPick(
+          f.members.map((m) => m.alias),
+          { title: "JetAnvil · Switch Project" },
+        ),
       ));
-    if (!alias || previous !== this.selection || stamp !== this.revision) return;
+    if (!alias || previous !== this.selection || generation !== this.generation) return;
     const next = selectTarget(previous, f, alias, environment);
     if (next) return this.openGroup(next);
   }
@@ -1048,6 +1059,7 @@ class Workspace {
     this.engines.clear();
     this.cancelProbe();
     this.client.cancel();
+    this.generation++;
     return ++this.revision;
   }
 
@@ -1283,22 +1295,23 @@ class Workspace {
   private async pickDevice() {
     if (!this.candidates.length) await this.probeDevice();
     if (!this.candidates.length || this.controller.activeId || this.probe) return;
-    const revision = this.revision;
-    const choice = await window.showQuickPick(
-      this.candidates.map(({ id, label, architecture }) => ({
-        id,
-        label,
-        description: architecture,
-        detail:
-          id === "local"
-            ? this.remote.connected
-              ? "Read-only inspection of the connected SSH host"
-              : "Read-only inspection of this VS Code workspace host"
-            : "Simulated Jetson inventory and file digests",
-      })),
-      { title: "JetAnvil · Inspect Device" },
+    const choice = await this.chosen(() =>
+      window.showQuickPick(
+        this.candidates.map(({ id, label, architecture }) => ({
+          id,
+          label,
+          description: architecture,
+          detail:
+            id === "local"
+              ? this.remote.connected
+                ? "Read-only inspection of the connected SSH host"
+                : "Read-only inspection of this VS Code workspace host"
+              : "Simulated Jetson inventory and file digests",
+        })),
+        { title: "JetAnvil · Inspect Device" },
+      ),
     );
-    if (choice && revision === this.revision) return this.probeDevice(choice.id);
+    if (choice) return this.probeDevice(choice.id);
   }
 
   /** One operation at a time. Never apply a late response after the project,
@@ -1327,6 +1340,8 @@ class Workspace {
       // A folder listing holds the project's shared lock. A deployment would find the project busy.
       await this.remoteFiles.idle;
       await this.check.idle;
+      // So does the look at the debugger after every deployment. A plain start shares that lock.
+      if (kind !== "process") await this.debugpy.idle;
       abort.signal.throwIfAborted();
       const work = perform(abort.signal);
       this.pendingProbe = work;
@@ -1457,22 +1472,24 @@ class Workspace {
     const input =
       reuse && this.lastHost
         ? this.lastHost
-        : await window.showInputBox({
-            title: "JetAnvil · Connect via SSH",
-            prompt: "Use a known host with an SSH key or agent. The bundled Runner runs in memory.",
-            placeHolder: "OpenSSH alias or user@host:port",
-            value: this.lastHost,
-            ignoreFocusOut: true,
-            validateInput: (value) => {
-              try {
-                profile(value, config, jumpHosts);
-                return undefined;
-              } catch (error) {
-                return message(error);
-              }
-            },
-          });
-    if (!input || this.revision !== state.revision || !workspace.isTrusted) return;
+        : await this.chosen(() =>
+            window.showInputBox({
+              title: "JetAnvil · Connect via SSH",
+              prompt: "Use a known host with an SSH key or agent. The bundled Runner runs in memory.",
+              placeHolder: "OpenSSH alias or user@host:port",
+              value: this.lastHost,
+              ignoreFocusOut: true,
+              validateInput: (value) => {
+                try {
+                  profile(value, config, jumpHosts);
+                  return undefined;
+                } catch (error) {
+                  return message(error);
+                }
+              },
+            }),
+          );
+    if (!input || !workspace.isTrusted) return;
     const settings = profile(input, config, jumpHosts);
     this.remote.error = undefined;
     this.forwardingError = undefined;
@@ -1493,6 +1510,15 @@ class Workspace {
    * project, connection and release again themselves. */
   private backgroundRevision() {
     return this.probe || this.confirming ? this.revision : ++this.revision;
+  }
+
+  /** Ask the user, then make sure that the answer still fits. What ends in the background meanwhile does not
+   * matter. A project that was read again does, and then the answer must not vanish without a word. */
+  private async chosen<T>(question: () => Thenable<T | undefined>): Promise<T | undefined> {
+    const { generation } = this;
+    const answer = await question();
+    if (answer === undefined || this.stopped) return;
+    return generation === this.generation ? answer : this.dropped();
   }
 
   /** A confirmed action must never end in silence. */
@@ -3778,8 +3804,8 @@ class Workspace {
     void window
       .showInformationMessage("JetAnvil · " + this.targetName + " · " + reason, title)
       .then((choice) => {
-        if (choice && state.revision === this.revision && delivery === this.delivery)
-          void commands.executeCommand(command, String(state.revision));
+        // The command checks the project again, so a comparison that ended meanwhile changes nothing here.
+        if (choice && delivery === this.delivery) void commands.executeCommand(command);
       });
   }
 
@@ -4581,7 +4607,7 @@ class Workspace {
     this.confirming = true;
     let python;
     try {
-      python = await this.adaptation.choosePython(ask);
+      python = await this.chosen(() => this.adaptation.choosePython(ask));
     } finally {
       this.confirming = false;
     }
@@ -5378,21 +5404,23 @@ class Workspace {
     )
       return;
     const [selected] =
-      (await window.showOpenDialog({
-        title:
-          "JetAnvil · Select " +
-          { model: "ONNX model", engine: "TensorRT engine", application: "application" }[role],
-        defaultUri: vscode.Uri.joinPath(file, ".."),
-        canSelectMany: false,
-        canSelectFolders: false,
-        filters:
-          role === "model"
-            ? { ONNX: ["onnx"] }
-            : role === "engine"
-              ? { TensorRT: ["engine", "plan", "trt"] }
-              : undefined,
-      })) ?? [];
-    if (!selected || !workspace.isTrusted || this.revision !== state.revision || this.probe) return;
+      (await this.chosen(() =>
+        window.showOpenDialog({
+          title:
+            "JetAnvil · Select " +
+            { model: "ONNX model", engine: "TensorRT engine", application: "application" }[role],
+          defaultUri: vscode.Uri.joinPath(file, ".."),
+          canSelectMany: false,
+          canSelectFolders: false,
+          filters:
+            role === "model"
+              ? { ONNX: ["onnx"] }
+              : role === "engine"
+                ? { TensorRT: ["engine", "plan", "trt"] }
+                : undefined,
+        }),
+      )) ?? [];
+    if (!selected || !workspace.isTrusted || this.probe) return;
     if (selected.scheme !== "file") throw new Error("Choose a file on the workspace host.");
     this.artifacts.set(state.environment, pickedSource(dirname(file.fsPath), selected.fsPath, role));
     this.engines.clear(state.environment);
@@ -5509,7 +5537,7 @@ class Workspace {
       const limit = action === "fps" ? await pickStreamFps(fps) : undefined;
       if ((action === "choose" && !selected) || (action === "fps" && (!limit || limit === fps))) return;
       if (this.revision !== context.state.revision || this.remoteTaskContext()?.client !== context.client)
-        return;
+        return this.dropped();
       if (limit) session.changeFps(limit);
       else session.selectLive(action === "sample" ? { kind: "sample", fps } : selected);
       this.panel.show();
@@ -5554,7 +5582,8 @@ class Workspace {
                 ? { "Video files": ["mp4", "m4v", "mov", "mkv", "webm", "avi"] }
                 : { "JPEG and PNG": ["jpg", "jpeg", "png"] },
             })) ?? [];
-          if (!selected || !current()) return;
+          if (!selected) return;
+          if (!current()) return this.dropped();
           if (selected.scheme !== "file") throw new Error("Choose a file on the workspace host.");
           path = selected.fsPath;
         }
@@ -5709,6 +5738,7 @@ class Workspace {
         "Build Engine",
       );
       if (confirmation !== "Build Engine") return;
+      if (this.revision !== state.revision || this.remote.client !== client) return this.dropped();
     }
     if (
       !workspace.isTrusted ||
@@ -6212,14 +6242,14 @@ class Workspace {
     if (!state || !this.uri) return this.discoverIfNeeded();
     if (state.foundation && name === state.environment) return;
     if (state.foundation?.profile) return this.switchProfile().then(() => undefined);
-    const selected = name ?? (await pickEnvironment(state));
+    if (name && state.revision !== this.revision) return;
+    const selected = name ?? (await this.chosen(() => pickEnvironment(state)));
     if (
       !selected ||
       this.probe ||
       this.confirming ||
       this.stopped ||
       this.controller.activeId ||
-      state.revision !== this.revision ||
       (state.foundation && selected === state.environment)
     )
       return;
@@ -6241,8 +6271,9 @@ class Workspace {
     const state = this.current;
     if (!state) return this.discoverIfNeeded();
     if (state.foundation || !state.environment) return this.show("configuration");
-    const choice = binding ?? (await pickSource(this.inputs.get(state.environment)));
-    if (!choice || state.revision !== this.revision) return;
+    const { environment } = state;
+    const choice = binding ?? (await this.chosen(() => pickSource(this.inputs.get(environment))));
+    if (!choice) return;
     this.engines.reset();
     this.inputs.set(state.environment, choice);
     const defaultTask =
@@ -6264,10 +6295,10 @@ class Workspace {
       }));
       if (state.available.includes("run") && state.available.includes("verify"))
         choices.push({ label: "Run + Verify", tasks: ["run", "verify"] });
-      const choice = await window.showQuickPick(choices, {
-        title: "JetAnvil · Select Task to Preview",
-      });
-      if (!choice || state.revision !== this.revision) return;
+      const choice = await this.chosen(() =>
+        window.showQuickPick(choices, { title: "JetAnvil · Select Task to Preview" }),
+      );
+      if (!choice) return;
       tasks = choice.tasks;
     }
     if (!tasks.every((id) => state.available.includes(id))) {

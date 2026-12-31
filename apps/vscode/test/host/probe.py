@@ -43,4 +43,17 @@ if __name__ == "__main__":
             compile(source.read_bytes(), "<source>", "exec")
         except (SyntaxError, ValueError):
             errors += 1
-    main()
+    if "JA_SETUP_PORT" in os.environ:
+        import time
+        import jetanvil_viz as viz
+
+        with viz.start(port=int(os.environ["JA_SETUP_PORT"]), title="Setup probe",
+                       parameters={"display": viz.Parameter(True)}) as dashboard:
+            assert dashboard.active, dashboard.error
+            mark("ready")
+            while dashboard.active:
+                dashboard.poll(lambda name, value: name == "display")
+                dashboard.value("pid", os.getpid())
+                time.sleep(.1)
+    else:
+        main()

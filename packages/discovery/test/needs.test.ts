@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "vitest";
 import { binaryMachine, cmakeLibraries, x86Lines } from "../src/native.ts";
-import { projectNeeds } from "../src/needs.ts";
+import { projectNeeds, visualizationFiles } from "../src/needs.ts";
 
 let root: string;
 beforeEach(async () => {
@@ -212,4 +213,45 @@ test("reads the libraries that CMake looks for", () => {
   );
   assert.deepEqual(instructions, [{ path: "CMakeLists.txt", lines: [8] }]);
   assert.equal(mentions.get("librangefinder.so"), "CMakeLists.txt:11");
+});
+
+test("checks deployed visualization assets against the actual source SDK and keeps image imports optional", async () => {
+  const sdk = fileURLToPath(new URL("../../../python/visualization/jetanvil_viz/", import.meta.url));
+  const sources = (await readdir(sdk, { withFileTypes: true })).filter((x) => x.isFile()).map((x) => x.name);
+  assert.deepEqual(sources.sort(), [...visualizationFiles].sort());
+  const script = "import jetanvil_viz as viz\nviz.start(port=5100)\n";
+  await write({ "main.py": script });
+  const absent = await projectNeeds(root);
+  assert.equal(absent.visualization?.missing.length, sources.length);
+  assert.deepEqual(absent.imports, []);
+  await cp(sdk, join(root, "jetanvil_viz"), { recursive: true });
+  const full = await projectNeeds(root);
+  assert.deepEqual(full.visualization?.missing, []);
+  assert.deepEqual(full.imports.map((x) => [x.module, x.optional]).sort(), [
+    ["cv2", true],
+    ["numpy", true],
+  ]);
+  const partial = await projectNeeds(root, { exclude: ["jetanvil_viz/parameters.js"] });
+  assert.deepEqual(partial.visualization?.missing, ["jetanvil_viz/parameters.js"]);
+  await write({ "main.py": script + "import cv2\n" });
+  assert.equal((await projectNeeds(root)).imports.find((x) => x.module === "cv2")?.optional, false);
+});
+
+test("does not exempt a user's own imports in a same-name module", async () => {
+  await write({ "main.py": "import jetanvil_viz", "jetanvil_viz/__init__.py": "import cv2" });
+  const { imports, visualization } = await projectNeeds(root);
+  assert.equal(visualization, undefined);
+  assert.equal(imports.find((x) => x.module === "cv2")?.optional, false);
+});
+
+test("locates an ancestor SDK for nested callers independently of port inference", async () => {
+  await write({
+    "app/lib/plot.py": "import jetanvil_viz as viz\ndef draw(viz): pass\nviz.start(port=get_port())",
+    "app/jetanvil_viz/_wire.py": "",
+    "app/jetanvil_viz/_child.py": "",
+  });
+  const partial = await projectNeeds(root);
+  assert.ok(partial.visualization?.missing.includes("app/jetanvil_viz/__init__.py"));
+  assert.ok(partial.visualization!.missing.includes("app/jetanvil_viz/parameters.js"));
+  assert.ok(partial.visualization!.missing.every((name) => name.startsWith("app/jetanvil_viz/")));
 });

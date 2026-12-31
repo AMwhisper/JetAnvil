@@ -101,8 +101,7 @@ export class DeviceCheck {
     const list = (items: unknown): string[] => (Array.isArray(items) ? items : []);
     return { python: value?.python, dismissed: list(value?.dismissed), settled: list(value?.settled) };
   }
-  private async choose(change: Partial<Choices>) {
-    const { key } = this.target!;
+  private async choose(change: Partial<Choices>, key = this.target!.key) {
     await this.storage.update("deviceCheck.v1:" + key, { ...this.choices(key), ...change });
   }
 
@@ -291,7 +290,7 @@ export class DeviceCheck {
       matchOnDescription: true,
       matchOnDetail: true,
     });
-    if (!picked || this.target !== target) return;
+    if (!picked) return;
     let { python } = picked;
     if (picked.browse) {
       const [file] =
@@ -304,7 +303,8 @@ export class DeviceCheck {
       if (!python || !file.fsPath.startsWith(python.id + "/"))
         throw Error("This is not the Python of a virtual or conda environment.");
     }
-    await this.choose({ python: python?.id ?? "" });
+    // The answer belongs to the project it was asked for, also when that one was read again meanwhile.
+    await this.choose({ python: python?.id ?? "" }, target.key);
     return python ?? null;
   }
 

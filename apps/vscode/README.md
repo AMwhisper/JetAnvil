@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-**0.2.52 · Install, deploy and start with one confirmation**
+**0.2.53 · Python dashboards over SSH**
 
 Open a Project v2 folder or workspace in VS Code and select the JetAnvil icon. Right-click a row or press **Shift+F10** for its menu. New here? Run **Welcome: Open Walkthrough…** and choose **Get started with JetAnvil**. The v1 example keeps its task plan and original view names.
 
@@ -45,6 +45,8 @@ Choose **Check service**, then **Open in VS Code**, **Open in Browser** or **Cop
 Open **Device → Headless Environment** to check display and session information without changing device settings.
 
 For automatic forwarding after an approved interactive launch, set `web.apps.<id>.forward` to `onRun` and declare the device `port`. The default is manual. Prefer a device service bound to `127.0.0.1`. Other local processes can access the forwarded port. Keep authentication enabled and use the external browser for pages that block embedding.
+
+If your Python program has no Web page, use the [visualization SDK](https://github.com/AMwhisper/JetAnvil/blob/main/python/visualization/README.md) to show a live image, values and charts. After a regular **Run**, select its verified HTTP home page in **Sessions** to adjust display settings. Pages that open automatically are read-only.
 
 ### Name and protect a deployment
 

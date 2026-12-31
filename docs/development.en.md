@@ -13,6 +13,7 @@ The [VS Code extension](../apps/vscode) and command-line examples use the same [
 - [Core](../packages/core/src/index.ts) resolves environment inheritance, maps each required capability to a provider, solves dependencies and previews tasks.
 - The [Controller](../packages/controller/src/index.ts) manages file transfers and scheduling and opens a dedicated SSH connection for each [interactive terminal](../packages/controller/src/process.ts) and [native debug session](../packages/controller/src/debug.ts). For the combined setup, [python-setup.ts](../packages/controller/src/python-setup.ts) picks the files to install from the index of PyPI. [setup-run.ts](../apps/vscode/src/setup-run.ts) in the extension records how far it got, so that an interrupted setup can be finished or cleared.
 - The [Runner](../python/runner/runner.py) starts on demand on the target, inspects devices, verifies releases, starts pseudoterminals or debug adapters and cleans up child processes. On confirmed service installation it saves a standalone launcher and a pinned release record for the systemd user manager.
+- [Visualization IPC v1](../contracts/visualization/v1/README.md) defines the publisher and child protocol with shared test vectors. Try the [Python visualization preview](../python/visualization/README.md) from a project folder.
 
 ## Build from source
 
@@ -21,7 +22,7 @@ Use Node.js 24 or 26 in the repository root:
 ```sh
 npm ci
 npm run vsix
-code --install-extension ./dist/jetanvil-0.2.52.vsix
+code --install-extension ./dist/jetanvil-0.2.53.vsix
 ```
 
 The package and its SHA-256 file are in `dist/`, which is not part of Git.
@@ -176,7 +177,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 (cd data/baseline/registry-0.1 && sha256sum -c SHA256SUMS)
 ```
 
-Image tests require `python3-pil`. Video tests need `ffmpeg` with `ffprobe`. Native process and YOLOv8 post-processing tests use `cc` and a C++17-capable `g++`.
+Python dashboard tests need `python3-numpy` and `python3-opencv`. Image tests require `python3-pil`. Video tests need `ffmpeg` with `ffprobe`. Native process and YOLOv8 post-processing tests use `cc` and a C++17-capable `g++`.
 
 `-n auto` runs the Python tests in parallel, one worker for each processor. Without `python3-apt`, run `.venv/bin/python -m pytest -q python/registry/tests tests/integration/test_mapping.py` for a subset. Some Debian unit tests will skip. The full integration suite fails if the Debian parser is unavailable. Keep a supported Node.js version on `PATH` when running pytest. Cross-language checks skip without Node.js 24 or later.
 
@@ -204,6 +205,7 @@ Run `npm run vscode:smoke` without SSH to check both v1 and v2 sidebar layouts a
 | `npm run vscode:remote-files` | Test sidebar shortcuts for files and ports, file browsing on two deployments, chunked uploads and downloads, overwrite protection, OpenSSH loopback forwarding, occupied ports, refused channels and cleanup on disconnect |
 | `npm run vscode:check` | Walk through the adaptation check with a simulated Jetson and a package index in memory. Check that `requirements.txt` is drafted and saved, an SDK goes from missing to installed, `jetanvil.yaml` gets the result, a changed list is noticed and cancel works, all without writing to the device. The project is then deployed and uninstalled, and the check is suggested again. At the end, two test packages go through the combined setup, with a cancel, a connection lost during the download, another preset, the installation and start, a reused environment and a background service that appears halfway |
 | `npm run vscode:run` | Edit, deploy and restart one project again and again. Check that comparing writes nothing, one confirmation updates the program, the old program ends only after the new files are verified, argument presets, the way back after a failed start, a canceled upload and the shared SSH login |
+| `npm run vscode:visualization` | Generate two Python dashboards, deploy over loopback SSH and check child listener ownership, frame counts, independent stop and port release |
 | `npm run vscode:web` | Serve a page from each of two projects. Check editor toolbar launches, listener ownership, separate forwards, a profile switch, Run Deployed Release and cleanup after disconnecting |
 | `npm run vscode:diagnostics` | Two temporary systemd user units test HTTP 200 with an unexpected JSON value, alert acknowledgment, background polling, heartbeat expiry while disconnected, an isolated restart and diagnostic history after reconnecting |
 | `npm run vscode:orchestration` | Two temporary user units test TCP and process readiness, ordering, recovery with SSH disconnected, persistent logs and reverse shutdown. Requires a systemd user manager and a free loopback port |

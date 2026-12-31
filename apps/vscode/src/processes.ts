@@ -68,6 +68,11 @@ class ProjectTerminal implements vscode.Pseudoterminal {
     this.view = { mode: request.mode, status: "starting", releaseId: request.releaseId };
   }
 
+  get dashboard() {
+    if (!this.closed && this.view.mode === "run" && this.view.status === "running")
+      return this.remote?.dashboard;
+  }
+
   open(initial?: vscode.TerminalDimensions) {
     if (this.closed) return;
     this.opened = true;
@@ -221,6 +226,12 @@ export class ProjectSessions {
 
   get(key: string, lane: Lane) {
     return this.sessions.get(keyFor(key, lane))?.session;
+  }
+
+  dashboard(key: string, sessionId: string, pid: number) {
+    const app = this.get(key, "app");
+    if (app instanceof ProjectTerminal && app.view.sessionId === sessionId && app.view.pid === pid)
+      return app.dashboard;
   }
 
   // A lost stop acknowledgement is still useful to display. It must never make

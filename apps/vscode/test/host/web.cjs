@@ -10,6 +10,8 @@ const loopback = "127.0.0.1";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function get(port, path = "/") {
+  // An error of the socket names no line of this file. This one knows who asked.
+  const asked = Error("No answer from " + port + path);
   return new Promise((resolve, reject) => {
     const request = http.get({ host: loopback, port, path, agent: false, timeout: 8000 }, (response) => {
       let text = "";
@@ -19,7 +21,10 @@ function get(port, path = "/") {
       response.on("end", () => resolve({ status: response.statusCode, text }));
     });
     request.on("timeout", () => request.destroy(Error("No page response")));
-    request.on("error", reject);
+    request.on("error", (error) => {
+      asked.message += " · " + error.message;
+      reject(asked);
+    });
   });
 }
 
@@ -95,6 +100,81 @@ module.exports = async function web({
   for (const [index, alias] of ["first", "second"].entries()) {
     assert.equal(page(alias).devicePort, expected.web[index]);
     assert.equal(page(alias).local, undefined);
+  }
+  if (expected.visualization) {
+    const snapshots = async (alias) => {
+      const response = await get(page(alias).local, "/api/snapshot");
+      assert.equal(response.status, 200);
+      return JSON.parse(response.text);
+    };
+    const local = {};
+    for (const alias of ["second", "first"]) {
+      await select(alias);
+      const entry = vscode.Uri.file(join(workspace, alias, "main.py"));
+      const started = await confirm("processStart", entry);
+      assert.equal(started?.status, "running", JSON.stringify(current().process));
+      const app = page(alias);
+      assert.equal(app.status?.status, "verified", JSON.stringify(app));
+      assert.equal(app.status.httpStatus, 200);
+      assert.ok(app.status.pid && app.status.pid !== started.pid);
+      local[alias] = app.local;
+      assert.match((await get(app.local)).text, /Live values/);
+    }
+    assert.notEqual(local.first, local.second);
+    assert.deepEqual(ports(), Object.values(local).sort());
+    const before = await snapshots("second");
+    let currentFrame;
+    for (let retries = 0; retries < 30 && !currentFrame; retries++) {
+      await sleep(100);
+      currentFrame = (await snapshots("second")).samples.find((item) => item.stream === "last")?.value;
+    }
+    assert.ok(currentFrame > 0, "The loopback receiver needs a real packet.");
+    const replay = await snapshots("first");
+    assert.notEqual(replay.session, before.session);
+    assert.deepEqual([replay.title, before.title], ["Autoaim_2026", "comm_node"]);
+    assert.deepEqual([replay.port, before.port], expected.web);
+    assert.equal(replay.parameters.items[0].name, "gain");
+    assert.equal(before.parameters, undefined);
+    for (const snapshot of [replay, before]) {
+      assert.doesNotMatch(JSON.stringify(snapshot), /[a-f0-9]{64}/);
+    }
+    assert.ok(replay.samples.some((item) => item.stream === "sequence" && item.value > 0));
+    checks.push("Two SDK child listeners verified and forwarded. The receiver observed replay frame numbers");
+    await select("second");
+    await inspect("first");
+    // The dashboard belongs to the project that is not active. Each click hands over control once, in one tab.
+    const grant = async () => (await snapshots("first")).parameters.grant;
+    const open = () => accepting(send({ ...app("first", "vscode"), id: page("first").id }));
+    const granted = async (expected) => {
+      for (let retries = 0; retries < 100 && (await grant()) < expected; retries++) await sleep(100);
+      assert.equal(await grant(), expected);
+    };
+    const tabs = () => vscode.window.tabGroups.all.flatMap((group) => group.tabs).length;
+    assert.equal(await grant(), 0);
+    assert.equal(await open(), true);
+    await granted(1);
+    const opened = tabs();
+    assert.equal(await open(), true);
+    await granted(2);
+    assert.equal(tabs(), opened, "The same dashboard must keep its tab");
+    checks.push("A dashboard got control in the integrated browser, twice in one tab");
+    assert.equal(
+      await send({ type: "rowSession", action: "stop", key: row("first").key, lane: "app" }),
+      true,
+    );
+    assert.deepEqual(ports(), [local.second]);
+    await rebind(local.first);
+    assert.equal((await snapshots("second")).session, before.session);
+    await inspect("second");
+    assert.equal(
+      await send({ type: "rowSession", action: "stop", key: row("second").key, lane: "app" }),
+      true,
+    );
+    assert.deepEqual(ports(), []);
+    await rebind(local.second);
+    await command("sshDisconnect");
+    checks.push("The receiver stayed live across project switches and replay shutdown. Both ports released");
+    return;
   }
   const local = {};
   for (const alias of ["first", "second"]) {

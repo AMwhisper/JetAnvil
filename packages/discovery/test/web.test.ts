@@ -82,3 +82,35 @@ it("honors selection, private files, links, source limits and nested projects", 
   await file("compose.yaml", "services: *unknown");
   expect(await detectWebApps(root, { exclude: ["explicit.js"], followSymlinks: true })).toEqual([]);
 });
+
+it("suggests fixed dashboard ports from clear imports without executing the project", async () => {
+  await file(
+    "first.py",
+    "import jetanvil_viz as viz\ndef main():\n    with viz.start(port=5100) as ui: pass",
+  );
+  await file("second.py", "from jetanvil_viz import start as begin\nbegin(port=5101, preview=True)");
+  await file("third.py", "import jetanvil_viz\njetanvil_viz.start(port=1024)\njetanvil_viz.start(port=1024)");
+  await file("fourth.py", "from jetanvil_viz import start\nstart(port=65535)");
+  const suggestions = await detectWebApps(root);
+  expect(suggestions.map((hint) => hint.port).sort()).toEqual([1024, 5100, 5101, 65535]);
+  expect(suggestions.every((x) => x.name === "JetAnvil Visualization" && x.path === "/")).toBe(true);
+  expect((await inspectFolder(root)).yaml).not.toContain("web:");
+});
+
+it("leaves shadowed, dynamic and invalid visualization calls for manual review", async () => {
+  const ambiguous = [
+    "def f(viz): viz.start(port=5100)",
+    "def f():\n    viz = other\n    viz.start(port=5100)",
+    "with obj as viz: viz.start(port=5100)",
+    "for viz in objects: viz.start(port=5100)",
+    "try: pass\nexcept Exception as viz: viz.start(port=5100)",
+    "from unknown import *\nviz.start(port=5100)",
+    "import other as viz\nviz.start(port=5100)",
+    "viz.start = callback\nviz.start(port=5100)",
+    "other.start(port=5100)",
+    "viz.start(port=port)\nviz.start(port=True)\nviz.start(port=1023)\nviz.start(port=65536)",
+    "viz.start(port=5100, **settings)",
+  ];
+  for (const [i, text] of ambiguous.entries()) await file(i + ".py", "import jetanvil_viz as viz\n" + text);
+  expect(await detectWebApps(root)).toEqual([]);
+});

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JetAnvil · Live values</title>
+<link rel="stylesheet" href="/view.css">
+<main>
+  <header><h1>Live values</h1><span id="state" role="status">Connecting…</span></header>
+  <section id="preview" hidden>
+    <canvas id="video" role="img" aria-label="Live video preview" hidden></canvas>
+    <p id="video-status"><span id="notice" role="status">Waiting for video…</span><span id="video-age" aria-hidden="true"></span></p>
+    <button id="retry" hidden>Retry preview</button>
+  </section>
+  <p id="empty">Waiting for the first sample…</p>
+  <div id="samples"></div>
+  <section id="parameters" hidden>
+    <h2>Display settings</h2>
+    <div id="unlock"><label>Write key <input id="write-key" type="password" maxlength="64" autocomplete="off" spellcheck="false"></label><button id="claim">Unlock</button></div>
+    <button id="release" hidden>Release control</button>
+    <p id="message" role="status">Read only. In JetAnvil, click this page under Sessions to change values, or enter a write key.</p>
+    <div id="fields"></div>
+    <p id="result"><span id="outcome" role="status"></span> <span id="elapsed" aria-hidden="true"></span></p>
+  </section>
+  <footer>JetAnvil · Read-only session</footer>
+</main>
+<script src="/parameters.js"></script>
+<script src="/view.js"></script>
+</html>

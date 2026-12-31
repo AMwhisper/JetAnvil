@@ -78,6 +78,19 @@ it("owns only loopback listeners and independent stdio channels with the authent
   await expect(manager.start(9090, 8080)).rejects.toThrow(/closed/);
 });
 
+it("expires the original grant even when both ports are reused by a replacement", async () => {
+  const manager = new PortForwards(profile);
+  await manager.start(15000, 5100);
+  expect(manager.lifetime(15000, 5101)).toBeUndefined();
+  const before = manager.lifetime(15000, 5100)!;
+  expect(before.aborted).toBe(false);
+  await manager.stop(15000);
+  await manager.start(15000, 5100);
+  expect(before.aborted).toBe(true);
+  expect(manager.lifetime(15000, 5100)?.aborted).toBe(false);
+  await manager.close();
+});
+
 it("uses the same explicit jump and forwarding policy for each stdio channel", async () => {
   const manager = new PortForwards({ ...profile, jumpHost: "operator@relay", configFile: "/dev/null" });
   await manager.start(9090, 8080);
@@ -115,11 +128,13 @@ it("rejects malformed values, duplicate listeners and requests beyond the per-de
   await expect(manager.start(1024, 1)).rejects.toThrow(/already/);
   await expect(manager.start(1033, 1)).rejects.toThrow(/Stop/);
   const server = listen.mock.results[0]!.value as Server;
-  for (let n = 0; n < 8; n++) server.emit("connection", client());
+  const viewers = Array.from({ length: 16 }, () => client());
+  for (const socket of viewers) server.emit("connection", socket);
   const extra = client();
   server.emit("connection", extra);
   expect(extra.destroyed).toBe(true);
-  expect(spawn).toHaveBeenCalledTimes(8);
+  expect(spawn).toHaveBeenCalledTimes(16);
+  expect(viewers.every((socket) => !socket.destroyed)).toBe(true);
   expect(await manager.stop(1024)).toBe(true);
   expect(await manager.stop(1024)).toBe(false);
   expect(manager.ports).toHaveLength(7);

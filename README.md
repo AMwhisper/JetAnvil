@@ -6,7 +6,7 @@
 
 ![Projects and sessions on the left, source code and program output in the middle, a Web page served by the program on the device on the right](docs/images/page.png)
 
-Current version **0.2.52** · [Features](#features) · [Install](#install) · [Illustrated guide](#illustrated-guide) · [Your own project](#your-own-project) · [User guide](docs/guide.en.md) · [Progress report](docs/progress.en.md)
+Current version **0.2.53** · [Features](#features) · [Install](#install) · [Illustrated guide](#illustrated-guide) · [Your own project](#your-own-project) · [User guide](docs/guide.en.md) · [Progress report](docs/progress.en.md)
 
 ## Features
 
@@ -18,6 +18,7 @@ Current version **0.2.52** · [Features](#features) · [Install](#install) · [I
 | Running and terminals | Run several programs at once, each in its own terminal. Choose other arguments for a start, and see the reason when one fails. A full login terminal for the device is separate | [Run](docs/guide.en.md#run-and-debug-projects-in-vs-code-terminals) · [Terminal](docs/guide.en.md#ssh-login-and-project-paths) |
 | Breakpoints | Set breakpoints in local source and step through Python and C++ on the device | [Debug](docs/guide.en.md#debug-two-projects-in-the-editor) |
 | Web pages | Open a page served by your program in VS Code or a browser. Ports are forwarded for you | [Web applications](docs/guide.en.md#access-a-web-application-on-the-device) |
+| Python visualization | Share live images, charts and optional display settings over the Web forward | [Python SDK](python/visualization/README.md) |
 | Several projects | See on one page which release each project has deployed and which one is running | [Compare](docs/guide.en.md#compare-projects-and-review-a-release) |
 | Device and files | Watch CPU, GPU, memory, temperature and power. Browse, upload and download files | [Monitor](docs/guide.en.md#monitor-device-load-and-power) · [Files](docs/guide.en.md#browse-remote-files-and-forward-ports) |
 | Builds | Build with Python wheels, CMake, colcon or your own command, on the workstation or on the Jetson | [Build](docs/guide.en.md#build-and-deploy-projects) · [On Jetson](docs/guide.en.md#build-two-projects-on-jetson) · [ROS 2](docs/guide.en.md#build-and-share-ros-2-interfaces) |
@@ -34,13 +35,13 @@ The [user guide](docs/guide.en.md#what-works-today) has a more detailed list.
 | Workstation | Ubuntu, desktop VS Code 1.150 or later in the 1.x series, and an OpenSSH client |
 | Device | A Jetson or another Linux host with `/usr/bin/python3` 3.10 or later that accepts a public key or SSH agent |
 
-Download `jetanvil-0.2.52.vsix` from [Releases](https://github.com/AMwhisper/JetAnvil/releases) and install it from that folder:
+For the current source version, [build the VSIX](docs/development.en.md#build-from-source) and install it from the `dist` folder.
 
 ```sh
-code --install-extension jetanvil-0.2.52.vsix
+code --install-extension jetanvil-0.2.53.vsix
 ```
 
-You can also choose **Extensions → … → Install from VSIX…** in VS Code. JetAnvil needs no installation on the device. If this version is not listed yet, [build it from source](docs/development.en.md#build-from-source).
+You can also choose **Extensions → … → Install from VSIX…** in VS Code. JetAnvil needs no installation on the device. For published versions, see [Releases](https://github.com/AMwhisper/JetAnvil/releases).
 
 ## Illustrated guide
 

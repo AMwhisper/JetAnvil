@@ -5,7 +5,7 @@ A login held open with "cat" may carry more channels, each under the same rules.
 The process test answers PTY + shell requests with a fixed sentinel only,
 never launching a host shell. The remote files test also permits one
 direct-tcpip destination owned by its temporary echo server. The Web test
-permits two, one for each project's fixed page.
+permits two, one for each project's fixed page. Setup permits only the probe's dashboard.
 Only the test harness needs python3-paramiko. No system sshd changes.
 """
 import argparse
@@ -82,15 +82,24 @@ class Echo(socketserver.StreamRequestHandler):
                 self.request.sendall(block)
 
 
-def relay(chan, address):
+def relay(chan, address, page_loaded=None):
     """Copy one page connection, including a stream that ends only when the client leaves."""
     with chan, suppress(OSError, EOFError), socket.create_connection(address, timeout=10) as peer:
         peer.settimeout(None)
 
         def upload():
+            pending = page_loaded
+            previous = b""
             with suppress(OSError, EOFError):
                 while data := chan.recv(65536):
                     peer.sendall(data)
+                    # A headless browser can suspend snapshot polling. Its script load proves the page opened.
+                    if pending:
+                        prefix = b"GET /view.js "
+                        if prefix in previous + data:
+                            pending.touch()
+                            pending = None
+                        previous = (previous + data)[-len(prefix):]
             with suppress(OSError):
                 peer.shutdown(socket.SHUT_RDWR)
 
@@ -306,7 +315,7 @@ def handle(chan, state, remote, resources, trace, services, echo, registry, priv
             print(*fields, file=record)
 
     if state.kind == "page":
-        return relay(chan, state.page)
+        return relay(chan, state.page, remote.parent / "dashboard-loaded" if registry == "jetson" else None)
     if state.kind == "echo":
         # No destination from the client is passed on to the TCP stack.
         with chan, socket.create_connection(echo, timeout=10) as peer, suppress(OSError, EOFError):
@@ -384,6 +393,10 @@ def handle(chan, state, remote, resources, trace, services, echo, registry, priv
                     if method == "files.list":
                         with (remote.parent / "files-wire").open("a") as record:
                             record.write(f"{params['root']}\n")
+                    if registry == "jetson" and method == "process.dashboard" and "cancel" not in params:
+                        # Count requests, not just redemptions. Never log invitations or their responses.
+                        with (remote.parent / "dashboard-wire").open("a") as record:
+                            record.write("request\n")
                     if registry == "jetson" and method == "environment.prepare":
                         # Record operation names and counts only, never the lock or launch parameters.
                         with (remote.parent / "setup-wire").open("a") as record:
@@ -740,6 +753,13 @@ Host ja-loopback ja-untrusted
                 pages = [reservation.getsockname() for reservation in (first, second)]
             env["JETANVIL_WEB_TEST"] = json.dumps([port for _, port in pages])
             return run_driver(listener, host, client, remote, resources, env, False, pages=pages)
+        if args.jetson:
+            with socket.socket() as reservation:
+                reservation.bind(("127.0.0.1", 0))
+                page = reservation.getsockname()
+            (root / "dashboard-wire").touch()
+            env["JETANVIL_SETUP_PORT"] = str(page[1])
+            return run_driver(listener, host, client, remote, resources, env, False, pages=[page])
         if args.services:
             signal.signal(signal.SIGTERM, interrupted)
             return run_services(listener, host, client, remote, resources, env, args.orchestration)
