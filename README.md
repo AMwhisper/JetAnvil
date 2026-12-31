@@ -34,13 +34,13 @@ The [user guide](docs/guide.en.md#what-works-today) has a more detailed list.
 | Workstation | Ubuntu, desktop VS Code 1.150 or later in the 1.x series, and an OpenSSH client |
 | Device | A Jetson or another Linux host with `/usr/bin/python3` 3.10 or later that accepts a public key or SSH agent |
 
-Download `jetanvil-0.2.51.vsix` from [Releases](https://github.com/AMwhisper/JetAnvil/releases/latest) and install it from that folder:
+Download `jetanvil-0.2.51.vsix` from [Releases](https://github.com/AMwhisper/JetAnvil/releases) and install it from that folder:
 
 ```sh
 code --install-extension jetanvil-0.2.51.vsix
 ```
 
-You can also choose **Extensions → … → Install from VSIX…** in VS Code. JetAnvil needs no installation on the device. To compile it yourself, see [build from source](docs/development.en.md#build-from-source).
+You can also choose **Extensions → … → Install from VSIX…** in VS Code. JetAnvil needs no installation on the device. If this version is not listed yet, [build it from source](docs/development.en.md#build-from-source).
 
 ## Illustrated guide
 

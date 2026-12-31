@@ -34,13 +34,13 @@
 | 工作站 | Ubuntu，桌面版 VS Code 1.150 或更新的 1.x 版本，OpenSSH 客户端 |
 | 设备 | Jetson 或其他 Linux 主机，`/usr/bin/python3` 3.10 以上，能用公钥或 SSH agent 登录 |
 
-从 [Releases](https://github.com/AMwhisper/JetAnvil/releases/latest) 下载 `jetanvil-0.2.51.vsix`，在下载目录安装：
+从 [Releases](https://github.com/AMwhisper/JetAnvil/releases) 下载 `jetanvil-0.2.51.vsix`，在下载目录安装：
 
 ```sh
 code --install-extension jetanvil-0.2.51.vsix
 ```
 
-也可以在 VS Code 选择 **Extensions → … → Install from VSIX…**。设备上不用预先安装 JetAnvil。想自己编译，见[从源码打包](docs/development.md#从源码打包)。
+也可以在 VS Code 选择 **Extensions → … → Install from VSIX…**。设备上不用预先安装 JetAnvil。若 Releases 暂无对应版本，可[从源码打包](docs/development.md#从源码打包)。
 
 ## 图解操作
 

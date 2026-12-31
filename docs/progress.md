@@ -35,7 +35,7 @@
 - 从 Run、后台服务和工程终端启动的 Python 不再在版本目录里留下 `__pycache__`。
 - 上传新版本期间，旧程序新建日志不再让部署失败。
 - 修复：保存 `jetanvil.yaml` 后，迟到的文件通知可能取消正在进行的检查或安装。
-- 从这一版起，[Releases](https://github.com/AMwhisper/JetAnvil/releases) 提供安装包，每次推送都自动运行全部测试。
+- 推送到 `main` 会自动运行全部测试。发布流程通过后，安装包和校验文件可在 [Releases](https://github.com/AMwhisper/JetAnvil/releases) 下载。
 - 以前安装的后台服务要更新一次才会用上新规则：**Stop service → Update service → Start service**。
 
 **0.2.50 · 适配检查更准，导入后可以直接启动**
@@ -123,7 +123,7 @@
 | P2.33 增补 | Interface Cleanup | 各处统一给出下一步，会话下直接打开网页，确认框写清改动，精简工作区页面，新增快捷键与入门引导 | 0.2.45–0.2.47 |
 | P2.33 增补 | One-Step Run | 自动比较文件，确认一次完成部署和启动，启动参数与预设，启动失败说明与退回，共用一次 SSH 登录 | 0.2.48 |
 | P2.33 增补 | Jetson Check | 首次部署前只读对照依赖和编译好的文件，对照 ROS 2 发行版，生成依赖清单，记录手动安装的 SDK | 0.2.49–0.2.50 |
-| P2.33 增补 | Automated Tests & Releases | 每次推送自动运行[全部测试](development.md#自动测试与发布)，包括 ARM64 上的 Runner 测试和安装版的窗口测试。[Releases](https://github.com/AMwhisper/JetAnvil/releases) 提供可直接安装的 VSIX | 0.2.51 起 |
+| P2.33 增补 | Automated Tests & Releases | 推送到 `main` 时自动运行[全部测试](development.md#自动测试与发布)，包括 ARM64 上的 Runner 测试和安装版的窗口测试。发布流程将 VSIX 上传到 [Releases](https://github.com/AMwhisper/JetAnvil/releases) | 0.2.51 起 |
 | P2.33 增补 | Runtime Output & Worker Processes | 写过日志和数据的版本可以再启动和回滚，支持 multiprocessing 的各种启动方式 | 0.2.51 |
 | P2.34 | Container Deployment | Docker、Compose 和容器隔离。当前支持原生部署与 Python 虚拟环境 | 待开发 |
 | P2.35 | Universal AI Runtime | 将现有 YOLOv8 ONNX 与 TensorRT 流程扩展到更多模型类型及推理后端 | 待开发 |
@@ -156,7 +156,7 @@ P2.33 聚焦已有 Web 服务，内置远程桌面已移出路线。为普通 Py
 
 | 版本 | 验收内容 | 未覆盖 |
 | --- | --- | --- |
-| 0.2.51 | 全部窗口套件。逐一写入 22 种常见输出后再启动，放行 16 种，拦下代码、链接、可执行文件和没有后缀的文件。写过日志的版本通过再启动、回滚、标记稳定版和后台服务重启。`spawn`、`forkserver` 和旁边的脚本在 Python 与 shell 脚本入口下都通过。所有文件通知推迟 1.5 秒后，双工程套件仍然通过 | 真机。pdb 里的 `spawn` 和 `forkserver`，直接运行 `python3 -m pdb` 时也不支持 |
+| 0.2.51 | 全部窗口套件。逐一写入 22 种常见输出后再启动，放行 16 种，拦下代码、链接、可执行文件和没有后缀的文件。写过日志的版本通过再启动、回滚、标记稳定版和后台服务重启。`spawn`、`forkserver` 和旁边的脚本在 Python 与 shell 脚本入口下都通过。所有文件通知推迟 1.5 秒后，双工程套件仍然通过。Orin Nano Super 上两个视频回放工程分别通过同版重启、增量更新和回滚，各阶段均收到新的 85 帧摘要回执。慢启动时需重新检查 Web 服务 | 真机上的后台服务重启、相机和串口。pdb 里的 `spawn` 和 `forkserver`，直接运行 `python3 -m pdb` 时也不支持 |
 | 0.2.50 | 全部窗口套件。`npm run vscode:check` 增加部署后卸载，确认会重新推荐检查。已装环境的快速核对逐项测试：内容改动但大小和修改时间不变、多出 `__pycache__`、记录损坏或指向别处，都会重新完整校验 | 导入向导只有单元测试和手动走查，没有窗口套件。真机结果见上一张表 |
 | 0.2.49 | 全部窗口套件。新增的 `npm run vscode:check` 用模拟的 Jetson 走完适配检查，并确认关闭已保存的 `jetanvil.yaml` 不再重新加载工程，后一项在修复前失败。包版本的求解结果与 uv 逐个对比，61 个和 42 个包完全一致 | 其他电脑上的 conda 和 pyenv 布局。真机结果见上一张表 |
 | 0.2.48 | 全部窗口套件。新增的 `npm run vscode:run` 检查一次确认完成部署和启动，以及取消上传后 SSH 保持连接。README 的步骤在真实的 OpenSSH 8.9 服务器上从头走到回滚，整个过程只登录两次。同一台服务器上还检查了启动失败的说明与退回、修改参数和保存预设。只结束共用的登录时，经它启动的程序随即结束，主连接保留；结束全部 SSH 进程后，0.2 秒内显示断线，没有残留程序，重连后可以继续启动。参数的引号和反斜杠用 4,000 条随机文本与 bash 对比，结果一致。双工程视频回放、双调试器和七个快捷键再次通过 | 没有在 Windows 和 macOS 上按键。真机结果见上一张表 |

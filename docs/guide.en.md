@@ -75,7 +75,7 @@ In the **Release packages installed** scenario in VS Code, the simulated device 
 
 ### Try the VS Code extension offline
 
-Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. Download the VSIX and its `.sha256` file from [Releases](https://github.com/AMwhisper/JetAnvil/releases/latest), verify it and install it. You can also choose it under **Extensions → … → Install from VSIX…**. To compile it yourself, see [build from source](development.en.md#build-from-source).
+Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. Download the VSIX and its `.sha256` file from [Releases](https://github.com/AMwhisper/JetAnvil/releases), verify it and install it. You can also choose it under **Extensions → … → Install from VSIX…**. If this version is not listed yet, [build it from source](development.en.md#build-from-source).
 
 ```sh
 sha256sum -c jetanvil-0.2.51.vsix.sha256
@@ -155,6 +155,8 @@ An existing HTTP service can use its current application code. The [clock exampl
 1. Select a project in **Compare Projects** and open **Session → Web applications**. The example declares device port `18766`. For your own service, use **Add Web Application…** to review a source suggestion or enter a port, protocol and path. **Save Locally** keeps the entry in this workspace. **Save to Project** updates `jetanvil.yaml`.
 2. Choose **Check service**, then **Open in VS Code**, **Open in Browser** or **Copy URL**. Approve SSH forwarding and pick **Main page** for `/time` or **health** for `/health`. Both pages share a port.
 3. A program paused at a breakpoint cannot answer. Its page row then shows **Waits at the breakpoint** until you continue. Set a preferred local port with **Change port…**. **Stop forwarding** leaves the program running. Switching projects keeps other running members accessible. To forward on launch, set `forward: onRun` for the app and review the ports in the launch confirmation.
+
+The automatic check can finish before a slow application starts listening. If the program is still running and you see `No service is listening on the device port.`, check the terminal for startup messages. Once the service is ready, choose **Check service** under **Session → Web applications** and open the page again. You can keep the program running.
 
 Each entry point has a fixed scope. **Device → Web Applications** and the **Projects** menu use the active project. The page rows and menus in **Sessions** use the project that owns that application. The controls in **Compare Projects** use the project and environment marked **Inspecting**. If a profile switch removes a member or changes its environment, its forward closes and the program keeps running. The review lists affected pages before you confirm.
 

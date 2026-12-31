@@ -75,7 +75,7 @@
 
 ### 在 VS Code 里离线试用
 
-在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。从 [Releases](https://github.com/AMwhisper/JetAnvil/releases/latest) 下载安装包和同名的 `.sha256` 文件，核对后安装，也可以用 **Extensions → … → Install from VSIX…** 选择安装包。想自己编译，见[从源码打包](development.md#从源码打包)。
+在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。从 [Releases](https://github.com/AMwhisper/JetAnvil/releases) 下载安装包和同名的 `.sha256` 文件，核对后安装，也可以用 **Extensions → … → Install from VSIX…** 选择安装包。若 Releases 暂无对应版本，可[从源码打包](development.md#从源码打包)。
 
 ```sh
 sha256sum -c jetanvil-0.2.51.vsix.sha256
@@ -155,6 +155,8 @@ code --install-extension jetanvil-0.2.51.vsix
 1. 在 **Compare Projects** 选择工程，打开 **Session → Web applications**。示例已声明设备端口 `18766`。自己的服务可用 **Add Web Application…** 确认源码建议或手动填写端口、协议和路径。**Save Locally** 保留在当前工作区，**Save to Project** 写入 `jetanvil.yaml`。
 2. 点 **Check service**，再选 **Open in VS Code**、**Open in Browser** 或 **Copy URL**。确认 SSH 转发，选择 **Main page** 查看 `/time`，或选 **health** 查看 `/health`。两个页面共用一个端口。
 3. 程序停在断点时无法响应，网页行会显示 **Waits at the breakpoint**，继续运行后恢复。**Change port…** 可指定本机端口。**Stop forwarding** 只关闭访问通道。切换到另一工程时，已运行工程的页面仍可使用。需要随启动转发时，在应用声明中设置 `forward: onRun`，并在启动确认框核对端口。
+
+程序启动较慢时，自动检查可能先结束。若程序仍在运行但提示 `No service is listening on the device port.`，请查看终端输出。等服务开始监听后，在 **Session → Web applications** 中选择 **Check service**，再打开页面，无需重启程序。
 
 打开页面的入口各有明确的作用对象。**Device → Web Applications** 和 **Projects** 右键菜单针对活动工程，**Sessions** 中的网页行和右键菜单针对该行应用所属的工程，对照页中的操作针对 **Inspecting** 标出的工程和环境。切换 Profile 时，若某个成员被移出或更换环境，它的转发会关闭，确认前会列出受影响的页面，程序继续运行。
 
