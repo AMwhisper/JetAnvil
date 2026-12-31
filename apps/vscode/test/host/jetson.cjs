@@ -101,14 +101,17 @@ module.exports = async function jetson({ api, command, checks, waitFor, expected
     try {
       first = command("nextStep");
       await waitFor(() => api.isReviewOpen(), "choice of a Python");
-      await pause(400);
-      await accept();
+      await answer(() => index.requests.length > 0);
       await waitFor(() => index.requests.length > 0, "first uncached package request");
       await pause(1500);
       const pending = new Set([file, join(workspace, "second/jetanvil.yaml")]);
       watcher.onDidChange((uri) => pending.delete(uri.fsPath));
-      for (const path of pending) writeFileSync(path, readFileSync(path));
-      await waitFor(() => !pending.size, "duplicate notifications from both projects");
+      // VS Code can miss a change now and then. This test needs a notice of both files, whichever write it is for.
+      for (let i = 0; pending.size && i < 10; i++) {
+        for (const path of pending) writeFileSync(path, readFileSync(path));
+        for (let j = 0; pending.size && j < 20; j++) await pause(100);
+      }
+      assert(!pending.size, "VS Code reported no change of " + [...pending].join(", "));
       await pause(400);
       assert.equal(state().discovery.busy, "check", "identical contents must not cancel a check");
     } finally {
