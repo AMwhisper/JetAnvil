@@ -80,7 +80,7 @@ it("keeps numeric drafts across refresh and submits the exact typed value only o
   expect(JSON.parse(fetch.mock.calls[0][1].body).value).toBe(0.123456789012345);
 });
 
-it("uses one step per integer and avoids sliders for unsafe or degenerate spans", () => {
+it("uses one step per integer through a span of 10000 and skips unsafe or degenerate ranges", () => {
   const { row, update } = panel({ kind: "int", minimum: -3, maximum: 4, value: -2 });
   const [, slider, input] = row.children;
   expect(slider.max).toBe("7");
@@ -91,9 +91,27 @@ it("uses one step per integer and avoids sliders for unsafe or degenerate spans"
   }
   update(1);
   expect(slider.valueAsNumber).toBe(1);
+  const exact = panel({ kind: "int", minimum: -5000, maximum: 5000, value: -1 });
+  expect(exact.row.children[1].max).toBe("10000");
+  expect(exact.row.children[1].valueAsNumber).toBe(4999);
+  for (const maximum of [0, 1_000_000_001]) {
+    const { row } = panel({ kind: "int", minimum: 0, maximum, value: 0 });
+    expect(row.children.map((c) => c.type)).not.toContain("range");
+  }
   for (const maximum of [0, 1e-12, 1.7e308]) {
     const { row } = panel({ kind: "float", minimum: 0, maximum, value: 0 });
     expect(row.children.map((c) => c.type)).not.toContain("range");
+  }
+});
+
+it("maps wider integer ranges to 1000 ticks with exact endpoints and rounded interior values", () => {
+  const { row } = panel({ kind: "int", minimum: -6000, maximum: 4001, value: 0 });
+  const [, slider, input] = row.children;
+  expect(slider.max).toBe("1000");
+  for (const [tick, expected] of [[0, -6000], [250, -3500], [750, 1501], [1000, 4001]]) {
+    slider.value = tick;
+    slider.oninput();
+    expect(input.valueAsNumber).toBe(expected);
   }
 });
 

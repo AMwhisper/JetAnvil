@@ -126,6 +126,8 @@ module.exports = async function web({
     assert.ok(currentFrame > 0, "The loopback receiver needs a real packet.");
     const replay = await snapshots("first");
     assert.notEqual(replay.session, before.session);
+    assert.deepEqual([replay.title, before.title], ["Autoaim_2026", "comm_node"]);
+    assert.deepEqual([replay.port, before.port], expected.web);
     assert.equal(replay.parameters.items[0].name, "gain");
     assert.equal(before.parameters, undefined);
     for (const snapshot of [replay, before]) {

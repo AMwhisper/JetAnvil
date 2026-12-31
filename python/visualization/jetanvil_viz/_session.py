@@ -5,16 +5,22 @@ import atexit
 from collections import OrderedDict
 from contextlib import ExitStack, suppress
 from dataclasses import asdict
+import errno
+import hashlib
+import json
 import math
 import os
 from pathlib import Path
+import re
 import secrets
 import select
 import socket
+import stat
 import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import weakref
 
 from . import _controls, _wire as wire
@@ -50,15 +56,125 @@ def _stop_child(proc):
     return None
 
 
-def start(*, port: int, preview: bool = False, parameters=None) -> Session:
+def _linked_name(root, home):
+    # Run may be pinned to an older release. Verify the alias, not where current points today.
+    try:
+        fd = os.open(root / ".jetanvil-link.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return ""
+            data = os.read(fd, 513)
+        finally:
+            os.close(fd)
+        if len(data) <= 512:
+            record = json.loads(data)
+            name = record["name"]
+            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", name):
+                alias = home / "JetAnvil" / name
+                info = alias.lstat()
+                if (stat.S_ISLNK(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1
+                        and record["identity"] == [info.st_dev, info.st_ino, info.st_ctime_ns]
+                        and os.readlink(alias) == str(root / "current")):
+                    return name
+    except (KeyError, ValueError, OSError, TypeError):
+        pass
+    return ""
+
+
+def _project_title(entry, home):
+    # Resolve /proc/self/fd/... here, before launching the isolated child.
+    entry = entry.resolve(strict=True)
+    # The home folder is named after its owner, also when it is reached through a link such as /home -> /mnt/nvme/home.
+    actual = home.resolve()
+    excluded = {home, *home.parents, actual, *actual.parents}
+    release = re.fullmatch(r"(/.+)/releases/[0-9a-f]{64}/files/.+", str(entry))
+    if release:
+        root = Path(release[1])
+        if root in excluded:
+            return ""
+        name = _linked_name(root, home)
+        if name or any(root.is_relative_to(folder / ".jetanvil") for folder in (home, actual)):
+            return name
+        return root.name
+    for folder in entry.parents[:4]:
+        if folder in excluded:
+            break
+        if any((folder / marker).exists() for marker in ("jetanvil.yaml", "pyproject.toml", "requirements.txt", ".git")):
+            return folder.name
+    if entry.parent in excluded:
+        return ""
+    # An installed command says more than the folder around it.
+    return entry.name if entry.parent.name == "bin" else entry.parent.name
+
+
+def _name_ok(name):
+    # Allow non-breaking and full-width spaces and joined emoji, but not
+    # control characters, directional overrides, or entirely invisible names.
+    if type(name) is not str or len(name) > 128:
+        return False
+    if name.isascii():
+        return name.isprintable() and bool(name.strip())
+    return (all(c.isprintable() or c in "\u200c\u200d" or unicodedata.category(c) == "Zs" for c in name)
+            and any(unicodedata.category(c)[0] in "LNPS" for c in name) and len(name.encode("utf-8")) <= 128)
+
+
+def _title(title):
+    if title is not None:
+        if not _name_ok(title):
+            raise ValueError("Choose a visible title up to 128 UTF-8 bytes, without control characters.")
+        return title
+    try:
+        name = _project_title(Path(sys.modules["__main__"].__file__), Path.home())
+        if _name_ok(name):
+            return name
+    except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError):
+        pass
+    return ""
+
+
+def _warn(text):
+    # Diagnostics must not bring down a headless application with no stderr.
+    with suppress(Exception):
+        stream = sys.stderr
+        if stream is not None:
+            try:
+                print(f"JetAnvil: {text}", file=stream)
+            except UnicodeEncodeError:
+                print(f"JetAnvil: {ascii(text)}", file=stream)
+
+
+def _number(value):
+    if value is None:
+        return None
+    if type(value) not in (int, float):
+        # A NumPy scalar implies NumPy was loaded by the application. Never
+        # coerce arrays or tensors, even when they contain only one element.
+        np = sys.modules.get("numpy")
+        if np is not None and isinstance(value, getattr(np, "generic", ())):
+            if value.dtype.kind in "iu":
+                value = int(value)
+            elif value.dtype.kind == "f":
+                value = float(value)
+            elif value.dtype.kind == "b":
+                value = bool(value)
+        if type(value) is bool:
+            raise ValueError("Use int(flag) for a boolean.")
+        if type(value) not in (int, float):
+            raise ValueError("Expected a real number. Use float(x), or x.item() for one element of an array.")
+    if type(value) is int and abs(value) > wire.MAX_INT:
+        raise ValueError("Integer exceeds the safe range. Use float(x) only if rounding is acceptable.")
+    return value if math.isfinite(value) else None
+
+
+def start(*, port: int, preview: bool = False, parameters=None, title: str | None = None) -> Session:
     """Start a local dashboard, read-only by default. Check session.error if active is false."""
-    return Session(port, preview=preview, parameters=parameters)
+    return Session(port, preview=preview, parameters=parameters, title=title)
 
 
 class Session:
     """Sample and image transport runs on workers. Each stream retains one pending sample."""
 
-    def __init__(self, port: int, *, preview: bool = False, parameters=None):
+    def __init__(self, port: int, *, preview: bool = False, parameters=None, title: str | None = None):
         if type(port) is not int or not 1024 <= port <= 65535:
             raise ValueError("Choose a device port from 1024 to 65535.")
         if type(preview) is not bool:
@@ -77,7 +193,10 @@ class Session:
         self._created = time.monotonic_ns()
         self._stopping = False
         self._condition = threading.Condition()
+        self.title = _title(title)
         self._streams = {}
+        self._warned = set()
+        self._full = False
         self._pending = OrderedDict()
         self._worker = self._proc = self._link = None
         _instances.add(self)
@@ -87,6 +206,9 @@ class Session:
             self._stopping = True
             self.error = f"Visualization unavailable on port {port}. Check the port and interpreter ({type(exc).__name__})."
             self._cleanup()
+            if self._proc and self._proc.returncode == errno.EADDRINUSE:
+                self.error = f"Device port {port} is already in use. Stop the other listener or choose another port."
+            _warn(self.error)
             return
         except BaseException:
             self._stopping = True
@@ -116,7 +238,7 @@ class Session:
             script = Path(__file__).resolve().with_name("_child.py")
             self._proc = subprocess.Popen(
                 [sys.executable, "-I", "-B", "-S", str(script), str(self._owner),
-                 str(self.port), *map(str, fds[:2]), str(int(self._preview)), str(access)],
+                 str(self.port), *map(str, fds[:2]), str(int(self._preview)), str(access), json.dumps(self.title)],
                 pass_fds=fds, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
@@ -180,40 +302,71 @@ class Session:
 
     def image(self, frame) -> bool:
         """True if queued, not a delivery receipt. Never encode on the calling thread."""
-        return self.active and self._encoder is not None and self._encoder.offer(frame)
+        if not self.active or self._encoder is None:
+            return False
+        queued = self._encoder.offer(frame)
+        if not queued and self._encoder.error:
+            self._warn_once(None, self._encoder.error)
+        return queued
 
-    def value(self, stream: str, value: float | int | None, *, label=None, unit="") -> bool:
-        """Offer a sample. False means disabled, invalid, metadata changed or stream limit reached."""
-        if not self.active or type(stream) is not str or len(stream) > 64:
-            return False
-        if label is None:
-            label = stream
-        if type(label) is not str or type(unit) is not str or len(label) > 128 or len(unit) > 32:
-            return False
-        if type(value) is float and not math.isfinite(value):
-            value = None
+    def _warn_once(self, name, reason):
         with self._condition:
-            if self._stopping:
-                return False
-            if self._preview and stream == "video":
-                return False
-            if stream not in self._streams and len(self._streams) >= wire.MAX_STREAMS - self._preview:
-                return False
-            old_label, old_unit, seq = self._streams.get(stream, (label, unit, 0))
-            if (label, unit) != (old_label, old_unit):
-                return False
-            h = dict(v=1, type="sample", session=self.session_id, payload_length=0,
-                     stream=stream, label=label, unit=unit, seq=seq, value=value,
-                     t_us=(time.monotonic_ns() - self._created) // 1000)
-            try:
-                wire.validate(h)
-            except wire.ProtocolError:
-                return False
-            self._streams[stream] = label, unit, seq + 1
-            self.dropped += stream in self._pending
-            self._pending[stream] = h
-            self._condition.notify()
-        return True
+            if name in self._warned or len(self._warned) >= wire.MAX_STREAMS + 1:
+                return
+            self._warned.add(name)
+        source = "image" if name is None else f"value({name!r})" if name else "value"
+        _warn(f"{source}: {reason}")
+
+    def value(self, stream: str, value: float | int | None, *, label=None, unit=None) -> bool:
+        """Publish a real scalar or a gap. Omitted metadata keeps the first accepted values."""
+        if not self.active:
+            return False
+        if not _name_ok(stream):
+            shown = repr(stream[:40]) if type(stream) is str else type(stream).__name__
+            self._warn_once("", f"{shown} cannot be a name. Use visible text up to 128 UTF-8 bytes, no control characters.")
+            return False
+        key = stream
+        if not wire.STREAM_ID.fullmatch(stream) or (self._preview and stream == "video"):
+            key = "s-" + hashlib.sha256(stream.encode("utf-8")).hexdigest()[:24]
+        try:
+            number = _number(value)
+            with self._condition:
+                if self._stopping:
+                    return False
+                if key not in self._streams and len(self._streams) >= wire.MAX_STREAMS - self._preview:
+                    if self._full:
+                        return False
+                    self._full = True
+                else:
+                    self._queue(key, stream, number, label, unit)
+                    return True
+        except ValueError as exc:
+            self._warn_once(stream, str(exc))
+            return False
+        _warn("Stream limit reached. Reuse a fixed set of names (64 streams including video).")
+        return False
+
+    def _queue(self, key, name, number, label, unit):
+        original, first_label, first_unit, seq = self._streams.get(key, (name, name, "", 0))
+        if original != name:
+            raise ValueError("Stream ID collision. Choose a different name.")
+        label = first_label if label is None else label
+        unit = first_unit if unit is None else unit
+        if type(label) is not str or type(unit) is not str or len(label) > 128 or len(unit) > 32:
+            raise ValueError("Use a text label up to 128 UTF-8 bytes and unit up to 32.")
+        if seq and (label, unit) != (first_label, first_unit):
+            raise ValueError("Keep the original label and unit or use a new stream name.")
+        h = dict(v=1, type="sample", session=self.session_id, payload_length=0,
+                 stream=key, label=label, unit=unit, seq=seq, value=number,
+                 t_us=(time.monotonic_ns() - self._created) // 1000)
+        try:
+            wire.validate(h)
+        except wire.ProtocolError as exc:
+            raise ValueError("Check label (1-128 UTF-8 bytes) and unit (0-32) for invalid text.") from exc
+        self._streams[key] = name, label, unit, seq + 1
+        self.dropped += key in self._pending
+        self._pending[key] = h
+        self._condition.notify()
 
     def _run(self):
         try:

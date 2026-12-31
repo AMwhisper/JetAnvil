@@ -14,6 +14,8 @@ Start one monotonic clock before sending hello. Assign a fresh 128-bit random se
 
 Concatenate a four-byte unsigned big-endian header length (1–16384), that many UTF-8 bytes containing one flat JSON object, then exactly `payload_length` raw bytes. Check length before reading the header. Validate fields, channel, session and declared size before reading the payload. Read exactly the requested length across short reads. Never assume a socket read equals one message.
 
+After parsing a JSON object, check `v` before the message type and its field set. A missing or unsupported version reports `version` even if the type or fields are also new.
+
 Reject BOM, invalid UTF-8, unpaired surrogates, duplicate keys, nested containers, unknown fields, missing fields and non-finite numbers. Field order and insignificant whitespace do not matter. Unsigned fields use JSON integer tokens from 0 to 9007199254740991 inclusive, excluding booleans, decimals and exponents. Treat integer -0 as zero and round decimal underflow to binary64 including signed zero. Only `value` can be a signed integer (same magnitude limit), finite binary64 decimal or null. Use null for a missing measurement.
 
 Each record requires `v` (integer 1), `session` (32 lowercase hex digits), `type` and `payload_length` (unsigned, zero except for frames). These are the exact additional fields.
@@ -36,7 +38,7 @@ Each record requires `v` (integer 1), `session` (32 lowercase hex digits), `type
 
 Either peer can close after handshake. On close or control boundary EOF, shut down and close both sockets and discard residual previews. If preview boundary EOF arrives first, retire only preview. Stop sending and immediately drain control to close or EOF using one absolute one-second deadline, so queued samples and the close reason survive. Then terminate both sockets even on timeout. Boundary EOF does not establish successful application completion. EOF inside a record is truncation. On timeout, wrong direction, malformed or unsupported input, session failure or I/O error, abort both sockets without resynchronization or replay. Short applications must not wait indefinitely for the child. HTTP, parameter writes, storage and public API design are outside v1 of this contract.
 
-[Vectors](vectors.json) use concatenated hex octets. Compare decoded semantics or the named error for each single-fault vector, not re-encoded bytes. Each record vector starts a fresh decoder without session state. Transcript tests additionally enforce direction, handshake, stream consistency and lifetime. Large boundary cases are generated in the [tests](../../../tests/integration/test_visualization_wire.py).
+[Vectors](vectors.json) use concatenated hex octets. Compare decoded semantics or the named error for each vector, not re-encoded bytes. Each record vector starts a fresh decoder without session state. Transcript tests additionally enforce direction, handshake, stream consistency and lifetime. Large boundary cases are generated in the [tests](../../../tests/integration/test_visualization_wire.py).
 
 ## Optional independent preview mode
 

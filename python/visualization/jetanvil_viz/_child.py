@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import deque
+import errno
 import json
 from pathlib import Path
 import re
@@ -162,6 +163,7 @@ class LocalHTTP(socketserver.ThreadingMixIn, socketserver.TCPServer):
 
     def __init__(self, port, session, samples, frames=None):
         self.panel = None
+        self.title = ""
         self.frames = frames
         self.slots = threading.BoundedSemaphore(16)
         self.session = session
@@ -295,7 +297,8 @@ class Request(socketserver.BaseRequestHandler):
                     samples, histories = self.server.samples.snapshot(streams)
                 except KeyError:
                     return self.reply("404 Not Found")
-                payload = dict(session=self.server.session, samples=samples, history=histories)
+                payload = dict(session=self.server.session, samples=samples, history=histories,
+                               title=self.server.title, port=self.server.server_address[1])
                 if self.server.panel:
                     payload["parameters"] = self.server.panel.snapshot
                 if frames:
@@ -406,7 +409,7 @@ def collect(link, parent, samples, frames=None):
     return False
 
 
-def main(parent, port, control, preview, enabled=0, access=-1):
+def main(parent, port, control, preview, enabled=0, access=-1, title=""):
     link = wire.Link(socket.socket(fileno=control), socket.socket(fileno=preview),
                      previews=("video",) if enabled else ())
     extra = socket.socket(fileno=access) if access >= 0 else None
@@ -418,7 +421,22 @@ def main(parent, port, control, preview, enabled=0, access=-1):
             sock.settimeout(1)
         samples = Samples()
         frames = Frames() if enabled else None
-        with LocalHTTP(port, None, samples, frames) as http:
+        # The previous dashboard can still be winding down on an immediate restart.
+        deadline = time.monotonic() + 1
+        while True:
+            try:
+                server = LocalHTTP(port, None, samples, frames)
+                break
+            except OSError as exc:
+                # Report the result of the actual bind, without a racy preflight probe.
+                if exc.errno != errno.EADDRINUSE:
+                    return 1
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not wire.parent_alive(parent):
+                    return errno.EADDRINUSE
+                time.sleep(min(.05, remaining))
+        with server as http:
+            http.title = title
             if not wire.parent_alive(parent):
                 return 1
             link.handshake()
@@ -453,4 +471,4 @@ def main(parent, port, control, preview, enabled=0, access=-1):
 
 
 if __name__ == "__main__":
-    sys.exit(main(*map(int, sys.argv[1:])))
+    sys.exit(main(*map(int, sys.argv[1:7]), title=json.loads(sys.argv[7]) if len(sys.argv) > 7 else ""))

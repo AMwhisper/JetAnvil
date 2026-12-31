@@ -8,9 +8,10 @@ import jetanvil_viz as viz
 
 
 def run(port):
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, viz.start(port=port) as dashboard:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, viz.start(
+            port=port, title="comm_node") as dashboard:
         if not dashboard.active:
-            raise SystemExit(dashboard.error)
+            raise SystemExit(1)
         udp.bind(("127.0.0.1", port))
         udp.settimeout(.1)
         received = last = 0

@@ -18,6 +18,7 @@ function page(hash = invitation, store = new Map(), hostname = "127.0.0.1") {
   const calls = [], timers = new Map(), events = {};
   const element = () => ({
     children: [], append(...items) { this.children.push(...items); },
+    validity: { valid: true }, get valueAsNumber() { return Number(this.value); },
     replaceChildren() { this.children = []; }, reportValidity: () => true, setAttribute() {},
   });
   const ui = Object.fromEntries(["parameters", "unlock", "write-key", "claim", "release", "message", "outcome", "elapsed", "fields", "footer"]
@@ -118,6 +119,30 @@ test("scrub the ticket immediately, wait for a matching snapshot, redeem once an
   assert.equal(p.ui.unlock.hidden, false);
 });
 
+test("a wide slider preserves the exact typed integer through reconnect and explicit Apply", async () => {
+  const p = page();
+  await p.grant();
+  const item = { name: "frames", kind: "int", revision: 3, minimum: 0, maximum: 100000, value: 100 };
+  const refresh = () => p.settings.update(session, { grant: 1, items: [item] });
+  refresh();
+  const [, slider, input, apply] = p.ui.fields.children[1].children;
+  assert.equal(slider.max, "1000");
+  input.value = "12345";
+  input.oninput();
+  assert.equal(slider.valueAsNumber, 123);
+  p.settings.disconnect();
+  assert(slider.disabled && input.disabled && apply.disabled);
+  refresh();
+  p.expect("verify", { token });
+  assert(slider.disabled && input.disabled && apply.disabled);
+  await p.reply("verified", { grant: 1 });
+  assert.equal(slider.disabled, false);
+  assert.equal(input.valueAsNumber, 12345);
+  assert.equal(p.calls.length, 0);
+  apply.onclick();
+  p.expect("change", { token, name: "frames", value: 12345, revision: 3 });
+});
+
 test("invalid, expired, wrong-session and non-loopback links never send a credential", () => {
   for (const p of [page(invitation + "0"), page(invitation.replace(session, other)), page(invitation, null, "localhost")]) {
     assert.equal(p.location.hash, "");
@@ -204,6 +229,37 @@ test("reconnect after a long outage verifies the stored token without a timer", 
   assert.equal(p.apply.disabled, true);
   assert.equal(p.store.size, 0);
   assert.equal(p.calls.length, 0);
+});
+
+test("show takeover immediately while a change is in flight and still collect its receipt", async () => {
+  const p = page();
+  await p.grant();
+  p.apply.onclick();
+  const { operation } = p.calls[0].body;
+  p.update(session, false, 2);
+  assert.equal(p.apply.disabled, true);
+  assert.match(p.ui.footer.textContent, /Read-only/);
+  assert.match(p.ui.message.textContent, /Another page/);
+  await p.reply("waiting", { name: "enabled", operation, seq: 2 });
+  observe(p, operation, "applied", { grant: 2 });
+  assert.match(p.ui.outcome.textContent, /Applied/);
+  assert.equal(p.apply.disabled, true);
+  assert.equal(p.calls.length, 0);
+});
+
+test("repeated unknown snapshots only announce the fault once", async () => {
+  const p = page();
+  await p.grant();
+  const changes = [];
+  Object.defineProperty(p.ui.message, "textContent", {
+    get: () => changes.at(-1), set: value => changes.push(value),
+  });
+  p.update(session, true, 1);
+  p.update(session, true, 1);
+  assert.equal(changes.length, 1);
+  assert.match(changes[0], /Outcome unknown/);
+  assert.match(p.ui.footer.textContent, /Read-only/);
+  assert.equal(p.apply.disabled, true);
 });
 
 test("reordered snapshots and in-flight grant replies cannot reverse a takeover", async () => {

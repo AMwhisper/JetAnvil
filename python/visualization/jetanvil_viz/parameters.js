@@ -101,6 +101,10 @@ const settings = (() => {
     return local && parts ? { session: parts[1], ticket: parts[2], expires: Date.now() + 30000 } : {};
   }
 
+  function announce(text) {
+    if (message.textContent !== text) message.textContent = text;
+  }
+
   function render() {
     const disabled = offline || blocked || !!request;
     document.getElementById("unlock").hidden = !local || !!token || blocked;
@@ -112,9 +116,12 @@ const settings = (() => {
       field.apply.disabled = field.input.disabled || disabled || !!field.input.indeterminate;
       if (field.slider) field.slider.disabled = field.input.disabled;
     }
-    if (blocked) message.textContent = "Outcome unknown. Check the application and restart the session. Do not retry.";
-    else if (!local) message.textContent = "Read only. To edit, use the forwarded 127.0.0.1 address in your browser.";
-    document.querySelector("footer").textContent = verified && !offline ? "JetAnvil · Control granted" : "JetAnvil · Read-only session";
+    if (blocked) announce("Outcome unknown. Check the application and restart the session. Do not retry.");
+    else if (!local) announce("Read only. To edit, use the forwarded 127.0.0.1 address in your browser.");
+    else if (offline && token) announce("Read only. Waiting to reconnect…");
+    const footer = document.querySelector("footer");
+    const status = verified && !offline && !blocked ? "JetAnvil · Control granted" : "JetAnvil · Read-only session";
+    if (footer.textContent !== status) footer.textContent = status;
   }
 
   function forget() {
@@ -127,7 +134,7 @@ const settings = (() => {
     verified = false;
     forget();
     key.value = "";
-    message.textContent = text;
+    if (!blocked) announce(text);
     render();
   }
 
@@ -148,7 +155,7 @@ const settings = (() => {
     try {
       sessionStorage.setItem(storageKey, JSON.stringify({ session: id, token }));
     } catch { /* Private browsing can still use control in memory. */ }
-    message.textContent = "Control granted. Apply one change at a time.";
+    if (verified) announce("Control granted. Apply one change at a time.");
   }
 
   async function post(action, body) {
@@ -161,7 +168,7 @@ const settings = (() => {
       body.operation = Array.from(bytes, n => n.toString(16).padStart(2, "0")).join("");
       remember({ session: id, operation: body.operation, name: body.name, revision: body.revision });
       report(body.name + " · Waiting for confirmation…");
-    } else message.textContent = "Waiting for confirmation…";
+    } else announce("Waiting for confirmation…");
     request = call;
     render();
     try {
@@ -208,14 +215,14 @@ const settings = (() => {
           break;
         case "wrong_session": replaced(); return;
         case "unknown": blocked = true; lock(""); break;
-        case "slow_down": message.textContent = "Wait a moment before unlocking again."; break;
+        case "slow_down": announce("Wait a moment before unlocking again."); break;
         default: throw new Error();
       }
     } catch {
       if (request !== call) return;
       if (action === "verify") {
         verified = false;
-        message.textContent = "Read only. Waiting to reconnect…";
+        announce("Read only. Waiting to reconnect…");
       } else if (action === "change") {
         if (edit?.operation === body.operation) {
           report(body.name + " · No confirmation received. Checking the application…");
@@ -247,7 +254,6 @@ const settings = (() => {
   function disconnect() {
     offline = true;
     verified = false;
-    if (token && !request) message.textContent = "Read only. Waiting to reconnect…";
     const waiting = edit || pending;
     if (waiting) report(waiting.name + " · Disconnected before the result arrived.");
     key.value = "";
@@ -268,8 +274,8 @@ const settings = (() => {
     const integer = item.kind === "int";
     const width = high - low;
     if (item.kind === "bool" || width <= 0 || Math.max(Math.abs(low), Math.abs(high)) > 1e9 ||
-        (integer ? width > 10000 : width < 1e-8 * Math.max(1, Math.abs(low), Math.abs(high)))) return;
-    const steps = integer ? width : 1000;
+        (!integer && width < 1e-8 * Math.max(1, Math.abs(low), Math.abs(high)))) return;
+    const steps = integer && width <= 10000 ? width : 1000;
     const slider = document.createElement("input");
     slider.type = "range";
     slider.min = "0";
@@ -278,7 +284,8 @@ const settings = (() => {
     slider.setAttribute("aria-label", "Adjust " + item.name);
     slider.oninput = () => {
       const tick = slider.valueAsNumber;
-      const value = integer ? low + tick : Number((low + width * tick / steps).toPrecision(12));
+      const position = low + width * tick / steps;
+      const value = integer ? Math.round(position) : Number(position.toPrecision(12));
       input.value = tick === 0 ? low : tick === steps ? high : Math.min(high, Math.max(low, value));
       input.oninput();
     };
@@ -337,11 +344,11 @@ const settings = (() => {
       offline = false;
       section.hidden = false;
       if (first) resumeEdit();
-      if (snapshot.unknown) {
+      if (snapshot.unknown && !blocked) {
         blocked = true;
         report("");
         lock("");
-      } else reconcile(snapshot);
+      } else if (!blocked) reconcile(snapshot);
       for (const item of snapshot.items) {
         const field = fields.get(item.name) || add(item);
         if (field.revision >= item.revision) continue;
@@ -366,7 +373,10 @@ const settings = (() => {
       if (Number.isSafeInteger(snapshot.grant)) latest = Math.max(latest, snapshot.grant);
       if (token && grant && latest > grant) {
         verified = false;
-        if (!request) lock(takeover);
+        // Disable edits and explain the takeover now, even if an earlier
+        // change still needs its receipt. Do not discard or resend that POST.
+        if (request) announce(takeover);
+        else lock(takeover);
       }
       if (local && !blocked && !request) {
         if (offer) {

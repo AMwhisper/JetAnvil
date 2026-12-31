@@ -17,6 +17,7 @@ MAX_HEADER = 16 * 1024
 MAX_FRAME = 4 * 1024 * 1024
 MAX_INT = 2**53 - 1
 MAX_STREAMS = 64
+STREAM_ID = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 BASE = {"v", "session", "type", "payload_length"}
 FIELDS = {
     "hello": {"role"},
@@ -62,15 +63,15 @@ def _unsigned(n):
 
 def validate(h):
     _require(isinstance(h, dict), "shape")
+    _require(_unsigned(h.get("v")) and h["v"] == 1, "version")
     kind = h.get("type")
     _require(isinstance(kind, str) and kind in FIELDS, "type")
     _require(h.keys() == BASE | FIELDS[kind], "fields")
-    _require(_unsigned(h["v"]) and h["v"] == 1, "version")
     _require(isinstance(h["session"], str) and re.fullmatch("[0-9a-f]{32}", h["session"]), "session")
     size = h["payload_length"]
     _require(_unsigned(size) and (2 <= size <= MAX_FRAME if kind == "frame" else size == 0), "payload_length")
     if "stream" in h:
-        _require(isinstance(h["stream"], str) and re.fullmatch("[a-z][a-z0-9_-]{0,63}", h["stream"]), "stream")
+        _require(isinstance(h["stream"], str) and STREAM_ID.fullmatch(h["stream"]), "stream")
     if kind in ("frame", "sample"):
         _require(_unsigned(h["seq"]) and _unsigned(h["t_us"]), "counter")
         _text(h["label"], 1, 128)

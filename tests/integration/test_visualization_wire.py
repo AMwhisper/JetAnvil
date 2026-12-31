@@ -69,6 +69,12 @@ def test_invalid_fields(key, bad):
         w.encode(h)
 
 
+@pytest.mark.parametrize("changes", [{"type": "future"}, {"extra": True}])
+def test_encode_checks_version_before_message_shape(changes):
+    with pytest.raises(w.ProtocolError, match="^version$"):
+        w.encode(SAMPLE | {"v": 2} | changes)
+
+
 @pytest.mark.parametrize("data", [b"\xef\xbb\xbf{}", b"\xff", b"[]", b"{}", b"[" * 10000,
                                    b'{"v":1,"v":2}', b'{"n":NaN}', b'{"n":Infinity}'])
 def test_malformed_header(data):

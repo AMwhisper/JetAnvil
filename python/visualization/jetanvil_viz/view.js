@@ -15,6 +15,16 @@ let lastFrame = -1;
 let drawnAt = 0;
 let away = false;
 
+// Updating a live region can be announced even when its text has not changed.
+function show(element, text) {
+  if (element.textContent !== text) element.textContent = text;
+}
+
+function previewStatus(text, seconds) {
+  show(notice, text);
+  show(document.getElementById("video-age"), seconds === undefined ? "" : " · " + seconds + " s");
+}
+
 function pausePreview() {
   const run = viewer;
   viewer = undefined;
@@ -39,7 +49,7 @@ function pausePreview() {
 function endPreview() {
   ended = true;
   pausePreview();
-  notice.textContent = "Preview connection lost. Check image_error and restart the session.";
+  previewStatus("Preview connection lost. Check image_error and restart the session.");
 }
 
 function newViewer(delay) {
@@ -48,7 +58,7 @@ function newViewer(delay) {
 
 function connectPreview() {
   if (viewer || ended || away || document.hidden || !session) return;
-  notice.textContent = "Waiting for video…";
+  previewStatus("Waiting for video…");
   viewer = newViewer(500);
   pullFrame(viewer);
 }
@@ -67,7 +77,7 @@ function failed(run) {
   // Invalidate both jobs before their aborts or late decodes can schedule another retry.
   pausePreview();
   retry.hidden = false;
-  notice.textContent = "Preview unavailable. Retrying…";
+  previewStatus("Preview unavailable. Retrying…");
   viewer = newViewer(Math.min(run.delay * 2, 5000));
   later(viewer, run.delay);
 }
@@ -101,7 +111,9 @@ async function pullFrame(run) {
     if (response.status === 410) return endPreview();
     if (response.status === 204) {
       const still = Math.floor((answered - drawnAt) / 1000);
-      notice.textContent = video.hidden ? "Waiting for video…" : still > 3 ? "No new image for " + still + " s" : "";
+      if (video.hidden) previewStatus("Waiting for video…");
+      else if (still > 3) previewStatus("No new image", still);
+      else previewStatus("");
       run.delay = 500;
       later(run, 80);
       return;
@@ -136,7 +148,7 @@ async function pullFrame(run) {
         if (older.run === run && older.seq < lastFrame) older.request.abort();
       }
       drawnAt = performance.now();
-      notice.textContent = "";
+      previewStatus("");
       run.delay = 500;
     } finally {
       image.close();
@@ -164,6 +176,47 @@ retry.onclick = () => {
 };
 
 const selected = new Set();
+let chartKey, preferred;
+
+function identify(data) {
+  const heading = [data.title, "Device port " + data.port].filter(Boolean).join(" · ");
+  document.title = heading;
+  document.querySelector("h1").textContent = heading;
+  chartKey = "jetanvil.viz.charts.v1." + heading;
+  try {
+    const ids = JSON.parse(sessionStorage.getItem(chartKey));
+    if (Array.isArray(ids) && ids.length <= 4 &&
+        ids.every(id => typeof id === "string" && /^[a-z][a-z0-9_-]{0,63}$/.test(id))) {
+      preferred = new Set(ids);
+    }
+  } catch { /* Default charts work without storage. */ }
+}
+
+function fractional(value) {
+  return value !== null && !Number.isInteger(value);
+}
+
+function compact(value, mixed) {
+  const size = Math.abs(value);
+  // Preserve counts. A fractional stream keeps the same precision as it crosses an integer.
+  if (Number.isInteger(value) && (!mixed || size >= 1000)) return String(value);
+  if (size && size < 1e-4) return value.toExponential(3);
+  return size >= 1000 ? value.toFixed(0) : value.toPrecision(4);
+}
+
+// A curve always fills its height, so its two ends must not read the same while they differ.
+function bounds(low, high, mixed) {
+  const ends = [low, high];
+  let texts = ends.map(value => compact(value, mixed));
+  let digits = Math.max(4, Math.ceil(Math.log10(Math.max(1, Math.abs(low), Math.abs(high)))));
+  // Compare numbers across the boundary between decimal and scientific notation.
+  while (low < high && Number(texts[0]) >= Number(texts[1]) && digits < 17) {
+    digits++;
+    texts = ends.map(value => String(Number(value.toPrecision(digits))));
+  }
+  return "Min " + texts[0] + " · Max " + texts[1];
+}
+
 let snapshot;
 let timer;
 let pending = false;
@@ -176,14 +229,14 @@ function drawHistory(row, points) {
   const ctx = row.canvas.getContext("2d");
   const { width, height } = row.canvas;
   ctx.clearRect(0, 0, width, height);
-  row.summary.textContent = "No measurements in the last minute";
   const low = Math.min(...values);
   const high = Math.max(...values);
-  if (values.length) {
-    row.summary.textContent = "Min " + low + " · Max " + high + " · " + values.length + " points";
-  }
   const gaps = points.filter(p => p[2]).length;
-  if (gaps) row.summary.textContent += " · Buckets with missing data " + gaps;
+  const summary = values.length
+    ? bounds(low, high, row.mixed) + " · " + values.length + " pts" : "No measurements in the last minute";
+  show(row.summary, summary + (gaps ? " · Gaps " + gaps : ""));
+  row.summary.title = values.length ? "Min " + low + " · Max " + high : "";
+  if (!values.length) return;
   // Scale first. The difference between two finite values can overflow.
   const scale = Math.max(Math.abs(low), Math.abs(high)) || 1;
   const span = high / scale - low / scale;
@@ -218,7 +271,8 @@ function addRow(sample) {
   const label = document.createElement("div");
   label.className = "label";
   label.textContent = sample.label;
-  label.title = sample.stream;
+  // The ID made from a longer name says nothing to a person.
+  if (!/^s-[0-9a-f]{24}$/.test(sample.stream)) label.title = sample.stream;
   label.id = "value-" + sample.stream;
   const row = document.createElement("div");
   row.className = "value";
@@ -238,29 +292,42 @@ function addRow(sample) {
   canvas.setAttribute("aria-label", sample.label + " · Last minute");
   const summary = document.createElement("p");
   const note = document.createElement("small");
-  note.textContent = "60 s ending at last snapshot · Receiver time · Last value per 200 ms · Orange marks missing data";
+  note.textContent = "60 s · 200 ms buckets · Orange gaps";
   panel.append(canvas, summary, note);
-  toggle.onclick = () => {
-    const open = panel.hidden;
-    if (open && selected.size >= 4) return;
+  function expand(open) {
     if (open) selected.add(sample.stream);
     else selected.delete(sample.stream);
     panel.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
     for (const [id, item] of rows) {
       item.toggle.disabled = selected.size >= 4 && !selected.has(id);
+      item.toggle.title = item.toggle.disabled ? "Close another chart first" : "";
     }
     if (open) {
       summary.textContent = "Loading…";
+      summary.title = "";
       canvas.width = 1;
-      refresh();
     }
+  }
+  toggle.onclick = () => {
+    const open = panel.hidden;
+    if (open && selected.size >= 4) return;
+    expand(open);
+    preferred = new Set(selected);
+    try {
+      sessionStorage.setItem(chartKey, JSON.stringify([...preferred]));
+    } catch { /* Keep this choice in memory. */ }
+    if (open) refresh();
   };
-  toggle.disabled = selected.size >= 4;
   row.append(value, toggle, age);
   list.append(label, row, panel);
-  const result = { value, age, toggle, canvas, summary };
+  const result = { value, age, toggle, canvas, summary, mixed: false };
   rows.set(sample.stream, result);
+  // History requests must only contain IDs already seen in this session.
+  const open = preferred ? preferred.has(sample.stream) : rows.size <= 2;
+  expand(open);
+  // Only now can its history be asked for. Do not leave the chart empty until the next second.
+  pending ||= open;
   return result;
 }
 
@@ -274,7 +341,7 @@ function replaced() {
   rows.clear();
   selected.clear();
   list.replaceChildren();
-  state.textContent = "Session replaced. Reload to connect.";
+  show(state, "Session replaced. Reload to connect.");
 }
 
 let replacedSession = false;
@@ -301,6 +368,7 @@ async function refresh() {
     const data = await response.json();
     if (snapshot !== request) return;
     if (session && session !== data.session) return replaced();
+    if (!session) identify(data);
     session = data.session;
     if (data.preview && !ended) {
       document.getElementById("preview").hidden = false;
@@ -309,19 +377,26 @@ async function refresh() {
     }
     for (const sample of data.samples) {
       const row = rows.get(sample.stream) || addRow(sample);
-      row.value.textContent = sample.value === null ? "—" : [sample.value, sample.unit].join(" ");
-      row.age.textContent = sample.age_ms > 3000 ? "No update for " + Math.floor(sample.age_ms / 1000) + " s" : "";
-      if (selected.has(sample.stream) && data.history[sample.stream]) drawHistory(row, data.history[sample.stream]);
+      // An ID such as "constructor" can exist on Object.prototype before history arrives.
+      const points = selected.has(sample.stream) && Object.hasOwn(data.history, sample.stream)
+        ? data.history[sample.stream] : undefined;
+      row.mixed ||= fractional(sample.value) || points?.some(p => fractional(p[1])) || false;
+      const unit = sample.unit ? " " + sample.unit : "";
+      show(row.value, sample.value === null ? "—" : compact(sample.value, row.mixed) + unit);
+      row.value.title = sample.value === null ? "" : sample.value + unit;
+      show(row.age, sample.age_ms > 3000 ? "No update for " + Math.floor(sample.age_ms / 1000) + " s" : "");
+      if (points) drawHistory(row, points);
     }
-    document.getElementById("empty").hidden = rows.size > 0;
+    const empty = document.getElementById("empty");
+    if (empty.hidden !== (rows.size > 0)) empty.hidden = rows.size > 0;
     if (data.parameters) settings.update(data.session, data.parameters);
     if (document.hidden) settings.disconnect();
-    state.textContent = "Connected";
+    show(state, "Connected");
   } catch {
     if (snapshot !== request) return;
     pausePreview();
     settings.disconnect();
-    state.textContent = "Disconnected · Last known values";
+    show(state, "Disconnected · Last known values");
   } finally {
     clearTimeout(timeout);
     if (snapshot === request) {

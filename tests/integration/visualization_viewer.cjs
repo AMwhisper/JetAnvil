@@ -12,7 +12,10 @@ const script = readFileSync(join(__dirname, "../../python/visualization/jetanvil
 const session = "a".repeat(32);
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function viewer({ hidden = false, invited = false } = {}) {
+// Most tests are not about charts. A stored empty choice keeps them closed and the snapshots a second apart.
+const noCharts = () => new Map([["jetanvil.viz.charts.v1.视频回放 · Device port 5000", "[]"]]);
+
+function viewer({ hidden = false, invited = false, store = noCharts() } = {}) {
   let now = 0;
   const advance = ms => { now += ms; };
   const timers = new Map();
@@ -22,13 +25,32 @@ function viewer({ hidden = false, invited = false } = {}) {
     dataset: {}, children: [], setAttribute() {},
     append(...items) { this.children.push(...items); },
     replaceChildren() { this.children = []; },
-    getContext: () => ({ drawImage: image => drawn.push(image.seq) }),
+    clientWidth: 320, clientHeight: 120,
+    getContext: () => ({
+      drawImage: image => drawn.push(image.seq),
+      clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, arc() {}, fill() {}, fillRect() {},
+    }),
   });
-  const ui = Object.fromEntries(["video", "preview", "retry", "notice", "state", "empty", "samples"]
+  const ui = Object.fromEntries(["video", "preview", "retry", "notice", "video-age", "state", "empty", "samples"]
     .map(id => [id, element()]));
   ui.retry.hidden = true;
+  const states = [];
+  Object.defineProperty(ui.state, "textContent", {
+    get: () => states.at(-1), set: value => states.push(value),
+  });
   const addEventListener = (name, fn) => { events[name] = fn; };
-  const document = { hidden, getElementById: id => ui[id], createElement: element, addEventListener };
+  const heading = element();
+  const document = {
+    hidden, getElementById: id => ui[id], createElement: element, addEventListener,
+    querySelector: selector => selector === "h1" ? heading : null,
+  };
+  function storage() {
+    if (!store) throw new Error("Storage disabled");
+    return {
+      getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value),
+      removeItem: key => store.delete(key),
+    };
+  }
   function schedule(fn, ms) {
     timers.set(fn, ms);
     return fn;
@@ -54,7 +76,9 @@ function viewer({ hidden = false, invited = false } = {}) {
   }
   const cancel = id => timers.delete(id);
   vm.runInNewContext(script, {
-    document, window: { addEventListener }, fetch, createImageBitmap, AbortController, performance: { now: () => now },
+    document, window: { addEventListener, get sessionStorage() { return storage(); } },
+    get sessionStorage() { return storage(); }, getComputedStyle: () => ({ color: "#fff" }),
+    fetch, createImageBitmap, AbortController, performance: { now: () => now },
     settings: {
       invited: () => invited,
       update(_, value) { controls.push(value); invited = false; },
@@ -66,7 +90,10 @@ function viewer({ hidden = false, invited = false } = {}) {
   });
   async function snapshot(value = 1, patch = {}) {
     const sample = { label: "Speed", stream: "speed", value, unit: "Hz" };
-    const data = { session, samples: [sample], preview: "ready", parameters: value, ...patch };
+    const data = {
+      session, title: "视频回放", port: 5000, samples: [sample], history: {},
+      preview: "ready", parameters: value, ...patch,
+    };
     snapshots.at(-1).resolve({ ok: true, status: 200, json: async () => data });
     await flush();
   }
@@ -80,8 +107,119 @@ function viewer({ hidden = false, invited = false } = {}) {
     document.hidden = hidden;
     events.visibilitychange();
   }
-  return { ui, timers, events, frames, snapshots, decodes, drawn, closed, controls, fire, snapshot, frame, hide, advance };
+  function row(index) {
+    const [value, toggle] = ui.samples.children[3 * index + 1].children;
+    const chart = ui.samples.children[3 * index + 2];
+    return { value, toggle, chart, summary: chart.children[1] };
+  }
+  return {
+    ui, document, heading, states, row, timers, events, frames, snapshots, decodes, drawn, closed,
+    controls, fire, snapshot, frame, hide, advance,
+  };
 }
+
+test("the tab identifies the device and readable numbers retain their exact values on hover", async () => {
+  const v = viewer({ store: new Map() });
+  await v.snapshot(Number.MAX_SAFE_INTEGER);
+  assert.equal(v.heading.textContent, "视频回放 · Device port 5000");
+  assert.equal(v.document.title, v.heading.textContent);
+  const { value, summary } = v.row(0);
+  assert.equal(value.textContent, "9007199254740991 Hz");
+  let delay = 0; // A chart that has just opened is filled at once.
+  for (const [raw, rendered] of [
+    [123456.7, "123457"], [1.23456789, "1.235"], [30, "30.00"],
+    [0.0001, "0.0001000"], [-0.0000123456, "-1.235e-5"],
+  ]) {
+    await v.fire(delay);
+    delay = 1000;
+    await v.snapshot(raw, { history: { speed: [[200, 1.23456789], [0, 123456.7]] } });
+    assert.equal(value.textContent, rendered + " Hz");
+    assert.equal(value.title, raw + " Hz");
+  }
+  assert.match(summary.textContent, /Min 1\.235 · Max 123457/);
+  assert.match(summary.title, /Min 1\.23456789.*Max 123456\.7/);
+  // Four digits would hide the difference that the curve shows.
+  for (const [low, high, shown] of [
+    [300.0123, 300.0456, /Min 300\.01 · Max 300\.05/], [123454.9, 123455.1, /Min 123454\.9 · Max 123455\.1/],
+  ]) {
+    await v.fire(1000);
+    await v.snapshot(low, { history: { speed: [[200, low], [0, high]] } });
+    assert.match(summary.textContent, shown);
+  }
+  for (const [low, high] of [[0.00009999999999999999, 0.0001], [1e15, 1e15 + 0.25],
+    [1.00051e15 + 0.5, 1.00051e15 + 1]]) {
+    await v.fire(1000);
+    await v.snapshot(low, { history: { speed: [[200, low], [0, high]] } });
+    const [, min, max] = /^Min (\S+) · Max (\S+)/.exec(summary.textContent);
+    assert(Number(min) < Number(max), summary.textContent);
+  }
+  assert.deepEqual(v.states.filter(state => state === "Connected"), ["Connected"]);
+});
+
+const samples = ["speed", "yaw", "pitch", "latency", "count"]
+  .map(stream => ({ stream, label: stream, value: 1, unit: "Hz" }));
+
+test("history accepts IDs inherited by plain JS objects without chart data on the first poll", async () => {
+  const v = viewer({ store: new Map() });
+  await v.snapshot(1, { samples: [{ ...samples[0], stream: "constructor" }] });
+  assert.equal(v.ui.state.textContent, "Connected");
+  await v.fire(0);
+  await v.snapshot(1, { samples: [{ ...samples[0], stream: "constructor" }], history: { constructor: [[0, 1]] } });
+  assert.match(v.row(0).summary.textContent, /Min 1 · Max 1/);
+});
+
+test("fill the first two charts at once and explain the four-chart cap", async () => {
+  const v = viewer({ store: null });
+  await v.snapshot(1, { samples });
+  assert.deepEqual(samples.map((_, i) => v.row(i).chart.hidden), [false, false, true, true, true]);
+  assert.equal(v.snapshots.length, 1);
+  await v.fire(0);
+  assert.equal(v.snapshots[1].url, "/api/snapshot?session=" + session + "&history=speed,yaw");
+  await v.snapshot(1, { samples });
+  v.row(2).toggle.onclick();
+  v.row(3).toggle.onclick();
+  const fifth = v.row(4).toggle;
+  assert.equal(fifth.disabled, true);
+  assert.equal(fifth.title, "Close another chart first");
+  v.row(0).toggle.onclick();
+  assert.equal(fifth.disabled, false);
+  assert.notEqual(fifth.title, "Close another chart first");
+  assert.equal(v.row(0).chart.hidden, true);
+});
+
+test("restore tab selections without sending missing streams or reopening collapsed charts", async () => {
+  const store = new Map();
+  const v = viewer({ store });
+  await v.snapshot(1, { samples });
+  v.row(0).toggle.onclick();
+  v.row(2).toggle.onclick();
+  const same = viewer({ store });
+  await same.snapshot(1, { samples });
+  assert.deepEqual(samples.map((_, i) => same.row(i).chart.hidden), [true, false, false, true, true]);
+  const reload = viewer({ store });
+  await reload.snapshot(1, { samples: samples.slice(0, 2) });
+  assert.equal(reload.row(0).chart.hidden, true);
+  assert.equal(reload.row(1).chart.hidden, false);
+  await reload.fire(0);
+  assert.equal(reload.snapshots[1].url, "/api/snapshot?session=" + session + "&history=yaw");
+  await reload.snapshot(1, { samples: samples.slice(0, 2) });
+  reload.row(1).toggle.onclick();
+  const collapsed = viewer({ store });
+  await collapsed.snapshot(1, { samples: samples.slice(0, 2) });
+  assert(collapsed.row(0).chart.hidden && collapsed.row(1).chart.hidden);
+  await collapsed.fire(1000);
+  assert.equal(collapsed.snapshots[1].url, "/api/snapshot");
+  const restarted = viewer({ store });
+  await restarted.snapshot(1, { samples, session: "b".repeat(32) });
+  assert(samples.every((_, i) => restarted.row(i).chart.hidden));
+  const other = viewer({ store });
+  await other.snapshot(1, { samples, title: "comm_node" });
+  assert.equal(other.row(0).chart.hidden, false);
+  for (const key of store.keys()) store.set(key, "malformed");
+  const fresh = viewer({ store });
+  await fresh.snapshot(1, { samples });
+  assert.equal(fresh.row(0).chart.hidden, false);
+});
 
 test("a hidden tab uses one snapshot for an invitation and pulls no video until visible", async () => {
   assert.equal(viewer({ hidden: true }).snapshots.length, 0);
@@ -331,7 +469,8 @@ test("a slow transfer remains sequential and an idle stream reports its age", as
   assert.match(v.frames[1].url, /after=1$/);
   v.advance(4200);
   await v.frame(204);
-  assert.match(v.ui.notice.textContent, /No new image for 4 s/);
+  assert.equal(v.ui.notice.textContent, "No new image");
+  assert.match(v.ui["video-age"].textContent, /4 s/);
   await v.fire(80);
   const body = Promise.withResolvers();
   v.advance(8);
@@ -344,6 +483,7 @@ test("a slow transfer remains sequential and an idle stream reports its age", as
   v.decodes[1]();
   await flush();
   assert.equal(v.ui.notice.textContent, "");
+  assert.equal(v.ui["video-age"].textContent, "");
   assert.equal(v.frames.length, 3);
   await v.fire("paint");
   await v.fire(0);

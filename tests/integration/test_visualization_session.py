@@ -1,5 +1,6 @@
 """Run real visualization children on ephemeral Linux loopback ports."""
 import http.client
+import io
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ import pytest
 SDK = Path(__file__).resolve().parents[2] / "python/visualization"
 sys.path.insert(0, str(SDK))
 import jetanvil_viz as viz
-from jetanvil_viz import _child, _wire
+from jetanvil_viz import _child, _session, _wire
 sys.path.pop(0)
 
 
@@ -76,7 +77,165 @@ def test_sessions_and_read_only_routes():
     assert not a.error and not b.error
 
 
-def test_bad_input_does_not_poison_transport():
+def test_titles_and_device_ports(monkeypatch):
+    monkeypatch.delattr(sys.modules["__main__"], "__file__", raising=False)
+    title = "图" * 42 + "ab"
+    with viz.start(port=port(), title=title) as a, viz.start(port=port()) as b:
+        for session, expected in ((a, title), (b, "")):
+            data = json.loads(get(session, host="127.0.0.1:15000")[1])
+            assert (data["title"], data["port"]) == (expected, session.port)
+    # A full-width space comes with many Chinese names. A name needs something to see, though.
+    assert _session._name_ok("电机\u3000温度") and _session._name_ok("🛠️")
+    for invisible in ("\u3000", "\u200b", "\ufe0f", "\u200d\ufe0f"):
+        assert not _session._name_ok(invisible)
+    for bad in ("", "  ", "a\nb", "x\x7f", "\ud800", title + "c", "a\u0085b", "ab\u202ec"):
+        with pytest.raises(ValueError):
+            viz.start(port=port(), title=bad)
+
+
+def test_run_title_uses_the_verified_link_for_the_pinned_entry(tmp_path, monkeypatch):
+    deployment = tmp_path / ".jetanvil/projects/3f0c/default"
+    entry = deployment / "releases" / ("a" * 64) / "files/src/main.py"
+    entry.parent.mkdir(parents=True)
+    entry.touch()
+    alias = tmp_path / "JetAnvil/Autoaim_2026"
+    alias.parent.mkdir()
+    current = deployment / "current"
+    current.symlink_to(entry.parents[1])
+    alias.symlink_to(current)
+    assert _session._project_title(entry, tmp_path) == ""
+    receipt = deployment / ".jetanvil-link.json"
+
+    def record():
+        info = alias.lstat()
+        identity = [info.st_dev, info.st_ino, info.st_ctime_ns]
+        receipt.write_text(json.dumps(dict(name=alias.name, identity=identity)))
+
+    record()
+    # The running process keeps its original directory even if another version goes live.
+    current.unlink()
+    other = deployment / "releases" / ("b" * 64) / "files"
+    other.mkdir(parents=True)
+    current.symlink_to(other)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    fd = os.open(entry.parent, os.O_DIRECTORY)
+    try:
+        monkeypatch.setattr(sys.modules["__main__"], "__file__", f"/proc/self/fd/{fd}/main.py", raising=False)
+        with viz.start(port=port()) as s:
+            snapshot = get(s)[1]
+            assert json.loads(snapshot)["title"] == alias.name
+            assert str(tmp_path).encode() not in snapshot
+    finally:
+        os.close(fd)
+    alias.rename(alias.with_suffix(".old"))
+    alias.symlink_to(current)
+    assert _session._project_title(entry, tmp_path) == ""  # New link, old identity.
+    alias.unlink()
+    alias.symlink_to(other)
+    record()
+    assert _session._project_title(entry, tmp_path) == ""  # Matching identity, wrong target.
+
+
+def test_project_title_fallbacks(tmp_path):
+    home = tmp_path / "private"
+    custom = home / "JetAnvil/comm_node/releases" / ("a" * 64) / "files/src/main.py"
+    custom.parent.mkdir(parents=True)
+    custom.touch()
+    assert _session._project_title(custom, home) == "comm_node"
+    (home / ".git").mkdir()
+    for entry in (home / "main.py", tmp_path / "main.py"):
+        entry.touch()
+        assert _session._project_title(entry, home) == ""
+    project = home / "desktop"
+    script = project / "src/tools/sub/main.py"
+    script.parent.mkdir(parents=True)
+    script.touch()
+    assert _session._project_title(script, home) == "sub"
+    (project / "requirements.txt").touch()
+    assert _session._project_title(script, home) == "desktop"
+    deeper = script.parent / "nested/main.py"
+    deeper.parent.mkdir()
+    deeper.touch()
+    assert _session._project_title(deeper, home) == "nested"
+    # A home folder on another disk is reached through a link. Its real folder names the owner as well.
+    link = tmp_path / "home"
+    link.symlink_to(home)
+    assert _session._project_title(home / "main.py", link) == ""
+    assert _session._project_title(deeper, link) == "nested"
+    command = home / "tools/bin/lens-view"
+    command.parent.mkdir(parents=True)
+    command.touch()
+    assert _session._project_title(command, home) == "lens-view"
+
+
+def test_original_names_and_stable_metadata():
+    name = "电机 温度"
+    longest = "é" * 64
+    with viz.start(port=port()) as s:
+        assert s.value("fps_2", 1, label="FPS", unit="Hz")
+        assert s.value("fps_2", 2)
+        assert not s.value("fps_2", 3, unit="")
+        assert not s.value("fps_2", 3, label="Rate")
+        assert s.value("fps_2", 4, unit="Hz")
+        assert s.value(name, 10) and s.value("FPS", 30) and s.value(longest, 42)
+        for bad in ("", "  ", "A\nB", "\ud800", longest + "a"):
+            assert not s.value(bad, 1, label="Valid")
+        wait(lambda: len(latest(s)) == 4)
+        rows = latest(s)
+        fps = rows.pop("fps_2")
+        assert (fps["label"], fps["unit"], fps["seq"], fps["value"]) == ("FPS", "Hz", 2, 4)
+        assert {row["label"] for row in rows.values()} == {name, "FPS", longest}
+        generated = next(key for key, row in rows.items() if row["label"] == name)
+        # A literal name matching the generated ID must never merge streams, in either order.
+        assert not s.value(generated, 20, label=name)
+        assert s.value(name, 21)
+        wait(lambda: latest(s)[generated]["value"] == 21)
+    with viz.start(port=port()) as s:
+        assert s.value(generated, 22, label=name)
+        assert not s.value(name, 23)
+        wait(lambda: latest(s))
+        assert latest(s)[generated]["value"] == 22
+
+
+def test_numpy_scalar_samples(capsys):
+    np = pytest.importorskip("numpy")
+    with viz.start(port=port()) as s:
+        for invalid in (np.array([2]), np.array(2), np.bool_(True), np.datetime64("2020-01-01"),
+                        np.timedelta64(3, "ns"), np.complex64(3), np.uint64(2**53)):
+            assert not s.value("bad", invalid)
+        warning, = capsys.readouterr().err.splitlines()
+        assert "item()" in warning
+        values = [np.int32(-2), np.uint64(2**53 - 1), np.float16(1.5), np.float32(2.5),
+                  np.float64(-4.5), np.longdouble(5.5), np.float32(np.nan), np.float64(np.inf)]
+        for i, value in enumerate(values):
+            assert s.value(f"x{i}", value)
+        wait(lambda: len(latest(s)) == len(values))
+        rows = latest(s)
+        assert [rows[f"x{i}"]["value"] for i in range(len(values))] == [
+            -2, 2**53 - 1, 1.5, 2.5, -4.5, 5.5, None, None]
+
+
+def test_rejections_warn_once_per_stream_and_tolerate_closed_stderr(capsys, monkeypatch):
+    with viz.start(port=port()) as s:
+        for name in ("one", "two"):
+            assert not s.value(name, True)
+            assert not s.value(name, 1j)
+            assert s.value(name, None)
+        warnings = capsys.readouterr().err.splitlines()
+        assert len(warnings) == 2 and all("int(" in line for line in warnings)
+        closed = io.StringIO()
+        closed.close()
+        with monkeypatch.context() as mp:
+            mp.setattr(sys, "stderr", closed)
+            assert not s.value("three", object())
+        assert s.value("three", 0)
+        with monkeypatch.context() as mp:
+            mp.setattr(sys, "stderr", None)
+            assert not s.value("four", object())
+        assert not capsys.readouterr().out
+
+
+def test_bad_input_does_not_poison_transport(capsys):
     with viz.start(port=port()) as s:
         assert s.value("count", 10)
         for value in (2**53, False, object(), -2**53):
@@ -89,21 +248,42 @@ def test_bad_input_does_not_poison_transport():
         assert latest(s)["count"]["value"] is None
         for i in range(63):
             assert s.value("x" + str(i), i)
-        assert not s.value("extra", 65)
+        assert "float(x)" in capsys.readouterr().err
+        for i in range(100):
+            assert not s.value(f"extra-{i}", 65)
+        assert len(capsys.readouterr().err.splitlines()) == 1
         assert s.value("count", 12)
         wait(lambda: latest(s)["count"]["value"] == 12)
     assert not s.error
 
 
-def test_port_collision_and_unexpected_exit():
+def test_port_collision_and_unexpected_exit(capsys):
     with viz.start(port=port()) as s:
         with viz.start(port=s.port) as conflict:
             assert conflict.error and not conflict.active and not conflict.value("d", 0)
+            assert "already in use" in conflict.error
+            warning, = capsys.readouterr().err.splitlines()
+            assert str(s.port) in warning and "already in use" in warning
         assert get(s)[0] == 200
         s._proc.kill()
         wait(lambda: s.error)
         assert not s.value("fps", 42)
     assert s._proc.returncode == -signal.SIGKILL
+
+
+def test_restart_right_after_a_crash():
+    number = port()
+    code = ("import sys, time; sys.path.insert(0, sys.argv[1]); import jetanvil_viz as viz\n"
+            "s = viz.start(port=int(sys.argv[2]))\nprint(s.active, flush=True); time.sleep(20)")
+    with subprocess.Popen([sys.executable, "-B", "-c", code, str(SDK), str(number)], stdout=subprocess.PIPE,
+                          text=True) as crashed:
+        try:
+            assert crashed.stdout.readline() == "True\n"
+        finally:
+            crashed.kill()
+    # The service of the crashed run still holds the port for some 50 ms.
+    with viz.start(port=number) as s:
+        assert s.active, s.error
 
 
 def test_nonreading_child_and_bounded_shutdown():
@@ -243,18 +423,24 @@ def part(response):
     return data
 
 
-def test_watch_limits_and_retirement():
+def test_watch_limits_and_retirement(capsys):
     with viz.start(port=port()) as s:
         assert get(s, "/stream.mjpg")[0] == 404
         assert not s.image(None)
+        assert s.value("video", 1)
+        wait(lambda: "video" in latest(s))
     with viz.start(port=port(), preview=True) as s:
-        assert not s.value("video", 1)
+        assert s.value("video", 1)
+        wait(lambda: latest(s))
+        sample, = latest(s).values()
+        assert sample["stream"] != "video" and sample["label"] == "video"
         assert not s.image(None) and not s.image_error
+        assert not capsys.readouterr().err
         assert get(s, "/stream.mjpg", host="other.invalid")[0] == 403
         with watch(s) as a, watch(s), watch(s), watch(s, 503):
             wait(lambda: s._encoder.enabled)
             assert s.value("demo", 7)
-            wait(lambda: latest(s))
+            wait(lambda: "demo" in latest(s))
             s.close()
             assert a.read() == b""
         assert not s.error and s._proc.returncode == 0
@@ -275,7 +461,7 @@ def test_demand_changes_and_preview_loss_preserve_values():
     assert not s.error
 
 
-def test_real_jpeg_noncontiguous_and_shared():
+def test_real_jpeg_noncontiguous_and_shared(capsys):
     np = pytest.importorskip("numpy")
     cv2 = pytest.importorskip("cv2")
     with viz.start(port=port(), preview=True) as s, watch(s) as a, watch(s) as b:
@@ -283,10 +469,12 @@ def test_real_jpeg_noncontiguous_and_shared():
         for invalid in (None, np.zeros((8, 8)), np.zeros((8, 8, 4), np.uint8),
                         np.zeros((4097, 3), np.uint8), np.zeros((0, 2), np.uint8)):
             assert not s.image(invalid) and s.image_error
+        assert len(capsys.readouterr().err.splitlines()) == 1
         data = np.full((20, 32, 3), 123, np.uint8)
         assert s.image(data[:, ::2])
         data.fill(0)
         assert not s.image(data)
+        assert not capsys.readouterr().err
         first = part(a)
         assert first == part(b)
         frame = cv2.imdecode(np.frombuffer(first, np.uint8), cv2.IMREAD_COLOR)
@@ -474,7 +662,7 @@ def test_snapshot_budget_at_capacity():
             samples.publish(h)
     rows, history = samples.snapshot(keys[:4])
     assert all(len(points) == 300 for points in history.values())
-    payload = dict(session="f" * 32, preview="ready", samples=rows, history=history)
+    payload = dict(session="f" * 32, title='"' * 128, port=65535, preview="ready", samples=rows, history=history)
     assert len(json.dumps(payload, ensure_ascii=False).encode()) < 131072
 
 

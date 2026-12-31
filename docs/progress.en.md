@@ -11,7 +11,7 @@ Updated 2026-12-31. The current version is **0.2.50**. **9 of 12** main roadmap 
 | Planned | P2.34 container deployment, P2.35 universal AI runtime, P2.36 stability and release preparation |
 | Not verified yet | Full applications, cameras, serial devices, control paths and remote power cycling |
 
-**Development branch · Python visualization** passed [synthetic two-project tests](../examples/visualization/README.md) on Ubuntu. Isolated VS Code and loopback SSH covered deployment, port ownership and independent shutdown. Separate process tests covered AVI playback, history and confirmed display gain. This feature is unreleased and has not been validated on Jetson.
+**Development branch · Python visualization** passed [synthetic two-project tests](../examples/visualization/README.md) on Ubuntu. Isolated VS Code and loopback SSH covered deployment, port ownership and independent shutdown. Separate process tests covered AVI playback, history and confirmed display gain. Dashboards now show project names and device ports, accept NumPy real scalars and remember chart choices in the tab. This feature is unreleased and has not been validated on Jetson.
 
 ## Roadmap
 

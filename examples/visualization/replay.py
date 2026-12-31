@@ -59,9 +59,9 @@ def run(port, receiver, video=None, controls=False):
 
     declarations = {"gain": viz.Parameter(1.0, .25, 2.0)} if controls else None
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, viz.start(
-            port=port, preview=video is not None, parameters=declarations) as dashboard:
+            port=port, title="Autoaim_2026", preview=video is not None, parameters=declarations) as dashboard:
         if not dashboard.active:
-            raise SystemExit(dashboard.error)
+            raise SystemExit(1)
         errors = []
         stopped = threading.Event()
         worker = None
