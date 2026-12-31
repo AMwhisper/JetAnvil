@@ -24,7 +24,7 @@ export const debugpySources = [
 export class DebugpySetup {
   private pending?: AbortController;
   private observation?: { client: Connection; request: string; view: DebugpyView };
-  private work: Promise<unknown> = Promise.resolve();
+  private work: Promise<void> = Promise.resolve();
 
   /** Settles when no check holds the project's lock on the device, a canceled one included. */
   get idle() {
@@ -67,7 +67,7 @@ export class DebugpySetup {
       const work = source
         ? client.installDebugpy(request, source, signal)
         : client.inspectDebugpy(request, signal);
-      this.work = Promise.allSettled([this.work, work]);
+      this.work = Promise.allSettled([this.work, work]).then(() => {});
       const result = await work;
       if (this.pending !== pending || signal.aborted) return;
       observation.view = result;

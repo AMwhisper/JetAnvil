@@ -77,7 +77,8 @@ it("reports when no check uses the project any more, a superseded one included",
   expect(idle).toBe(false);
   slow.reject(new Error("Canceled"));
   await pending;
-  await tool.idle;
+  // Nothing of a finished check may stay behind, or every check would keep all the earlier ones in memory.
+  expect(await tool.idle).toBeUndefined();
   expect(idle).toBe(true);
 });
 
