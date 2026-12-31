@@ -293,22 +293,24 @@ Known limits:
 Once the result of the check is in `jetanvil.yaml`, the button at the top of the page is **Set Up and Run…**. JetAnvil first works out what to install and asks you once. Then it downloads, installs, uploads and starts. Nothing changes on the device before you confirm.
 
 1. Click **Set Up and Run…**. Your computer reads the package information on PyPI and picks the exact version of every package for the device. It downloads no packages for this. If the project uses the packages in `~/.jetanvil/wheels` on the device, only those files are checked, without the network.
-2. Review the confirmation. The first row says how many packages it installs, how much it downloads and whether it stops a running program. Below are the start command, the deployment folder, the files to upload, the free space and the version of every package. It warns you when the space may not be enough. If an SDK that you install by hand is still missing, it is named at the top, and you choose **Run Anyway** to go on.
+2. Review the confirmation. The top says how many packages it installs, how much it downloads and whether it stops a running program. Below are the start command, the deployment folder, the files to upload, the free space and the version of every package. It warns you when the space may not be enough. SDKs that you install by hand and that are still missing are named first.
 3. To start with other arguments, choose **Arguments**. Edit them or pick a preset. You return to the same confirmation, and the change counts for this start only.
-4. Choose **Set Up and Run**. The device downloads the packages one by one, checks their SHA-256 and installs them in the virtual environment of this project. It then tries to import the ones that your code uses directly. After that JetAnvil uploads and deploys the files, records the versions in `jetanvil.lock` and starts the program. An old program keeps running until the new files are verified.
+4. Choose **Set Up and Run**. If SDKs are named, the button is **Run Anyway**. Choose it only if this start does not need them. The device downloads the packages one by one, checks their SHA-256 and installs them in the virtual environment of this project. It then tries to import the ones that your code uses directly. After that JetAnvil uploads and deploys the files, records the versions in `jetanvil.lock` and starts the program. An old program keeps running until the new files are verified.
 5. The top of the page shows the progress, and **Cancel** stops it. Verified packages stay on the device, so the next try does not download them again. They are removed after a successful installation.
 
 Once the program runs, the top of the page shows the usual next step, such as **Restart**. The button returns after you change the dependency list and check again. An environment that is already installed is only checked, not installed again.
 
-After a lost connection, a power cut or a closed VS Code, reconnect. The page then shows **A previous setup needs review**. Click **Review Pending Setup** and choose one of the options. None of them starts a program:
+If the connection breaks during the download, the installation or the upload, JetAnvil says that the setup was interrupted. The deployment on the device and the lock file stay as they were. Reconnect, click **Check Again** and then **Set Up and Run…** to go on. Packages that were already downloaded are marked Reused.
+
+If VS Code closed unexpectedly as well, or the deployment was already being submitted, a record stays on your computer and the page shows **A previous setup needs review**. Click **Review Pending Setup** and choose one of the options. None of them starts a program:
 
 | Option | When it appears | What it does |
 | --- | --- | --- |
-| **Clear Pending Setup** | The deployment was not submitted | Clears the record on your computer. The lock file did not change, and you can start again |
-| **Verify and Finish** | The deployment was submitted, and its outcome is unknown | If the device has exactly that release, `jetanvil.lock` is completed. Otherwise it gives the reason and changes nothing |
-| **Discard Record…** | The deployment was submitted. Use it when the release does not match or you no longer use that device | Asks once more, then removes only the record on your computer. Compare the release and the lock file in **Deployment history** afterwards |
+| **Clear Pending Setup** | The deployment was not being submitted yet | Clears the record on your computer. The lock file did not change, and you can start again |
+| **Verify and Finish** | The deployment was being submitted, and its outcome is unknown. You have to be connected to the same device, with the same deployment folder | If the release on the device and its Python environment are the ones of that setup, `jetanvil.lock` is completed. Otherwise it gives the reason and changes nothing |
+| **Discard Record…** | The deployment was being submitted. Use it when the release does not match or you no longer use that device | Asks once more, then removes only the record on your computer. Compare the release and the lock file in **Deployment history** afterwards |
 
-Finish what the check still lists first. An SDK that you install by hand is the exception. The button then sits beside the main one, so a project that can use a video instead of the camera can already run. After you reconnect, click **Check Again** to get the button back.
+Finish what the check still lists first. An SDK that you install by hand is the exception. The button then sits beside the main one, so a project that can use a video instead of the camera can already run. Every time you reconnect, click **Check Again** to get the button back.
 
 These projects are installed and deployed in separate steps, and JetAnvil gives the reason:
 

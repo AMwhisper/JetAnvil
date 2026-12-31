@@ -1,7 +1,8 @@
 // The adaptation check in the installed VSIX, with a simulated Jetson and a package index in memory.
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
-const { existsSync, readFileSync, readdirSync, writeFileSync } = require("node:fs");
+const { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } = require("node:fs");
 const { dirname, join } = require("node:path");
 const vscode = require("vscode");
 
@@ -392,6 +393,31 @@ async function setupAndRun({
   assert.equal(wire(), before);
   checks.push("Set Up and Run · cancel after wheel preview leaves no lock, environment, upload or process");
 
+  // Lose the connection while the second package is on its way. VS Code stays open and cleans up by itself.
+  const hold = join(dirname(home), "setup-hold");
+  writeFileSync(hold, "");
+  const interrupted = review("setup");
+  await waitFor(() => log().filter((line) => line === "fetch 2").length === 2, "second package");
+  for (const line of execFileSync("/usr/bin/ps", ["-o", "pid=,comm=", "--ppid", String(process.pid)], {
+    encoding: "utf8",
+  }).split("\n")) {
+    const [pid, name] = line.trim().split(/\s+/);
+    if (name === "ssh") process.kill(Number(pid), "SIGKILL");
+  }
+  await interrupted;
+  await waitFor(() => !state().ssh.connected, "lost connection");
+  rmSync(hold);
+  assert.equal(check().recovery, undefined);
+  assert(!existsSync(lock) && !existsSync(published));
+  await command("sshReconnect");
+  await waitFor(() => state().ssh.connected && ready(), "connection after the loss");
+  assert(check().recheck && !check().setup, JSON.stringify(check()));
+  await request("run");
+  await waitFor(ready, "check on the new connection");
+  assert(check().setup && !check().recheck, JSON.stringify(check()));
+  checks.push("Set Up and Run · a connection lost while packages download leaves nothing to clean up");
+
+  const lost = log().length;
   await review("setup", "arguments");
   const first = await started();
   assert.deepEqual(first.args, ["second", "--video", "night run.mp4"]);
@@ -404,7 +430,11 @@ async function setupAndRun({
     ["ja-fixture", "ja-leaf"],
   );
   assert(pins.lock.packages.every((p) => /^[a-f0-9]{64}$/.test(p.sha256)));
-  assert.deepEqual(log(), ["preview 0", "preview 0", "fetch 2", "fetch 2", "install 2"]);
+  assert.deepEqual(log().slice(lost), ["preview 0", "fetch 2", "fetch 2", "install 2"]);
+  const reused = readFileSync(join(dirname(home), "setup-reused"), "utf8")
+    .trim()
+    .split("\n");
+  assert.deepEqual(reused, ["false", "true", "false"], "The first package must not be read again");
   assert(wire() > before);
   checks.push(
     "Set Up and Run · choose a video preset, install two verified wheels, publish, save the lock and run",
@@ -423,7 +453,7 @@ async function setupAndRun({
   assert(process.kill(first.pid, 0));
   assert.equal(wire(), uploaded);
   assert.equal(readFileSync(lock, "utf8"), bytes);
-  assert.equal(log().length, 5);
+  assert.equal(log().length, lost + 4);
   checks.push(
     "A service appearing after review blocks setup and keeps the previous foreground process alive",
   );
@@ -443,7 +473,7 @@ async function setupAndRun({
   assert.equal(again.releaseId, second.releaseId);
   assert.equal(again.prefix, second.prefix);
   assert.deepEqual(again.args, first.args);
-  assert.deepEqual(log().slice(5), ["install 0", "install 0"]);
+  assert.deepEqual(log().slice(lost + 4), ["install 0", "install 0"]);
   assert.equal(wire(), updated);
   assert.equal(readFileSync(lock, "utf8"), bytes);
   assert.equal(readFileSync(join(member, "jetanvil.yaml"), "utf8"), manifest);

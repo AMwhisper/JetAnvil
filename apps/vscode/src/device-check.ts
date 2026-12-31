@@ -124,6 +124,12 @@ export class DeviceCheck {
     return result.fit;
   }
 
+  /** The result belongs to an earlier login on this device. */
+  outdated(host: string, client: SSHConnection) {
+    const result = this.results.get(this.id(host));
+    return !!result && result.connection?.deref() !== client;
+  }
+
   /** The user asked for the page. It returns to its next step even if it was open before. */
   show() {
     this.shown++;

@@ -261,6 +261,12 @@ it("offers the same step in the other pages, with a way around it", () => {
   expect(show({ suggested: true, view: view({ items: [item()] }) })).toBe(
     "1 thing to do before the first deployment Your code uses 1 package that setup.py does not list Deploy Files Open Jetson Check",
   );
+  expect(show({ setup: true, view: view({ saved: true }) })).toBe(
+    "Ready to set up on orin-nano Install the packages, deploy and start with one confirmation. Deploy Files Open Jetson Check",
+  );
+  expect(show({ recheck: true, view: view({ saved: true }) })).toBe(
+    "Connected to orin-nano again The connection is new. Packages on the device are used again. Deploy Files Check for Jetson",
+  );
 });
 
 it("accepts only known requests from the page", () => {
@@ -310,17 +316,53 @@ it("makes setup the single primary step only for an approved, current and saved 
   expect(page(eligible, { discovery: { devices: [], allowed: true, busy: "check" } })).not.toContain(label);
 });
 
-it("returns to the shared next step after setup has finished", () => {
-  const current = state({ setup: true, view: view({ saved: true }) });
-  const row = current.foundation!.explorer!.rows[0]!;
-  const show = (status: "ready" | "unchecked", releaseId?: string) => {
-    Object.assign(row, { releaseId, dependencies: { status, requirements: [], assessments: [] } });
-    return text(renderToStaticMarkup(<DeviceCheck state={current} send={() => {}} />));
+it("suggests the combined setup everywhere until the release or its packages are in place", () => {
+  const releaseId = "a".repeat(64);
+  const look = (
+    status: "ready" | "unchecked",
+    deployed: boolean,
+    current = false,
+    items: CheckItemView[] = [],
+  ) => {
+    const check: CheckState = { setup: true, view: view({ saved: true, items }) };
+    const now = state(check, {}, { ...waiting, current, previous: deployed ? releaseId : null });
+    const row = now.foundation!.explorer!.rows[0]!;
+    Object.assign(row, { dependencies: { status, requirements: [], assessments: [] } });
+    const { status: label, next } = projectState(now, now.foundation!, row);
+    const page = text(renderToStaticMarkup(<DeviceCheck state={now} send={() => {}} />));
+    return { label, next, page: page.includes("Set Up and Run…") };
   };
-  expect(show("ready", "a".repeat(64))).not.toContain("Set Up and Run…");
-  // New packages or a missing release still need the combined review.
-  expect(show("unchecked", "a".repeat(64))).toContain("Set Up and Run…");
-  expect(show("ready")).toContain("Set Up and Run…");
+  const setUp = { label: "Set up", next: "openCheck", page: true };
+  expect(look("unchecked", false)).toEqual(setUp);
+  expect(look("ready", false)).toEqual(setUp);
+  // Changed packages of a deployed project need one review as well.
+  expect(look("unchecked", true)).toEqual(setUp);
+  expect(look("ready", true)).toMatchObject({ next: "deployRun", page: false });
+  expect(look("unchecked", true, true)).toMatchObject({ page: false });
+  // Before the files are compared, only the row knows the release.
+  const early = state({ setup: true, view: view({ saved: true }) });
+  delete early.foundation!.delivery!.plan;
+  const row = early.foundation!.explorer!.rows[0]!;
+  Object.assign(row, { releaseId, dependencies: { status: "ready", requirements: [], assessments: [] } });
+  expect(projectState(early, early.foundation!, row)).toMatchObject({ next: "projectPreview" });
+  // A missing SDK comes first, but it never holds up a project that is already deployed.
+  const sdk = item({ id: "sdk:camera", actions: [{ action: "page", label: "Open Download Page" }] });
+  expect(look("unchecked", true, false, [sdk])).toMatchObject({ next: "deployRun", page: true });
+});
+
+it("asks for another check after a reconnect, before anything downloads the packages again", () => {
+  const check: CheckState = { recheck: true, setupBlocked: "Check first.", view: view({ saved: true }) };
+  expect(step(check)).toMatchObject({ status: "Check again", next: "checkDevice" });
+  const result = page(check);
+  expect(result).toContain("Connected to orin-nano again Check once more before setup.");
+  expect(result).toContain("Check Again");
+  expect(result).not.toContain("Deploy and Run");
+  expect(result).not.toContain("Set Up and Run unavailable");
+  // Whatever the old result still lists can have changed since then.
+  expect(page({ ...check, view: view({ saved: true, items: [item({ id: "sdk:camera" })] }) })).toContain(
+    "Connected to orin-nano again",
+  );
+  expect(page({ ...check, stale: true })).toContain("The dependency list changed after this check");
 });
 
 it("keeps SDK instructions primary and lets a user explicitly review alternatives", () => {

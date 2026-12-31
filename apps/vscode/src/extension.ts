@@ -168,6 +168,7 @@ const launches: Record<string, [kind: LaunchKind, ask?: boolean]> = {
 };
 const envKey = (file: vscode.Uri) => "environment:" + file.toString();
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const checkFirst = "Save the project and run Check on this connection before setup.";
 
 // Keep the default choice inert. Show each digest as a separate, searchable
 // row and require an explicit choice of the named action.
@@ -1120,8 +1121,14 @@ class Workspace {
       } else if (foundation.check && ssh.host && this.remote.client && !state.dirty) {
         if (foundation.check.view && this.delivery.settings.runtime?.type === "python") {
           const ready = this.setupReady(this.delivery, ssh.host, this.remote.client);
-          if (typeof ready === "string") foundation.check.setupBlocked = ready;
-          else foundation.check.setup = true;
+          if (typeof ready === "string") {
+            foundation.check.setupBlocked = ready;
+            // Once something is deployed, the usual steps stay first and the check does not stand in the way.
+            const deployed =
+              this.delivery.view.plan?.previous || observed.rows.find((item) => item.active)?.releaseId;
+            if (ready === checkFirst && !deployed && this.adaptation.outdated(ssh.host, this.remote.client))
+              foundation.check.recheck = true;
+          } else foundation.check.setup = true;
         }
       }
       const app = foundation.process;
@@ -4630,7 +4637,7 @@ class Workspace {
     if (python.blocked) return python.blocked;
     if (python.view.status === "changed") return "Review the changed Python environment first.";
     const fit = this.adaptation.setupFit(host, client);
-    if (!fit) return "Save the project and run Check on this connection before setup.";
+    if (!fit) return checkFirst;
     return setupRosProblem(delivery.ros?.view, fit.ros) ?? fit;
   }
 

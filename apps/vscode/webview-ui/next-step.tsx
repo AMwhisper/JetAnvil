@@ -63,19 +63,32 @@ function nextStep(
   const deploy: [string, () => void] = ["Deploy Files", act("projectDeploy")];
   const steps: Partial<Record<Action, () => Step>> = {
     checkDevice: () => ({
-      tone: view.check?.error ? "failed" : view.check?.stale ? "warning" : "muted",
+      tone: view.check?.error
+        ? "failed"
+        : view.check?.stale
+          ? "warning"
+          : view.check?.recheck
+            ? "info"
+            : "muted",
       title: view.check?.error
         ? "The check for " + host + " could not finish"
         : view.check?.stale
           ? "The dependency list changed"
-          : "Not checked for " + host + " yet",
+          : view.check?.recheck
+            ? "Connected to " + host + " again"
+            : "Not checked for " + host + " yet",
       text: detail,
       main: ["Check for Jetson", () => send({ type: "check", action: "run" })],
       more: [deploy],
     }),
     openCheck: () => ({
-      tone: view.check?.view?.saved === false && status === "Save packages" ? "info" : "warning",
-      title: status === "Save packages" ? "Checked for " + host : status + " before the first deployment",
+      tone: status === "Save packages" || status === "Set up" ? "info" : "warning",
+      title:
+        status === "Save packages"
+          ? "Checked for " + host
+          : status === "Set up"
+            ? "Ready to set up on " + host
+            : status + " before the first deployment",
       text: detail,
       main: row && [
         "Open Jetson Check",

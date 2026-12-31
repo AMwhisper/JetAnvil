@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import zipfile
 import zlib
 from contextlib import suppress
@@ -387,6 +388,12 @@ def handle(chan, state, remote, resources, trace, services, echo, registry, priv
                         # Record operation names and counts only, never the lock or launch parameters.
                         with (remote.parent / "setup-wire").open("a") as record:
                             record.write(f"{params['action']} {len(params.get('wheels', []))}\n")
+                        # The test cuts the connection while the second package is on its way. It never arrives.
+                        if params.get("index") and (remote.parent / "setup-hold").exists():
+                            deadline = time.monotonic() + 30
+                            while not chan.closed and time.monotonic() < deadline:
+                                time.sleep(.05)
+                            return
                     if method == "project.chunk":
                         size = len(base64.b64decode(params["data"], validate=True))
                         with (remote.parent / "project-wire").open("a") as record:
@@ -403,6 +410,9 @@ def handle(chan, state, remote, resources, trace, services, echo, registry, priv
                     result = process.stdout.readline(8 * 1024 * 1024 + 1)
                     if not result:
                         break
+                    if registry == "jetson" and method == "environment.prepare" and params["action"] == "fetch":
+                        with (remote.parent / "setup-reused").open("a") as record:
+                            record.write(json.dumps(json.loads(result)["result"]["reused"]) + "\n")
                     if registry == "jetson" and method in ("device.discover", "device.runtime", "service.status"):
                         result = jetson_answer(remote.parent, method, result)
                     if registry is True and method == "device.inspect" and params == {"deviceId": "local"}:

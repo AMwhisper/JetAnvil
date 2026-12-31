@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { CheckAction, CheckItemView, CheckView, ViewMessage, ViewState } from "../src/protocol.ts";
-import { openItems } from "../src/sidebar.ts";
+import { openItems, setupPending } from "../src/sidebar.ts";
 import { DiscoveryControl } from "./device.tsx";
 import { NextStep } from "./next-step.tsx";
 import { WorkspaceHeader } from "./workspace-header.tsx";
@@ -20,7 +20,8 @@ type Step = {
 
 /** The first open item decides what the button at the top does, so that nobody has to look for it. */
 function nextStep(state: ViewState, act: Act): Step | undefined {
-  const { view, error, stale, recovery, setup, setupBlocked, running } = state.foundation?.check ?? {};
+  const { foundation } = state;
+  const { view, error, stale, recovery, recheck, running } = foundation?.check ?? {};
   const host = state.ssh?.host ?? "the device";
   if (state.dirty) return;
   if (recovery && state.discovery?.allowed)
@@ -72,14 +73,21 @@ function nextStep(state: ViewState, act: Act): Step | undefined {
       title: "The dependency list changed after this check",
       main: ["Check Again", act("run")],
     };
-  // Once the packages and a release are in place, this page follows the same next step as the others.
-  const active = state.foundation?.explorer?.rows.find((row) => row.active);
-  const finished = !!active?.releaseId && active.dependencies?.status === "ready";
+  if (recheck && view.saved)
+    return {
+      tone: "info",
+      title: "Connected to " + host + " again",
+      text: "Check once more before setup. Packages that are already on the device are used again.",
+      main: ["Check Again", act("run")],
+    };
+  // Afterwards this page follows the same next step as the others.
   const canSetup =
-    setup &&
+    foundation &&
+    setupPending(
+      foundation,
+      foundation.explorer?.rows.find((row) => row.active),
+    ) &&
     view.saved &&
-    !finished &&
-    !setupBlocked &&
     !running &&
     state.discovery?.allowed &&
     state.ssh.host === view.host;
@@ -352,7 +360,7 @@ export function DeviceCheck({ state, send }: { state: ViewState; send: Send }) {
       ) : (
         <NextStep state={state} view={foundation} row={row} disabled={disabled} send={send} />
       )}
-      {check?.setupBlocked && !check.recovery && !busy && (
+      {check?.setupBlocked && !check.recovery && !check.recheck && !busy && (
         <p className="muted" role="status">
           <strong>Set Up and Run unavailable.</strong> {check.setupBlocked}
         </p>
