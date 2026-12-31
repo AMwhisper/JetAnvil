@@ -193,6 +193,8 @@ module.exports = async function jetson({ api, command, checks, waitFor, expected
       }, "jetanvil.yaml of the other project");
     };
     const { document: shown } = await show();
+    // The comparison after the save ends on its own and counts as one more change.
+    await waitFor(() => !state().loading && !state().foundation.delivery.checking, "comparison after the save");
     const known = state().revision;
     await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
     await waitFor(() => shown.isClosed, "closed jetanvil.yaml");

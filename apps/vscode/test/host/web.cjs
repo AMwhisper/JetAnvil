@@ -7,9 +7,14 @@ const { dirname, join } = require("node:path");
 const vscode = require("vscode");
 
 const loopback = "127.0.0.1";
+const note = (...a) =>
+  process.env.PROBE_NOTES &&
+  require("node:fs").appendFileSync(process.env.PROBE_NOTES, (Date.now() / 1000).toFixed(3) + " TEST " + a.join(" ") + "\n");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function get(port, path = "/") {
+  const where = Error("GET " + port + path);
+  note(where.message, /web\.cjs:\d+:\d+\)\s+at async/.test(where.stack) ? "" : "", where.stack.split("\n").filter((l) => l.includes("web.cjs")).map((l) => /web\.cjs:(\d+)/.exec(l)?.[1]).slice(1, 4).join(" < "));
   return new Promise((resolve, reject) => {
     const request = http.get({ host: loopback, port, path, agent: false, timeout: 8000 }, (response) => {
       let text = "";
@@ -19,7 +24,11 @@ function get(port, path = "/") {
       response.on("end", () => resolve({ status: response.statusCode, text }));
     });
     request.on("timeout", () => request.destroy(Error("No page response")));
-    request.on("error", reject);
+    request.on("error", (error) => {
+      note("FAILED", port, path, error.message);
+      where.message += " · " + error.message;
+      reject(where);
+    });
   });
 }
 
@@ -126,8 +135,8 @@ module.exports = async function web({
   assert.equal(authenticated.filter((kind) => kind === "shared").length, 1);
   for (let i = 0; i < 6; i++) await get(i % 2 ? local.first : local.second);
   assert.deepEqual(logins(), authenticated);
-  checks.push("Six page loads from two projects opened inside one shared SSH login");
-  checks.push(
+  note("PASSED"), checks.push("Six page loads from two projects opened inside one shared SSH login");
+  note("PASSED"), checks.push(
     "Two editor toolbar launches, one forward per project after listener ownership and HTTP readiness checks",
   );
 
@@ -148,7 +157,7 @@ module.exports = async function web({
   assert.equal(labels().length, opened, "Opening the same page again must reuse its tab");
   assert.equal(explorer().selected, row("first").key);
   assert.equal(current().alias, "second");
-  checks.push("Panel actions followed the inspected project, the sidebar shortcut opened the active target");
+  note("PASSED"), checks.push("Panel actions followed the inspected project, the sidebar shortcut opened the active target");
 
   const live = { first: await stream(local.first), second: await stream(local.second) };
   assert.match(live.first.first, /first frame/);
@@ -163,7 +172,7 @@ module.exports = async function web({
   assert.equal((await identity("second")).member, "second");
   assert.equal(await accepting(send(app("first", "start"))), local.first);
   assert.equal((await identity("first")).pid, row("first").app.pid);
-  checks.push(
+  note("PASSED"), checks.push(
     "Stopping one forward closed its live stream, kept both programs and reopened on the same port",
   );
 
@@ -177,7 +186,7 @@ module.exports = async function web({
   assert(state().revision >= active);
   await rebind(local.first);
   assert.equal((await identity("second")).pid, row("second").app.pid);
-  checks.push("Ending the inspected session retired only its own forward and released the port");
+  note("PASSED"), checks.push("Ending the inspected session retired only its own forward and released the port");
 
   // The verified release starts without a preview and takes the same path to its page.
   await select("first");
@@ -188,7 +197,7 @@ module.exports = async function web({
   assert.equal(deployed.releaseId, row("first").releaseId);
   assert.equal(page("first").local, local.first);
   assert.equal((await identity("first")).pid, deployed.pid);
-  checks.push("Run Deployed Release reused the saved port after a separate confirmation");
+  note("PASSED"), checks.push("Run Deployed Release reused the saved port after a separate confirmation");
 
   // A reduced profile keeps the process under Sessions, but cannot keep a page it no longer describes.
   await select("second");
@@ -207,7 +216,7 @@ module.exports = async function web({
   assert.equal(row("first").app.pid, deployed.pid);
   assert.equal(page("first").local, undefined);
   assert.equal(page("first").preferred, local.first);
-  checks.push(
+  note("PASSED"), checks.push(
     "A profile switch kept both processes and the shared member's forward, and closed only the excluded page",
   );
 
@@ -225,7 +234,7 @@ module.exports = async function web({
   assert.equal(page("first").preferred, local.first);
   assert.equal(page("second").preferred, local.second);
   assert(explorer().rows.every((r) => !r.app && !r.webApps.some((item) => item.local)));
-  checks.push(
+  note("PASSED"), checks.push(
     "Disconnect closed every forward and process. Reconnect remembered the ports without opening them",
   );
   await command("sshDisconnect");
