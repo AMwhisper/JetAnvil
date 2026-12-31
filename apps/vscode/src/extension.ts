@@ -608,9 +608,8 @@ class Workspace {
     register("openExample", () => this.load(example, true));
     register("selectProject", async () => {
       if (this.controller.activeId) return;
-      const revision = this.revision;
-      const file = await pickProject();
-      if (file && revision === this.revision) return this.load(file, true);
+      const file = await this.chosen(() => pickProject());
+      if (file) return this.load(file, true);
     });
     register("openYaml", (arg) => this.openYaml(typeof arg === "string" ? arg : undefined));
     register("selectEnvironment", (arg) => this.select(typeof arg === "string" ? arg : undefined));
@@ -5533,7 +5532,7 @@ class Workspace {
       const limit = action === "fps" ? await pickStreamFps(fps) : undefined;
       if ((action === "choose" && !selected) || (action === "fps" && (!limit || limit === fps))) return;
       if (this.revision !== context.state.revision || this.remoteTaskContext()?.client !== context.client)
-        return;
+        return this.dropped();
       if (limit) session.changeFps(limit);
       else session.selectLive(action === "sample" ? { kind: "sample", fps } : selected);
       this.panel.show();
@@ -5578,7 +5577,8 @@ class Workspace {
                 ? { "Video files": ["mp4", "m4v", "mov", "mkv", "webm", "avi"] }
                 : { "JPEG and PNG": ["jpg", "jpeg", "png"] },
             })) ?? [];
-          if (!selected || !current()) return;
+          if (!selected) return;
+          if (!current()) return this.dropped();
           if (selected.scheme !== "file") throw new Error("Choose a file on the workspace host.");
           path = selected.fsPath;
         }
@@ -5733,6 +5733,7 @@ class Workspace {
         "Build Engine",
       );
       if (confirmation !== "Build Engine") return;
+      if (this.revision !== state.revision || this.remote.client !== client) return this.dropped();
     }
     if (
       !workspace.isTrusted ||
