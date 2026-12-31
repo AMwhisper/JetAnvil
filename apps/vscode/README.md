@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-**0.2.50 · Check for Jetson knows ROS 2 and the packages that the device already has**
+**0.2.51 · A program can write files and still start again and roll back**
 
 Open a Project v2 folder or workspace in VS Code and select the JetAnvil icon. Right-click a row or press **Shift+F10** for its menu. New here? Run **Welcome: Open Walkthrough…** and choose **Get started with JetAnvil**. The v1 example keeps its task plan and original view names.
 

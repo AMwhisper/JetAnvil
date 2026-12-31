@@ -1,4 +1,4 @@
-/** Print the notes of one version from both progress reports. Usage: node .github/release-notes.mjs 0.2.50 */
+/** Print the notes of one version from both progress reports. Usage: node .github/release-notes.mjs 0.2.51 */
 import { readFileSync } from "node:fs";
 
 const version = process.argv[2];

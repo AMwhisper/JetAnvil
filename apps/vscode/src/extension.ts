@@ -30,6 +30,7 @@ import {
 import { DebugpySetup, debugpySources } from "./debugpy.ts";
 import { DeviceMonitoring } from "./device-monitor.ts";
 import { readManifest } from "@jetanvil/discovery/import";
+import { manifestDigest } from "@jetanvil/discovery/workspace";
 import { WorkspaceApt } from "./apt.ts";
 import { WorkspaceJetPack } from "./jetpack.ts";
 import { ProjectEnvironments, type ProjectEnvironment } from "./environments.ts";
@@ -187,7 +188,7 @@ class Workspace {
   private readonly output = window.createOutputChannel("JetAnvil");
   private uri?: vscode.Uri;
   private selection?: Selection;
-  private workspaceConfig?: Catalog["config"];
+  private workspaceCatalog?: Catalog;
   private readonly approvedRoots = new Set<string>();
   private readonly directories = new Map<string, string>();
   private readonly builds = new WorkspaceBuilds();
@@ -361,7 +362,7 @@ class Workspace {
       workspace.onDidCloseTextDocument((d) => {
         if (this.unsaved.delete(d.uri.toString()) && !same(example, d.uri)) this.changed(d.uri);
       }),
-      changes.onDidChange((uri) => this.changed(uri)),
+      changes.onDidChange((uri) => void this.safe(() => this.diskChanged(uri))),
       changes.onDidCreate((uri) => (this.uri ? this.changed(uri) : void this.safe(() => this.discover()))),
       changes.onDidDelete((uri) => {
         if (this.selection) this.changed(uri);
@@ -971,7 +972,7 @@ class Workspace {
     void this.builds.clear();
     this.uri = undefined;
     this.selection = undefined;
-    this.workspaceConfig = undefined;
+    this.workspaceCatalog = undefined;
     this.current = undefined;
     this.panel.dispose();
     const closed = Promise.allSettled([this.sessions.close(), this.remote.close()]);
@@ -1015,7 +1016,7 @@ class Workspace {
     this.diagnostics.clear();
     this.uri = file;
     this.selection = selection;
-    this.workspaceConfig = catalog?.config;
+    this.workspaceCatalog = catalog;
     this.yaml = undefined;
     this.current = undefined;
     if (!this.remote.connected) this.candidates = [];
@@ -5408,14 +5409,27 @@ class Workspace {
   }
 
   private async diskChanged(uri: vscode.Uri) {
+    // The watcher can echo a save well after a new check has started. Only
+    // suppress disk notifications, never editor changes, saves or discards.
+    const known = () =>
+      same(this.uri, uri)
+        ? this.yaml !== undefined && manifestDigest(this.yaml)
+        : this.workspaceCatalog?.manifestDigests.get(uri.fsPath);
+    if (uri.scheme === "file" && known()) {
+      const saved = await readManifest(uri.fsPath, configLimit).catch(() => undefined);
+      if (this.stopped) return;
+      const state = this.current;
+      if (state && !state.dirty && !state.issues && saved !== undefined && manifestDigest(saved) === known())
+        return;
+    }
     // Some workspaces deliver create followed by a delayed change for the same
     // manifest. Do not invalidate a member switch that already read that file.
-    if (this.selection?.path === uri.fsPath && this.workspaceConfig) {
+    if (this.selection?.path === uri.fsPath && this.workspaceCatalog) {
       const saved = await readManifest(uri.fsPath)
         .then(parseWorkspace)
         .catch(() => undefined);
       if (this.stopped || this.selection?.path !== uri.fsPath) return;
-      if (saved && isDeepStrictEqual(saved, this.workspaceConfig)) return;
+      if (saved && isDeepStrictEqual(saved, this.workspaceCatalog?.config)) return;
     }
     this.changed(uri);
   }
@@ -5569,7 +5583,7 @@ class Workspace {
   }
 
   private manifestChanged() {
-    this.workspaceConfig = undefined;
+    this.workspaceCatalog = undefined;
     if (this.controller.activeId) {
       this.reload = true;
       return;
@@ -5613,7 +5627,7 @@ class Workspace {
         if (selection && !catalog) catalog = await loadCatalog(selection, this.approvedRoots);
         if (revision !== this.revision) return;
         const chosen = catalog?.plan.members.find((m) => m.alias === selection?.alias);
-        this.workspaceConfig = catalog?.config;
+        this.workspaceCatalog = catalog;
         if (
           selection &&
           (!chosen ||

@@ -1160,9 +1160,47 @@ def project_content(root, item, output=None):
         return identity
 
 
-def project_tree(root, files, identities=None):
-    """Detect additions to a retained tree, or verify a complete draft before publication."""
+LOADABLE_OUTPUT = re.compile(r"\.(?:py|pyc|so(?:\.[0-9]+)*)\Z", re.IGNORECASE)
+
+
+def project_output(folder, name, mount, depth=0):
+    """Classify additions without reading recordings or opening a live IPC endpoint for I/O."""
+    try:
+        fd = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=folder)
+    except FileNotFoundError:
+        # A running project may rotate its own log between readdir and open.
+        return True
+    with ExitStack() as stack:
+        stack.callback(os.close, fd)
+        info = os.fstat(fd)
+        mode = info.st_mode
+        # A rotated file can disappear after open. A live hard link still fails.
+        if not info.st_nlink:
+            return True
+        # Release ancestors are private (0700). A daemon's umask can be zero.
+        if info.st_uid != os.geteuid() or mode & 0o7000 or mount_id(fd) != mount:
+            return False
+        if stat.S_ISDIR(mode):
+            if depth >= 32:
+                return False
+            try:
+                child = os.open(".", DIR_FLAGS, dir_fd=fd)
+            except FileNotFoundError:
+                return True
+            stack.callback(os.close, child)
+            with os.scandir(child) as entries:
+                return all(project_output(child, item.name, mount, depth + 1) for item in entries)
+        if info.st_nlink != 1 or LOADABLE_OUTPUT.search(name):
+            return False
+        if stat.S_ISSOCK(mode) or stat.S_ISFIFO(mode):
+            return True
+        return stat.S_ISREG(mode) and not mode & 0o111 and "." in name.strip(".")
+
+
+def project_tree(root, files, identities=None, *, outputs=False):
+    """Only retained releases may contain runtime output. Drafts and removals require an exact tree."""
     expected = {}
+    mount = None
     for item in files:
         node = expected
         parts = item["path"].split("/")
@@ -1171,12 +1209,19 @@ def project_tree(root, files, identities=None):
         node[parts[-1]] = (item["path"], project_mode(item))
 
     def matches(folder, tree):
+        nonlocal mount
         count = 0
         with os.scandir(folder) as entries:
             for entry in entries:
-                count += 1
                 if entry.name not in tree:
-                    return False
+                    if not outputs:
+                        return False
+                    if mount is None:
+                        mount = mount_id(root)
+                    if not project_output(folder, entry.name, mount):
+                        return False
+                    continue
+                count += 1
                 children = tree[entry.name]
                 if isinstance(children, dict):
                     if not entry.is_dir(follow_symlinks=False):
@@ -1551,7 +1596,7 @@ def project_versions(method, params):
             _, target = project_release(stack, versions, release_id, params)
             if not os.path.sameopenfile(target, source):
                 raise ProjectBusy
-            if not project_tree(target, files, identities):
+            if not project_tree(target, files, identities, outputs=method != PROJECT_DELETE):
                 raise ReleaseUnavailable
             if management:
                 action = manage_release(stack, method, params, root, versions, current, saved, target, identities)
@@ -2031,10 +2076,14 @@ class ProjectTransfer:
         removed = [path for path in previous if path not in wanted]
         self.previous_entries = previous.values()
         verified = identities if not needed and not removed else None
-        self.untracked = self.previous is not None and not project_tree(self.source, self.previous_entries, verified)
         # Omitted bindings preserve the file-only comparison used by older clients.
         same_binding = "binding" not in self.params or self.params["binding"] == saved.get("binding")
-        current = not needed and not removed and not self.untracked and same_binding
+        # When publishing a different release, keep the existing warning that
+        # untracked files (including runtime output) stay with the old release.
+        reuse = verified is not None and same_binding
+        self.untracked = self.previous is not None and not project_tree(
+            self.source, self.previous_entries, verified, outputs=reuse)
+        current = reuse and not self.untracked
         result = {"directory": self.params["directory"], "current": current,
                   "needed": needed, "removed": removed, "previous": self.previous}
         if self.untracked:
@@ -2135,9 +2184,10 @@ class ProjectTransfer:
                 target = directory(stack, release, "files", False)
             if target is None or not os.path.sameopenfile(target, self.target):
                 raise ProjectBusy
-            if self.previous and not self.untracked and not project_tree(self.source, self.previous_entries):
+            if (not self.link_only and self.previous and not self.untracked
+                    and not project_tree(self.source, self.previous_entries, outputs=True)):
                 raise ProjectBusy
-            if not project_tree(target, self.files, identities):
+            if not project_tree(target, self.files, identities, outputs=self.link_only):
                 raise ProjectBusy
             if not self.link_only:
                 if "number" in self.params:
@@ -4569,7 +4619,7 @@ def inspect_project(params):
         if release_id is not None:
             identities = {item["path"]: project_content(source, item) for item in files}
             verified = (None not in identities.values()
-                        and project_tree(source, files, identities))
+                        and project_tree(source, files, identities, outputs=True))
             integrity = "verified" if verified else "changed"
             versions = recheck_project(stack, params, root, releases, release_id)
             _, active = project_release(stack, versions, release_id, params)
@@ -4607,7 +4657,8 @@ def release_path(target, directory_fd, relative=""):
     root = Path(os.environ["HOME"]) / target["directory"] / "releases" / target["releaseId"] / "files"
     path = root / relative
     if (os.readlink(f"/proc/self/fd/{directory_fd}") != str(path) or ":" in str(root)
-            or not str(root).isprintable() or not os.path.samestat(path.lstat(), os.fstat(directory_fd))):
+            or any(not c.isprintable() and unicodedata.category(c) != "Zs" for c in str(root))
+            or not os.path.samestat(path.lstat(), os.fstat(directory_fd))):
         raise ProjectDestinationError
     return root
 
@@ -4652,7 +4703,8 @@ def ros_provider(stack, target, *, pinned, service, lifetime):
         if service and saved.get("binding", {}).get("kind") not in ("source", "locked"):
             raise ProjectDestinationError
         paths = launch_identities(source, saved["files"])
-        if not project_tree(source, saved["files"], paths) or (not pinned and current_project(root) != release):
+        if (not project_tree(source, saved["files"], paths, outputs=True)
+                or (not pinned and current_project(root) != release)):
             raise ProjectDestinationError
         return ros_overlay(source, target, paths, target["overlay"])
     except (ProjectDestinationError, OSError, ValueError, RecursionError) as exc:
@@ -4714,32 +4766,34 @@ def execution_files(stack, params, *, pinned=False, service=False, lifetime=None
         identities = launch_identities(source, saved["files"])
         cwd = source
         if "cwd" in runtime:
+            if not any(path.startswith(runtime["cwd"] + "/") for path in files):
+                raise ProjectDestinationError
             cwd, _ = project_parent(stack, source, runtime["cwd"] + "/_")
-        command = ["/bin/bash", "--noprofile", "--norc", "-i"]
-        inherit = ()
         if runtime:
             entry = runtime["entry"]
             if entry not in files:
                 raise ProjectDestinationError
-            # A pinned parent allows relative resources beside __file__ and never
-            # resolves "current" again, even if another release is later published.
-            parent, name = project_parent(stack, source, entry)
-            filename = f"/proc/self/fd/{parent}/{name}"
-            inherit = (parent,)
-            if runtime["type"] == "python":
-                command = ["/usr/bin/python3", "-B", "-u"]
-                if params["mode"] == "debug":
-                    command.extend(["-m", "pdb"])
-            elif files[entry]["executable"]:
-                command = []
-            else:
-                raise ProjectDestinationError
-            command.extend([filename, *runtime["args"]])
+            parent, _ = project_parent(stack, source, entry)
         ros = (ros_environment(stack, params, source, files, pinned=pinned, service=service, lifetime=lifetime)
                if "ros2" in params else {})
-        if not project_tree(source, files.values(), identities) or (not pinned and current_project(root) != release_id):
+        if (not project_tree(source, files.values(), identities, outputs=True)
+                or (not pinned and current_project(root) != release_id)):
             raise ProjectDestinationError
-        return command, cwd, inherit, ros
+        if not runtime:
+            return ["/bin/bash", "--noprofile", "--norc", "-i"], cwd, (), ros
+        # Workers and shell wrappers reopen __file__ or $0 without inheriting
+        # our descriptors. Never resolve the movable "current" shortcut.
+        filename = release_path(params, parent, os.path.dirname(entry)) / entry
+        if project_identity(filename.lstat()) != identities[entry]:
+            raise ProjectDestinationError
+        if runtime["type"] == "python":
+            command = ["/usr/bin/python3", "-B", "-u"]
+            if params["mode"] == "debug":
+                command.extend(["-m", "pdb"])
+            return [*command, str(filename), *runtime["args"]], cwd, (), ros
+        if not files[entry]["executable"]:
+            raise ProjectDestinationError
+        return [str(filename), *runtime["args"]], cwd, (), ros
     except (ValueError, OSError, RecursionError) as exc:
         raise ProjectDestinationError from exc
 
@@ -4838,7 +4892,9 @@ def disconnect_terminal(signum, frame):
 
 
 def process_environment(params, command, ros):
+    # Unlike -B, this also covers child interpreters and the project shell.
     env = {"HOME": os.environ["HOME"], "LC_ALL": "C.UTF-8", "TERM": "xterm-256color",
+           "PYTHONDONTWRITEBYTECODE": "1",
            "PATH": "/usr/local/bin:/usr/bin:/bin", "SHELL": "/bin/bash", "HISTFILE": "/dev/null",
            **params.get("runtime", {}).get("env", {})}
     if params["mode"] == "shell" and "shellPrompt" in params:
@@ -4865,7 +4921,7 @@ def process_environment(params, command, ros):
             raise PythonEnvironmentError(-32022)
         root = state["directory"]
         env.update(VIRTUAL_ENV=root, PATH=root + "/bin:" + env["PATH"],
-                   PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1", PIP_REQUIRE_VIRTUALENV="1")
+                   PYTHONNOUSERSITE="1", PIP_REQUIRE_VIRTUALENV="1")
         if params["mode"] != "shell":
             command[0] = root + "/bin/python"
     return env
@@ -5129,7 +5185,6 @@ def debugpy_request(method, params):
             if exc.code == -32022:
                 return {"status": "environment-missing", "provider": None}
             raise
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
         try:
             debug_command(command[0], env)
             return {"status": "ready", "provider": "interpreter"}
@@ -5156,7 +5211,6 @@ class DebugProcess(SupervisedProcess):
             root = release_path(params, cwd, params["runtime"].get("cwd", ""))
             lock_process(self.stack, params)
             env = process_environment(params, command, ros)
-            env["PYTHONDONTWRITEBYTECODE"] = "1"
             python = command[0] if params["runtime"]["type"] == "python" else None
             self.details = {"root": str(root), "adapter": "debugpy" if python else "lldb"}
             if python:
@@ -7814,7 +7868,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            result = {"protocolVersion": 1, "runnerVersion": "0.2.50", "capabilities": METHODS}
+            result = {"protocolVersion": 1, "runnerVersion": "0.2.51", "capabilities": METHODS}
             if BUNDLE is not None:
                 # Bind separate SSH workers to this boot, root filesystem and login.
                 # Older or restricted targets can still use the main connection.

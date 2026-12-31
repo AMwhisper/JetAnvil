@@ -145,7 +145,7 @@ module.exports = async function workspaceRollback({
   };
   // Damage the last member after reviewing the entire plan. Even the first
   // provider must retain its process, pin and current link on verification failure.
-  const marker = join(initial[1].path, "ja-probe/unexpected.txt");
+  const marker = join(initial[1].path, "ja-probe/unexpected.py");
   const before = timeline().length;
   await review();
   writeFileSync(marker, "drift", { flag: "wx" });
@@ -177,7 +177,10 @@ module.exports = async function workspaceRollback({
 
   const start = timeline().length;
   await review();
+  const log = join(initial[1].path, "ja-probe/camera_web.log");
+  writeFileSync(log, "runtime output", { flag: "wx" });
   await execute("rollback", order);
+  assert.equal(readFileSync(log, "utf8"), "runtime output");
   assert.deepEqual(events(start), [
     "first stop",
     "second stop",

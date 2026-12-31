@@ -1,4 +1,5 @@
 /** File-system boundary shared by the desktop extension and the offline CLI. */
+import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +13,8 @@ import {
   type ProjectDocument,
 } from "@jetanvil/core";
 import { readManifest } from "./import.ts";
+
+export const manifestDigest = (text: string) => createHash("sha256").update(text).digest("hex");
 
 type OpenOptions = {
   profile?: string;
@@ -28,6 +31,7 @@ export async function inspectWorkspace(file: string, options: OpenOptions = {}) 
   const local = options.local?.workspaces?.[config.workspace.id];
   const projects = new Map<string, ProjectDocument>();
   const roots = new Map<string, string>();
+  const manifestDigests = new Map<string, string>();
   for (const alias of Object.keys(selected.members).sort()) {
     const member = config.projects[alias]!;
     const uri = local?.projects?.[member.projectId];
@@ -41,7 +45,11 @@ export async function inspectWorkspace(file: string, options: OpenOptions = {}) 
     )
       throw Error("External project directory needs explicit confirmation: " + alias + " (" + root + ")");
     const yaml = join(root, "jetanvil.yaml");
-    const document = parseProjectDocument(options.readEditor?.(yaml) ?? (await readManifest(yaml)));
+    // A delayed watcher event must compare against the exact text we parsed,
+    // including an unsaved editor revision. Never reopen a member to snapshot it.
+    const text = options.readEditor?.(yaml) ?? (await readManifest(yaml));
+    const document = parseProjectDocument(text);
+    manifestDigests.set(yaml, manifestDigest(text));
     projects.set(alias, document);
     roots.set(alias, root);
   }
@@ -57,5 +65,5 @@ export async function inspectWorkspace(file: string, options: OpenOptions = {}) 
       settings: environment.settings,
     })),
   );
-  return { config, plan, roots, dependencies };
+  return { config, plan, roots, dependencies, manifestDigests };
 }

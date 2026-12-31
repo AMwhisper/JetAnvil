@@ -78,10 +78,29 @@ module.exports = async function jetson({ api, command, checks, waitFor, expected
     await waitFor(() => check()?.suggested && !state().foundation.delivery.checking, "suggested check");
     assert.equal(check().view, undefined);
     assert.equal(index.requests.length, 0, "PyPI is asked only after the user started the check");
-    const first = command("nextStep");
-    await waitFor(() => api.isReviewOpen(), "choice of a Python");
-    await pause(400);
-    await accept();
+    const file = join(root, "jetanvil.yaml");
+    const before = readFileSync(file, "utf8");
+    // Hold the first uncached request while both projects receive late watcher echoes.
+    const watcher = vscode.workspace.createFileSystemWatcher("**/jetanvil.yaml");
+    let first;
+    index.hold();
+    try {
+      first = command("nextStep");
+      await waitFor(() => api.isReviewOpen(), "choice of a Python");
+      await pause(400);
+      await accept();
+      await waitFor(() => index.requests.length > 0, "first uncached package request");
+      await pause(1500);
+      const pending = new Set([file, join(workspace, "second/jetanvil.yaml")]);
+      watcher.onDidChange((uri) => pending.delete(uri.fsPath));
+      for (const path of pending) writeFileSync(path, readFileSync(path));
+      await waitFor(() => !pending.size, "duplicate notifications from both projects");
+      await pause(400);
+      assert.equal(state().discovery.busy, "check", "identical contents must not cancel a check");
+    } finally {
+      watcher.dispose();
+      index.release();
+    }
     await first;
     const { view } = check();
     assert.equal(check().error, undefined);
@@ -138,8 +157,6 @@ module.exports = async function jetson({ api, command, checks, waitFor, expected
     checks.push("SDK missing, set aside, taken back and recognized after its installation");
 
     // The result goes into jetanvil.yaml after one more look.
-    const file = join(root, "jetanvil.yaml");
-    const before = readFileSync(file, "utf8");
     assert.equal(check().view.saved, false);
     await act("project");
     await waitFor(preview, "preview of jetanvil.yaml");
@@ -241,6 +258,12 @@ module.exports = async function jetson({ api, command, checks, waitFor, expected
     await waitFor(() => check()?.suggested, "suggested check after the uninstall");
     assert.equal(check().view, undefined);
     checks.push("Deployed project needs no check · after an uninstall it is suggested again");
+    const previous = state().revision;
+    writeFileSync(other.fsPath, content + "\n# edited externally\n");
+    await waitFor(() => state().revision > previous && !state().loading, "external edit of inactive member");
+    writeFileSync(file, after.replace(/^  name: .*$/m, "  name: edited-externally"));
+    await waitFor(() => !state().loading && state().project === "edited-externally", "external edit");
+    checks.push("A delayed save echo keeps the check running · an external edit reloads the project");
     assert.deepEqual(
       readdirSync(root).sort(),
       [".venv", "extra.py", "jetanvil.yaml", "main.py", "requirements.txt", "setup.py"].sort(),

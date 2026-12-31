@@ -41,7 +41,7 @@ Each section covers one task. If you are new here, follow the [illustrated guide
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in 0.2.50 |
+| Goal | Available in 0.2.51 |
 | --- | --- |
 | Access Web applications | Manage pages per project and environment, check port ownership, remember local ports and inspect headless devices |
 | Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
@@ -78,8 +78,8 @@ In the **Release packages installed** scenario in VS Code, the simulated device 
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. Download the VSIX and its `.sha256` file from [Releases](https://github.com/AMwhisper/JetAnvil/releases/latest), verify it and install it. You can also choose it under **Extensions → … → Install from VSIX…**. To compile it yourself, see [build from source](development.en.md#build-from-source).
 
 ```sh
-sha256sum -c jetanvil-0.2.50.vsix.sha256
-code --install-extension jetanvil-0.2.50.vsix
+sha256sum -c jetanvil-0.2.51.vsix.sha256
+code --install-extension jetanvil-0.2.51.vsix
 ```
 
 ## Everyday work
@@ -130,6 +130,8 @@ Terminals, Web pages and debuggers on one device share a single SSH login, so th
 **Arguments.** Click the small arrow beside the run icon or right-click the active project, then choose **Run with Arguments…**. You can also select the **Arguments** row in a start review. The box starts with the current arguments. Below it are the project default, the presets from `jetanvil.yaml` and the last five lists you used. Put quotes around anything with spaces. No shell is involved, so `*`, `$` and `|` reach the program unchanged, and the box points that out. A restart keeps the arguments in use. After a stop, the next start uses the project default. The star saves the arguments as a preset, which adds one line to the YAML. Arguments you type stay on this computer. Anything that looks like a password or token brings up a warning and is never remembered, because other users of the device can see the arguments of a program.
 
 **When a start fails.** If a program ends with an error within 5 seconds, JetAnvil shows the exit code and the last line of output. **Show Line** opens the source line if the traceback names one. After a new deployment, **Go Back to #001 and Run** starts the last release that worked, with the same arguments. Your local files stay as they are.
+
+**Files that a program writes.** A program can write logs, recordings, calibration files and databases into its own folder. The same release still starts again and rolls back afterwards. New `.py`, `.pyc` and `.so` files, executables, links and files without a suffix count as changes and need another deployment. The files stay with the release that wrote them and are not carried over to the next one. Find them with **Remote Terminal** in the project folder under `~/JetAnvil/`. To run Python by hand, use **Open Project Shell**, or add `-B` in **Remote Terminal**. Otherwise the `__pycache__` it leaves counts as a change too.
 
 **Try a breakpoint.** Select `counter` and choose **More Run Options → Debug with pdb**. The running program ends first. At successive `(Pdb)` prompts, enter `break 7`, `continue` and `p count`. Expect `0`. Enter `continue` again and press Enter at the application prompt. At the next breakpoint, `p count` should print `1`. Use `quit` to leave the debugger. See [remote terminals and process management](vscode/processes.md).
 
@@ -217,13 +219,13 @@ A failed Git check displays **Status unavailable**. A Git commit alone never rew
 3. Choose **Preview rollback** to review additions, removals, edits, executable-bit changes and the target packages. **Compare** opens a read-only VS Code diff with the current device release on the left and the restore target on the right. Each side supports up to 256 KiB of UTF-8 text. Binary models still appear in the change list. Confirm **Roll back deployment** for the intended host and directory. The device rechecks the target files, environment and active release ID before switching `current`.
 4. The running application stays on its original version. Use **Set Active Target** if needed, then open **Compare Projects → Releases** and choose **Restart deployed**, or **Start deployed** (also **More Run Options → Run Deployed Release**), to run the current release with the **saved local** Python or binary entry, arguments and working directory. Check that these settings still fit the older files.
 
-**Cleaning up old releases.** Choose **Mark stable** to protect a known good release. **Delete release…** permanently removes one old deployment after explicit confirmation. The default is **Cancel**. Current, stable, in-use, service-pinned and locally checkpointed releases are protected. Check other workspaces and processes you launched in a full SSH terminal yourself. Deletion preserves local files, shared data and Python environments.
+**Cleaning up old releases.** Choose **Mark stable** to protect a known good release. **Delete release…** permanently removes one old deployment after explicit confirmation. The default is **Cancel**. Current, stable, in-use, service-pinned and locally checkpointed releases are protected. Check other workspaces and processes you launched in a full SSH terminal yourself. A release that holds [files written by a program](vscode/processes.md#程序写出的文件) is refused, so that no data is lost. Move them away in **Remote Terminal** first. Deletion preserves local files, shared data and Python environments.
 
 Projects without declared Python packages can restore source alone. Numbered releases with unlocked Python dependencies support stable marks and deletion. Rollback is unavailable for them. Legacy records without an environment binding remain view-only. Restoring a deployment leaves local source, `jetanvil.lock`, other projects, databases and system packages untouched. A frozen project requires a matching lock. See the [deployment history guide](vscode/releases.md).
 
 ### Uninstall a remote project
 
-1. Back up shared files and logs. Stop applications, debuggers and project shells in all environments. Disable and remove associated background services. Check for jobs started from a full SSH login or another workstation.
+1. Back up shared files and logs. Move away files that programs wrote into their releases, because they block the uninstall. Stop applications, debuggers and project shells in all environments. Disable and remove associated background services. Check for jobs started from a full SSH login or another workstation.
 2. Activate the project under **Projects** and connect to the intended SSH account. Right-click the project and choose **Review Remote Project Uninstall…**, then **Uninstall remote project…**. Review the host, project UUID, deployment directories, all releases, shortcuts, shared files, project Python environments and service logs. The device blocks removal when it detects active use or cannot verify ownership.
 3. Check every item, including separate warnings for stable releases and affected workspace rollback references. Choose **Permanently uninstall** to proceed. **Cancel** is the default. An incomplete selection changes nothing. **Removal is irreversible** and includes the current release and deployment counters. Local sources, settings and locks, other projects, system packages and shared caches stay in place.
 

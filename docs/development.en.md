@@ -21,7 +21,7 @@ Use Node.js 24 or 26 in the repository root:
 ```sh
 npm ci
 npm run vsix
-code --install-extension ./dist/jetanvil-0.2.50.vsix
+code --install-extension ./dist/jetanvil-0.2.51.vsix
 ```
 
 The package and its SHA-256 file are in `dist/`, which is not part of Git.

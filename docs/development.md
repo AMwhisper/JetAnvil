@@ -21,7 +21,7 @@
 ```sh
 npm ci
 npm run vsix
-code --install-extension ./dist/jetanvil-0.2.50.vsix
+code --install-extension ./dist/jetanvil-0.2.51.vsix
 ```
 
 安装包和它的 SHA-256 文件在 `dist/`，这个目录不进 Git。

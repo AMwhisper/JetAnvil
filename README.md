@@ -6,7 +6,7 @@
 
 ![Projects and sessions on the left, source code and program output in the middle, a Web page served by the program on the device on the right](docs/images/page.png)
 
-Current version **0.2.50** · [Features](#features) · [Install](#install) · [Illustrated guide](#illustrated-guide) · [Your own project](#your-own-project) · [User guide](docs/guide.en.md) · [Progress report](docs/progress.en.md)
+Current version **0.2.51** · [Features](#features) · [Install](#install) · [Illustrated guide](#illustrated-guide) · [Your own project](#your-own-project) · [User guide](docs/guide.en.md) · [Progress report](docs/progress.en.md)
 
 ## Features
 
@@ -34,10 +34,10 @@ The [user guide](docs/guide.en.md#what-works-today) has a more detailed list.
 | Workstation | Ubuntu, desktop VS Code 1.150 or later in the 1.x series, and an OpenSSH client |
 | Device | A Jetson or another Linux host with `/usr/bin/python3` 3.10 or later that accepts a public key or SSH agent |
 
-Download `jetanvil-0.2.50.vsix` from [Releases](https://github.com/AMwhisper/JetAnvil/releases/latest) and install it from that folder:
+Download `jetanvil-0.2.51.vsix` from [Releases](https://github.com/AMwhisper/JetAnvil/releases/latest) and install it from that folder:
 
 ```sh
-code --install-extension jetanvil-0.2.50.vsix
+code --install-extension jetanvil-0.2.51.vsix
 ```
 
 You can also choose **Extensions → … → Install from VSIX…** in VS Code. JetAnvil needs no installation on the device. To compile it yourself, see [build from source](docs/development.en.md#build-from-source).

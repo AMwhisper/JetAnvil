@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, it, vi, onTestFinished } from "vitest";
 import { parseLocalSettings } from "@jetanvil/core";
-import { inspectWorkspace } from "../src/workspace.ts";
+import { inspectWorkspace, manifestDigest } from "../src/workspace.ts";
 
 const lab = fileURLToPath(new URL("../../../examples/workspace/", import.meta.url));
 const manifest = "jetanvil.workspace.yaml";
@@ -38,9 +38,12 @@ it.each([
 it("checks an unsaved project revision without changing either manifest", async () => {
   const file = join(lab, "metrics", "jetanvil.yaml");
   const text = await readFile(file, "utf8");
-  const { plan } = await inspectWorkspace(join(lab, manifest), {
-    readEditor: (path) => (path === file ? text.replace('"1.0.0"', '"2.0.0"') : undefined),
+  const edited = text.replace('"1.0.0"', '"2.0.0"');
+  const { plan, manifestDigests } = await inspectWorkspace(join(lab, manifest), {
+    readEditor: (path) => (path === file ? edited : undefined),
   });
+  expect(manifestDigests.get(file)).toBe(manifestDigest(edited));
+  expect(manifestDigests.get(file)).not.toBe(manifestDigest(text));
   expect(plan.ok).toBe(false);
   expect(plan.bindings[0]?.status).toBe("incompatible");
   expect(await readFile(file, "utf8")).toBe(text);

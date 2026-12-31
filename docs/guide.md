@@ -41,7 +41,7 @@
 
 新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
-| 目标 | 0.2.50 已支持 |
+| 目标 | 0.2.51 已支持 |
 | --- | --- |
 | 访问 Web 应用 | 按工程和环境管理页面，验证端口归属，记住本机端口，检查无显示器环境 |
 | 导入已有工程 | 静态检查源码和清单，预览 v2 配置，确认后创建新文件。已有 v1 文件保持原样 |
@@ -78,8 +78,8 @@
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。从 [Releases](https://github.com/AMwhisper/JetAnvil/releases/latest) 下载安装包和同名的 `.sha256` 文件，核对后安装，也可以用 **Extensions → … → Install from VSIX…** 选择安装包。想自己编译，见[从源码打包](development.md#从源码打包)。
 
 ```sh
-sha256sum -c jetanvil-0.2.50.vsix.sha256
-code --install-extension jetanvil-0.2.50.vsix
+sha256sum -c jetanvil-0.2.51.vsix.sha256
+code --install-extension jetanvil-0.2.51.vsix
 ```
 
 ## 日常操作
@@ -130,6 +130,8 @@ code --install-extension jetanvil-0.2.50.vsix
 **启动参数。** 点编辑器运行图标旁的小箭头，或右键活动工程，选择 **Run with Arguments…**。也可以在启动确认框中选 **Arguments** 那一行修改。输入框里先是当前参数，下面列出工程默认、`jetanvil.yaml` 中的预设和最近用过的五组参数。含空格的内容加引号。参数不经过 Shell，`*`、`$` 和 `|` 会原样传给程序，输入时会提示。重启沿用正在使用的参数，停止后重新启动则使用工程默认。点星号把当前参数存成预设，只在 YAML 中增加一行。自己输入的参数只保存在本机。像密码或令牌的参数会给出提醒，也不会被记住，因为设备上的其他用户能看到启动参数。
 
 **启动失败。** 程序在启动后 5 秒内出错退出时，会显示退出码和最后一行输出。能对应到源码时可点 **Show Line** 打开那一行。如果刚换了新版本，点 **Go Back to #001 and Run** 会用同样的参数启动上一个能用的版本，本地文件保持不变。
+
+**程序写出的文件。** 程序可以在自己的目录里写日志、录像、标定文件和数据库，写过之后同一个版本照样能再启动和回滚。新增的 `.py`、`.pyc`、`.so`、可执行文件、链接和没有后缀的文件算改动，需要重新部署。这些文件留在写出它们的版本里，部署新版本时不会带过去，可以用 **Remote Terminal** 在 `~/JetAnvil/` 下的工程文件夹里找到。手动运行 Python 时，请用 **Open Project Shell**，或在 **Remote Terminal** 里加上 `-B`，否则留下的 `__pycache__` 也算改动。
 
 **试一次断点调试。** 选中 `counter`，选择 **More Run Options → Debug with pdb** 并确认，正在运行的程序会先结束。然后在 `(Pdb)` 提示符依次输入 `break 7`、`continue` 和 `p count`，应看到 `0`。再次输入 `continue`，等程序提示时按 Enter，下次断点处输入 `p count` 应看到 `1`。用 `quit` 退出调试器。详见[远程终端与进程管理](vscode/processes.md)。
 
@@ -217,13 +219,13 @@ code --install-extension jetanvil-0.2.50.vsix
 3. 在旧版本上选择 **Preview rollback**，核对回滚将新增、删除、修改的文件、可执行权限变化及目标依赖。点 **Compare** 打开 VS Code 只读差异视图，左侧是设备当前版本，右侧是回滚目标。支持两侧各不超过 256 KiB 的 UTF-8 文本。模型等二进制文件可查看变更列表。选择 **Roll back deployment** 并确认主机与目录后，设备会再次校验目标文件、虚拟环境和当前版本 ID，再切换 `current`。
 4. 已有进程继续运行原版本。需要切换交互式进程时，先用 **Set Active Target** 激活对应工程，再到 **Compare Projects → Releases** 选择 **Restart deployed** 或 **Start deployed**。没有应用在运行时，也可用 **More Run Options → Run Deployed Release**。启动使用**本地已保存**的 Python 或二进制入口、参数和工作目录，请确认它们与旧版文件兼容。
 
-**清理旧版本。** 用 **Mark stable** 保护验收过的版本。**Delete release…** 每次只删除一个旧部署，默认选中 **Cancel**。确认后无法撤销。当前版本、稳定版、JetAnvil 会话或服务占用的版本，以及当前 VS Code 工作区检查点引用的版本均受保护。请自行确认其他工作区和完整 SSH 终端里手动启动的程序已不再使用它。删除会保留本地文件、共享目录和 Python 环境。
+**清理旧版本。** 用 **Mark stable** 保护验收过的版本。**Delete release…** 每次只删除一个旧部署，默认选中 **Cancel**。确认后无法撤销。当前版本、稳定版、JetAnvil 会话或服务占用的版本，以及当前 VS Code 工作区检查点引用的版本均受保护。请自行确认其他工作区和完整 SSH 终端里手动启动的程序已不再使用它。版本里有[程序写出的文件](vscode/processes.md#程序写出的文件)时会拒绝删除，以免丢失数据，请先在 **Remote Terminal** 里移走它们。删除会保留本地文件、共享目录和 Python 环境。
 
 未声明 Python 依赖的工程可单独恢复源码。未锁定 Python 依赖的新版部署也能标记和清理，但不能回滚。缺少环境绑定的旧记录仅供查看。回滚不改动本地源码、`jetanvil.lock`、其他工程、数据库或系统包。冻结模式要求匹配本地锁。详见[部署历史与联合回滚指南](vscode/releases.md)。
 
 ### 卸载远端工程
 
-1. 备份要保留的共享数据和日志。停止所有环境的应用、调试和工程 Shell，停用并移除相关后台服务。另行检查完整 SSH 终端和其他工作站启动的程序。
+1. 备份要保留的共享数据和日志。程序写在版本目录里的文件也要移走，否则会阻止卸载。停止所有环境的应用、调试和工程 Shell，停用并移除相关后台服务。另行检查完整 SSH 终端和其他工作站启动的程序。
 2. 在 **Projects** 激活工程，连接目标 SSH 账号。右键该工程，选择 **Review Remote Project Uninstall…**，再点 **Uninstall remote project…**。检查主机、工程 UUID、各环境的部署目录、全部版本、工程软链接、共享数据、专属 Python 环境和服务日志。设备会核验归属。仍在使用或归属不明时会阻止操作。
 3. 逐项勾选，单独确认稳定版本和将失效的本工作区回滚引用，再选择 **Permanently uninstall**。默认选中 **Cancel**。取消或漏选不会删除任何内容。**确认后无法撤销**，包括当前版本及部署计数器。本机源码、配置和锁文件、其他工程、系统包及共用缓存均保留。
 

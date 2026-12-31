@@ -2,12 +2,12 @@
 
 [简体中文](progress.md) · [Back to README](../README.md) · [User guide](guide.en.md) · [Development](development.en.md)
 
-Updated 2026-12-30. The current version is **0.2.50**. **9 of 12** main roadmap milestones have shipped.
+Updated 2026-12-31. The current version is **0.2.51**. **9 of 12** main roadmap milestones have shipped.
 
 | Status | Scope |
 | --- | --- |
-| Shipped | P2.25–P2.33, from background services to Web application access |
-| Next | Automated tests with packages, a Python visualization SDK and C++ visualization |
+| Shipped | P2.25–P2.33, from background services to Web application access, plus automated tests and packages |
+| Next | A Python visualization SDK and C++ visualization |
 | Planned | P2.34 container deployment, P2.35 universal AI runtime, P2.36 stability and release preparation |
 | Not verified yet | Full applications, cameras, serial devices, control paths and remote power cycling |
 
@@ -26,6 +26,17 @@ From VS Code you can already deploy, run and debug Python and C++ projects on on
 An open trial (Alpha) follows the first step.
 
 ## Recent versions
+
+**0.2.51 · A program can write files and still start again and roll back**
+
+- After a program has written logs, recordings, calibration files or a database into its own folder, the same release starts again, rolls back and can be marked stable. Before, it had to be deployed once more, and a background service could not restart at all.
+- New code, executables, links and files without a suffix still count as changes. Deployed files are checked one by one as before. See [files that a program writes](vscode/processes.md#程序写出的文件).
+- Programs can use `spawn` and `forkserver` from multiprocessing and start scripts beside them through `__file__`. This also works when `run.sh` starts Python.
+- Python started from Run, a background service or the project shell no longer leaves `__pycache__` in the release.
+- A log that the old program creates during an upload no longer makes the deployment fail.
+- Fixed: after saving `jetanvil.yaml`, a late file notification could cancel a running check or installation.
+- From this version on, [Releases](https://github.com/AMwhisper/JetAnvil/releases) offers the VSIX, and every push runs all tests.
+- Background services installed earlier need one update to use the new rules: **Stop service → Update service → Start service**.
 
 **0.2.50 · A more accurate Jetson check, and imports that can start**
 
@@ -112,7 +123,8 @@ An open trial (Alpha) follows the first step.
 | P2.33 follow-up | Interface Cleanup | One next step everywhere, Web pages below their session, reviews that name the change, leaner workspace pages, shortcuts and a walkthrough | 0.2.45–0.2.47 |
 | P2.33 follow-up | One-Step Run | Automatic file comparison, one confirmation for deploy and start, arguments with presets, an explanation and a way back after a failed start, one shared SSH login | 0.2.48 |
 | P2.33 follow-up | Jetson Check | Read-only comparison of dependencies and compiled files before the first deployment, a comparison of ROS 2 distributions, a draft of the dependency list, a record of SDKs installed by hand | 0.2.49–0.2.50 |
-| P2.33 follow-up | Automated Tests & Releases | Every push runs [all tests](development.en.md#automated-tests-and-releases), including the Runner tests on ARM64 and the window suites with the packaged extension. [Releases](https://github.com/AMwhisper/JetAnvil/releases) offers a VSIX to install directly | from 0.2.50 |
+| P2.33 follow-up | Automated Tests & Releases | Every push runs [all tests](development.en.md#automated-tests-and-releases), including the Runner tests on ARM64 and the window suites with the packaged extension. [Releases](https://github.com/AMwhisper/JetAnvil/releases) offers a VSIX to install directly | from 0.2.51 |
+| P2.33 follow-up | Runtime Output & Worker Processes | Releases that hold logs and data start again and roll back. Every start method of multiprocessing works | 0.2.51 |
 | P2.34 | Container Deployment | Docker, Compose and container isolation. Current deployments run natively and support Python virtual environments | Planned |
 | P2.35 | Universal AI Runtime | Extend the YOLOv8 ONNX and TensorRT workflow to other model types and inference backends | Planned |
 | P2.36 | Stability & Release Preparation | Reliability, resource cleanup, setup wizard and release preparation | Planned |
@@ -144,6 +156,7 @@ See [test the packaged extension](development.en.md#test-the-packaged-extension)
 
 | Version | Checked | Not covered |
 | --- | --- | --- |
+| 0.2.51 | Every window suite. After writing each of 22 common kinds of output, 16 start again, while code, links, executables and files without a suffix are refused. A release with logs passed starting again, rollback, stable marks and a service restart. `spawn`, `forkserver` and scripts beside the entry passed with a Python entry and a shell script entry. The two-project suites still pass when every file notification arrives 1.5 seconds late | A real device. `spawn` and `forkserver` under pdb, which plain `python3 -m pdb` does not support either |
 | 0.2.50 | Every window suite. `npm run vscode:check` now also deploys and uninstalls, and the check is suggested again. The quick comparison of installed environments was tested case by case. Changed content with the same size and time of modification, an extra `__pycache__` and a damaged or redirected note all lead to a complete check | The import wizard has unit tests and a manual walkthrough, but no window suite. The device results are in the table above |
 | 0.2.49 | Every window suite. The new `npm run vscode:check` walks through the adaptation check with a simulated Jetson. It also confirms that closing a saved `jetanvil.yaml` no longer reloads the project, which failed before the fix. The resolved versions match those of uv one by one, for 61 and 42 packages | conda and pyenv layouts of other computers. The device results are in the table above |
 | 0.2.48 | Every window suite. The new `npm run vscode:run` checks that one confirmation deploys and starts, and that SSH stays connected after a canceled upload. The README steps ran from connecting to rollback against a real OpenSSH 8.9 server with only two logins in total. The same server was used to check the explanation and the way back after a failed start, edited arguments and saved presets. When only the shared login is killed, the programs started through it end at once and the main connection stays. After every SSH process was killed, the window showed the loss within 0.2 seconds, no program was left behind, and starts worked again after reconnecting. Quotes and backslashes in arguments matched bash on 4,000 random texts. The two-project video replay, two debuggers and all seven shortcuts passed again | The keys were not pressed on Windows or macOS. Device results are in the table above |
@@ -163,3 +176,4 @@ See [test the packaged extension](development.en.md#test-the-packaged-extension)
 - The **[compatibility catalog](registry/compatibility.md)** lists 19 platform combinations. Check the device repositories, package candidates and version conflicts before installation. [APT](vscode/apt.md) adds missing packages only after confirmation.
 - **[Native debugging](vscode/debug.md)** supports launching Python and C++ programs. Attaching by PID is unavailable.
 - **[Workspace rollback](vscode/workspace-rollback.md)** requires retained releases and environments. It leaves system packages, shared files and databases unchanged.
+- **[Files that a program writes](vscode/processes.md#程序写出的文件)** stay with the release that wrote them and are not carried over to the next one. Such a release cannot be deleted in JetAnvil, and its project cannot be uninstalled, until you move the files away.

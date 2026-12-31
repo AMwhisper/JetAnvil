@@ -1,4 +1,4 @@
-# Pushing a tag such as v0.2.50 tests that commit and publishes its VSIX on the Releases page.
+# Pushing a tag such as v0.2.51 tests that commit and publishes its VSIX on the Releases page.
 name: Release
 
 on:
