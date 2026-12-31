@@ -1,4 +1,4 @@
-# Temporary. Find out why the file events of a rewritten jetanvil.yaml sometimes never arrive in the check suite.
+# Temporary. Tell a dropped choice from an early key press, and look for lost file events in the check suite.
 name: Repeat
 on:
   workflow_dispatch:
@@ -6,15 +6,18 @@ permissions:
   contents: read
 jobs:
   repeat:
-    name: VS Code ${{ matrix.version }} · trace ${{ matrix.trace || 'off' }} · ${{ matrix.copy }}
+    name: ${{ matrix.kind }} · VS Code ${{ matrix.version }} · ${{ matrix.copy }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
+        kind: [short, full]
         version: [1.150.0, latest]
-        trace: ["", "1"]
-        copy: [1, 2, 3, 4]
+        copy: [1, 2, 3, 4, 5]
+        exclude:
+          - {kind: full, version: latest, copy: 4}
+          - {kind: full, version: latest, copy: 5}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,30 +26,21 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: .github/install-packages.sh python3-paramiko
+      - run: .github/install-packages.sh python3-paramiko ffmpeg python3-pil
       - run: .github/install-vscode.sh ${{ matrix.version }}
       - run: npm ci
       - run: npm run --silent vsix
       - name: Repeat
         env:
-          JA_TRACE: ${{ matrix.trace }}
-          JA_KEEP: /tmp/kept
-          JETANVIL_TEST_HEADLESS: "1"
+          JA_SHORT: ${{ matrix.kind == 'short' && '1' || '' }}
+          SUITES: ${{ matrix.kind == 'short' && 'check' || 'check check web' }}
         run: |
-          end=$((SECONDS + 720)); n=0; lost=0
+          end=$((SECONDS + 720)); n=0
           while [ $SECONDS -lt $end ]; do
-            n=$((n + 1)); rm -rf /tmp/kept
-            npm run --silent vscode:check > /tmp/run.log 2>&1 || { echo "ROUND $n ERROR"; grep -m3 -A6 "^Error:" /tmp/run.log; }
-            line=$(grep -o "WATCH written[^']*" /tmp/run.log | head -1)
-            echo "ROUND $n $line"
-            case "$line" in *"missing after 6 s: []"*) continue ;; esac
-            lost=$((lost + 1)); [ $lost -gt 6 ] && continue
-            echo "LOST $n"
-            for f in $(find /tmp/kept -name fileWatcher.log); do
-              grep -E "parcel|TMP/workspace \(|Started watching|Request to stop" "$f" | grep -v "stat info failed" | cut -c1-420 | tail -60 | sed "s/^/LOG /"
-            done
-            for f in $(find /tmp/kept -name renderer.log -o -name main.log); do
-              grep -E "\[(warning|error)\]|phase changed|[Ff]ile [Ww]atcher" "$f" | cut -c1-300 | tail -40 | sed "s/^/WINDOW /"
+            n=$((n + 1))
+            for suite in $SUITES; do
+              if npm run --silent vscode:suites -- $suite > /tmp/run.log 2>&1; then echo "ROUND $n $suite ok"; else
+                echo "ROUND $n $suite FAILED"; sed -n '/^Error:/,/smoke.mjs/p' /tmp/run.log | head -24; fi
+              grep -oE "(CHOICE|WATCH) [^']*" /tmp/run.log | sort -u | sed "s/^/ROUND $n $suite /"
             done
           done
-          echo "TOTAL $n rounds, $lost lost"

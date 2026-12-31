@@ -90,36 +90,55 @@ module.exports = async function jetson({ api, command, checks, waitFor, expected
     index.hold();
     try {
       first = command("nextStep");
+      const clicked = Date.now();
       await waitFor(() => api.isReviewOpen(), "choice of a Python");
+      const revisions = [state().revision];
       await pause(400);
+      const accepted = Date.now() - clicked;
       await accept();
-      await waitFor(() => index.requests.length > 0, "first uncached package request");
+      const answered = await waitFor(() => index.requests.length > 0, "first uncached package request").then(() => true, () => false);
+      if (!answered) {
+        // Still open: the key was pressed before the list was there. Closed: the choice was dropped.
+        const open = api.isReviewOpen();
+        revisions.push(state().revision);
+        const { loading, discovery, foundation } = state();
+        await accept();
+        await pause(3000);
+        const text = "CHOICE lost, accepted " + accepted + " ms after the click; list open afterwards: " + open + "; revisions " + revisions.join(" → ") +
+          "; loading " + !!loading + "; busy " + discovery?.busy + "; checking " + !!foundation?.delivery?.checking + "; a second Enter helps: " + (index.requests.length > 0);
+        checks.push(text);
+        if (!index.requests.length) throw new Error(text);
+      }
       await pause(1500);
       const pending = new Set([file, join(workspace, "second/jetanvil.yaml")]);
       const start = Date.now();
       const seen = [];
-      for (const kind of ["onDidChange", "onDidCreate", "onDidDelete"])
-        watcher[kind]((uri) => {
-          seen.push(kind + " " + uri.fsPath.split("/").at(-2) + " " + (Date.now() - start) + " ms");
-          pending.delete(uri.fsPath);
-        });
-      const opened = Math.round(performance.now());
-      const clock = new Date().toISOString();
+      watcher.onDidChange((uri) => {
+        seen.push(uri.fsPath.split("/").at(-2) + " " + (Date.now() - start) + " ms");
+        pending.delete(uri.fsPath);
+      });
       for (const path of pending) writeFileSync(path, readFileSync(path));
       const wait = async (ms) => {
-        for (const end = Date.now() + ms; pending.size && Date.now() < end; ) await pause(20);
+        for (const end = Date.now() + ms; pending.size && Date.now() < end; ) await pause(80);
       };
-      await wait(6000);
+      await wait(20_000);
       const missing = [...pending];
-      for (const path of missing) writeFileSync(path, readFileSync(path));
-      if (missing.length) await wait(6000);
-      const summary =
-        "WATCH written " + clock + ", " + opened + " ms after the host started; missing after 6 s: " +
-        JSON.stringify(missing.map((path) => path.split("/").at(-2))) +
-        "; still missing after a second write: " + pending.size + "; events: " + seen.join(", ");
-      console.log(summary);
-      checks.push(summary);
-      return index.release();
+      const story = ["missing after 20 s: " + JSON.stringify(missing.map((path) => path.split("/").at(-2)))];
+      if (missing.length) {
+        for (const path of missing) writeFileSync(path, readFileSync(path));
+        await wait(5000);
+        story.push("after a second write: " + pending.size + " missing");
+        const own = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(workspace), "**/*.yaml"));
+        const direct = [];
+        own.onDidChange((uri) => direct.push(uri.fsPath.split("/").at(-2)));
+        await pause(2000);
+        for (const path of missing) writeFileSync(path, readFileSync(path));
+        await wait(5000);
+        story.push("after another watcher and a third write: " + pending.size + " missing, the other watcher saw " + JSON.stringify(direct));
+        own.dispose();
+      }
+      checks.push("WATCH " + story.join("; ") + "; events: " + seen.join(", "));
+      if (process.env.JA_SHORT) return index.release();
       await pause(400);
       assert.equal(state().discovery.busy, "check", "identical contents must not cancel a check");
     } finally {
