@@ -1,6 +1,7 @@
 """Read-only loopback service. Spawned by the publisher using an isolated interpreter."""
 from __future__ import annotations
 
+from collections import deque
 import json
 from pathlib import Path
 import re
@@ -21,17 +22,40 @@ else:
 
 
 class Samples:
-    def __init__(self):
+    """Keep a minute of receiver time, independent of the publisher's clock."""
+
+    def __init__(self, clock=time.monotonic_ns):
         self._latest = {}
+        self._history = {}
+        self._clock = clock
         self._lock = threading.Lock()
 
     def publish(self, h):
+        stream = h["stream"]
         with self._lock:
-            self._latest[h["stream"]] = h
+            now = self._clock() // 1_000_000
+            self._latest[stream] = h, now
+            if stream not in self._history:
+                self._history[stream] = deque(maxlen=300)
+            points = self._history[stream]
+            missing = h["value"] is None
+            if points and points[-1][0] // 200 == now // 200:
+                missing |= points.pop()[2]
+            points.append((now, h["value"], missing))
 
-    def snapshot(self):
+    def snapshot(self, streams=()):
         with self._lock:
-            return list(self._latest.values())
+            now = self._clock() // 1_000_000
+            samples = [dict(h, age_ms=now - at) for h, at in self._latest.values()]
+            for stream in streams:
+                points = self._history[stream]
+                while points and now - points[0][0] >= 60_000:
+                    points.popleft()
+            histories = {
+                key: [(now - at, value, gap) for at, value, gap in self._history[key]]
+                for key in streams
+            }
+            return samples, histories
 
 
 class Frames:
@@ -182,11 +206,30 @@ class Request(socketserver.BaseRequestHandler):
                 if not frames.stream(self.request):
                     return self.reply("503 Service Unavailable")
                 return
-            if path == b"/api/snapshot":
-                payload = dict(session=self.server.session, samples=self.server.samples.snapshot())
+            if path == b"/api/snapshot" or path.startswith(b"/api/snapshot?"):
+                streams = []
+                if b"?" in path:
+                    query = re.fullmatch(rb"session=([a-f0-9]{32})&history=([a-z0-9_,-]{1,259})",
+                                         path.partition(b"?")[2])
+                    if not query:
+                        return self.reply("400 Bad Request")
+                    if query[1].decode() != self.server.session:
+                        return self.reply("409 Conflict")
+                    streams = query[2].decode().split(",")
+                    if len(streams) > 4 or len(set(streams)) != len(streams) or not all(
+                            re.fullmatch("[a-z][a-z0-9_-]{0,63}", key) for key in streams):
+                        return self.reply("400 Bad Request")
+                try:
+                    samples, histories = self.server.samples.snapshot(streams)
+                except KeyError:
+                    return self.reply("404 Not Found")
+                payload = dict(session=self.server.session, samples=samples, history=histories)
                 if frames:
                     payload["preview"] = "ended" if frames.ended else "ready"
-                return self.reply("200 OK", "application/json", json.dumps(payload, allow_nan=False).encode())
+                body = json.dumps(payload, allow_nan=False, ensure_ascii=False).encode()
+                if len(body) > 131072:
+                    return self.reply("503 Service Unavailable")
+                return self.reply("200 OK", "application/json", body)
             asset = self.server.assets.get(path.decode("ascii"))
             if not asset:
                 return self.reply("404 Not Found")

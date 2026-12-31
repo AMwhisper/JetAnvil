@@ -180,7 +180,7 @@ def test_collect_accepts_final_sample_and_close_before_preview_eof():
         pub.send("control", dict(fields, type="close", reason="done"))
         samples = _child.Samples()
         assert _child.collect(child, os.getppid(), samples)
-        assert samples.snapshot()[0]["value"] == 85
+        assert samples.snapshot()[0][0]["value"] == 85
 
 
 def test_publisher_worker_start_failure_is_nonfatal(monkeypatch):
@@ -418,3 +418,61 @@ def test_no_numpy_and_oversize_frame(monkeypatch):
             s._encoder.condition.notify()
         wait(lambda: s.images_dropped)
         assert "4 MiB" in s.image_error and s.active
+
+
+def test_history_and_expiry():
+    ms = 0
+    samples = _child.Samples(clock=lambda: ms * 1_000_000)
+    for value in (1, None, 2):
+        samples.publish({"value": value, "stream": "x"})
+        ms += 50
+    assert samples.snapshot(["x"])[1]["x"] == [(50, 2, True)]
+    ms = 250
+    samples.publish({"value": None, "stream": "x"})
+    ms = 4000
+    samples.publish({"value": 0, "stream": "x"})
+    assert samples.snapshot(["x"])[1]["x"] == [(3900, 2, True), (3750, None, True), (0, 0, False)]
+    ms = 64000
+    rows, history = samples.snapshot(["x"])
+    assert rows[0]["age_ms"] == 60000 and not history["x"]
+    for i in range(450):
+        samples.publish({"value": i, "stream": "x"})
+        ms += 200
+    assert len(samples._history["x"]) == 300
+    assert len(samples.snapshot(["x"])[1]["x"]) == 299
+
+
+def test_history_query_scope_and_limits():
+    with viz.start(port=port()) as s:
+        for i in range(5):
+            assert s.value("x" + str(i), -1.7e308)
+        wait(lambda: len(latest(s)) == 5)
+        assert not json.loads(get(s)[1])["history"]
+        path = f"/api/snapshot?session={s.session_id}&history="
+        for bad in ("", "x1,x1", "x1,", "x1&x2", "X", "x0,x1,x2,x3,x4"):
+            assert get(s, path + bad)[0] == 400
+        assert get(s, path + "unknown")[0] == 404
+        assert get(s, path.replace(s.session_id, "0" * 32) + "x0")[0] == 409
+        data = json.loads(get(s, path + "x0,x1,x2,x3")[1])
+        assert len(data["history"]) == 4
+        assert data["history"]["x0"][0][1:] == [-1.7e308, False]
+        assert data["samples"][0]["age_ms"] >= 0
+
+
+def test_snapshot_budget_at_capacity():
+    ms = 0
+    samples = _child.Samples(clock=lambda: ms * 1_000_000)
+    keys = ["s" * 62 + f"{index:02}" for index in range(64)]
+    for key in keys:
+        count = 300 if key in keys[:4] else 1
+        for i in range(count):
+            ms = i * 200 if count > 1 else 59800
+            h = dict(v=1, session="f" * 32, type="sample", payload_length=0, stream=key,
+                     label="🎵" * 32, unit="°" * 16, value=-1.7976931348623157e308,
+                     t_us=_wire.MAX_INT, seq=_wire.MAX_INT)
+            _wire.validate(h)
+            samples.publish(h)
+    rows, history = samples.snapshot(keys[:4])
+    assert all(len(points) == 300 for points in history.values())
+    payload = dict(session="f" * 32, preview="ready", samples=rows, history=history)
+    assert len(json.dumps(payload, ensure_ascii=False).encode()) < 131072

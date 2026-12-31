@@ -31,3 +31,9 @@ Use `viz.start(port=5100, preview=True)` and call `dashboard.image(frame)` from 
 - Submit a uint8 NumPy array, grayscale (H × W) or BGR (H × W × 3), at most 4096 per side and 8,294,400 pixels total. Strided views work. After acceptance the array can be reused. One frame may be encoding and one waiting. Newer pending frames replace older ones. Check `images_dropped` for replacements and JPEG size drops.
 - No viewer, invalid input, a busy copy, disabled preview or the 10 fps cap returns False. True means queued. JPEG encoding runs asynchronously at quality 75. Frames above 4 MiB are skipped. See `image_error` for invalid inputs, oversize images and encoder errors. Restart the session after a permanent failure. A stalled native encoder can retain a daemon thread after close.
 - Up to three viewers share the MJPEG stream. A slow viewer skips frames or disconnects. Click **Retry preview** to try again. The last viewer leaving turns off demand after a short delay. An in-flight encode may finish. Metrics continue if preview fails.
+
+## Value history
+
+Choose **History** beside up to four values. Each chart shows up to 60 seconds of **receiver time** ending at the last snapshot. An orange mark records a missing value even when a later value arrives in the same 200 ms bucket. The line breaks there and across intervals longer than three seconds. “No update for …” describes the age of the latest sample, including for intentionally slow sources.
+
+Only the last received value per bucket survives. The displayed minimum and maximum refer to these points. Publisher backpressure and aggregation can hide peaks. The service keeps at most 300 buckets per stream in memory and omits expired data. A disconnected page retains the last snapshot until reconnection. A replacement session clears the old display and requires a reload.
