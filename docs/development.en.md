@@ -13,6 +13,7 @@ The [VS Code extension](../apps/vscode) and command-line examples use the same [
 - [Core](../packages/core/src/index.ts) resolves environment inheritance, maps each required capability to a provider, solves dependencies and previews tasks.
 - The [Controller](../packages/controller/src/index.ts) manages file transfers and scheduling and opens a dedicated SSH connection for each [interactive terminal](../packages/controller/src/process.ts) and [native debug session](../packages/controller/src/debug.ts).
 - The [Runner](../python/runner/runner.py) starts on demand on the target, inspects devices, verifies releases, starts pseudoterminals or debug adapters and cleans up child processes. On confirmed service installation it saves a standalone launcher and a pinned release record for the systemd user manager.
+- [Visualization IPC v1](../contracts/visualization/v1/README.md) defines the publisher and child protocol with shared test vectors. The reference implementation is for conformance tests only.
 
 ## Command line checks
 

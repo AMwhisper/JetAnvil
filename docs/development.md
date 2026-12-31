@@ -13,6 +13,7 @@
 - [Core](../packages/core/src/index.ts) 展开环境配置，将所需能力（Capability）匹配到具体实现（Provider），求解依赖并预览任务。
 - [Controller](../packages/controller/src/index.ts) 管理文件传输和任务调度，为每个[交互终端](../packages/controller/src/process.ts)和[原生调试会话](../packages/controller/src/debug.ts)建立独立 SSH 连接。
 - [Runner](../python/runner/runner.py) 在目标端按需启动，探测设备、校验发布文件、启动伪终端或调试适配器并回收会话子进程。确认安装服务时，它会为 systemd 用户管理器保存独立启动器和固定版本信息。
+- [可视化本机协议 v1](../contracts/visualization/v1/README.zh-CN.md) 定义发布端与子进程的通信规则，附共享测试向量。参考实现仅用于一致性测试。
 
 ## 命令行检查
 

@@ -1,0 +1,39 @@
+# Visualization IPC v1
+
+[简体中文](README.zh-CN.md) · [Test vectors](vectors.json)
+
+This English document defines the internal wire format for a future Python or C++ publisher and its local visualization child. The reference implementation is for conformance testing. This change installs no SDK, opens no network port and makes no changes to project manifests.
+
+## Transport and lifetime
+
+The application creates two connected Unix stream socket pairs, `control` and `preview`. Start one child per application instance. Pass only its endpoints across exec. Close unused ends immediately and set close-on-exec. After fork, workers must close inherited endpoints without shutdown and disable inherited publishers. Keep the child in the application's process group and redirect standard streams away from Runner pipes. The child must also monitor the original parent (e.g. a pidfd opened before spawning, or checking the original parent PID). Terminate on parent death even if a forked worker retained a descriptor. Session IDs detect stale or mixed streams. They do not authenticate Web clients.
+
+Start one monotonic clock before sending hello. Assign a fresh 128-bit random session per run. Both channels use it. The publisher sends hello once per channel. The child collects both hellos before returning one ready per channel. The publisher waits for both replies before sending data. The child may announce demand on control after returning both replies. The publisher must finish reading both replies before processing further control input. Use one absolute 5 s handshake deadline including partial reads. Disable visualization on failure and let the application continue.
+
+## Record
+
+Concatenate a four-byte unsigned big-endian header length (1–16384), that many UTF-8 bytes containing one flat JSON object, then exactly `payload_length` raw bytes. Check length before reading the header. Validate fields, channel, session and declared size before reading the payload. Read exactly the requested length across short reads. Never assume a socket read equals one message.
+
+Reject BOM, invalid UTF-8, unpaired surrogates, duplicate keys, nested containers, unknown fields, missing fields and non-finite numbers. Field order and insignificant whitespace do not matter. Unsigned fields use JSON integer tokens from 0 to 9007199254740991 inclusive, excluding booleans, decimals and exponents. Treat integer -0 as zero and round decimal underflow to binary64 including signed zero. Only `value` can be a signed integer (same magnitude limit), finite binary64 decimal or null. Use null for a missing measurement.
+
+Each record requires `v` (integer 1), `session` (32 lowercase hex digits), `type` and `payload_length` (unsigned, zero except for frames). These are the exact additional fields.
+
+| Type | Sender | Socket | Fields |
+| --- | --- | --- | --- |
+| hello | publisher | both | role equal to socket name |
+| ready | child | both | role equal to socket name |
+| demand | child | control | stream, enabled (boolean) |
+| sample | publisher | control | stream, seq, t_us, label, unit, value |
+| frame | publisher | preview | stream, seq, t_us, label |
+| close | either | control | reason, one of done, stopped, error |
+
+- `stream` matches ASCII `[a-z][a-z0-9_-]{0,63}`. Up to 64 distinct streams per session, including demand. A stream ID has one kind, label and unit per run. Labels are 1–128 UTF-8 bytes, units 0–32. Neither may contain ASCII control characters or DEL. Compare exactly without Unicode normalization.
+- `seq` and `t_us` are unsigned. Assign seq from zero per stream before dropping queued items. Received sequences must strictly increase, with gaps including an initial gap allowed. Timestamp submissions in microseconds since the common start. Time cannot decrease within a stream. There is no cross-channel delivery order.
+- Frame payloads are JPEG bytes, 2–4194304 bytes inclusive, beginning FF D8. This layer checks only size and marker. Decoders must separately guard dimensions and malformed images. Pass the same reserved preview stream IDs to both endpoints at launch (default `video`, empty for metrics only). They count towards the stream limit, must be unique, and cannot be used by samples. Only these IDs accept demand and frames. A stream starts with demand off. Skip encoding while nobody watches. Demand is a hint, so accept in-flight frames after demand changes.
+- Business threads must never wait for socket writes. Use a bounded queue with priority for control and the latest unsent preview per stream. Count drops. Replace only before sending the first byte. Finish partial writes or abort both channels. C++ publishers must suppress SIGPIPE on send.
+
+## Shutdown and conformance
+
+Either peer can close after handshake. On close or control boundary EOF, shut down and close both sockets and discard residual previews. If preview boundary EOF arrives first, retire only preview. Stop sending and immediately drain control to close or EOF using one absolute one-second deadline, so queued samples and the close reason survive. Then terminate both sockets even on timeout. Boundary EOF does not establish successful application completion. EOF inside a record is truncation. On timeout, wrong direction, malformed or unsupported input, session failure or I/O error, abort both sockets without resynchronization or replay. Short applications must not wait indefinitely for the child. HTTP, parameter writes, storage and public API design are outside v1 of this contract.
+
+[Vectors](vectors.json) use concatenated hex octets. Compare decoded semantics or the named error for each single-fault vector, not re-encoded bytes. Each record vector starts a fresh decoder without session state. Transcript tests additionally enforce direction, handshake, stream consistency and lifetime. Large boundary cases are generated in the [tests](../../../tests/integration/test_visualization_wire.py).
