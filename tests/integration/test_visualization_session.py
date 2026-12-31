@@ -476,3 +476,162 @@ def test_snapshot_budget_at_capacity():
     assert all(len(points) == 300 for points in history.values())
     payload = dict(session="f" * 32, preview="ready", samples=rows, history=history)
     assert len(json.dumps(payload, ensure_ascii=False).encode()) < 131072
+
+
+def write(s, action, *, origin="local", host=None, raw=None, session=None, **fields):
+    client = http.client.HTTPConnection("127.0.0.1", s.port, timeout=5)
+    headers = {"Content-Type": "application/json", "Host": host or f"127.0.0.1:{s.port}"}
+    if origin:
+        headers["Origin"] = "http://" + headers["Host"] if origin == "local" else origin
+    payload = raw if raw is not None else json.dumps(dict(session=session or s.session_id, **fields))
+    try:
+        client.request("POST", "/api/" + action, payload, headers=headers)
+        with client.getresponse() as response:
+            assert response.getheader("Cache-Control") == "no-store"
+            assert response.getheader("Connection") == "close"
+            if response.status == 200:
+                assert "frame-ancestors 'none'" in response.getheader("Content-Security-Policy")
+                return json.loads(response.read())
+            return response.status
+    finally:
+        client.close()
+
+
+def test_authorization_and_no_secret_disclosure():
+    with viz.start(port=port()) as s:
+        assert s.write_key is None and write(s, "claim") == 405
+        assert "parameters" not in json.loads(get(s)[1])
+    with viz.start(port=port(), parameters={"grid": viz.Parameter(True)}) as s:
+        assert s.active
+        key = s.write_key
+        assert len(key) == 64 and key not in repr(s) and key not in str(s._proc.args)
+        assert key.encode() not in get(s)[1]
+        for opts in (dict(origin=None), dict(origin="http://test.invalid"),
+                     dict(host="127.0.0.1:99999"), dict(host="localhost:15100"),
+                     dict(host="127.0.0.1:5100", origin="http://127.0.0.1:15100"),
+                     dict(raw="{}" + " " * 2047), dict(raw='{"key":1,"key":2}')):
+            assert write(s, "claim", key=key, **opts) == 403
+        assert write(s, "claim", key=key, session="b" * 32)["status"] == "wrong_session"
+        assert write(s, "claim", key="bad")["status"] == "denied"
+        assert write(s, "claim", key="still-wrong")["status"] == "slow_down"
+        time.sleep(.55)
+        result = write(s, "claim", key=key, host="127.0.0.1:15100")
+        token = result["token"]
+        assert token != key and token.encode() not in get(s)[1]
+        assert write(s, "change", token=key)["status"] == "denied"
+        time.sleep(.55)
+        assert write(s, "claim", key=key)["status"] == "occupied"
+        assert write(s, "release", token=token)["status"] == "released"
+        assert write(s, "change", token=token)["status"] == "denied"
+    assert s.write_key is None and not s.error
+
+
+def test_change_from_browser_and_busy():
+    from concurrent.futures import ThreadPoolExecutor
+    import select
+
+    with viz.start(port=port(), parameters={"grid": viz.Parameter(False)}, preview=True) as s, watch(s):
+        token = write(s, "claim", key=s.write_key)["token"]
+        fields = dict(token=token, name="grid", revision=0, value=True)
+        with ThreadPoolExecutor(1) as pool:
+            future = pool.submit(write, s, "change", **fields)
+            assert select.select([s._application.sock], [], [], 1)[0]
+            assert write(s, "change", **fields)["status"] == "busy"
+            assert write(s, "release", token=token)["status"] == "busy"
+            assert not json.loads(get(s)[1])["parameters"]["items"][0]["value"]
+            assert s.poll(lambda name, value: name == "grid" and value) == "applied"
+            assert future.result()["status"] == "applied"
+            item = json.loads(get(s)[1])["parameters"]["items"][0]
+            assert item["value"] and item["revision"] == 1
+            assert write(s, "change", **fields)["status"] == "stale"
+            fields.update(revision=1, value=False)
+            future = pool.submit(write, s, "change", **fields)
+            assert select.select([s._application.sock], [], [], 1)[0]
+            assert s.poll(lambda *_: False) == "rejected"
+            assert future.result()["status"] == "rejected"
+            assert json.loads(get(s)[1])["parameters"]["items"][0] == item
+    assert not s.error
+
+
+def test_slow_application_stops_writes_only():
+    with viz.start(port=port(), parameters={"n": viz.Parameter(1, 0, 5)}) as s:
+        token = write(s, "claim", key=s.write_key)["token"]
+        fields = dict(token=token, name="n", revision=0, value=2)
+        assert write(s, "change", **fields)["status"] == "unknown"
+        assert s.poll(lambda *_: pytest.fail("late delivery")) == "unknown"
+        assert json.loads(get(s)[1])["parameters"]["unknown"]
+        assert write(s, "change", **fields)["status"] == "unknown"
+        assert s.value("count", 2)
+        wait(lambda: latest(s))
+    assert not s.error
+
+
+def test_bad_write_headers():
+    with viz.start(port=port(), parameters={"grid": viz.Parameter(True)}) as s:
+        for header in ("Content-Length: 2", "Transfer-Encoding: chunked", "Content-Encoding: gzip",
+                       "Origin: http://127.0.0.1", "Host: 127.0.0.1"):
+            with socket.create_connection(("127.0.0.1", s.port), timeout=2) as sock:
+                req = ("POST /api/claim HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1\r\n"
+                       "Content-Type: application/json\r\nContent-Length: 2\r\n" + header + "\r\n\r\n{}")
+                sock.sendall(req.encode())
+                assert sock.recv(512).startswith(b"HTTP/1.1 4")
+
+
+def test_expiry_cannot_be_extended_by_readers_or_denials(monkeypatch):
+    from jetanvil_viz import _access, _controls
+    from types import SimpleNamespace
+
+    clock = [100.]
+    monkeypatch.setattr(_access, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    with a, b:
+        msg = dict(session="a" * 32, key="b" * 64)
+        _controls.send(a, dict(msg, specs={"grid": dict(initial=True)}))
+        panel = _access.Panel(b, msg["session"])
+        assert _controls.receive(a)["ready"]
+        first = panel.handle(b"/api/claim", msg)["token"]
+        clock[0] = 159.9
+        assert panel.snapshot["items"][0]["value"]
+        assert panel.handle(b"/api/claim", dict(msg, key="wrong"))["status"] == "denied"
+        assert panel.handle(b"/api/claim", msg)["status"] == "occupied"
+        clock[0] = 160.
+        assert panel.handle(b"/api/claim", msg)["token"] != first
+        assert panel.handle(b"/api/release", dict(session=msg["session"], token=first))["status"] == "denied"
+
+
+def test_callback_failure_diagnostic_is_sanitized():
+    from concurrent.futures import ThreadPoolExecutor
+    import select
+
+    def fail(*_):
+        raise RuntimeError("private settings")
+
+    with viz.start(port=port(), parameters={"grid": viz.Parameter(False)}) as s:
+        token = write(s, "claim", key=s.write_key)["token"]
+        with ThreadPoolExecutor(1) as pool:
+            future = pool.submit(write, s, "change", token=token, name="grid", value=True, revision=0)
+            assert select.select([s._application.sock], [], [], 1)[0]
+            assert s.poll(fail) == "unknown"
+            assert future.result()["status"] == "unknown"
+            assert "handler" in s.parameter_error and "private" not in s.parameter_error
+            assert b"private" not in get(s)[1]
+
+
+def test_copy_source_package_and_handshake_failure(tmp_path, monkeypatch):
+    import shutil
+    from jetanvil_viz import _controls
+
+    shutil.copytree(SDK / "jetanvil_viz", tmp_path / "jetanvil_viz")
+    script = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import jetanvil_viz as viz
+with viz.start(port=int(sys.argv[2]), parameters={"grid": viz.Parameter(True)}) as s:
+    assert s.active and s.write_key
+    assert s.poll(None) is None
+"""
+    subprocess.run([sys.executable, "-I", "-c", script, str(tmp_path), str(port())], check=True, timeout=8)
+    monkeypatch.setattr(_controls, "receive", lambda sock: {})
+    with viz.start(port=port(), parameters={"grid": viz.Parameter(False)}) as disabled:
+        assert not disabled.active and disabled.write_key is None
+        assert disabled._application.sock.fileno() < 0 and disabled._proc.returncode is not None

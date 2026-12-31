@@ -125,6 +125,7 @@ function addRow(sample) {
 
 function replaced() {
   replacedSession = true;
+  settings.clear();
   ended = true;
   video.removeAttribute("src");
   retry.hidden = true;
@@ -173,8 +174,10 @@ async function refresh() {
       if (selected.has(sample.stream) && data.history[sample.stream]) drawHistory(row, data.history[sample.stream]);
     }
     document.getElementById("empty").hidden = rows.size > 0;
+    if (data.parameters) settings.update(data.session, data.parameters);
     state.textContent = "Connected";
   } catch {
+    settings.disconnect();
     state.textContent = "Disconnected · Last known values";
   } finally {
     busy = false;

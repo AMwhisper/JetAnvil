@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import atexit
 from collections import OrderedDict
-from contextlib import suppress
+from contextlib import ExitStack, suppress
+from dataclasses import asdict
 import math
 import os
 from pathlib import Path
@@ -16,7 +17,7 @@ import threading
 import time
 import weakref
 
-from . import _wire as wire
+from . import _controls, _wire as wire
 from ._preview import Encoder
 
 _instances = weakref.WeakSet()
@@ -49,19 +50,23 @@ def _stop_child(proc):
     return None
 
 
-def start(*, port: int, preview: bool = False) -> Session:
-    """Start a local read-only dashboard. Check session.error if active is false."""
-    return Session(port, preview=preview)
+def start(*, port: int, preview: bool = False, parameters=None) -> Session:
+    """Start a local dashboard, read-only by default. Check session.error if active is false."""
+    return Session(port, preview=preview, parameters=parameters)
 
 
 class Session:
-    """All socket writes after start run on a worker. Each stream retains one pending sample."""
+    """Sample and image transport runs on workers. Each stream retains one pending sample."""
 
-    def __init__(self, port: int, *, preview: bool = False):
+    def __init__(self, port: int, *, preview: bool = False, parameters=None):
         if type(port) is not int or not 1024 <= port <= 65535:
             raise ValueError("Choose a device port from 1024 to 65535.")
         if type(preview) is not bool:
             raise ValueError("Set preview to True or False.")
+        if parameters is not None:
+            _controls.validate_specs(parameters)
+        self._specs = parameters.copy() if parameters else None
+        self._application = self._key = None
         self._preview = preview
         self._encoder = None
         self.port = port
@@ -99,16 +104,36 @@ class Session:
             parent.close()
             raise
         self._link = wire.Link(parent, preview_parent, self.session_id, previews=("video",) if self._preview else ())
-        with control, preview:
+        with control, preview, ExitStack() as stack:
             fds = control.fileno(), preview.fileno()
+            access = -1
+            if self._specs:
+                local, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+                stack.enter_context(child)
+                self._application = _controls.Application(local, self.session_id, self._specs)
+                access = child.fileno()
+                fds += (access,)
             script = Path(__file__).resolve().with_name("_child.py")
             self._proc = subprocess.Popen(
                 [sys.executable, "-I", "-B", "-S", str(script), str(self._owner),
-                 str(self.port), *map(str, fds), str(int(self._preview))],
+                 str(self.port), *map(str, fds[:2]), str(int(self._preview)), str(access)],
                 pass_fds=fds, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
         self._link.handshake()
+        if self._application:
+            key = secrets.token_hex(32)
+            local.settimeout(1)
+            try:
+                _controls.send(local, dict(key=key, session=self.session_id,
+                                           specs={k: asdict(v) for k, v in self._specs.items()}))
+                if _controls.receive(local) != dict(session=self.session_id, ready=True):
+                    raise ValueError
+            except (OSError, ValueError, RecursionError):
+                self._application.freeze()
+                raise RuntimeError("Parameter initialization failed.") from None
+            local.setblocking(False)
+            self._key = key
         parent.settimeout(.3)
         if self._preview:
             self._encoder = Encoder(self._link, self._created)
@@ -123,6 +148,25 @@ class Session:
     @property
     def active(self) -> bool:
         return self._owner == os.getpid() and not self._stopping and self._worker is not None
+
+    @property
+    def write_key(self):
+        """Sensitive. Share only via a trusted channel, never in logs or URLs."""
+        if self.active and self._application and not self._application.frozen:
+            return self._key
+        return None
+
+    @property
+    def parameter_error(self):
+        if self._application and self._application.frozen:
+            return self._application.handler_error or "Parameter channel unavailable. Check the application."
+        return None
+
+    def poll(self, handler):
+        """Offer one pending change to the application. Only True confirms success."""
+        if self.active and self._application:
+            return self._application.poll(handler)
+        return None
 
     @property
     def image_error(self):
@@ -205,10 +249,16 @@ class Session:
         if self._owner == os.getpid():
             return
         self._stopping = True
+        self._key = None
+        if self._application:
+            self._application.sock.close()
         if self._link:
             self._link.after_fork()
 
     def _cleanup(self):
+        self._key = None
+        if self._application:
+            self._application.sock.close()
         if self._encoder:
             self._encoder.stop()
             if self._encoder.worker:

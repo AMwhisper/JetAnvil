@@ -18,3 +18,10 @@ button { font: inherit; font-size: .85rem; padding: .2rem .65rem; margin-left: .
 .chart p { margin: .25rem 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .chart small { opacity: .8; }
 canvas { width: 100%; height: 7rem; color: light-dark(#086c72, #69e3cd); background: color-mix(in srgb, CanvasText 5%, transparent); }
+h2 { font-size: 1rem; }
+#parameters { margin: 1rem 0; border-top: 1px solid var(--line); }
+#fields > div { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin: .5rem 0; }
+#fields label { flex: 1; min-width: 8rem; overflow-wrap: anywhere; }
+input { padding: .3rem; max-width: 100%; box-sizing: border-box; }
+#fields input[type=number] { width: 8rem; }
+#message { font-size: .9rem; }

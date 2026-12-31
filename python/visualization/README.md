@@ -16,7 +16,7 @@ with viz.start(port=5100) as dashboard:
         time.sleep(0.1)
 ```
 
-Open the [existing Web application](../../docs/vscode/web-apps.md) on device port 5100 at path `/` through JetAnvil. For a second project, use another device port. The listener accepts IPv4 loopback with a localhost or 127.0.0.1 Host header, including a forwarded port. **Other users of the device or forwarding host can read these values.** Publish no secrets. This preview does not support public exposure, proxy hostnames or writes.
+Open the [existing Web application](../../docs/vscode/web-apps.md) on device port 5100 at path `/` through JetAnvil. For a second project, use another device port. The listener accepts IPv4 loopback with a localhost or 127.0.0.1 Host header, including a forwarded port. **Other users of the device or forwarding host can read these values.** Publish no secrets. This preview does not support public exposure or proxy hostnames. Writes are disabled by default.
 
 - Start explicitly with a dedicated port from 1024 to 65535. Starting a local child is synchronous with a five-second handshake deadline. If unavailable, the session disables itself. Check `active` and `error`. Invalid port arguments raise ValueError.
 - Use a stable lowercase stream ID such as `frame_time`, with a fixed label and unit. Up to 64 streams are available. Values are finite floats, safe integers or None. Non-finite floats become missing values. Invalid or changed metadata, an invalid value or an inactive session returns False. An accepted sample may be replaced by a newer pending sample. Inspect `dropped` for this count.
@@ -37,3 +37,14 @@ Use `viz.start(port=5100, preview=True)` and call `dashboard.image(frame)` from 
 Choose **History** beside up to four values. Each chart shows up to 60 seconds of **receiver time** ending at the last snapshot. An orange mark records a missing value even when a later value arrives in the same 200 ms bucket. The line breaks there and across intervals longer than three seconds. “No update for …” describes the age of the latest sample, including for intentionally slow sources.
 
 Only the last received value per bucket survives. The displayed minimum and maximum refer to these points. Publisher backpressure and aggregation can hide peaks. The service keeps at most 300 buckets per stream in memory and omits expired data. A disconnected page retains the last snapshot until reconnection. A replacement session clears the old display and requires a reload.
+
+## Optional display settings
+
+Keep the default read-only mode on shared or untrusted hosts. To let a viewer change non-critical display settings, pass a dictionary such as `parameters={"grid": viz.Parameter(False), "opacity": viz.Parameter(0.5, 0.0, 1.0)}` to `start`. The initial values must match the application's actual settings. Use at most 16 parameters. Everyone with loopback access can read their last confirmed values.
+
+1. In the application loop call `dashboard.poll(handler)` on the thread that started the session, ideally every 100 ms or faster. It processes at most one change. Your synchronous `handler(name, value)` must apply the value before returning True or leave it unchanged and return False. The SDK cannot interrupt callbacks. Keep the handler short. Do not modify the parameter elsewhere.
+2. Read `dashboard.write_key` in a trusted local debugger or another protected channel. Never include it in logs, command lines, URLs or deployment files. Open the verified SSH-forwarded IPv4 address in an external browser. Use a trusted browser profile. Check the device and the forwarded port before entering the key. Embedded pages and localhost hostnames cannot be used for editing.
+3. Enter the write key and choose **Unlock**. Edit one setting and select **Apply**. Check the confirmed value. Choose **Release control** when finished. Only one page can hold control. Its in-memory token expires 60 seconds after unlock or the last successful change. Reopening the tab may require waiting for expiry.
+4. The application has two seconds to confirm. If a handler raises, the loop stalls or a receipt is missing, the result may be unknown. Do not retry. Check `dashboard.parameter_error`, inspect the running application and restart the session. The SDK does not save settings across runs. Use the [parameter contract](../../contracts/visualization/v1/README.md) for details.
+
+The HTTP listener is unencrypted. Use only on trusted loopback hosts and over verified SSH forwarding. Never publish it to the network or use it for safety-critical controls.

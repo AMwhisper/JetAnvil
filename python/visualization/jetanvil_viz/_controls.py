@@ -122,6 +122,7 @@ class Application(Endpoint):
         super().__init__(sock, session, specs)
         sock.setblocking(False)
         self.owner = threading.current_thread()
+        self.handler_error = None
 
     def poll(self, handler):
         if threading.current_thread() is not self.owner or not self.lock.acquire(False):
@@ -151,8 +152,10 @@ class Application(Endpoint):
                 try:
                     result = handler(name, value)
                 except Exception:
+                    self.handler_error = "The application handler raised an exception."
                     return self.freeze()
                 if type(result) is not bool or _now() >= deadline:
+                    self.handler_error = "The application returned an invalid or late result."
                     return self.freeze()
                 status = "applied" if result else "rejected"
                 if result:

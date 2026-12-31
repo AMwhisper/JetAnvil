@@ -1,4 +1,4 @@
-"""Read-only loopback service. Spawned by the publisher using an isolated interpreter."""
+"""Session loopback service. Spawned by the publisher using an isolated interpreter."""
 from __future__ import annotations
 
 from collections import deque
@@ -16,9 +16,10 @@ import time
 if __name__ == "__main__":
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import _access
     import _wire as wire
 else:
-    from . import _wire as wire
+    from . import _access, _wire as wire
 
 
 class Samples:
@@ -131,13 +132,14 @@ class LocalHTTP(socketserver.ThreadingMixIn, socketserver.TCPServer):
     request_queue_size = 8
 
     def __init__(self, port, session, samples, frames=None):
+        self.panel = None
         self.frames = frames
         self.slots = threading.BoundedSemaphore(8)
         self.session = session
         self.samples = samples
         self.assets = {}
         for name, kind in (("index.html", "text/html"), ("view.js", "text/javascript"),
-                           ("view.css", "text/css")):
+                           ("view.css", "text/css"), ("parameters.js", "text/javascript")):
             key = "/" if name == "index.html" else "/" + name
             self.assets[key] = kind, Path(__file__).with_name(name).read_bytes()
         super().__init__(("127.0.0.1", port), Request)
@@ -160,7 +162,7 @@ class LocalHTTP(socketserver.ThreadingMixIn, socketserver.TCPServer):
 
 
 class Request(socketserver.BaseRequestHandler):
-    """Accept one small GET or HEAD per connection. Never map URL paths to files."""
+    """Accept one bounded request per connection. Never map URL paths to files."""
 
     def handle(self):
         try:
@@ -176,20 +178,26 @@ class Request(socketserver.BaseRequestHandler):
                     return
                 data.extend(part)
             self.request.settimeout(1)
-            lines = bytes(data).split(b"\r\n\r\n", 1)[0].split(b"\r\n")
+            header, body = bytes(data).split(b"\r\n\r\n", 1)
+            lines = header.split(b"\r\n")
             tokens = lines[0].split(b" ")
             if len(tokens) != 3 or tokens[2] not in (b"HTTP/1.0", b"HTTP/1.1"):
                 return self.reply("400 Bad Request")
             method, path, _ = tokens
             self.head = method == b"HEAD"
-            if method not in (b"GET", b"HEAD"):
+            write = method == b"POST" and self.server.panel is not None
+            if not write and method not in (b"GET", b"HEAD"):
                 return self.reply("405 Method Not Allowed")
+            headers = {}
             hosts = []
             cross_site = False
             for line in lines[1:]:
                 name, sep, value = line.partition(b":")
                 if not sep or not re.fullmatch(rb"[a-zA-Z0-9_-]+", name):
                     return self.reply("400 Bad Request")
+                if write and (name.lower() in headers or re.search(rb"[\x00-\x08\x0a-\x1f\x7f]", value)):
+                    return self.reply("400 Bad Request")
+                headers[name.lower()] = value.strip()
                 if name.lower() == b"sec-fetch-site" and value.strip() not in (b"same-origin", b"none"):
                     cross_site = True
                 if name.lower() == b"host":
@@ -197,6 +205,16 @@ class Request(socketserver.BaseRequestHandler):
             if len(hosts) != 1 or not re.fullmatch(
                     rb"(?:localhost|127\.0\.0\.1)(?::[0-9]{1,5})?", hosts[0]):
                 return self.reply("403 Forbidden")
+            if write:
+                if (cross_site or tokens[2] != b"HTTP/1.1" or
+                        path not in (b"/api/claim", b"/api/change", b"/api/release")):
+                    return self.reply("403 Forbidden")
+                try:
+                    msg = _access.read_post(self.request, hosts[0], headers, body, deadline)
+                except (ValueError, RecursionError, OverflowError):
+                    return self.reply("403 Forbidden")
+                result = self.server.panel.handle(path, msg)
+                return self.reply("200 OK", "application/json", json.dumps(result).encode())
             frames = self.server.frames
             if frames and path in (b"/stream.mjpg", f"/stream.mjpg?session={self.server.session}".encode()):
                 if cross_site:
@@ -224,6 +242,8 @@ class Request(socketserver.BaseRequestHandler):
                 except KeyError:
                     return self.reply("404 Not Found")
                 payload = dict(session=self.server.session, samples=samples, history=histories)
+                if self.server.panel:
+                    payload["parameters"] = self.server.panel.snapshot
                 if frames:
                     payload["preview"] = "ended" if frames.ended else "ready"
                 body = json.dumps(payload, allow_nan=False, ensure_ascii=False).encode()
@@ -238,11 +258,21 @@ class Request(socketserver.BaseRequestHandler):
             return
 
     def reply(self, status, kind="text/plain", body=b""):
+        if status.startswith("4"):
+            # Discard only already-buffered input. Never trust a rejected request's length.
+            try:
+                self.request.setblocking(False)
+                self.request.recv(2048)
+            except OSError:
+                pass
+            finally:
+                self.request.settimeout(1)
+        framing = "; frame-ancestors 'none'" if self.server.panel else ""
         head = (
             f"HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\n"
             f"Content-Length: {len(body)}\r\nConnection: close\r\n"
             "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
-            "Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'none'\r\n"
+            f"Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'none'{framing}\r\n"
             "Referrer-Policy: no-referrer\r\n\r\n"
         )
         self.request.sendall(head.encode("ascii"))
@@ -285,10 +315,13 @@ def collect(link, parent, samples, frames=None):
     return False
 
 
-def main(parent, port, control, preview, enabled=0):
+def main(parent, port, control, preview, enabled=0, access=-1):
     link = wire.Link(socket.socket(fileno=control), socket.socket(fileno=preview),
                      previews=("video",) if enabled else ())
+    extra = socket.socket(fileno=access) if access >= 0 else None
     try:
+        if extra:
+            extra.set_inheritable(False)
         for sock in link.sockets.values():
             sock.set_inheritable(False)
             sock.settimeout(1)
@@ -299,6 +332,8 @@ def main(parent, port, control, preview, enabled=0):
                 return 1
             link.handshake()
             http.session = link.session
+            if extra:
+                http.panel = _access.Panel(extra, link.session)
             if frames:
                 lane = link.preview_lane()
                 try:
@@ -315,9 +350,11 @@ def main(parent, port, control, preview, enabled=0):
                     frames.finish()
                 http.shutdown()
                 thread.join(.2)
-    except (OSError, EOFError, wire.ProtocolError):
+    except (OSError, EOFError, ValueError, TypeError, RecursionError):
         return 1
     finally:
+        if extra:
+            extra.close()
         link.abort()
 
 
