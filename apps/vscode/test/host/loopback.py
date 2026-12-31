@@ -84,17 +84,6 @@ class Echo(socketserver.StreamRequestHandler):
 
 def relay(chan, address):
     """Copy one page connection, including a stream that ends only when the client leaves."""
-    def note(*fields):
-        if os.environ.get("PROBE_NOTES"):
-            with open(os.environ["PROBE_NOTES"], "a") as record:
-                print(f"{time.time():.3f}   relay", chan.get_id(), *fields, file=record)
-
-    note("open", address)
-    try:
-        with socket.create_connection(address, timeout=10):
-            pass
-    except OSError as error:
-        note("CONNECT FAILED", address, error)
     with chan, suppress(OSError, EOFError), socket.create_connection(address, timeout=10) as peer:
         peer.settimeout(None)
 
@@ -106,16 +95,8 @@ def relay(chan, address):
                 peer.shutdown(socket.SHUT_RDWR)
 
         threading.Thread(target=upload, daemon=True).start()
-        total = 0
-        try:
-            while data := peer.recv(65536):
-                total += len(data)
-                chan.sendall(data)
-        except OSError as error:
-            note("ERROR", error)
-            raise
-        finally:
-            note("done", total)
+        while data := peer.recv(65536):
+            chan.sendall(data)
 
 
 class Channel:

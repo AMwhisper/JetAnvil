@@ -24,6 +24,12 @@ export const debugpySources = [
 export class DebugpySetup {
   private pending?: AbortController;
   private observation?: { client: Connection; request: string; view: DebugpyView };
+  private work: Promise<unknown> = Promise.resolve();
+
+  /** Settles when no check holds the project's lock on the device, a canceled one included. */
+  get idle() {
+    return this.work;
+  }
 
   clear() {
     this.pending?.abort();
@@ -58,9 +64,11 @@ export class DebugpySetup {
     notify();
     try {
       signal.throwIfAborted();
-      const result = source
-        ? await client.installDebugpy(request, source, signal)
-        : await client.inspectDebugpy(request, signal);
+      const work = source
+        ? client.installDebugpy(request, source, signal)
+        : client.inspectDebugpy(request, signal);
+      this.work = Promise.allSettled([this.work, work]);
+      const result = await work;
       if (this.pending !== pending || signal.aborted) return;
       observation.view = result;
       return result;

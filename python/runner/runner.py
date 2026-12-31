@@ -6635,7 +6635,8 @@ def web_probe(params):
                     stream.connect(("127.0.0.1", port))
                 except OSError:
                     return {"status": "offline", "wildcard": result["wildcard"]}
-                # Do not send a request if the listener changed during connect.
+                # An empty first scan can race a child binding during connect.
+                # Retry ownership from scratch before sending any HTTP request.
                 if (listeners or pid is not None) and web_listeners(port) != listeners:
                     return {"status": "not-ready", "wildcard": result["wildcard"]}
                 if readiness == "tcp":

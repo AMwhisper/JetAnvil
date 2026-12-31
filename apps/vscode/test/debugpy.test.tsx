@@ -62,6 +62,25 @@ it("names the running release by its number and keeps the full ID one click away
   expect(page()).toContain(`Release <code>${releaseId.slice(0, 12)}</code>`);
 });
 
+it("reports when no check uses the project any more, a superseded one included", async () => {
+  const tool = new DebugpySetup(),
+    a = client(),
+    b = client();
+  const slow = Promise.withResolvers<DebugpyStatus>();
+  a.inspectDebugpy.mockReturnValue(slow.promise);
+  let idle = false;
+  const pending = tool.update(a, request, () => {});
+  await tool.update(b, request, () => {});
+  tool.clear();
+  void tool.idle.then(() => (idle = true));
+  await new Promise((done) => setTimeout(done));
+  expect(idle).toBe(false);
+  slow.reject(new Error("Canceled"));
+  await pending;
+  await tool.idle;
+  expect(idle).toBe(true);
+});
+
 it("inspects without installing and drops late results from superseded sessions", async () => {
   const tool = new DebugpySetup(),
     a = client(),

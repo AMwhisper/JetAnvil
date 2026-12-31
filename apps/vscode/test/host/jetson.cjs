@@ -235,13 +235,7 @@ module.exports = async function jetson({ api, command, checks, waitFor, expected
     const next = (name) => vscode.commands.executeCommand("workbench.action." + name);
     await waitFor(() => !state().foundation.delivery.checking, "comparison");
     await command("projectPreview");
-    const note = (...a) =>
-      process.env.PROBE_NOTES &&
-      require("node:fs").appendFileSync(process.env.PROBE_NOTES, (Date.now() / 1000).toFixed(3) + " CHECK " + a.join(" ") + "\n");
-    const look = () => JSON.stringify({ busy: state().discovery.busy, loading: state().loading, dirty: state().dirty, revision: state().revision, checking: state().foundation.delivery.checking, pending: !!state().foundation.delivery.plan, error: state().foundation.delivery.error, review: api.isReviewOpen() });
-    note("before the deployment", look());
-    const deployed = command("projectDeploy").then((value) => (note("the command ended", JSON.stringify(value), look()), value));
-    for (const ms of [5, 20, 50, 100, 200, 400, 800]) setTimeout(() => note("after", ms, look()), ms);
+    const deployed = command("projectDeploy");
     await waitFor(() => api.isReviewOpen(), "deployment review");
     await pause(400);
     await accept();

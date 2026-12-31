@@ -1,9 +1,4 @@
 import { spawn } from "node:child_process";
-import { appendFileSync } from "node:fs";
-// Temporary notes for an occasional failure of a window test.
-const note = (...a: unknown[]) =>
-  process.env.PROBE_NOTES &&
-  appendFileSync(process.env.PROBE_NOTES, (Date.now() / 1000).toFixed(3) + "   forward " + a.join(" ") + "\n");
 import { createServer, type Server, type Socket } from "node:net";
 import { sshDestination, validateSSHProfile, type SSHProfile } from "./ssh.ts";
 
@@ -112,7 +107,6 @@ export class PortForwards {
   #accept(item: Listener, socket: Socket) {
     const { port, streams, cancel } = item;
     if (cancel.signal.aborted || socket.remoteAddress !== loopback || streams.size >= maxConnections) {
-      note("REFUSED", port.localPort, "aborted", cancel.signal.aborted, "open", streams.size, socket.remoteAddress);
       socket.destroy();
       return;
     }
@@ -129,15 +123,6 @@ export class PortForwards {
       },
     );
     const closed = Promise.withResolvers<void>();
-    note("accept", port.localPort, "ssh", child.pid, "open", streams.size);
-    let said = "";
-    let bytes = 0;
-    child.stderr.on("data", (d) => (said += d));
-    child.stdout.on("data", (d) => (bytes += d.length));
-    child.on("error", (e) => note("spawn error", port.localPort, e.message));
-    child.stdin.on("error", (e) => note("stdin error", port.localPort, child.pid, e.message));
-    socket.on("error", (e) => note("socket error", port.localPort, child.pid, e.message));
-    socket.on("end", () => note("client ended", port.localPort, child.pid));
     let closing = false;
     let force: NodeJS.Timeout | undefined;
     const finish = () => {
@@ -174,8 +159,7 @@ export class PortForwards {
     child.stderr.on("error", failed);
     socket.on("error", () => socket.destroy());
     socket.on("close", finish);
-    child.once("close", (code, signal) => {
-      note("ssh ended", port.localPort, child.pid, "code", code, signal, "bytes", bytes, "closing", closing, JSON.stringify(said.slice(-300)));
+    child.once("close", (code) => {
       if (force) clearTimeout(force);
       if (code !== 0 && !cancel.signal.aborted && (!closing || code !== null)) port.error = channelFailure;
       if (code !== 0) socket.destroy();
@@ -191,7 +175,6 @@ export class PortForwards {
   }
 
   async stop(localPort: number) {
-    note("STOP", localPort);
     const item = this.#listeners.get(localPort);
     if (!item) return false;
     this.#listeners.delete(localPort);

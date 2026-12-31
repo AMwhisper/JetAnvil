@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         load: [0, 3]
-        copy: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        copy: [1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,9 +32,8 @@ jobs:
           end=$((SECONDS + 660)); n=0
           while [ $SECONDS -lt $end ]; do
             n=$((n + 1))
-            for suite in web web check; do
-              export PROBE_NOTES=/tmp/notes.txt; : > $PROBE_NOTES
+            for suite in check check web; do
               if npm run --silent vscode:suites -- $suite > /tmp/run.log 2>&1; then echo "ROUND $n $suite ok"; else
-                echo "ROUND $n $suite FAILED"; sed -n '/^Error:/,/smoke.mjs/p' /tmp/run.log | head -24; echo "notes:"; tail -60 $PROBE_NOTES; fi
+                echo "ROUND $n $suite FAILED"; sed -n '/^Error:/,/smoke.mjs/p' /tmp/run.log | head -24; fi
             done
           done
