@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from test_visualization_session import get, port, viz, write
+from test_visualization_session import get, port, viz, wait, write
 from jetanvil_viz import __main__ as desktop, _access, _controls, _tickets
 
 
@@ -154,18 +154,19 @@ def test_takeover_does_not_wait_for_or_repeat_an_accepted_edit(dashboard):
     s = dashboard
     first = write(s, "claim", key=s.write_key)
     item = json.loads(get(s)[1])["parameters"]["items"][0]
-    edit = dict(name=item["name"], revision=0, value=False)
+    edit = dict(name=item["name"], revision=0, value=False, operation="a" * 32)
     with ThreadPoolExecutor(1) as pool:
         future = pool.submit(write, s, "change", token=first["token"], **edit)
         assert select.select([s._application.sock], [], [], 1)[0]
+        assert future.result(timeout=3)["status"] == "waiting"
         second = write(s, "redeem", **issue(s))
         assert second["grant"] > first["grant"]
         assert write(s, "change", token=first["token"], **edit)["status"] == "denied"
         assert write(s, "change", token=second["token"], **edit)["status"] == "busy"
         calls = []
         assert s.poll(lambda *args: calls.append(args) is None) == "applied"
-        assert future.result()["status"] == "applied"
         assert calls == [(item["name"], False)]
+        wait(lambda: not json.loads(get(s)[1])["parameters"].get("pending"))
         snapshot = json.loads(get(s)[1])["parameters"]
         assert snapshot["grant"] == second["grant"]
         assert snapshot["items"][0]["revision"] == 1

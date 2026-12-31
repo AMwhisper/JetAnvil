@@ -46,7 +46,9 @@ with viz.start(port=5100) as dashboard:
 1. 在启动会话的线程里循环调用 `dashboard.poll(handler)`，建议每 100 毫秒内调用一次。每次最多处理一项。同步回调 `handler(name, value)` 修改成功后返回 True，拒绝时保持原值并返回 False。SDK 无法中断回调，请让回调尽快返回，不要在别处改同一个参数。
 2. 在可信工作站的桌面 VS Code 中通过 **Run** 启动，在 **Sessions** 下点击已核验的 HTTP 主页，在 VS Code 内打开。要用外部浏览器，在会话菜单选 **Open Web Application**，再选 **Open in Browser**。核对地址以 `http://127.0.0.1:` 开头。设备 Runner 和 SDK 均支持时，页面会自动获得调参权限。自动打开、**Copy URL**、iframe、命名路由、Remote SSH 扩展宿主、调试会话和普通 Web 服务均不带授权票据。
 3. 看到 **Control granted** 后拖动滑块或输入数值，点击 **Apply**，核对应用确认的值。仅移动滑块只会修改草稿。用完点击 **Release control**。新票兑换成功后旧令牌失效。刷新时，页面先核对本标签页会话存储中的令牌，再允许修改。断线重连时也会核对。权限持续到主动交还、另一页接管或程序结束。接管前已经送出的修改仍可能完成。
-4. 应用需在两秒内确认。若回调抛出异常、主循环卡住或回执丢失，结果可能未知。不要重试，请查看 `dashboard.parameter_error`，核对实际状态并重启会话。SDK 不跨运行保存参数。详见[参数协议](../../contracts/visualization/v1/README.zh-CN.md)。
+4. 等待时仍能查看图像和曲线。看板一次只接受一项修改，刷新后用标签页存储核对这次操作。每项只保留最近一次结果。若提示未收到确认，先核对当前值。SDK 不会自动重发。
+5. 应用在 30 秒内开始处理，就能在完成时确认结果。超过 30 秒仍在等待，请检查主循环是否调用了 `poll`。只有看到 **Expired before processing** 才能断定回调没执行。拒绝或过期会保留当前页面上输入的草稿。
+6. 每个回调只能设置一个独立的、非关键的显示参数，使用绝对值。异常或无效返回值会让该项显示 **Value unknown**。查看应用终端中的原因或 `dashboard.parameter_error`，修正后手动设置该项。其他参数不受影响。控制通道断开或协议错误时，先检查应用，再重启会话。详见[参数协议](../../contracts/visualization/v1/README.zh-CN.md)。
 
 **仅在可信 Linux 桌面使用。** 若直接在本机启动程序，从包含 SDK 的文件夹执行 `python3 -m jetanvil_viz open --port 5100`。命令核验本机监听者后通过 `xdg-open` 打开页面。同一 Linux 账号下的其他进程也能为本机独立程序申请权限。JetAnvil 托管的 Run 只接受启动它的 Runner 申请。请使用可信账号和私有浏览器配置。
 

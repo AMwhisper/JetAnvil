@@ -5,7 +5,6 @@ from pathlib import Path
 import select
 import socket
 import sys
-import time
 
 import pytest
 
@@ -58,7 +57,7 @@ def test_apply_reject_and_revisions(pair):
     assert change(*pair, accept, "scale", 2) == ("applied", "applied")
     assert change(*pair, accept, "draw", True) == ("applied", "applied")
     assert calls == [("size", 12), ("scale", 2.0), ("draw", True)]
-    assert broker.revisions == app.revisions == dict.fromkeys(SPECS, 1)
+    assert broker.revisions == app.revisions == dict(scale=1, size=2, draw=1)
     assert app.values == broker.values == dict(size=12, scale=2.0, draw=True)
 
 
@@ -92,7 +91,7 @@ def test_bad_message_freezes_without_callback(pair, fields):
 
 def test_expired_stale_and_replay(pair):
     app, broker = pair
-    for data, expected in ((request(deadline=1), "expired"), (request(seq=2, revision=1), "stale")):
+    for data, expected in ((request(deadline=1), "expired"), (request(seq=2, revision=0), "stale")):
         c.send(broker.sock, data)
         assert app.poll(None) == expected
         assert c.receive(broker.sock)["status"] == expected
@@ -118,7 +117,7 @@ def test_corrupt_record(pair, case):
 
 
 @pytest.mark.parametrize("case", ["exception", "not_bool", "late", "disconnect"])
-def test_uncertain_mutation_is_never_replayed(pair, case, monkeypatch):
+def test_handler_results_are_isolated_and_never_replayed(pair, case, monkeypatch):
     app, broker = pair
     calls = []
 
@@ -134,10 +133,23 @@ def test_uncertain_mutation_is_never_replayed(pair, case, monkeypatch):
             app.sock.shutdown(socket.SHUT_WR)
         return True
 
-    assert change(*pair, handler) == ("unknown", "unknown")
-    assert app.frozen and broker.frozen
-    assert broker.change("draw", True, 0) == app.poll(handler) == "unknown"
+    result = change(*pair, handler)
     assert calls == [1]
+    if case == "disconnect":
+        assert result == ("unknown", "unknown")
+        assert app.frozen and broker.frozen
+        assert broker.change("draw", True, 0) == app.poll(handler) == "unknown"
+    elif case == "late":
+        assert result == ("applied", "applied")
+        assert broker.values["size"] == 12
+    else:
+        assert result == ("failed", "failed")
+        assert broker.values["size"] is None and app.handler_error
+        assert change(*pair, lambda *_: True, "draw", True) == ("applied", "applied")
+        assert change(*pair, lambda *_: False, revision=1) == ("rejected", "rejected")
+        assert broker.values["size"] is None and app.handler_error
+        assert change(*pair, lambda *_: True, revision=2) == ("applied", "applied")
+        assert broker.values["size"] == 12 and app.handler_error is None
 
 
 def test_thread_ownership_and_unpolled_timeout(pair, monkeypatch):
@@ -145,11 +157,16 @@ def test_thread_ownership_and_unpolled_timeout(pair, monkeypatch):
     with ThreadPoolExecutor(1) as pool:
         with pytest.raises(RuntimeError):
             pool.submit(app.poll, None).result()
-    monkeypatch.setattr(c, "TTL_US", 30_000)
-    assert broker.change("size", 11, 0) == "unknown"
-    time.sleep(.04)
-    assert app.poll(lambda *_: pytest.fail("expired callback")) == "unknown"
-    assert app.frozen
+    now = 0
+    monkeypatch.setattr(c, "_now", lambda: now)
+    with ThreadPoolExecutor(1) as pool:
+        pending = pool.submit(broker.change, "size", 11, 0)
+        assert select.select([app.sock], [], [], 1)[0]
+        now = 90_000_000
+        assert app.poll(lambda *_: pytest.fail("expired callback")) == "expired"
+        assert pending.result(timeout=2) == "expired"
+    assert broker.change("size", 11, 0) == "stale"
+    assert change(*pair, lambda *_: True, revision=1) == ("applied", "applied")
 
 
 def test_queued_message_from_disconnected_peer(pair):
@@ -211,3 +228,33 @@ def test_bad_reply(pair, override):
             c.send(app.sock, reply)
         assert pending.result(timeout=3) == "unknown"
         assert broker.frozen and broker.values["size"] == 10
+
+
+def test_duplicate_receipt_cannot_commit_a_second_change(pair):
+    app, broker = pair
+    assert change(*pair, lambda *_: True) == ("applied", "applied")
+    c.send(app.sock, dict(v=1, session=SESSION, seq=1, name="size", revision=1, status="applied"))
+    assert broker.change("size", 13, 1) == "unknown"
+    assert broker.values["size"] == 12
+    assert app.poll(lambda *_: pytest.fail("disconnected peer")) == "unknown"
+
+
+def test_close_interrupts_the_single_pending_reader():
+    from jetanvil_viz import _access
+
+    left, right = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    with left, right:
+        identity = dict(session=SESSION, key="f" * 64)
+        c.send(left, dict(identity, specs={"grid": dict(initial=True)}))
+        panel = _access.Panel(right, SESSION)
+        assert c.receive(left)["ready"]
+        token = panel.handle(b"/api/claim", identity)["token"]
+        edit = dict(session=SESSION, operation="e" * 32, name="grid", revision=0, value=False, token=token)
+        with ThreadPoolExecutor(1) as pool:
+            pending = pool.submit(panel.handle, b"/api/change", edit)
+            left.settimeout(2)
+            assert c.receive(left)["name"] == "grid"
+            worker = panel._worker
+            panel.close()
+            assert not worker.is_alive() and panel.snapshot["unknown"]
+            assert pending.result()["status"] == "unknown"

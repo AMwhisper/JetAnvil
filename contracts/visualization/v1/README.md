@@ -46,11 +46,18 @@ Both peers must explicitly opt in at launch with one reserved stream, `video`. T
 
 The [internal Python implementation](../../../python/visualization/jetanvil_viz/_controls.py) uses an additional Linux AF_UNIX SOCK_SEQPACKET socketpair. No paths or shared keys are used for local IPC. Both peers receive the session ID and the same 1–16 named parameter declarations during initialization. The initial value defines the type. Booleans have no bounds. Numeric values require inclusive limits. Integer parameters require safe integer values and limits. Names follow the stream ID syntax.
 
-Each record is one UTF-8 JSON object up to 8192 bytes without ancillary data. Reject duplicate or extra keys, truncation, invalid values and wrong identity. Each change has exactly v (1), session, seq (strictly consecutive starting at 1), name, value, revision (per parameter starting at zero), deadline (Linux monotonic microseconds, at most two seconds ahead). The reply contains only v, session, seq, name, revision and status. Status is applied, rejected, stale or expired. The broker admits one request at a time, checks revisions locally and treats a peer revision mismatch as a loss of synchronization.
+Each message is one UTF-8 JSON object up to 8192 bytes without ancillary data. Reject duplicate or extra keys, truncation and invalid values. A change contains only `v` (1), `session`, `seq` (consecutive from 1), `name`, `value`, `revision` (per parameter from zero) and `deadline` (device monotonic microseconds, up to 30 seconds ahead). A reply contains only `v`, `session`, `seq`, `name`, `revision` and `status`. Use the same SDK build for the application and dashboard.
 
-The application polls on the creating thread, at most one request per call. Its synchronous handler owns mutation. True confirms application and advances that parameter's revision. False promises no change. The library cannot verify that promise or interrupt an overdue callback. Never apply a change twice. A timeout, exception, ambiguous result, missing acknowledgement or transport failure freezes the affected endpoint. The last acknowledged value might no longer match the application. Inspect it and restart the session. No retries or reconnection. This channel is intended for non-critical display settings.
+Each poll processes at most one change on the creating thread. All four outcomes advance that parameter's `revision` by one, even if the value stayed the same. This prevents late requests from passing a rejection or expiry.
 
-The broker treats an expired or late reply as unknown, even if the application reports expiry. A parameter transport fault does not terminate sample or preview streams. Reject an already disconnected requester before invoking a handler. A disconnect concurrent with the callback can still leave an unknown result.
+- `applied` means the handler returned True and applied the new value.
+- `rejected` means the handler returned False and promises no change.
+- `expired` means the application polled at or after the start deadline and skipped the handler. An admitted handler can finish later.
+- `failed` means the handler raised an exception or did not return a boolean. The application reports the cause on stderr. Only that parameter becomes unknown (null) until successfully set again.
+
+The broker rejects a stale revision before sending (`stale`). A revision mismatch at the application therefore indicates loss of synchronization. A disconnected channel, malformed or mismatched reply stops parameter control. Samples and previews continue. A handler already running at disconnect may finish. The SDK never replays a request.
+
+The page creates a 32-character lowercase hex `operation` for matching each edit. HTTP can return `waiting` within about a second while one background reader waits for the reply. Snapshot field `parameters.pending` holds the single pending name, operation, sequence and elapsed seconds. Each item's `last` holds only the most recent completed name, operation, sequence and status. Transferring control leaves an admitted change intact. Only the application can confirm expiry.
 
 ## Optional dashboard invitations
 

@@ -39,6 +39,7 @@ function panel(item) {
   }));
   const settings = runInNewContext(source + "\nsettings", {
     document,
+    crypto,
     location: { hostname: "127.0.0.1", hash: "" },
     window: { addEventListener: vi.fn() },
     fetch,

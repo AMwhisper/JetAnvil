@@ -6,6 +6,8 @@ const settings = (() => {
   const claim = document.getElementById("claim");
   const release = document.getElementById("release");
   const message = document.getElementById("message");
+  const outcome = document.getElementById("outcome");
+  const elapsed = document.getElementById("elapsed");
   const fields = new Map();
   const local = location.hostname === "127.0.0.1";
   const storageKey = "jetanvil.viz.control.v1";
@@ -17,6 +19,73 @@ const settings = (() => {
   let verified = false;
   let offline = true;
   let offer = readTicket();
+
+  // An edit can outlive both its HTTP connection and the browser's write grant.
+  // Keep its identity separate from credentials. Never cache the submitted value.
+  const receiptKey = "jetanvil.viz.edit.v1";
+  let edit, pending;
+  let completed = 0;
+  // The result line describes a change of another page and goes away with it.
+  let foreign = false;
+  const outcomes = {
+    applied: "Applied by the application.",
+    rejected: "The application rejected the change. Nothing changed.",
+    expired: "Expired before processing. Nothing changed.",
+    failed: "The handler failed. Check the terminal and set the value again.",
+  };
+  const refusals = {
+    busy: "Another change is pending.",
+    stale: "The value changed. Check the latest value.",
+    invalid: "Invalid value. Check the limits.",
+  };
+
+  function remember(next) {
+    edit = next;
+    try {
+      if (edit) sessionStorage.setItem(receiptKey, JSON.stringify(edit));
+      else sessionStorage.removeItem(receiptKey);
+    } catch { /* The active page can still match receipts without storage. */ }
+  }
+
+  function resumeEdit() {
+    try {
+      const value = JSON.parse(sessionStorage.getItem(receiptKey));
+      if (value?.session === id && typeof value.name === "string" &&
+          /^[a-f0-9]{32}$/.test(value.operation) && Number.isSafeInteger(value.revision)) edit = value;
+      else if (value) remember();
+    } catch { /* No persisted edit. */ }
+  }
+
+  function report(text, seconds) {
+    // Screen readers announce every change of this text. The running seconds are only for the eye.
+    if (outcome.textContent !== text) outcome.textContent = text;
+    elapsed.textContent = seconds === undefined ? "" : seconds + " s";
+  }
+
+  function reconcile(snapshot) {
+    // A snapshot already in flight may arrive after its POST or a newer snapshot.
+    for (const item of snapshot.items) {
+      if (item.last) completed = Math.max(completed, item.last.seq);
+    }
+    if (pending && pending.seq <= completed) pending = undefined;
+    if (snapshot.pending?.seq > completed && (!pending || snapshot.pending.seq >= pending.seq))
+      pending = snapshot.pending;
+    if (edit) {
+      const item = snapshot.items.find(item => item.name === edit.name);
+      if (item?.revision > edit.revision) {
+        const same = item.last?.operation === edit.operation && item.revision === edit.revision + 1;
+        report(edit.name + " · " + (same ? outcomes[item.last.status] : "A newer result is available. Check the current value."));
+        remember();
+      } else if (!pending && request?.action !== "change") {
+        report(edit.name + " · No confirmation received. Check the current value before setting it again.");
+      }
+    }
+    if (pending) {
+      const seconds = pending.seconds || 0;
+      report(pending.name + " · Waiting for the application" + (seconds >= 30 ? ". Check that it calls poll()." : "…"), seconds);
+    } else if (!edit && foreign) report("");
+    foreign = !!pending && !edit;
+  }
 
   function readTicket() {
     const hash = location.hash;
@@ -39,8 +108,8 @@ const settings = (() => {
     release.hidden = !token;
     release.disabled = disabled;
     for (const field of fields.values()) {
-      field.input.disabled = offline || blocked || !verified || !!field.waiting || request?.action === "change";
-      field.apply.disabled = field.input.disabled || disabled;
+      field.input.disabled = offline || blocked || !verified || !!pending || request?.action === "change";
+      field.apply.disabled = field.input.disabled || disabled || !!field.input.indeterminate;
       if (field.slider) field.slider.disabled = field.input.disabled;
     }
     if (blocked) message.textContent = "Outcome unknown. Check the application and restart the session. Do not retry.";
@@ -86,8 +155,14 @@ const settings = (() => {
     if (!local || request || blocked || offline || !id) return;
     if (action === "change" && (!verified || !token)) return;
     const call = { action };
+    if (action === "change") {
+      if (pending) return;
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      body.operation = Array.from(bytes, n => n.toString(16).padStart(2, "0")).join("");
+      remember({ session: id, operation: body.operation, name: body.name, revision: body.revision });
+      report(body.name + " · Waiting for confirmation…");
+    } else message.textContent = "Waiting for confirmation…";
     request = call;
-    message.textContent = "Waiting for confirmation…";
     render();
     try {
       const response = await fetch("/api/" + action, {
@@ -98,6 +173,25 @@ const settings = (() => {
       if (!response.ok) throw new Error();
       const result = await response.json();
       if (request !== call) return;
+      if (action === "change") {
+        // A snapshot may already have confirmed this edit while POST was in flight.
+        if (edit?.operation !== body.operation) return;
+        if (result.status === "waiting" || Object.hasOwn(outcomes, result.status)) {
+          if (result.operation !== edit.operation || result.name !== edit.name ||
+              !Number.isSafeInteger(result.seq) || result.seq <= completed) throw new Error();
+          pending = result;
+          refresh();
+          return;
+        }
+        remember();
+        report("");
+        if (Object.hasOwn(refusals, result.status)) {
+          report(body.name + " · " + refusals[result.status]);
+          foreign = result.status === "busy";
+          refresh();
+          return;
+        }
+      }
       switch (result.status) {
         case "claimed":
           if ((action !== "claim" && action !== "redeem") || !validToken(result.token)) throw new Error();
@@ -108,25 +202,13 @@ const settings = (() => {
           if (action !== "verify") throw new Error();
           granted(result);
           break;
-        case "applied":
-          if (action !== "change") throw new Error();
-          fields.get(body.name).waiting = fields.get(body.name).revision <= body.revision;
-          message.textContent = "Applied by the application.";
-          refresh();
-          break;
         case "released": lock("Control released."); break;
         case "denied":
           lock(action === "verify" ? takeover : "Control denied. Reopen from Sessions or unlock again.");
           break;
         case "wrong_session": replaced(); return;
         case "unknown": blocked = true; lock(""); break;
-        case "rejected": message.textContent = "The application rejected the change."; break;
-        case "busy":
-          message.textContent = "Another change is pending.";
-          break;
         case "slow_down": message.textContent = "Wait a moment before unlocking again."; break;
-        case "stale": message.textContent = "The value changed. Check the latest value."; refresh(); break;
-        case "invalid": message.textContent = "Invalid value. Check the limits."; break;
         default: throw new Error();
       }
     } catch {
@@ -134,10 +216,12 @@ const settings = (() => {
       if (action === "verify") {
         verified = false;
         message.textContent = "Read only. Waiting to reconnect…";
-      } else {
-        if (action === "change") blocked = true;
-        lock("No confirmation. Reopen from Sessions or unlock again.");
-      }
+      } else if (action === "change") {
+        if (edit?.operation === body.operation) {
+          report(body.name + " · No confirmation received. Checking the application…");
+          refresh();
+        }
+      } else lock("No confirmation. Reopen from Sessions or unlock again.");
     } finally {
       if (request === call) {
         request = undefined;
@@ -164,6 +248,8 @@ const settings = (() => {
     offline = true;
     verified = false;
     if (token && !request) message.textContent = "Read only. Waiting to reconnect…";
+    const waiting = edit || pending;
+    if (waiting) report(waiting.name + " · Disconnected before the result arrived.");
     key.value = "";
     render();
   }
@@ -198,8 +284,10 @@ const settings = (() => {
     };
     // A slider approximates a typed draft. Only the number input supplies the requested value.
     input.oninput = () => {
-      input.setAttribute("aria-invalid", String(!input.validity.valid));
-      if (!input.validity.valid) {
+      // An unknown value leaves the field empty, which a disabled field reports as valid.
+      const valid = input.value !== "" && input.validity.valid;
+      input.setAttribute("aria-invalid", String(!valid));
+      if (!valid) {
         slider.setAttribute("aria-valuetext", "Invalid draft. Enter a value within the limits.");
         return;
       }
@@ -223,12 +311,13 @@ const settings = (() => {
       input.step = item.kind === "int" ? "1" : "any";
       input.required = true;
     }
+    if (input.type === "checkbox") input.onchange = () => render();
     apply.textContent = "Apply";
     apply.setAttribute("aria-label", "Apply " + item.name);
     const slider = sliderFor(item, input);
     const field = { input, label, apply, slider };
     apply.onclick = () => {
-      if (!input.reportValidity()) return;
+      if (apply.disabled || !input.reportValidity()) return;
       const value = item.kind === "bool" ? input.checked : input.valueAsNumber;
       post("change", { token, name: item.name, value, revision: field.revision });
     };
@@ -247,20 +336,28 @@ const settings = (() => {
       id = sessionId;
       offline = false;
       section.hidden = false;
+      if (first) resumeEdit();
       if (snapshot.unknown) {
         blocked = true;
+        report("");
         lock("");
-      }
+      } else reconcile(snapshot);
       for (const item of snapshot.items) {
         const field = fields.get(item.name) || add(item);
-        if (field.revision === item.revision) continue;
-        field.waiting = false;
+        if (field.revision >= item.revision) continue;
+        // A refusal consumes one revision but leaves the user's draft intact.
+        const keep = field.revision + 1 === item.revision &&
+          (item.last?.status === "rejected" || item.last?.status === "expired");
         field.revision = item.revision;
         const bounds = item.kind === "bool" ? "" : " [" + item.minimum + ", " + item.maximum + "]";
-        field.label.textContent = item.name + bounds + " · Confirmed " + item.value;
-        if (item.kind === "bool") field.input.checked = item.value;
-        else {
-          field.input.value = item.value;
+        field.label.textContent = item.name + bounds +
+          (item.value === null ? " · Value unknown. Set it again." : " · Confirmed " + item.value);
+        if (keep) continue;
+        if (item.kind === "bool") {
+          field.input.indeterminate = item.value === null;
+          field.input.checked = item.value === true;
+        } else {
+          field.input.value = item.value ?? "";
           field.input.oninput?.();
         }
       }
@@ -285,8 +382,10 @@ const settings = (() => {
     disconnect,
     invited: () => !blocked && offer?.expires > Date.now(),
     clear() {
-      latest = 0;
-      offer = id = undefined;
+      completed = latest = 0;
+      pending = offer = id = undefined;
+      remember();
+      report("");
       section.hidden = true;
       fields.clear();
       document.getElementById("fields").replaceChildren();

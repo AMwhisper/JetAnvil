@@ -20,7 +20,7 @@ function page(hash = invitation, store = new Map(), hostname = "127.0.0.1") {
     children: [], append(...items) { this.children.push(...items); },
     replaceChildren() { this.children = []; }, reportValidity: () => true, setAttribute() {},
   });
-  const ui = Object.fromEntries(["parameters", "unlock", "write-key", "claim", "release", "message", "fields", "footer"]
+  const ui = Object.fromEntries(["parameters", "unlock", "write-key", "claim", "release", "message", "outcome", "elapsed", "fields", "footer"]
     .map(id => [id, element()]));
   const location = { hostname, hash, pathname: "/", search: "?view=1" };
   const history = { replaceState(_state, _title, url) {
@@ -28,7 +28,7 @@ function page(hash = invitation, store = new Map(), hostname = "127.0.0.1") {
     location.hash = "";
   } };
   const settings = vm.runInNewContext(script + "\nsettings", {
-    location, history, AbortSignal, Date: { now: () => now },
+    crypto, location, history, AbortSignal, Date: { now: () => now },
     window: { addEventListener(name, listener) { events[name] = listener; } },
     document: { getElementById: id => ui[id], createElement: element, querySelector: id => ui[id] },
     get sessionStorage() {
@@ -57,6 +57,10 @@ function page(hash = invitation, store = new Map(), hostname = "127.0.0.1") {
   function expect(action, body) {
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, "/api/" + action);
+    if (action === "change") {
+      body.operation = calls[0].body.operation;
+      assert.match(body.operation, /^[a-f0-9]{32}$/);
+    }
     assert.deepEqual(calls[0].body, { session, ...body });
   }
   async function reply(status, extra) {
@@ -236,7 +240,8 @@ test("blocked storage preserves manual key access, never retries a lost change",
   p.tick(60000);
   assert.equal(p.calls.length, 0);
   assert.equal(p.ui.unlock.hidden, true);
-  assert.match(p.ui.message.textContent, /Outcome unknown/);
+  assert.match(p.ui.outcome.textContent, /No confirmation/);
+  assert.equal(p.apply.disabled, false);
 });
 
 test("release survives a lost acknowledgement and a fresh fragment can be redeemed in place", async () => {
@@ -255,15 +260,22 @@ test("release survives a lost acknowledgement and a fresh fragment can be redeem
   assert.equal(p.store.size, 0);
 });
 
-test("a late response cannot hide an unknown edit outcome after a suspended tab wakes up", async () => {
+test("a lost response never causes a second POST and the matching snapshot resolves it", async () => {
   const p = page();
   await p.grant();
   p.apply.onclick();
   p.tick(60001);
   p.expect("change", { token, name: "enabled", value: true, revision: 1 });
+  const operation = p.calls[0].body.operation;
   await p.reply();
-  assert.equal(p.store.size, 0);
-  assert.match(p.ui.message.textContent, /Outcome unknown/);
+  assert.equal(p.store.size, 2);
+  assert.match(p.ui.outcome.textContent, /No confirmation/);
+  p.update();
+  assert.equal(p.apply.disabled, false);
+  observe(p, operation, "applied");
+  assert.equal(p.store.size, 1);
+  assert.match(p.ui.outcome.textContent, /Applied/);
+  assert.equal(p.calls.length, 0);
 });
 
 test("an invitation takes priority over stored control and a denial forgets both", async () => {
@@ -278,4 +290,130 @@ test("an invitation takes priority over stored control and a denial forgets both
   reload.update();
   assert.equal(reload.calls.length, 0);
   assert.equal(reload.apply.disabled, true);
+});
+
+function observe(p, operation, status, { seq = 2, grant = 1, seconds = 0, revision = 2, value = false } = {}) {
+  const edit = { name: "enabled", operation, seq };
+  const waiting = status === "waiting";
+  p.settings.update(session, {
+    grant, pending: waiting ? { ...edit, seconds } : undefined,
+    items: [{ name: "enabled", kind: "bool", revision: waiting ? revision - 1 : revision,
+      value, last: waiting ? undefined : { ...edit, status } }],
+  });
+}
+
+test("reloading recovers the pending edit, takeover allows receipts but no more writes", async () => {
+  const p = page();
+  await p.grant();
+  p.apply.onclick();
+  const { operation } = p.calls[0].body;
+  await p.reply("waiting", { name: "enabled", operation, seq: 2 });
+  assert.equal(p.apply.disabled, true);
+  const next = page("", p.store);
+  observe(next, operation, "waiting", { seconds: 90 });
+  next.expect("verify", { token });
+  await next.reply("verified", { grant: 1 });
+  assert.match(next.ui.outcome.textContent, /poll/);
+  assert.equal(next.ui.elapsed.textContent, "90 s");
+  assert.equal(next.apply.disabled, true);
+  observe(next, operation, "waiting", { grant: 2 });
+  assert.match(next.ui.message.textContent, /Another page/);
+  observe(next, operation, "expired", { grant: 2 });
+  assert.match(next.ui.outcome.textContent, /Expired/);
+  assert.equal(next.apply.disabled, true);
+  assert.equal(next.calls.length, 0);
+  assert.equal(next.store.size, 0);
+});
+
+test("an older snapshot or POST cannot replace a newer final result or discard a rejected draft", async () => {
+  const p = page();
+  await p.grant();
+  const input = p.ui.fields.children[0].children[1];
+  input.checked = false;
+  p.apply.onclick();
+  const { operation } = p.calls[0].body;
+  observe(p, operation, "rejected", { value: true });
+  await p.reply("waiting", { name: "enabled", operation, seq: 2 });
+  observe(p, operation, "waiting");
+  p.update();
+  assert.equal(p.apply.disabled, false);
+  assert.equal(input.checked, false);
+  assert.match(p.ui.outcome.textContent, /rejected/);
+  p.apply.onclick();
+  assert.equal(p.calls[0].body.revision, 2);
+  assert.notEqual(p.calls[0].body.operation, operation);
+});
+
+test("a handler failure must not present the last good boolean as confirmed", async () => {
+  const p = page();
+  await p.grant();
+  p.apply.onclick();
+  const { operation } = p.calls[0].body;
+  await p.reply("failed", { operation, name: "enabled", seq: 2 });
+  observe(p, operation, "failed", { value: null });
+  const [label, input] = p.ui.fields.children[0].children;
+  assert.match(label.textContent, /Value unknown/);
+  assert.match(p.ui.outcome.textContent, /handler failed/);
+  assert(input.indeterminate && p.apply.disabled);
+  input.indeterminate = false;
+  input.checked = true;
+  input.onchange();
+  assert(!p.apply.disabled);
+  p.apply.onclick();
+  const next = p.calls[0].body.operation;
+  await p.reply("waiting", { name: "enabled", operation: next, seq: 3 });
+  observe(p, next, "applied", { seq: 3, revision: 3, value: true });
+  assert.match(label.textContent, /Confirmed true/);
+  assert.equal(p.apply.disabled, false);
+});
+
+test("a refused change is explained once and the next result replaces it", async () => {
+  const p = page();
+  await p.grant();
+  p.apply.onclick();
+  await p.reply("stale");
+  assert.match(p.ui.outcome.textContent, /enabled · The value changed/);
+  assert.match(p.ui.message.textContent, /Control granted/);
+  p.apply.onclick();
+  const { operation } = p.calls[0].body;
+  await p.reply("applied", { name: "enabled", operation, seq: 2 });
+  observe(p, operation, "applied");
+  assert.match(p.ui.outcome.textContent, /Applied/);
+  assert.match(p.ui.message.textContent, /Control granted/);
+  p.apply.onclick();
+  await p.reply("busy");
+  assert.match(p.ui.outcome.textContent, /Another change/);
+  observe(p, operation, "applied");
+  assert.equal(p.ui.outcome.textContent, "");
+});
+
+test("the running seconds leave the announced text alone and a lost connection ends the wait", async () => {
+  const p = page();
+  await p.grant();
+  p.apply.onclick();
+  const { operation } = p.calls[0].body;
+  await p.reply("waiting", { name: "enabled", operation, seq: 2 });
+  observe(p, operation, "waiting", { seconds: 3 });
+  const text = p.ui.outcome.textContent;
+  observe(p, operation, "waiting", { seconds: 4 });
+  assert.equal(p.ui.outcome.textContent, text);
+  assert.equal(p.ui.elapsed.textContent, "4 s");
+  p.settings.disconnect();
+  assert.match(p.ui.outcome.textContent, /Disconnected before the result/);
+  assert.equal(p.ui.elapsed.textContent, "");
+  observe(p, operation, "waiting", { seconds: 9 });
+  assert.equal(p.ui.outcome.textContent, text);
+  observe(p, operation, "applied");
+  assert.match(p.ui.outcome.textContent, /Applied/);
+});
+
+test("a different operation with the same parameter does not confirm a lost edit", async () => {
+  const p = page();
+  await p.grant();
+  p.apply.onclick();
+  await p.reply();
+  observe(p, "0".repeat(32), "applied");
+  assert.doesNotMatch(p.ui.outcome.textContent, /Applied/);
+  assert.match(p.ui.outcome.textContent, /newer result/);
+  assert.equal(p.calls.length, 0);
 });

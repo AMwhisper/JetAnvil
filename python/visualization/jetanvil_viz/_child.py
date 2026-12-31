@@ -438,6 +438,8 @@ def main(parent, port, control, preview, enabled=0, access=-1):
                 with _tickets.listen(port, http.panel):
                     return 0 if collect(link, parent, samples, frames) else 1
             finally:
+                if http.panel:
+                    http.panel.close()
                 if frames:
                     frames.finish()
                 http.shutdown()

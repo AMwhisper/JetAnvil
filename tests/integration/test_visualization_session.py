@@ -535,7 +535,7 @@ def test_change_from_browser_and_busy():
 
     with viz.start(port=port(), parameters={"grid": viz.Parameter(False)}, preview=True) as s, watch(s):
         token = write(s, "claim", key=s.write_key)["token"]
-        fields = dict(token=token, name="grid", revision=0, value=True)
+        fields = dict(token=token, name="grid", revision=0, value=True, operation="1" * 32)
         with ThreadPoolExecutor(1) as pool:
             future = pool.submit(write, s, "change", **fields)
             assert select.select([s._application.sock], [], [], 1)[0]
@@ -547,23 +547,38 @@ def test_change_from_browser_and_busy():
             item = json.loads(get(s)[1])["parameters"]["items"][0]
             assert item["value"] and item["revision"] == 1
             assert write(s, "change", **fields)["status"] == "stale"
-            fields.update(revision=1, value=False)
+            fields.update(revision=1, value=False, operation="2" * 32)
             future = pool.submit(write, s, "change", **fields)
             assert select.select([s._application.sock], [], [], 1)[0]
             assert s.poll(lambda *_: False) == "rejected"
             assert future.result()["status"] == "rejected"
-            assert json.loads(get(s)[1])["parameters"]["items"][0] == item
+            rejected = json.loads(get(s)[1])["parameters"]["items"][0]
+            assert rejected["revision"] == 2 and rejected["value"] == item["value"]
+            assert rejected["last"]["operation"] == "2" * 32
+            assert rejected["last"]["status"] == "rejected"
+            # Even a previously unseen edit from before the rejection cannot arrive late.
+            assert write(s, "change", **dict(fields, operation="3" * 32))["status"] == "stale"
+            assert s.poll(None) is None
     assert not s.error
 
 
-def test_slow_application_stops_writes_only():
+def test_slow_application_updates_the_snapshot_without_another_post():
     with viz.start(port=port(), parameters={"n": viz.Parameter(1, 0, 5)}) as s:
         token = write(s, "claim", key=s.write_key)["token"]
-        fields = dict(token=token, name="n", revision=0, value=2)
-        assert write(s, "change", **fields)["status"] == "unknown"
-        assert s.poll(lambda *_: pytest.fail("late delivery")) == "unknown"
-        assert json.loads(get(s)[1])["parameters"]["unknown"]
-        assert write(s, "change", **fields)["status"] == "unknown"
+        fields = dict(token=token, name="n", revision=0, value=2, operation="a" * 32)
+        assert write(s, "change", **dict(fields, operation="bad"))["status"] == "invalid"
+        assert write(s, "change", **fields)["status"] == "waiting"
+        pending = json.loads(get(s)[1])["parameters"]["pending"]
+        assert pending["operation"] == fields["operation"] and pending["seconds"] >= 0
+        assert write(s, "change", **fields)["status"] == "busy"
+        calls = []
+        assert s.poll(lambda *args: calls.append(args) is None) == "applied"
+        wait(lambda: not json.loads(get(s)[1])["parameters"].get("pending"))
+        last = json.loads(get(s)[1])["parameters"]["items"][0]["last"]
+        assert last == dict(name="n", operation=fields["operation"], seq=1, status="applied")
+        assert write(s, "change", **fields)["status"] == "stale"
+        assert write(s, "change", **dict(fields, revision=1))["status"] == "stale"
+        assert calls == [("n", 2)] and s.poll(None) is None
         assert s.value("count", 2)
         wait(lambda: latest(s))
     assert not s.error
@@ -602,7 +617,7 @@ def test_control_survives_idle_time_and_denials_until_takeover(monkeypatch):
         assert panel.handle(b"/api/release", dict(session=msg["session"], token=first))["status"] == "denied"
 
 
-def test_callback_failure_diagnostic_is_sanitized():
+def test_callback_failure_diagnostic_is_sanitized(capsys):
     from concurrent.futures import ThreadPoolExecutor
     import select
 
@@ -612,12 +627,23 @@ def test_callback_failure_diagnostic_is_sanitized():
     with viz.start(port=port(), parameters={"grid": viz.Parameter(False)}) as s:
         token = write(s, "claim", key=s.write_key)["token"]
         with ThreadPoolExecutor(1) as pool:
-            future = pool.submit(write, s, "change", token=token, name="grid", value=True, revision=0)
+            future = pool.submit(write, s, "change", token=token, name="grid", value=True,
+                                 revision=0, operation="a" * 32)
             assert select.select([s._application.sock], [], [], 1)[0]
-            assert s.poll(fail) == "unknown"
-            assert future.result()["status"] == "unknown"
+            assert s.poll(fail) == "failed"
+            assert future.result()["status"] == "failed"
             assert "handler" in s.parameter_error and "private" not in s.parameter_error
+            shown = capsys.readouterr().err
+            assert "private settings" in shown and "in fail" in shown  # The line that failed.
             assert b"private" not in get(s)[1]
+            item = json.loads(get(s)[1])["parameters"]["items"][0]
+            assert item["value"] is None and item["last"]["status"] == "failed"
+            future = pool.submit(write, s, "change", token=token, name="grid", value=True,
+                                 revision=1, operation="b" * 32)
+            assert select.select([s._application.sock], [], [], 1)[0]
+            assert s.poll(lambda *_: True) == "applied"
+            assert future.result()["status"] == "applied"
+            assert s.parameter_error is None
 
 
 def test_copy_source_package_and_handshake_failure(tmp_path, monkeypatch):

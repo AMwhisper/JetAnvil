@@ -179,7 +179,7 @@ def test_standalone_gain_confirmation_changes_video_without_logging_key(tmp_path
         assert invitation["session"] == session
         token = post("redeem", invitation)["token"]
         response = post("change", dict(session=session, token=token, name="gain",
-                                       value=.25, revision=0))
+                                       value=.25, revision=0, operation="a" * 32))
         assert response["status"] == "applied"
         deadline = time.monotonic() + 3
         after = -1

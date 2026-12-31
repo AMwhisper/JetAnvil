@@ -7,8 +7,10 @@ import math
 import re
 import select
 import socket
+import sys
 import threading
 import time
+import traceback
 
 if __package__:
     from . import _wire as wire
@@ -17,7 +19,8 @@ else:
 
 
 LIMIT = 8192
-TTL_US = 2_000_000
+TTL_US = 30_000_000
+COMPLETED = ("applied", "rejected", "expired", "failed")
 REQUEST = {"v", "session", "seq", "name", "value", "revision", "deadline"}
 REPLY = {"v", "session", "seq", "name", "revision", "status"}
 
@@ -122,7 +125,12 @@ class Application(Endpoint):
         super().__init__(sock, session, specs)
         sock.setblocking(False)
         self.owner = threading.current_thread()
-        self.handler_error = None
+        self.failed = set()
+
+    @property
+    def handler_error(self):
+        if self.failed:
+            return "The application handler failed for " + ", ".join(sorted(self.failed)) + "."
 
     def poll(self, handler):
         if threading.current_thread() is not self.owner or not self.lock.acquire(False):
@@ -149,18 +157,29 @@ class Application(Endpoint):
             elif _now() >= deadline:
                 status = "expired"
             else:
+                # The deadline limits admission, never the duration of a callback.
                 try:
                     result = handler(name, value)
-                except Exception:
-                    self.handler_error = "The application handler raised an exception."
-                    return self.freeze()
-                if type(result) is not bool or _now() >= deadline:
-                    self.handler_error = "The application returned an invalid or late result."
-                    return self.freeze()
-                status = "applied" if result else "rejected"
-                if result:
-                    self.values[name] = value
-                    self.revisions[name] += 1
+                    if type(result) is not bool:
+                        raise TypeError("Parameter handlers must return True or False")
+                except Exception as exc:
+                    status = "failed"
+                    self.failed.add(name)
+                    # Only the application terminal gets details, never the dashboard.
+                    try:
+                        print(f"JetAnvil: the parameter handler failed for {name}.", file=sys.stderr)
+                        traceback.print_exception(type(exc), exc, exc.__traceback__)
+                    except Exception:
+                        pass
+                else:
+                    status = "applied" if result else "rejected"
+                    if result:
+                        self.failed.discard(name)
+                        self.values[name] = value
+            # Consume the revision even on refusal. A delayed POST must not become
+            # admissible again just because the confirmed value stayed the same.
+            if status in COMPLETED:
+                self.revisions[name] += 1
             send(self.sock, dict(v=1, session=self.session, seq=self.seq, name=name,
                                  revision=self.revisions[name], status=status))
             return status
@@ -177,37 +196,45 @@ class Application(Endpoint):
 class Broker(Endpoint):
     """One outstanding write at most. The caller must not retry an uncertain result."""
 
+    def invalid(self, name, value, revision):
+        if type(name) is not str or name not in self.specs or not wire._unsigned(revision):
+            return "invalid"
+        if self.revisions[name] != revision:
+            return "stale"
+        try:
+            self.specs[name].coerce(value)
+        except ValueError:
+            return "invalid"
+        return None
+
     def change(self, name, value, revision):
         if not self.lock.acquire(False):
             return "busy"
         try:
             if self.frozen:
                 return "unknown"
-            if type(name) is not str or name not in self.specs or not wire._unsigned(revision):
-                return "invalid"
-            if self.revisions[name] != revision:
-                return "stale"
-            try:
-                value = self.specs[name].coerce(value)
-            except ValueError:
-                return "invalid"
+            invalid = self.invalid(name, value, revision)
+            if invalid:
+                return invalid
+            value = self.specs[name].coerce(value)
             self.seq += 1
             deadline = _now() + TTL_US
             self.sock.settimeout(.1)
             send(self.sock, dict(v=1, session=self.session, seq=self.seq, name=name,
                                  value=value, revision=revision, deadline=deadline))
-            remaining = deadline - _now()
-            if remaining <= 0:
-                return self.freeze()
-            self.sock.settimeout(remaining / 1_000_000)
+            # Only the application knows whether it entered the handler. A
+            # shutdown wakes this single reader even if the owner never polls.
+            self.sock.settimeout(None)
             reply = receive(self.sock)
             self.check(reply, REPLY, self.seq)
             status = reply["status"]
-            _check(reply["name"] == name and status in ("applied", "rejected"))
-            _check(reply["revision"] == revision + (status == "applied") and _now() < deadline)
+            _check(reply["name"] == name and status in COMPLETED)
+            _check(reply["revision"] == revision + 1)
+            self.revisions[name] += 1
             if status == "applied":
-                self.revisions[name] += 1
                 self.values[name] = value
+            elif status == "failed":
+                self.values[name] = None
             return status
         except (OSError, ValueError, RecursionError, OverflowError):
             return self.freeze()

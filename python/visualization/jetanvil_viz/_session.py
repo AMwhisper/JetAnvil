@@ -158,8 +158,10 @@ class Session:
 
     @property
     def parameter_error(self):
-        if self._application and self._application.frozen:
-            return self._application.handler_error or "Parameter channel unavailable. Check the application."
+        if self._application:
+            if self._application.frozen:
+                return "Parameter channel unavailable. Check the application."
+            return self._application.handler_error
         return None
 
     def poll(self, handler):

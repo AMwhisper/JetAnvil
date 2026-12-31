@@ -92,7 +92,10 @@ def test_real_run_can_redeem_once_cancel_and_change_only_its_own_dashboard(tmp_p
         assert claim["status"] == "claimed"
         assert post(port, "redeem", current)["status"] == "denied"
         change = dict(session=current["session"], token=claim["token"], name="grid", value=True, revision=0)
-        assert post(port, "change", change)["status"] == "applied"
+        assert post(port, "change", change)["status"] == "invalid"
+        change["operation"] = "1" * 32
+        result = post(port, "change", change)
+        assert result["status"] == "applied" and result["operation"] == change["operation"]
         _, output = read(a, app, b"applied grid True")
         assert not re.search(rb"[a-f0-9]{64}", output)
         assert poll(b, other)[0]["status"] == "running"
