@@ -1,0 +1,41 @@
+# Temporary. Repeat one window suite on the oldest VS Code until the reason for an occasional failure is known.
+name: Repeat
+on:
+  push:
+    branches: [ci-repeat]
+permissions:
+  contents: read
+jobs:
+  repeat:
+    name: ${{ matrix.vscode }} · load ${{ matrix.load }} · ${{ matrix.copy }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        vscode: [1.150.0, 1.151.1]
+        load: [0, 5]
+        copy: [1, 2, 3, 4]
+        exclude:
+          - { vscode: 1.151.1, copy: 3 }
+          - { vscode: 1.151.1, copy: 4 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends python3-paramiko ffmpeg python3-pil
+      - run: .github/install-vscode.sh "${{ matrix.vscode }}"
+      - run: npm ci
+      - run: npm run --silent vsix
+      - name: Repeat
+        run: |
+          for i in $(seq ${{ matrix.load }}); do (while :; do :; done) & done
+          for n in 1 2 3 4 5 6; do
+            export PROBE_NOTES=/tmp/notes-$n.txt; : > $PROBE_NOTES
+            if npm run --silent vscode:suites -- ssh-smoke > /tmp/run-$n.log 2>&1; then echo "ROUND $n ok"; else
+              echo "ROUND $n FAILED"; grep -E 'TRACE|AssertionError|Timed out' /tmp/run-$n.log | head -3; echo "notes:"; grep -n '' $PROBE_NOTES | tail -45; fi
+          done

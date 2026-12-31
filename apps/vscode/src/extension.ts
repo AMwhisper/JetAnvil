@@ -336,8 +336,8 @@ class Workspace {
       this.output,
       changes,
       manifests,
-      manifests.onDidChange((uri) => void this.safe(() => this.diskChanged(uri))),
-      manifests.onDidCreate((uri) => this.changed(uri)),
+      manifests.onDidChange((uri) => (this.note("event change " + uri.fsPath.split("/").slice(-1)), void this.safe(() => this.diskChanged(uri)))),
+      manifests.onDidCreate((uri) => (this.note("event create " + uri.fsPath.split("/").slice(-1)), this.changed(uri))),
       manifests.onDidDelete((uri) => this.changed(uri)),
       {
         dispose: () => {
@@ -362,8 +362,8 @@ class Workspace {
       workspace.onDidCloseTextDocument((d) => {
         if (this.unsaved.delete(d.uri.toString()) && !same(example, d.uri)) this.changed(d.uri);
       }),
-      changes.onDidChange((uri) => void this.safe(() => this.diskChanged(uri))),
-      changes.onDidCreate((uri) => (this.uri ? this.changed(uri) : void this.safe(() => this.discover()))),
+      changes.onDidChange((uri) => (this.note("event change " + uri.fsPath.split("/").slice(-2).join("/")), void this.safe(() => this.diskChanged(uri)))),
+      changes.onDidCreate((uri) => (this.note("event create " + uri.fsPath.split("/").slice(-2).join("/")), this.uri ? this.changed(uri) : void this.safe(() => this.discover()))),
       changes.onDidDelete((uri) => {
         if (this.selection) this.changed(uri);
         else if (same(this.uri, uri)) void this.safe(() => this.discover());
@@ -763,9 +763,14 @@ class Workspace {
       return this.sessions.stop(ref);
   }
 
+  private note(what: string) {
+    if (process.env.PROBE_NOTES)
+      require("node:fs").appendFileSync(process.env.PROBE_NOTES, (Date.now() % 1e6) + " r" + this.revision + " " + what + "\n");
+  }
   private async pickTarget() {
     const state = this.current;
     const f = state?.foundation;
+    this.note("pick " + JSON.stringify({ alias: f?.alias, loading: state?.loading, confirming: !!this.confirming, own: state?.revision, probe: !!this.probe }));
     if (!state || !f || state.loading || this.confirming || state.revision !== this.revision) return;
     if (this.probe) {
       void window.showInformationMessage(
@@ -798,6 +803,7 @@ class Workspace {
         .filter(Boolean)
         .join(" · "),
     });
+    this.note("picked " + JSON.stringify({ label: choice?.label ?? null, own: state.revision, probe: !!this.probe }));
     if (choice && this.revision === state.revision && !this.probe && !this.stopped)
       return this.chooseMember(choice.label, choice.environment);
   }
@@ -1030,6 +1036,7 @@ class Workspace {
   }
 
   private invalidate() {
+    this.note("invalidate " + new Error().stack!.split("\n").slice(2, 6).map((line) => line.trim().split(" ").slice(1, 3).join(" ").slice(0, 60)).join(" < "));
     clearTimeout(this.timer);
     this.check.cancel();
     this.remoteFiles.clear();
