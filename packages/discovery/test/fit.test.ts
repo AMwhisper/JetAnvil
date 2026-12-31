@@ -101,6 +101,8 @@ test("tells listed, forgotten and hand-installed packages apart", async () => {
   const fit = await check({ index: index(published), inspect });
   assert.deepEqual(fit.device, { python: "3.12.3", machine: "aarch64", jetpack: "7.2.2", cuda: "13.2" });
   assert.deepEqual(fit.list, ["setup.py"]);
+  assert.ok(fit.importChecks?.some(({ name, module }) => name === "opencv-python" && module === "cv2"));
+  assert.ok(!fit.importChecks?.some(({ module }) => ["gxipy", "torch", "nowhere"].includes(module)));
   assert.deepEqual(fit.omitted, [
     { name: "torch", module: "torch", path: "detector.py", line: 1, version: "2.7.1+cu128" },
   ]);

@@ -1,4 +1,14 @@
-import { deviceRuntime, type DeviceRuntimeRequest } from "./device-runtime.ts";
+import { PyPI } from "./pypi.ts";
+import {
+  planSetup,
+  setupImports,
+  setupTarget,
+  fetchResult,
+  importFailure,
+  type PythonSetupPlan,
+  type PythonSetupProgress,
+} from "./python-setup.ts";
+import { deviceRuntime, type DeviceRuntime, type DeviceRuntimeRequest } from "./device-runtime.ts";
 import { headlessDiagnostics, webProbeRequest, webProbeResult, type WebProbeRequest } from "./web-probe.ts";
 import { rosInstall, type RosInstallRequest } from "./ros-install.ts";
 import type { ProjectBuildPlan } from "@jetanvil/core";
@@ -160,6 +170,7 @@ type Method =
   | WorkspaceMethod
   | RecoveryMethod
   | EnvironmentMethod
+  | "environment.prepare"
   | AptMethod
   | ProjectMethod
   | RemoteFileMethod
@@ -218,6 +229,8 @@ const rpcReasons: Record<number, string> = {
   [-32023]: "Python environment is busy. Wait for installation to finish and check running sessions.",
   [-32024]:
     "Python lock requires a different interpreter version or platform. Check the selected lock and SSH host.",
+  [-32071]: "Not enough free space to prepare the Python environment.",
+  [-32072]: "A Python import check failed or timed out. Review the environment before starting.",
   [-32025]: "Remote release is missing, modified or ineligible for rollback. Refresh deployment history.",
   [-32026]: "The systemd user manager is unavailable. Check the SSH account and user bus.",
   [-32027]:
@@ -462,6 +475,7 @@ function handshake(value: unknown) {
     runtime: methods.includes("device.runtime"),
     environments: methods.includes("environment.inspect") && methods.includes("environment.install"),
     apt: methods.includes("apt.inspect") && methods.includes("apt.install"),
+    setup: methods.includes("environment.prepare"),
     pythonLocks: methods.includes("environment.resolve"),
     processes: processMethods.every((method) => methods.includes(method)),
     debug: debugMethods.every((method) => methods.includes(method)),
@@ -553,6 +567,8 @@ function interruptedWrite(method: Method | undefined, job: JobKind | "project" |
     return "SSH user session state is unknown. Refresh Compare Projects before retrying.";
   if (method === "service.install" || method === "service.control")
     return "Remote service state is unknown. Refresh the service status before retrying.";
+  if (method === "environment.prepare")
+    return "Python setup was interrupted. Preview again to recheck completed downloads and the environment.";
   if (method === "environment.install")
     return "Remote Python environment state is unknown. Inspect it before retrying.";
   if (method === "debugpy.install")
@@ -613,6 +629,8 @@ export class SSHConnection {
   #environments = false;
   #apt = false;
   #aptApproval?: AptApproval;
+  #setup = false;
+  readonly #setupPlans = new WeakMap<PythonSetupPlan, PythonSetupPlan>();
   #pythonLocks = false;
   #monitor?: DeviceMonitor;
   #processes = false;
@@ -677,6 +695,7 @@ export class SSHConnection {
     this.#runtime = capabilities.runtime;
     this.#environments = capabilities.environments;
     this.#apt = capabilities.apt;
+    this.#setup = capabilities.setup;
     this.#pythonLocks = capabilities.pythonLocks;
     this.#processes = capabilities.projects && capabilities.processes;
     this.#debug = capabilities.projects && capabilities.debug;
@@ -1224,6 +1243,134 @@ export class SSHConnection {
     if (locked && !this.#pythonLocks) throw new Error("SSH Runner lacks Python dependency lock support.");
   }
 
+  /** Plans belong to this connection and are consumed once. No page can supply its own URLs or locks. */
+  async previewPythonSetup(
+    input: PythonEnvironmentRequest,
+    imports: readonly string[],
+    signal?: AbortSignal,
+  ) {
+    const request = environmentRequest(input);
+    const checks = setupImports(imports);
+    if (request.mode !== "isolated") throw Error("Set Up and Run needs an isolated Python environment.");
+    const plan = await this.#setupChannel(
+      request,
+      signal,
+      async (channel, lifetime, runtime): Promise<PythonSetupPlan> => {
+        const target = setupTarget(runtime);
+        if (request.lock) {
+          channel.#requireEnvironments(true);
+          const state = await channel.#request(
+            "environment.inspect",
+            request,
+            (value) => environmentResult(request, value, "environment.inspect"),
+            lifetime,
+          );
+          lifetime.throwIfAborted();
+          if (state.status === "changed")
+            throw Error("The locked environment has changed. Review the environment first.");
+          if (state.status === "ready") {
+            if (
+              request.lock.platform !== "linux-" + target.machine ||
+              request.lock.pythonVersion !== target.python
+            )
+              throw Error("The environment lock does not match this device.");
+            return {
+              request: { ...request, lock: request.lock },
+              target,
+              imports: checks,
+              wheels: [],
+              freeBytes: runtime.freeBytes,
+              downloadBytes: 0,
+              expandedBytes: 0,
+            };
+          }
+        }
+        return planSetup(request, checks, runtime, new PyPI(lifetime), () =>
+          channel.#request("environment.prepare", { action: "preview", request }, (v) => v, lifetime),
+        );
+      },
+    );
+    if (signal?.aborted || !this.connected) throw canceled();
+    this.#setupPlans.set(plan, structuredClone(plan));
+    return plan;
+  }
+
+  async installPythonSetup(
+    plan: PythonSetupPlan,
+    progress: (event: PythonSetupProgress) => void,
+    signal?: AbortSignal,
+  ) {
+    const approved = this.#setupPlans.get(plan);
+    this.#setupPlans.delete(plan);
+    if (!approved || !isDeepStrictEqual(approved, plan))
+      throw Error("The Python setup plan changed. Preview it again.");
+    const { request, imports, target } = approved;
+    // A yanked flag belongs to the local approval UI, not the Runner's cache identity.
+    const wheels = approved.wheels.map(({ yanked: _, ...file }) => file);
+    return this.#setupChannel(request, signal, async (channel, lifetime, runtime) => {
+      if (!isDeepStrictEqual(setupTarget(runtime), target))
+        throw Error("The target Python platform changed. Preview again.");
+      const total = wheels.length;
+      let expandedBytes = 0;
+      for (const [index, wheel] of wheels.entries()) {
+        const name = wheel.name;
+        progress({ phase: "fetch", index, total, name });
+        const receipt = await channel.#request(
+          "environment.prepare",
+          { action: "fetch", request, wheels, index },
+          (value) => fetchResult(value, index, wheel),
+          lifetime,
+        );
+        expandedBytes += receipt.expandedBytes;
+        if (!Number.isSafeInteger(expandedBytes) || expandedBytes > receipt.freeBytes)
+          throw Error("Not enough free space to expand the wheels on the device.");
+        progress({ phase: "verified", index, total, name, ...receipt });
+      }
+      if (approved.expandedBytes !== undefined && expandedBytes !== approved.expandedBytes)
+        throw Error("The expanded size changed. Preview the environment again.");
+      progress({ phase: "install", total, expandedBytes, imports: [...imports] });
+      const result = await channel.#request(
+        "environment.prepare",
+        { action: "install", request, wheels, imports },
+        (value) => environmentResult(request, value, "environment.install"),
+        lifetime,
+      );
+      if (!total && !result.reused) throw Error("Expected the verified environment on the device.");
+      return result;
+    });
+  }
+
+  async #setupChannel<T>(
+    request: PythonEnvironmentRequest,
+    signal: AbortSignal | undefined,
+    work: (channel: SSHConnection, lifetime: AbortSignal, runtime: DeviceRuntime) => Promise<T>,
+  ) {
+    if (signal?.aborted) throw canceled();
+    if (!this.connected || !this.#setup || !this.#workerTarget)
+      throw Error(
+        "SSH Runner cannot verify Python setup on this device. Use the separate environment steps.",
+      );
+    const scope = [request.projectId, request.environment, "environment.prepare"].join("/");
+    const { channel, lifetime, dispose } = this.#session(scope, signal);
+    try {
+      await channel.connect(lifetime);
+      if (!channel.#setup || !channel.#runtime || channel.#workerTarget !== this.#workerTarget)
+        throw Error("Cannot confirm the same SSH device for Python setup.");
+      channel.#graceful = true;
+      // This worker owns no interactive sessions. Cancel even the initial platform query promptly.
+      const probe = { imports: [], packages: [] };
+      const runtime = await channel.#request(
+        "device.runtime",
+        probe,
+        (value) => deviceRuntime(value, probe),
+        lifetime,
+      );
+      return await work(channel, lifetime, runtime);
+    } finally {
+      await dispose();
+    }
+  }
+
   inspectEnvironment(input: PythonEnvironmentRequest, signal?: AbortSignal) {
     return this.#environment("environment.inspect", input, signal, (request, value) =>
       environmentResult(request, value, "environment.inspect"),
@@ -1709,8 +1856,14 @@ export class SSHConnection {
         typeof error.message !== "string"
       )
         return this.#fail(new Error("Invalid SSH Runner error."));
+      const diagnostic =
+        active.method === "environment.prepare" && error.code === -32072
+          ? importFailure(JSON.parse(active.line).params.imports ?? [], error.data)
+          : undefined;
       const reason =
-        rpcReasons[error.code] ?? "SSH Runner rejected the request (RPC error " + error.code + ").";
+        diagnostic ??
+        rpcReasons[error.code] ??
+        "SSH Runner rejected the request (RPC error " + error.code + ").";
       if (
         active.method === "initialize" ||
         active.method === "artifact.abort" ||

@@ -51,6 +51,7 @@ APT_INSTALL = "apt.install"
 ENV_INSPECT = "environment.inspect"
 ENV_INSTALL = "environment.install"
 ENV_RESOLVE = "environment.resolve"
+ENV_PREPARE = "environment.prepare"
 STATUS = "workspace.status"
 PREPARE = "workspace.prepare"
 ART_STATUS = "artifact.status"
@@ -121,7 +122,7 @@ METHODS = [DISCOVER, INSPECT]
 if BUNDLE is not None:
     METHODS.extend((STATUS, PREPARE, *ARTIFACT_METHODS, *ENGINE_METHODS, *DEPLOY_METHODS, DEPLOY_FRAME,
                     *VIDEO_METHODS, *PROJECT_METHODS, *PROCESS_METHODS, *DEBUG_METHODS, PROJECT_INSPECT, DEVICE_SAMPLE,
-                    ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE, *RELEASE_METHODS, *SERVICE_METHODS, *FILES_METHODS,
+                    ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE, ENV_PREPARE, *RELEASE_METHODS, *SERVICE_METHODS, *FILES_METHODS,
                     APT_INSPECT, APT_INSTALL, *WORKSPACE_METHODS, SESSION_STATUS, SESSION_CONTROL,
                     DEBUGPY_INSPECT, DEBUGPY_INSTALL, UNINSTALL_PREVIEW, PROJECT_UNINSTALL,
                     DEVICE_HEADLESS, WEB_PROBE, DEVICE_RUNTIME))
@@ -391,8 +392,10 @@ def inspect_local() -> dict:
     return result
 
 
-def packet(request_id, *, result=None, code=None, message=None) -> bytes:
+def packet(request_id, *, result=None, code=None, message=None, data=None) -> bytes:
     payload = {"result": result} if code is None else {"error": {"code": code, "message": message}}
+    if code is not None and data is not None:
+        payload["error"]["data"] = data
     response = {"jsonrpc": "2.0", "id": request_id, **payload}
     return (json.dumps(response, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode()
 
@@ -4006,11 +4009,14 @@ class PythonEnvironmentError(Exception):
         -32022: "Python environment is missing, changed or inaccessible.",
         -32023: "Python environment is busy.",
         -32024: "Python lock requires a different Python version or platform.",
+        -32071: "Insufficient free space for the Python environment.",
+        -32072: "A Python module failed to import or timed out.",
     }
 
-    def __init__(self, code):
+    def __init__(self, code, data=None):
         super().__init__(self.messages[code])
         self.code = code
+        self.data = data
 
 
 def validate_python_lock(lock, requirements, *, check_platform=True):
@@ -4071,7 +4077,8 @@ try:
 except ImportError:
     sys.exit(70)
 del sys.path[-len(sites):]
-sys.path.append(os.path.join(root, "lib", lib, "site-packages"))
+site = os.path.join(root, "lib", lib, "site-packages")
+sys.path.append(site)
 
 # Also reject direct references from transitive wheel metadata. --no-index
 # alone still allows a dependency to supply an explicit download URL.
@@ -4081,11 +4088,22 @@ def index_requirement(self, *args, **kwargs):
     if self.url:
         raise ValueError("Direct dependencies are disabled.")
 Requirement.__init__ = index_requirement
-if source == "wheelhouse":
+if source in ("wheelhouse", "prepared"):
     def offline(event, args):
         if event in ("socket.connect", "socket.getaddrinfo"):
             raise PermissionError
     sys.addaudithook(offline)
+    if source == "prepared":
+        # pip filters filenames before installing. Independently check the installed WHEEL
+        # declarations against this interpreter before importing any project package.
+        from email.parser import Parser
+        from importlib.metadata import distributions
+        from pip._vendor.packaging.tags import parse_tag, sys_tags
+        supported = set(sys_tags())
+        for dist in distributions(path=[site]):
+            info = Parser().parsestr(dist.read_text("WHEEL") or "")
+            if not any(supported.intersection(parse_tag(tag)) for tag in info.get_all("Tag", [])):
+                sys.exit(1)
 else:
     # Requests calls send again on redirect. Keep both the index and files
     # on the approved HTTPS endpoints, with certificate verification enabled.
@@ -4123,10 +4141,10 @@ def environment_guard(install):
     return check
 
 
-def environment_command(command, root, check, failure):
+def environment_command(command, root, check, failure, *, home=None):
     """Only fixed commands. Never send pip logs, credentials or unbounded output over RPC."""
     check()
-    env = {"HOME": os.environ["HOME"], "LC_ALL": "C.UTF-8", "PATH": "/usr/bin:/bin", "TMPDIR": str(root),
+    env = {"HOME": home or os.environ["HOME"], "LC_ALL": "C.UTF-8", "PATH": "/usr/bin:/bin", "TMPDIR": str(root),
            "PIP_CONFIG_FILE": "/dev/null", "NETRC": "/dev/null"}
     child = subprocess.Popen(command, env=env, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, start_new_session=True, umask=0o077)
@@ -4139,7 +4157,7 @@ def environment_command(command, root, check, failure):
                 os.killpg(child.pid, signal.SIGKILL)
             child.wait()
     if child.returncode:
-        raise PythonEnvironmentError(-32020 if child.returncode == 70 else failure)
+        raise PythonEnvironmentError(-32020 if failure == -32021 and child.returncode == 70 else failure)
 
 
 def verify_interpreter(root, folder):
@@ -4176,12 +4194,39 @@ def run_pip(root, check, source, *args):
                          "--retries=1", *args], root, check, -32021)
 
 
-def wheel_lock(wheels, requirements, check):
-    """Use the selected archive's metadata and exact bytes, never its filename as a package assertion."""
+def wheel_info(stream, check, expected=None):
+    """Read the archive's own metadata only after verifying any approved digest."""
     from email.parser import BytesHeaderParser
     from zipfile import BadZipFile, ZipFile
     from zlib import error as CompressionError
 
+    size = os.fstat(stream.fileno()).st_size
+    if size <= 0 or (expected and (size > MAX_ARTIFACT or size != expected.get("size", size))):
+        raise ValueError
+    stream.seek(0)
+    digest = stream_digest(stream, size, check)
+    if expected and digest != expected["sha256"]:
+        raise ValueError
+    try:
+        with ZipFile(stream) as archive:
+            metadata, = [item for item in archive.infolist()
+                         if re.fullmatch(r"[^/]+\.dist-info/METADATA", item.filename)]
+            if metadata.file_size > 8 * 1024 * 1024:
+                raise ValueError
+            headers = BytesHeaderParser().parsebytes(archive.read(metadata))
+            name, = headers.get_all("Name", [])
+            version, = headers.get_all("Version", [])
+            package = {"name": re.sub(r"[-_.]+", "-", str(name)).lower(),
+                       "version": str(version), "sha256": digest}
+            if expected and any(expected[k] != v for k, v in package.items()):
+                raise ValueError
+            return package, size, sum(item.file_size for item in archive.infolist())
+    except (BadZipFile, CompressionError, RuntimeError, EOFError) as exc:
+        raise ValueError from exc
+
+
+def wheel_lock(wheels, requirements, check, details=None):
+    """Use the selected archive's metadata and exact bytes, never its filename as a package assertion."""
     packages = []
     try:
         for path in wheels.iterdir():
@@ -4189,29 +4234,370 @@ def wheel_lock(wheels, requirements, check):
             if path.is_symlink() or not path.is_file() or path.suffix != ".whl" or len(packages) >= 512:
                 raise ValueError
             with path.open("rb") as stream:
-                digest = hashlib.sha256()
-                while chunk := stream.read(1024 * 1024):
-                    digest.update(chunk)
-                    check()
-                with ZipFile(stream) as archive:
-                    metadata, = [item for item in archive.infolist()
-                                 if re.fullmatch(r"[^/]+\.dist-info/METADATA", item.filename)]
-                    if metadata.file_size > 8 * 1024 * 1024:
-                        raise ValueError
-                    headers = BytesHeaderParser().parsebytes(archive.read(metadata))
-                name, = headers.get_all("Name", [])
-                version, = headers.get_all("Version", [])
-                packages.append({"name": re.sub(r"[-_.]+", "-", str(name)).lower(),
-                                 "version": str(version), "sha256": digest.hexdigest()})
+                package, size, expanded = wheel_info(stream, check)
+            packages.append(package)
+            if details is not None:
+                details.append(({**package, "filename": path.name, "url": "", "size": size}, expanded))
         packages.sort(key=lambda p: p["name"])
         lock = {"pythonVersion": PY_VERSION, "platform": PY_PLATFORM, "packages": packages}
         validate_python_lock(lock, requirements)
         return lock
-    except (BadZipFile, CompressionError, OSError, ValueError, RuntimeError, EOFError):
+    except (OSError, ValueError):
         raise PythonEnvironmentError(-32021)
 
 
-def resolve_python_environment(project, spec):
+def frozen_links(root, folder, wheels):
+    """Give pip only approved local files, including the digest it must check when opening each one."""
+    links = root / "approved.html"
+    links.write_text("<!doctype html>\n" + "".join(
+        f'<a href="{(folder / w["filename"]).as_uri()}#sha256={w["sha256"]}">wheel</a>\n' for w in wheels
+    ), encoding="ascii")
+    return ["--no-index", "--find-links=" + str(links)]
+
+
+def locked_wheelhouse(root, lock, check):
+    # Two files for the very same version can be compatible. Follow the original digest.
+    source = Path(os.environ["HOME"], ".jetanvil", "wheels")
+    pins = {pkg["name"]: pkg for pkg in lock["packages"]}
+    choices = []
+    for path in source.iterdir():
+        check()
+        pin = pins.get(re.sub(r"[-_.]+", "-", path.name.split("-", 1)[0]).lower())
+        if pin:
+            with path.open("rb") as stream:
+                if stream_digest(stream, os.fstat(stream.fileno()).st_size, check) == pin["sha256"]:
+                    choices.append({**pin, "filename": path.name})
+    return frozen_links(root, source, choices)
+
+
+WHEEL_NAME = re.compile(r"([a-zA-Z0-9_][a-zA-Z0-9_.]*)-([0-9][a-zA-Z0-9_.!+]*)-(?:\d[a-zA-Z0-9_]*-)?"
+                        r"[a-zA-Z0-9_.]+-[a-zA-Z0-9_.]+-[a-zA-Z0-9_.]+\.whl")
+WHEEL_ORIGIN = "https://files.pythonhosted.org"
+WHEEL_MAX_AGE = 7 * 86400
+
+
+def validate_wheels(wheels, source, lock):
+    pins = lock["packages"]
+    if not isinstance(wheels, list) or len(wheels) != len(pins):
+        raise ValueError
+    for wheel, pin in zip(wheels, pins):
+        if (not isinstance(wheel, dict) or wheel.keys() - {"size"} != pin.keys() | {"filename", "url"}
+                or any(wheel[k] != v for k, v in pin.items())
+                or "size" in wheel and (type(wheel["size"]) is not int or not 0 < wheel["size"] <= MAX_ARTIFACT)):
+            raise ValueError
+        name, url = wheel["filename"], wheel["url"]
+        match = isinstance(name, str) and len(name) <= 255 and WHEEL_NAME.fullmatch(name)
+        if (not match or re.sub(r"[_.]+", "-", match[1]).lower() != pin["name"] or match[2] != pin["version"]
+                or not isinstance(url, str) or len(url) > 2048):
+            raise ValueError
+        if source == "wheelhouse":
+            if url:
+                raise ValueError
+        elif not re.fullmatch(re.escape(WHEEL_ORIGIN) + r"/packages/(?:[a-zA-Z0-9_-]+/)+" + re.escape(name), url):
+            raise ValueError
+
+
+COMPILE_SITE = r"""
+import os, py_compile, sys
+for base, dirs, files in os.walk(sys.argv[1]):
+    for name in files:
+        path = os.path.join(base, name)
+        if name.endswith(".py") and not os.path.islink(path):
+            # Optional examples may use syntax from a different Python. Leave them as source.
+            py_compile.compile(path, quiet=2, invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
+"""
+
+# A module can terminate Python with exit status zero. Require an explicit completion marker.
+# Never copy arbitrary exception text, paths or stderr into the RPC reply.
+IMPORT_PROBE = r"""
+import importlib, re, sys
+module, marker = sys.argv[1:]
+try:
+    importlib.import_module(module)
+    answer = "ok"
+except BaseException as exc:
+    answer = type(exc).__name__
+    if isinstance(exc, (ImportError, OSError)):
+        missing = re.match(r"([\w+.-]+\.so(?:\.\d+)*): cannot open shared object file", str(exc), re.ASCII)
+        if missing:
+            answer = missing[1]
+with open(marker, "x", encoding="ascii") as f:
+    f.write(answer)
+"""
+
+
+def verify_imports(root, folder, identity, check, imports):
+    """Run approved module names after inventory checks, including when reusing an environment."""
+    for index, module in enumerate(imports):
+        deadline = time.monotonic() + 120
+
+        def bounded(wait_ms=0):
+            check(wait_ms)
+            if time.monotonic() >= deadline:
+                raise PythonEnvironmentError(-32072, {"index": index, "reason": "timeout"})
+
+        with tempfile.TemporaryDirectory() as home:
+            marker = Path(home, "imported")
+            command = [str(root / "bin/python"), "-I", "-B", "-c", IMPORT_PROBE, module, str(marker)]
+            try:
+                environment_command(command, home, bounded, -32072, home=home)
+            except PythonEnvironmentError as exc:
+                if exc.code == -32072 and exc.data is None:
+                    raise PythonEnvironmentError(-32072, {"index": index, "reason": "exited"}) from exc
+                raise
+            fd = os.open(home, DIR_FLAGS)
+            try:
+                answer = (workspace_file(fd, "imported", 128) or b"exited").decode("ascii")
+            finally:
+                os.close(fd)
+            if answer != "ok":
+                if not re.fullmatch(r"[A-Za-z]\w{0,63}(?:Error|Exit)|[A-Za-z0-9_][\w+.-]{0,95}\.so(?:\.\d+)*",
+                                    answer, re.ASCII):
+                    answer = "exited"
+                raise PythonEnvironmentError(-32072, {"index": index, "reason": answer})
+    if imports:
+        verify_interpreter(root, folder)
+        verified_environment(folder, identity, check)
+
+
+def expire_wheel_plans(parent, keep, check):
+    """Only retire our own flat, inactive plan directories. Unrecognized content is left alone."""
+    cutoff = time.time() - WHEEL_MAX_AGE
+    with os.scandir(parent) as plans:
+        for plan in plans:
+            check()
+            if plan.name == keep or not SHA256.fullmatch(plan.name):
+                continue
+            with suppress(OSError, ValueError), ExitStack() as stack:
+                folder = directory(stack, parent, plan.name, False)
+                if folder is None or mount_id(folder) != mount_id(parent):
+                    continue
+                fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if os.fstat(folder).st_mtime < cutoff:
+                    remove_wheel_plan(parent, plan.name, folder)
+
+
+def remove_wheel_plan(parent, key, folder):
+    """Best effort, with the plan locked. Check the entire directory before removing any file."""
+    with suppress(OSError, ValueError, KeyError, TypeError, RecursionError):
+        if (mount_id(folder) != mount_id(parent)
+                or not os.path.samestat(os.stat(key, dir_fd=parent, follow_symlinks=False), os.fstat(folder))):
+            return
+        saved = workspace_file(folder, ".plan", MAX_REQUEST)
+        if not saved or hashlib.sha256(saved).hexdigest() != key:
+            return
+        names = {item["filename"] for item in decode(saved.decode())["wheels"]}
+        entries = set(os.listdir(folder)) - {".plan"}
+        for name in entries:
+            if not ((name in names and WHEEL_NAME.fullmatch(name))
+                    or re.fullmatch(r"\.part-[a-f0-9]{32}", name)):
+                return
+            with private_file(folder, name, MAX_ARTIFACT) as stream:
+                if not stream or mount_id(stream.fileno()) != mount_id(folder):
+                    return
+        for name in entries:
+            os.unlink(name, dir_fd=folder)
+        os.unlink(".plan", dir_fd=folder)
+        if os.path.samestat(os.stat(key, dir_fd=parent, follow_symlinks=False), os.fstat(folder)):
+            os.rmdir(key, dir_fd=parent)
+
+
+def wheel_plan_folder(stack, request, wheels, check, create):
+    home, parent = environment_home(stack)
+    saved = canonical({"request": request, "wheels": wheels})
+    key = hashlib.sha256(saved).hexdigest()
+    for name in (".jetanvil", "wheel-cache"):
+        parent = directory(stack, parent, name, create)
+        if parent is None:
+            raise ValueError
+    if create:
+        expire_wheel_plans(parent, key, check)
+    folder = directory(stack, parent, key, create)
+    root = home / ".jetanvil" / "wheel-cache" / key
+    if folder is None or root.resolve() != root or mount_id(folder) != mount_id(parent):
+        raise ValueError
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise PythonEnvironmentError(-32023)
+    if not os.path.samestat(os.stat(key, dir_fd=parent, follow_symlinks=False), os.fstat(folder)):
+        raise ValueError
+    record = workspace_file(folder, ".plan", MAX_REQUEST)
+    if record is None and create and not os.listdir(folder):
+        atomic_write(folder, ".plan", saved)
+    elif record != saved:
+        raise ValueError
+    os.utime(folder)
+    return root, folder, lambda: remove_wheel_plan(parent, key, folder)
+
+
+def installation_space(request):
+    # The download cache and the destination environment need not share a filesystem.
+    with ExitStack() as stack:
+        _, folder = environment_home(stack)
+        for part in (".jetanvil", "environments", request["projectId"], request["environment"]):
+            child = directory(stack, folder, part, False)
+            if child is None:
+                break
+            folder = child
+        return shutil.disk_usage(folder).free
+
+
+def require_space(root, count):
+    if count > shutil.disk_usage(root).free:
+        raise PythonEnvironmentError(-32071)
+
+
+@contextmanager
+def wheel_source(wheel):
+    if not wheel["url"]:
+        python_index("wheelhouse")
+        path = Path(os.environ["HOME"], ".jetanvil", "wheels", wheel["filename"])
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError
+            yield stream, info.st_size
+    else:
+        from http import client
+        connection = client.HTTPSConnection("files.pythonhosted.org", timeout=15)
+        try:
+            connection.request("GET", wheel["url"][len(WHEEL_ORIGIN):])
+            with connection.getresponse() as response:
+                if response.status in (408, 429, 500, 502, 503, 504):
+                    raise ConnectionError
+                if response.status != 200:
+                    raise ValueError
+                yield response, response.length
+        except (client.IncompleteRead, client.RemoteDisconnected) as exc:
+            raise ConnectionError from exc
+        except client.HTTPException as exc:
+            raise ValueError from exc
+        finally:
+            connection.close()
+
+
+def fetch_wheel(root, folder, wheel, check):
+    name = wheel["filename"]
+    with private_file(folder, name, MAX_ARTIFACT) as cached:
+        if cached:
+            # Discard damaged bytes only once a complete, verified replacement exists.
+            try:
+                _, size, expanded = wheel_info(cached, check, wheel)
+                return size, expanded, True
+            except ValueError:
+                pass
+    # Retry interrupted transfers, but never a complete response with the wrong digest.
+    for attempt in range(3):
+        check()
+        try:
+            return download_wheel(root, folder, wheel, check)
+        except OSError as exc:
+            transient = (isinstance(exc, (ConnectionError, TimeoutError)) or
+                         isinstance(exc, socket.gaierror) and exc.errno == socket.EAI_AGAIN or
+                         exc.errno in (errno.ENETDOWN, errno.ENETUNREACH, errno.EHOSTUNREACH))
+            if not wheel["url"] or not transient or attempt == 2:
+                raise
+            check(250 << attempt)
+
+
+def download_wheel(root, folder, wheel, check):
+    name = wheel["filename"]
+    require_space(root, wheel.get("size", 1))
+    with wheel_source(wheel) as (source, length):
+        if length is not None:
+            if length != wheel.get("size", length) or not 0 < length <= MAX_ARTIFACT:
+                raise ValueError
+            require_space(root, length)
+        pending = ".part-" + secrets.token_hex(16)
+        fd = os.open(pending, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+        try:
+            with os.fdopen(fd, "w+b") as stream:
+                while data := source.read(MAX_CHUNK):
+                    check()
+                    if stream.tell() + len(data) > wheel.get("size", MAX_ARTIFACT):
+                        raise ValueError
+                    stream.write(data)
+                stream.flush()
+                # Fixed-size HTTP reads may quietly return EOF before the promised byte count.
+                if wheel["url"] and stream.tell() < (length or wheel.get("size", 0)):
+                    raise ConnectionError
+                _, size, expanded = wheel_info(stream, check, wheel)
+                if length is not None and length != size:
+                    raise ValueError
+                os.fsync(stream.fileno())
+            check()
+            os.replace(pending, name, src_dir_fd=folder, dst_dir_fd=folder)
+            os.fsync(folder)
+            return size, expanded, False
+        finally:
+            with suppress(FileNotFoundError):
+                os.unlink(pending, dir_fd=folder)
+
+
+def prepare_environment(params, spec):
+    """One RPC per wheel, so the controller can report progress and retry after an interrupted session."""
+    if spec["mode"] != "isolated":
+        raise ValueError
+    request = params["request"]
+    action = params.get("action")
+    fields = {"action", "request"}
+    if action == "preview":
+        if params.keys() != fields or spec["source"] != "wheelhouse":
+            raise ValueError
+        return resolve_python_environment(request, spec, preview=True)
+    wheels = params.get("wheels")
+    if "lock" not in spec or not isinstance(wheels, list):
+        raise ValueError
+    fields.add("wheels")
+    if action == "fetch":
+        index = params.get("index")
+        if params.keys() != fields | {"index"} or type(index) is not int or not 0 <= index < len(wheels):
+            raise ValueError
+    elif action == "install":
+        imports = params.get("imports", [])
+        if (params.keys() - {"imports"} != fields or not isinstance(imports, list) or len(imports) > 64
+                or any(not isinstance(name, str) or not re.fullmatch(
+                    r"[A-Za-z_]\w{0,63}(?:\.[A-Za-z_]\w{0,63}){0,7}", name, re.ASCII) for name in imports)):
+            raise ValueError
+        if not wheels:
+            return python_environment(request, spec, True, imports=imports, reuse_only=True)
+    else:
+        raise ValueError
+    validate_wheels(wheels, spec["source"], spec["lock"])
+    check = environment_guard(True)
+    try:
+        with ExitStack() as stack:
+            for sig in (signal.SIGHUP, signal.SIGTERM):
+                stack.callback(signal.signal, sig, signal.signal(sig, disconnect_terminal))
+            root, folder, cleanup = wheel_plan_folder(stack, request, wheels, check, action == "fetch")
+            if action == "fetch":
+                size, expanded, reused = fetch_wheel(root, folder, wheels[index], check)
+                return {"index": index, "bytes": size, "expandedBytes": expanded, "reused": reused,
+                        "freeBytes": installation_space(request)}
+            expanded = 0
+            for wheel in wheels:
+                with private_file(folder, wheel["filename"], MAX_ARTIFACT) as stream:
+                    if not stream:
+                        raise ValueError
+                    expanded += wheel_info(stream, check, wheel)[2]
+            try:
+                result = python_environment(request, spec, True, prepared=(root, wheels, expanded), imports=imports)
+            except PythonEnvironmentError as exc:
+                # A failed import still leaves the verified prefix available for a retry.
+                if exc.code == -32072:
+                    cleanup()
+                raise
+            cleanup()
+            return result
+    except OSError as exc:
+        raise PythonEnvironmentError(-32071 if exc.errno in (errno.ENOSPC, errno.EDQUOT) else -32021)
+    except (ValueError, RuntimeError, subprocess.SubprocessError):
+        raise PythonEnvironmentError(-32021)
+
+
+def resolve_python_environment(project, spec, *, preview=False):
     """Resolve against the target interpreter without creating a persistent generation."""
     check = environment_guard(True)
     try:
@@ -4225,20 +4611,36 @@ def resolve_python_environment(project, spec):
             stack.callback(os.close, fd)
             create_python_venv(root, fd, check)
             wheels = root / "wheels"
+            if preview and "lock" in spec:
+                index = locked_wheelhouse(root, spec["lock"], check)
             run_pip(root, check, spec["source"], "download", "--only-binary=:all:", "--dest", str(wheels),
                     *index, *spec["requirements"])
-            lock = wheel_lock(wheels, spec["requirements"], check)
-            return {"projectId": project["projectId"], "environment": project["environment"], "lock": lock}
+            details = [] if preview else None
+            lock = wheel_lock(wheels, spec["requirements"], check, details)
+            if preview:
+                if lock != spec.get("lock", lock):
+                    raise PythonEnvironmentError(-32021)
+                files = sorted((w for w, _ in details), key=lambda w: w["name"])
+                validate_wheels(files, "wheelhouse", lock)
+                expanded = sum(n for _, n in details)
+            else:
+                return {"projectId": project["projectId"], "environment": project["environment"], "lock": lock}
+        return {"wheels": files, "expandedBytes": expanded, "freeBytes": installation_space(project)}
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         raise PythonEnvironmentError(-32021)
 
 
-def install_packages(root, folder, identity, check):
-    source = identity["source"]
-    index = python_index(source)
+def install_packages(root, folder, identity, check, prepared=None):
+    source = "wheelhouse" if prepared else identity["source"]
     create_python_venv(root, folder, check)
     with ExitStack() as stack:
-        if "lock" in identity:
+        if prepared:
+            cache, wheels, _ = prepared
+            stage = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=root)))
+            index = frozen_links(stage, cache, wheels)
+        else:
+            index = python_index(source)
+        if not prepared and "lock" in identity:
             # Fetch only the approved pins, then resolve the original roots against
             # this verified directory offline. Missing transitive wheels cannot fall
             # back to the index. An extra unrelated pin fails the inventory check.
@@ -4256,7 +4658,13 @@ def install_packages(root, folder, identity, check):
         run_pip(root, check, source, "install", "--ignore-installed", "--only-binary=:all:", "--no-compile",
                 *index, *identity["requirements"])
     verify_interpreter(root, folder)
-    run_pip(root, check, source, "check")
+    run_pip(root, check, "prepared" if prepared else source, "check")
+    if prepared:
+        # Only compile the verified, newly installed private site, before sealing the receipt.
+        # Do not execute site hooks, follow links or touch older generations.
+        site = root / "lib" / PY_LIB / "site-packages"
+        environment_command([str(root / "bin/python"), "-I", "-B", "-S", "-c", COMPILE_SITE, str(site)],
+                            root, check, -32021)
     # System packages are optional at runtime; declared wheels and their
     # dependencies must always resolve inside this project's private prefix.
     if identity["mode"] == "system-site":
@@ -4388,7 +4796,7 @@ def environment_home(stack):
     return home, fd
 
 
-def python_environment(project, spec, install=False):
+def python_environment(project, spec, install=False, *, prepared=None, imports=(), reuse_only=False):
     identity = {"version": 1, "pythonVersion": PY_VERSION, "projectId": project["projectId"],
                 "environment": project["environment"], **spec, "requirements": sorted(set(spec["requirements"]))}
     fingerprint = hashlib.sha256(canonical(identity)).hexdigest()
@@ -4402,8 +4810,10 @@ def python_environment(project, spec, install=False):
                       "pythonVersion": PY_VERSION, "directory": str(root), "fingerprint": fingerprint,
                       "status": "missing", "packages": []}
             for index, part in enumerate(parts):
-                parent = directory(stack, parent, part, install)
+                parent = directory(stack, parent, part, install and not reuse_only)
                 if parent is None:
+                    if reuse_only:
+                        raise PythonEnvironmentError(-32022)
                     return result
                 if index == 2:
                     # Prevent a new sibling environment while uninstall owns the UUID directory.
@@ -4417,25 +4827,36 @@ def python_environment(project, spec, install=False):
             except BlockingIOError:
                 raise PythonEnvironmentError(-32023)
             folder = directory(stack, parent, fingerprint, False)
+            if install and (folder is None or imports):
+                for sig in (signal.SIGHUP, signal.SIGTERM):
+                    stack.callback(signal.signal, sig, signal.signal(sig, disconnect_terminal))
             if folder is not None:
                 try:
                     verify_interpreter(root, folder)
                     receipt = verified_environment(folder, identity, check)
+                    if reuse_only or prepared:
+                        # Older lock-based installs may never have checked the installed WHEEL tags.
+                        run_pip(root, check, "prepared", "check")
+                        verified_environment(folder, identity, check)
+                    verify_imports(root, folder, identity, check, imports)
                     return {**result, "status": "ready", "packages": receipt["packages"], "reused": install}
                 except (OSError, ValueError, RuntimeError):
                     if install:
                         raise PythonEnvironmentError(-32022)
                     return {**result, "status": "changed"}
+            if reuse_only:
+                raise PythonEnvironmentError(-32022)
             if not install:
                 return result
-            for sig in (signal.SIGHUP, signal.SIGTERM):
-                stack.callback(signal.signal, sig, signal.signal(sig, disconnect_terminal))
+            if prepared:
+                # Cache and environment roots can live on different filesystems.
+                require_space(root.parent, prepared[2])
             os.mkdir(fingerprint, 0o700, dir_fd=parent)
             folder = directory(stack, parent, fingerprint, False)
             if folder is None:
                 raise ValueError
             try:
-                install_packages(root, folder, identity, check)
+                install_packages(root, folder, identity, check, prepared)
                 state = environment_stat(folder, check)
                 try:
                     receipt = environment_receipt(folder, identity, check)
@@ -4452,6 +4873,9 @@ def python_environment(project, spec, install=False):
                 if os.path.samestat(os.lstat(path), os.fstat(folder)):
                     shutil.rmtree(path)
                 raise
+            # A missing external library can break imports even when the installation is complete.
+            # Keep the verified generation so a later attempt need not download or unpack it again.
+            verify_imports(root, folder, identity, check, imports)
             return {**result, "status": "ready", "packages": receipt["packages"]}
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         raise PythonEnvironmentError(-32022)
@@ -7868,7 +8292,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            result = {"protocolVersion": 1, "runnerVersion": "0.2.51", "capabilities": METHODS}
+            result = {"protocolVersion": 1, "runnerVersion": "0.2.52", "capabilities": METHODS}
             if BUNDLE is not None:
                 # Bind separate SSH workers to this boot, root filesystem and login.
                 # Older or restricted targets can still use the main connection.
@@ -7959,24 +8383,27 @@ class Session:
                 return packet(rid, code=error.code, message=str(error))
             except (OSError, ValueError, subprocess.SubprocessError):
                 return packet(rid, code=-32050, message=AptError.messages[-32050])
-        if method in (ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE):
+        if method in (ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE, ENV_PREPARE):
             if self.transfer is not None or self.job is not None or self.frame is not None:
                 return packet(rid, code=-32023, message="Another operation is active.")
             try:
-                if not isinstance(params, dict) or not {"projectId", "environment"} <= params.keys():
+                request = params.get("request") if method == ENV_PREPARE and isinstance(params, dict) else params
+                if not isinstance(request, dict) or not {"projectId", "environment"} <= request.keys():
                     raise ValueError
-                project_identity_params(params)
-                spec = {k: v for k, v in params.items() if k not in ("projectId", "environment")}
+                project_identity_params(request)
+                spec = {k: v for k, v in request.items() if k not in ("projectId", "environment")}
                 if method == ENV_RESOLVE and "lock" in spec:
                     raise ValueError
                 environment_spec(spec)
+                if method == ENV_PREPARE:
+                    return packet(rid, result=prepare_environment(params, spec))
                 if method == ENV_RESOLVE:
                     return packet(rid, result=resolve_python_environment(params, spec))
                 return packet(rid, result=python_environment(params, spec, method == ENV_INSTALL))
             except ValueError:
                 return packet(rid, code=-32602, message="Invalid Python environment parameters.")
             except PythonEnvironmentError as error:
-                return packet(rid, code=error.code, message=str(error))
+                return packet(rid, code=error.code, message=str(error), data=error.data)
         if method in (WEB_PROBE, DEVICE_HEADLESS, DEVICE_RUNTIME):
             if self.transfer is not None or self.job is not None or self.frame is not None:
                 return packet(rid, code=-32015, message="Another operation is active.")

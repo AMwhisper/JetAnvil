@@ -58,7 +58,7 @@ def rpc(home, *operations):
     identity = Path("/proc/sys/kernel/random/boot_id").read_bytes()
     identity += f":{os.geteuid()}:{root.st_dev}:{root.st_ino}".encode()
     assert replies[0]["result"].pop("workerTarget") == sha256(identity).hexdigest()
-    assert replies[0]["result"] == {"protocolVersion": 1, "runnerVersion": "0.2.51",
+    assert replies[0]["result"] == {"protocolVersion": 1, "runnerVersion": "0.2.52",
                                     "capabilities": ["device.discover", "device.inspect", STATUS, PREPARE,
                                                      "artifact.status", "artifact.begin", "artifact.chunk",
                                                      "artifact.commit", "artifact.abort",
@@ -72,6 +72,7 @@ def rpc(home, *operations):
                                                      "debug.start", "debug.poll", "debug.stop",
                                                      "project.inspect", "device.sample",
                                                      "environment.inspect", "environment.install", "environment.resolve",
+                                                     "environment.prepare",
                                                      "project.history", "project.verify", "project.rollback",
                                                      "project.stable", "project.delete", "project.compare",
                                                      "service.status", "service.install", "service.control",

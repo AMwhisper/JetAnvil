@@ -192,10 +192,18 @@ export function markerEnvironment({ python, machine }: PythonTarget): Record<str
 
 /** Evaluates a marker such as python_version < "3.11" and platform_machine == "aarch64". An unreadable
  * marker counts as true, so that a dependency is never dropped silently. */
-export function matchesMarker(marker: string, environment: Record<string, string>, extra = ""): boolean {
-  const tokens = [
+export function matchesMarker(
+  marker: string,
+  environment: Record<string, string>,
+  extra = "",
+  strict = false,
+): boolean {
+  const matches = [
     ...marker.matchAll(/\s*(\(|\)|not\s+in\b|[<>=!~]{1,3}|"[^"]*"|'[^']*'|[a-z][a-z0-9_.]*)/gi),
-  ].map((m) => m[1]!);
+  ];
+  if (strict && matches.map((m) => m[0]).join("") !== marker)
+    throw Error("Unsupported Python dependency marker.");
+  const tokens = matches.map((m) => m[1]!);
   let at = 0;
   const values: Record<string, string> = { ...environment, extra: normalizeName(extra) };
   const operand = () => {
@@ -205,7 +213,7 @@ export function matchesMarker(marker: string, environment: Record<string, string
     const name = token
       .replaceAll(".", "_")
       .replace(/^python_implementation$/, "platform_python_implementation");
-    if (!Object.hasOwn(values, name)) throw Error();
+    if (!Object.hasOwn(values, name) || (strict && name !== "extra" && !values[name])) throw Error();
     return { text: values[name]!, name };
   };
   const comparison = (): boolean => {
@@ -221,6 +229,7 @@ export function matchesMarker(marker: string, environment: Record<string, string
     if (op === "in" || op === "not in") return right.text.includes(left.text) === (op === "in");
     const variable = left.name ?? right.name;
     if (variable === "extra") {
+      if (strict && op !== "==" && op !== "!=") throw Error();
       const equal = normalizeName(left.text) === normalizeName(right.text);
       return op === "!=" ? !equal : equal;
     }
@@ -261,8 +270,10 @@ export function matchesMarker(marker: string, environment: Record<string, string
   const either = (): boolean => chain("or", both);
   try {
     const result = either();
-    return at === tokens.length ? result : true;
+    if (at !== tokens.length) throw Error();
+    return result;
   } catch {
+    if (strict) throw Error("Unsupported Python dependency marker.");
     return true;
   }
 }
@@ -276,6 +287,53 @@ export function fileVersion(filename: string): PythonVersion | undefined {
 }
 
 const legacy: Record<string, number> = { manylinux1: 5, manylinux2010: 12, manylinux2014: 17 };
+
+/** The device runs regular CPython on Linux. Rank native interpreter/ABI pairs before generic
+ * ones, and newer compatible manylinux baselines before older ones within each pair. The
+ * platform-independent tags come last. Keep the two axes separate even for large version numbers. */
+export function wheelPreference({ python, machine, glibc }: PythonTarget) {
+  const minor = Number(python.split(".")[1]);
+  const cp = "cp3" + minor;
+  const platforms = new Map<string, number>();
+  const add = (tag: string) => platforms.set(tag + "_" + machine, platforms.size);
+  const minimum = machine === "x86_64" || machine === "i686" ? 5 : 17;
+  if (glibc[0] === 2) {
+    for (let level = glibc[1]; level >= minimum; level--) {
+      add("manylinux_2_" + level);
+      for (const [alias, baseline] of Object.entries(legacy)) if (level === baseline) add(alias);
+    }
+  }
+  add("linux");
+
+  const generic = ["py3" + minor + "-none", "py3-none"];
+  for (let n = minor - 1; n >= 0; n--) generic.push("py3" + n + "-none");
+  const native = [cp + "-" + cp, cp + "-abi3", cp + "-none"];
+  for (let n = minor - 1; n >= 2; n--) native.push("cp3" + n + "-abi3");
+  const pairs = new Map([...native, ...generic].map((pair, i) => [pair, i]));
+  const portable = new Map(
+    [cp + "-none", ...generic].map((pair, i) => [pair, pairs.size * platforms.size + i]),
+  );
+
+  return (filename: string) => {
+    const [tags, abis, targets] = filename
+      .slice(0, -4)
+      .split("-")
+      .slice(-3)
+      .map((part) => part.split("."));
+    let platform = Infinity;
+    for (const t of targets!) platform = Math.min(platform, platforms.get(t) ?? Infinity);
+    let best = Infinity;
+    for (const tag of tags!)
+      for (const abi of abis!) {
+        const pair = tag + "-" + abi;
+        const rank = pairs.get(pair);
+        if (rank !== undefined) best = Math.min(best, rank * platforms.size + platform);
+        if (targets!.includes("any")) best = Math.min(best, portable.get(pair) ?? Infinity);
+      }
+    return best;
+  };
+}
+
 export function fitsTarget(filename: string, { python, machine, glibc }: PythonTarget) {
   const parts = filename.endsWith(".whl") ? filename.slice(0, -4).split("-") : [];
   if (parts.length < 5) return false;
