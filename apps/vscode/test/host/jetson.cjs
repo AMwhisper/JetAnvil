@@ -192,9 +192,10 @@ module.exports = async function jetson({ api, command, checks, waitFor, expected
         return editor?.document.uri.fsPath === other.fsPath && editor;
       }, "jetanvil.yaml of the other project");
     };
+    // Every change of the project ends with a comparison in the background, which counts as one more change.
+    const settled = () => !state().loading && !state().foundation.delivery.checking;
     const { document: shown } = await show();
-    // The comparison after the save ends on its own and counts as one more change.
-    await waitFor(() => !state().loading && !state().foundation.delivery.checking, "comparison after the save");
+    await waitFor(settled, "comparison after the save");
     const known = state().revision;
     await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
     await waitFor(() => shown.isClosed, "closed jetanvil.yaml");
@@ -202,10 +203,10 @@ module.exports = async function jetson({ api, command, checks, waitFor, expected
     assert.equal(state().revision, known, "closing a saved file must not reload the project");
     const edited = await show();
     assert(await edited.edit((change) => change.insert(new vscode.Position(0, 0), "# not saved\n")));
-    await waitFor(() => state().revision > known && !state().loading, "unsaved change");
+    await waitFor(() => state().revision > known && settled(), "unsaved change");
     const typed = state().revision;
     await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
-    await waitFor(() => state().revision > typed && !state().loading, "discarded change");
+    await waitFor(() => state().revision > typed && settled(), "discarded change");
     assert.equal(readFileSync(other.fsPath, "utf8"), content);
     checks.push("Closing jetanvil.yaml reloads the project only when changes were discarded");
 
@@ -234,7 +235,13 @@ module.exports = async function jetson({ api, command, checks, waitFor, expected
     const next = (name) => vscode.commands.executeCommand("workbench.action." + name);
     await waitFor(() => !state().foundation.delivery.checking, "comparison");
     await command("projectPreview");
-    const deployed = command("projectDeploy");
+    const note = (...a) =>
+      process.env.PROBE_NOTES &&
+      require("node:fs").appendFileSync(process.env.PROBE_NOTES, (Date.now() / 1000).toFixed(3) + " CHECK " + a.join(" ") + "\n");
+    const look = () => JSON.stringify({ busy: state().discovery.busy, loading: state().loading, dirty: state().dirty, revision: state().revision, checking: state().foundation.delivery.checking, pending: !!state().foundation.delivery.plan, error: state().foundation.delivery.error, review: api.isReviewOpen() });
+    note("before the deployment", look());
+    const deployed = command("projectDeploy").then((value) => (note("the command ended", JSON.stringify(value), look()), value));
+    for (const ms of [5, 20, 50, 100, 200, 400, 800]) setTimeout(() => note("after", ms, look()), ms);
     await waitFor(() => api.isReviewOpen(), "deployment review");
     await pause(400);
     await accept();

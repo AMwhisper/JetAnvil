@@ -89,9 +89,14 @@ module.exports = async function web({
     return request;
   };
   const select = async (alias) => {
+    const look = () => JSON.stringify({ alias: current()?.alias, busy: state().discovery?.busy, loading: state().loading, revision: state().revision, checking: current()?.delivery?.checking, plan: current()?.delivery?.plan?.current, error: current()?.delivery?.error });
+    note("select", alias, look());
     if (current().alias !== alias) await command("selectMember", alias);
+    note("selected", look());
     assert.equal(current().alias, alias);
-    assert.equal((await preview()).current, true);
+    const previewed = await preview();
+    note("previewed", JSON.stringify(previewed?.current), look());
+    assert.equal(previewed.current, true);
   };
   const identity = async (alias) => {
     const { status, text } = await get(page(alias).local, "/status");

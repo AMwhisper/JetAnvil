@@ -6636,7 +6636,7 @@ def web_probe(params):
                 except OSError:
                     return {"status": "offline", "wildcard": result["wildcard"]}
                 # Do not send a request if the listener changed during connect.
-                if listeners and web_listeners(port) != listeners:
+                if (listeners or pid is not None) and web_listeners(port) != listeners:
                     return {"status": "not-ready", "wildcard": result["wildcard"]}
                 if readiness == "tcp":
                     return result

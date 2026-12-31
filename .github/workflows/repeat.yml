@@ -35,6 +35,6 @@ jobs:
             for suite in web web check; do
               export PROBE_NOTES=/tmp/notes.txt; : > $PROBE_NOTES
               if npm run --silent vscode:suites -- $suite > /tmp/run.log 2>&1; then echo "ROUND $n $suite ok"; else
-                echo "ROUND $n $suite FAILED"; grep -E 'Error|Timed out|!==' /tmp/run.log | head -4; echo "notes:"; tail -60 $PROBE_NOTES; fi
+                echo "ROUND $n $suite FAILED"; sed -n '/^Error:/,/smoke.mjs/p' /tmp/run.log | head -24; echo "notes:"; tail -60 $PROBE_NOTES; fi
             done
           done
