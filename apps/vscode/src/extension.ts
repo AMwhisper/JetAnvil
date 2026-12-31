@@ -217,6 +217,8 @@ class Workspace {
   private yaml?: string;
   private inputs = new Inputs();
   private revision = 0;
+  /** Counts reloads of the project. A program that ends or a finished comparison raises only the revision. */
+  private generation = 0;
   private reviewRequest = 0;
   private timer?: NodeJS.Timeout;
   private current?: ViewState;
@@ -795,6 +797,7 @@ class Workspace {
         }),
       ),
     );
+    const generation = this.generation;
     const choice = await window.showQuickPick(choices, {
       title: "JetAnvil · Select Active Target",
       matchOnDescription: true,
@@ -803,8 +806,10 @@ class Workspace {
         .filter(Boolean)
         .join(" · "),
     });
-    if (choice && this.revision === state.revision && !this.probe && !this.stopped)
-      return this.chooseMember(choice.label, choice.environment);
+    if (!choice || this.stopped) return;
+    // What ends in the background while the list is open leaves the choice valid.
+    if (generation !== this.generation || this.probe) return this.dropped();
+    return this.chooseMember(choice.label, choice.environment);
   }
 
   snapshot() {
@@ -883,16 +888,17 @@ class Workspace {
 
   private async openGroup(selection: Selection, review = false) {
     if (this.probe || this.controller.activeId || !workspace.isTrusted || this.confirming) return;
-    const stamp = this.revision;
+    const generation = this.generation;
     const before = this.current?.foundation;
     const catalog = await loadCatalog(selection, this.approvedRoots);
-    if (stamp !== this.revision || this.stopped) return;
+    if (generation !== this.generation || this.stopped) return;
     let alias = selection.alias;
     if (before && selection.path === this.selection?.path && alias) {
       if (catalog.plan.profile !== before.profile) {
         if (review || !retainedProfileAlias(before, catalog)) {
           alias = await reviewProfile(before, catalog, this.remote.label);
-          if (!alias || stamp !== this.revision || this.probe || this.stopped || !workspace.isTrusted) return;
+          if (!alias || generation !== this.generation || this.probe || this.stopped || !workspace.isTrusted)
+            return;
         }
       } else {
         const old = before.members.find((m) => m.alias === alias);
@@ -920,12 +926,12 @@ class Workspace {
   private async switchProfile(name?: string, review = name === undefined) {
     const previous = this.selection;
     const view = this.current?.foundation;
-    const stamp = this.revision;
+    const generation = this.generation;
     if (!previous || !view?.profiles.length || this.confirming || this.current?.loading) return;
     const profile = name ?? (await pickProfile(view));
     if (
       !profile ||
-      stamp !== this.revision ||
+      generation !== this.generation ||
       previous !== this.selection ||
       profile === previous.profile ||
       !view.profiles.includes(profile)
@@ -937,7 +943,7 @@ class Workspace {
   private async chooseMember(name?: string, environment?: string) {
     const previous = this.selection;
     const f = this.current?.foundation;
-    const stamp = this.revision;
+    const generation = this.generation;
     if (!previous || !f || this.current?.loading || this.confirming) return;
     const alias =
       name ??
@@ -945,7 +951,7 @@ class Workspace {
         f.members.map((m) => m.alias),
         { title: "JetAnvil · Switch Project" },
       ));
-    if (!alias || previous !== this.selection || stamp !== this.revision) return;
+    if (!alias || previous !== this.selection || generation !== this.generation) return;
     const next = selectTarget(previous, f, alias, environment);
     if (next) return this.openGroup(next);
   }
@@ -1048,6 +1054,7 @@ class Workspace {
     this.engines.clear();
     this.cancelProbe();
     this.client.cancel();
+    this.generation++;
     return ++this.revision;
   }
 
@@ -3778,8 +3785,8 @@ class Workspace {
     void window
       .showInformationMessage("JetAnvil · " + this.targetName + " · " + reason, title)
       .then((choice) => {
-        if (choice && state.revision === this.revision && delivery === this.delivery)
-          void commands.executeCommand(command, String(state.revision));
+        // The command checks the project again, so a comparison that ended meanwhile changes nothing here.
+        if (choice && delivery === this.delivery) void commands.executeCommand(command);
       });
   }
 

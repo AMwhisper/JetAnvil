@@ -864,6 +864,20 @@ module.exports = async function processes({
     await waitFor(() => explained() === earlier + 1, "an explanation for the dropped confirmation");
     checks.push("A save during the review withdrew the start and the output says why");
 
+    // A list of projects stays open while the user reads. What ends meanwhile must not undo the choice.
+    await select("first");
+    await verify();
+    const brief = await launch("processStart", "run");
+    await select("second");
+    const choosing = command("selectTarget");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    process.kill(brief.pid);
+    await waitFor(() => row("first").app?.status !== "running", "a program ends while the list is open");
+    await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+    await choosing;
+    assert.equal(current().alias, "first", "The chosen project was dropped");
+    checks.push("A program ended while the project list was open and the chosen project still became active");
+
     // A listed program may end while the disconnect review is open. Closing the rest needs no second look.
     await select("first");
     await verify();
