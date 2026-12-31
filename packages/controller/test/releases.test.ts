@@ -614,3 +614,40 @@ it("deploys, lists, verifies and rolls back a retained release using the bundled
     connection.verifyRelease({ ...request, expectedCurrent: first.previous! }),
   ).resolves.toMatchObject({ current: first.previous });
 });
+
+it("checks the release verification channel against the original login", async () => {
+  const { connection, dir } = setup(
+    peer +
+      String.raw`
+main=not os.path.exists("main")
+open("main","w").close()
+hello["workerTarget"]=("a" if main else "b")*64
+send(hello)
+if not main and sys.stdin.buffer.readline():
+    open("unexpected","w").close()
+sys.stdin.read()
+`,
+  );
+  await connection.connect();
+  const endpoint = connection.setupTargetId;
+  expect(endpoint).toMatch(/^[a-f0-9]{64}$/);
+  expect(endpoint).not.toBe("a".repeat(64));
+  await expect(connection.verifyRelease(selection)).rejects.toThrow("different SSH target");
+  expect(existsSync(join(dir, "unexpected"))).toBe(false);
+  expect(connection.connected).toBe(true);
+});
+
+it("retains the SSH destination across boots without reusing an old live connection", async () => {
+  const login = async (boot: string) => {
+    const { connection } = setup(
+      peer + '\nhello["workerTarget"]="' + boot.repeat(64) + '"\nsend(hello)\nsys.stdin.read()\n',
+    );
+    await connection.connect();
+    const id = connection.setupTargetId;
+    await connection.close();
+    return id;
+  };
+  const first = await login("a");
+  expect(first).toMatch(/^[a-f0-9]{64}$/);
+  expect(await login("b")).toBe(first);
+});

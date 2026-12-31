@@ -76,6 +76,11 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
       const { item, index } = raw as Record<string, unknown>;
       const action = checkActions.find((key) => key === (raw as Record<string, unknown>).action);
       if (!action) return;
+      if (action === "setup" || action === "recoverSetup") {
+        // The host supplies the target, plan and approval. Neither action accepts arguments.
+        if (Object.keys(raw).some((key) => !["type", "action", "revision"].includes(key))) return;
+        return { type, action };
+      }
       // The host looks both up in the result it keeps. They never carry a path or a command.
       if (item !== undefined && (typeof item !== "string" || !item || item.length > 1200)) return;
       if (

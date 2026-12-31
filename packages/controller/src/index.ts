@@ -46,8 +46,10 @@ export {
   type ProjectSource,
   type ProjectFile,
   type ProjectProgress,
+  type ProjectCommitHooks,
   type ProjectPlan,
 } from "./project.ts";
+export { deploymentBinding } from "./releases.ts";
 export type {
   DeploymentBinding,
   ProjectHistory,

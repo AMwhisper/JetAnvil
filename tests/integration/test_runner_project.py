@@ -37,6 +37,8 @@ def upload(call, request, contents, needed):
     assert not preview["current"] and preview["needed"] == needed
     begin = call(BEGIN, request)
     token = begin.pop("token")
+    release = begin.pop("releaseId")
+    assert re.fullmatch("[0-9a-f]{64}", release) and release != preview["previous"]
     assert re.fullmatch("[0-9a-f]{32}", token) and begin == preview
     for index in needed:
         data = contents[request["files"][index]["path"]]

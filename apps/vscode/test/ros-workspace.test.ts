@@ -8,7 +8,7 @@ import { inspectWorkspace } from "@jetanvil/discovery/workspace";
 import { processRequest } from "../src/process-request.ts";
 import { ProjectDelivery } from "../src/project-delivery.ts";
 import type { ExplorerRow } from "../src/protocol.ts";
-import { inspectProjectRos } from "../src/ros-workspace.ts";
+import { inspectProjectRos, setupRosProblem } from "../src/ros-workspace.ts";
 
 const sample = fileURLToPath(new URL("../../../examples/ros2/jetanvil.workspace.yaml", import.meta.url));
 const digest = "a".repeat(64);
@@ -143,4 +143,15 @@ it("rejects a changed package graph before executing any build code", async () =
   await expect(delivery.runBuild(new AbortController().signal, log)).rejects.toThrow(/package graph changed/);
   expect(log).not.toHaveBeenCalled();
   expect(delivery.build?.view.status).toBe("failed");
+});
+
+it("allows a system ROS 2 distribution and domain without approving builds or another member", () => {
+  const ready = { there: ["jazzy"], lacks: {} };
+  const system = { enabled: true, distribution: "jazzy", domainId: 0 };
+  expect(setupRosProblem(system, ready)).toBeUndefined();
+  expect(setupRosProblem({ ...system, domainId: 42 }, ready)).toBeUndefined();
+  for (const patch of [{ overlay: "install" }, { provider: "sensors" }, { blocked: "Not ready" }])
+    expect(setupRosProblem({ ...system, ...patch }, ready)).toMatch(/separate steps/);
+  expect(setupRosProblem(system, { ...ready, there: ["humble"] })).toMatch(/Install/);
+  expect(setupRosProblem(system, { ...ready, lacks: { jazzy: [{ name: "rclpy" }] } })).toMatch(/Install/);
 });

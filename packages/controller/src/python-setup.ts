@@ -184,6 +184,8 @@ export function importFailure(imports: readonly string[], data: unknown): string
   const name = imports[index];
   if (!name) return;
   const prefix = "Python import check for " + name + " ";
+  if (reason.length <= 104 && /^missing:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/.test(reason))
+    return prefix + "needs the Python module " + reason.slice(8) + ".";
   if (reason === "timeout") return prefix + "timed out after 120 seconds.";
   if (reason === "exited") return prefix + "ended before the module finished loading.";
   if (/^[A-Za-z]\w{0,63}(?:Error|Exit)$/.test(reason)) return prefix + "failed with " + reason + ".";

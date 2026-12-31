@@ -62,6 +62,19 @@ export async function inspectProjectRos(
   return new ProjectRos(project.id!, settings, view, catalog, overrides);
 }
 
+/** A system distribution only changes the launch environment. Overlays and providers
+ * need a separate build or another member's verified release. */
+export function setupRosProblem(
+  ros: RosView | undefined,
+  check?: { there: string[]; lacks: Record<string, unknown[]> },
+) {
+  if (!ros?.enabled) return;
+  if (ros.provider || ros.overlay || ros.blocked)
+    return "Prepare the ROS 2 provider or overlay and run this project in separate steps.";
+  if (check && (!check.there.includes(ros.distribution) || check.lacks[ros.distribution]?.length))
+    return "Install the required ROS 2 " + ros.distribution + " modules first.";
+}
+
 export class ProjectRos {
   private readonly provider?: Provider;
   private readonly configError?: string;

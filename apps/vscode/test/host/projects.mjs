@@ -124,7 +124,7 @@ export async function prepareProjects(
       configureRun(config, dir, key);
       counts[key]++;
     }
-    if (jetson) configureJetson(config, dir);
+    if (jetson) configureJetson(config, dir, key);
     writeFileSync(join(dir, "jetanvil.yaml"), jetson ? stringify(config) : JSON.stringify(config));
     if (processes && !serviceIds && !index) {
       // Only this disposable copy has a repository. Never stage the imported project files.
@@ -251,22 +251,53 @@ function configureRun(config, dir, key) {
 }
 
 // A program from this computer: one package is missing in its list, and the camera SDK is on no index.
-function configureJetson(config, dir) {
+function configureJetson(config, dir, key) {
   for (const name of readdirSync(dir)) rmSync(join(dir, name), { recursive: true });
   const write = (path, text) => {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);
   };
-  write("setup.py", "from setuptools import setup\n\nsetup(\n    install_requires=['numpy', 'gxipy'],\n)\n");
-  write("main.py", "import gxipy\nimport numpy\nimport torch\n\nprint('ready')\n");
-  // The environment that runs it. Only its records are read, so nothing in it can work.
+  delete config.dependencies;
+  delete config.interfaces;
+  config.adapters = { python: {} };
+  let packages;
+  if (key === "second") {
+    // Only the second member runs. Its Python probe and wheels are local fixtures.
+    mkdirSync(join(dir, "ja-probe"));
+    copyFileSync(new URL("./probe.py", import.meta.url), join(dir, "ja-probe/check.py"));
+    config.runtime = {
+      type: "python",
+      entry: "ja-probe/check.py",
+      cwd: "ja-probe",
+      args: [key],
+      presets: { replay: [key, "--video", "night run.mp4"] },
+      env: { JA_MEMBER: key },
+      terminal: true,
+    };
+    config.dependencies = {
+      run: ["ja-fixture", "ja-leaf"].map((name) => ({ kind: "python", name, version: "==1.0" })),
+    };
+    packages = [
+      ["ja_fixture", "1.0", "ja_fixture"],
+      ["ja_leaf", "1.0", "ja_leaf"],
+    ];
+  } else {
+    write(
+      "setup.py",
+      "from setuptools import setup\n\nsetup(\n    install_requires=['numpy', 'gxipy'],\n)\n",
+    );
+    write("main.py", "import gxipy\nimport numpy\nimport torch\n\nprint('ready')\n");
+    config.runtime = { type: "python", entry: "main.py" };
+    packages = [
+      ["numpy", "1.26.4", "numpy"],
+      ["torch", "2.7.1+cu128", "torch"],
+      ["gxipy", "2.0.2412.9191", "gxipy"],
+    ];
+  }
+  // Only the records of this desktop environment are read.
   write(".venv/bin/python", "");
   write(".venv/pyvenv.cfg", "version = 3.10.12\n");
-  for (const [name, version, module] of [
-    ["numpy", "1.26.4", "numpy"],
-    ["torch", "2.7.1+cu128", "torch"],
-    ["gxipy", "2.0.2412.9191", "gxipy"],
-  ]) {
+  for (const [name, version, module] of packages) {
     const site = ".venv/lib/python3.10/site-packages/";
     write(site + module + "/__init__.py", "raise SystemExit('This must never run')\n");
     write(
@@ -275,10 +306,6 @@ function configureJetson(config, dir) {
     );
     write(site + name + "-" + version + ".dist-info/RECORD", module + "/__init__.py,,\n");
   }
-  delete config.dependencies;
-  delete config.interfaces;
-  config.adapters = { python: {} };
-  config.runtime = { type: "python", entry: "main.py" };
 }
 
 // Review-only SDK declarations for the copied sources. Never run project code.

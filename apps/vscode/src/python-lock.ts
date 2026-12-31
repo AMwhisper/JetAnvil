@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { link, lstat, open, rename, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   parseLock,
   checkPythonLock,
@@ -10,16 +11,36 @@ import {
   type EnvironmentRequest,
   type LockV1,
 } from "@jetanvil/core";
-import type { PythonEnvironmentSpec, SSHConnection } from "@jetanvil/controller";
+import type { DeploymentBinding, PythonEnvironmentSpec, SSHConnection } from "@jetanvil/controller";
 import { readManifest } from "@jetanvil/discovery/import";
 import type { PythonVersionView, VersionsView } from "./protocol.ts";
 
 type Channel = Pick<SSHConnection, "resolveEnvironment" | "inspectEnvironment" | "installEnvironment">;
 type History = Pick<import("vscode").Memento, "get" | "update">;
+export type SetupLock = {
+  /** Hash the entire file, including other environments and exact formatting. */
+  original: string | null;
+  candidateHash: string;
+  binding: Extract<DeploymentBinding, { kind: "locked" }>;
+};
+const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+const originalHash = (text?: string) => (text === undefined ? null : hash(text));
 const limit = 8 * 1024 * 1024;
-async function readLock(path: string) {
+function lockText(doc: LockV1) {
+  const text = JSON.stringify(doc, null, 2) + "\n";
+  if (Buffer.byteLength(text) > limit) throw Error("Lock exceeds 8 MiB.");
+  return text;
+}
+async function readLock(path: string, exact = false) {
   try {
-    return await readManifest(path, limit);
+    const text = await readManifest(path, limit);
+    if (exact) {
+      // readManifest removes a UTF-8 BOM. Do not approve a hash of only part of the file.
+      const info = await lstat(path);
+      if (!info.isFile() || info.nlink !== 1 || info.size !== Buffer.byteLength(text))
+        throw Error("Expected a private, unchanged UTF-8 jetanvil.lock.");
+    }
+    return text;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
@@ -39,7 +60,7 @@ async function replace(path: string, before: string | undefined, after: string, 
     }
     await handle.writeFile(after);
     await handle.sync();
-    if ((await readLock(path)) !== before) throw Error("jetanvil.lock changed. Refresh the project.");
+    if ((await readLock(path, true)) !== before) throw Error("jetanvil.lock changed. Refresh the project.");
     guard();
     if (before === undefined) await link(staging, path);
     else {
@@ -175,6 +196,115 @@ export class PythonVersions {
   async unchanged() {
     return this.loaded && this.view.state !== "invalid" && (await readLock(this.path)) === this.original;
   }
+
+  /** Prepare a portable partition without publishing it to disk or altering the step-by-step preview. */
+  setupLock(input: PythonLockInput & { projectId: string; environment: string }): SetupLock {
+    const { projectId, environment, mode, source, requirements, lock } = input;
+    if (
+      !this.loaded ||
+      this.view.state === "invalid" ||
+      projectId !== this.request.projectId ||
+      environment !== this.request.environment ||
+      mode !== "isolated" ||
+      !["wheelhouse", "pypi"].includes(source)
+    )
+      throw Error("Review the Python lock and selected project before setup.");
+    // Installing a copy of pinned PyPI wheels from the device does not change the resolution source.
+    const lockSource =
+      this.current && isDeepStrictEqual(this.current.lock, lock) ? this.current.source : source;
+    const doc = withPythonLock(this.document, projectId, environment, {
+      mode,
+      source: lockSource,
+      requirements,
+      lock,
+    });
+    const target = checkPythonLock(doc, this.request);
+    const same = target.digest === this.current?.digest;
+    if (this.view.frozen && !same) throw Error("Frozen mode requires the original Python lock.");
+    return {
+      original: originalHash(this.original),
+      candidateHash: hash(same ? this.original! : lockText(doc)),
+      binding: {
+        kind: "locked",
+        lockDigest: target.digest,
+        pythonEnvironment: { mode, source, requirements: target.requirements, lock: target.lock },
+        ...(source !== lockSource && { lockSource }),
+      },
+    };
+  }
+
+  private async inspectSetup(setup: SetupLock, guard: () => void) {
+    guard();
+    const { projectId, environment } = this.request;
+    const before = await readLock(this.path, true);
+    guard();
+    const actual = originalHash(before);
+    const current = actual === setup.candidateHash;
+    if (!this.loaded || (!current && (this.view.frozen || actual !== setup.original)))
+      throw Error("jetanvil.lock changed. Review the pending setup.");
+    const original = before === undefined ? undefined : parseLock(before);
+    const { pythonEnvironment, lockSource, lockDigest } = setup.binding;
+    const source = lockSource ?? pythonEnvironment.source;
+    const doc = current
+      ? original!
+      : withPythonLock(original, projectId, environment, { ...pythonEnvironment, source });
+    const target = checkPythonLock(doc, this.request);
+    const { digest, ...partition } = target;
+    const after = current ? before! : lockText(doc);
+    if (
+      digest !== lockDigest ||
+      !isDeepStrictEqual(partition, { ...pythonEnvironment, source }) ||
+      hash(after) !== setup.candidateHash
+    )
+      throw Error("The pending Python lock does not match this setup.");
+    return { current, before, original, doc, target, after };
+  }
+
+  /** Validate on disk again, including editor state provided by the extension host. */
+  async checkSetup(setup: SetupLock, guard: () => void): Promise<"current" | "pending"> {
+    return (await this.inspectSetup(setup, guard)).current ? "current" : "pending";
+  }
+
+  /** Only call after proving that the expected release and binding are current on the target. */
+  async saveSetup(setup: SetupLock, guard: () => void) {
+    const { current, before, original, doc, target, after } = await this.inspectSetup(setup, guard);
+    this.writing = true;
+    try {
+      if (!current) {
+        await this.remember(original?.python?.[this.request.environment]);
+        guard();
+        await replace(this.path, before, after, guard);
+      }
+      // A crash after the caller clears its journal must not lose a just-created directory entry.
+      if (setup.original !== setup.candidateHash) {
+        const dir = await open(dirname(this.path), "r");
+        try {
+          await dir.sync();
+        } finally {
+          await dir.close();
+        }
+      }
+      this.accept(doc, after, target);
+    } finally {
+      this.writing = false;
+    }
+  }
+
+  private async remember(previous?: PythonLockEntry) {
+    if (previous) {
+      const prior = [previous, ...this.history.filter((p) => p.digest !== previous.digest)].slice(0, 5);
+      await this.storage!.update(this.key, prior);
+    }
+  }
+  private accept(doc: LockV1, text: string, target: PythonLockEntry) {
+    this.original = text;
+    this.document = doc;
+    this.view.state = "locked";
+    this.view.current = display(target);
+    this.view.blocked = undefined;
+    this.discard();
+    this.restoreHistory();
+  }
   discard() {
     this.view.error = undefined;
     this.view.message = undefined;
@@ -232,8 +362,7 @@ export class PythonVersions {
     const target = checkPythonLock(candidate, this.request);
     const { mode, source, requirements, lock } = target;
     const request = { projectId, environment, mode, source, requirements, lock };
-    const text = JSON.stringify(candidate, null, 2) + "\n";
-    if (Buffer.byteLength(text) > limit) throw Error("Lock exceeds 8 MiB.");
+    const text = lockText(candidate);
     const rollback = proposal.kind === "rollback";
     await validate();
     guard();
@@ -243,13 +372,7 @@ export class PythonVersions {
     signal.throwIfAborted();
     if (result.status !== "ready")
       throw Error("Previous environment is missing or changed. The current lock is unchanged.");
-    if (this.current) {
-      const prior = [this.current, ...this.history.filter((p) => p.digest !== this.current!.digest)].slice(
-        0,
-        5,
-      );
-      await this.storage!.update(this.key, prior);
-    }
+    await this.remember(this.current);
     await validate();
     const verify = () => {
       signal.throwIfAborted();
@@ -260,13 +383,7 @@ export class PythonVersions {
     this.writing = true;
     try {
       await replace(this.path, this.original, text, verify);
-      this.original = text;
-      this.document = candidate;
-      this.view.state = "locked";
-      this.view.current = display(target);
-      this.view.blocked = undefined;
-      this.discard();
-      this.restoreHistory();
+      this.accept(candidate, text, target);
       this.view.message = rollback
         ? "Previous lock restored for new sessions."
         : "Verified environment saved to jetanvil.lock.";

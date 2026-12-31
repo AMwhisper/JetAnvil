@@ -211,6 +211,7 @@ wheel(root,requires="helper-pkg>=1")
 from zipfile import ZipFile
 with ZipFile(wheel(root,"helper_pkg"),"a") as z:
     z.writestr("helper_pkg/native.py", "raise ImportError('libGL.so.1: cannot open shared object file: private path')")
+    z.writestr("helper_pkg/indirect.py", "import jetanvil_uninstalled_lib")
     z.writestr("helper_pkg/early.py", "import os; os._exit(0)")
 `,
     tests,
@@ -247,6 +248,7 @@ with ZipFile(wheel(root,"helper_pkg"),"a") as z:
   });
   for (const [name, message] of [
     ["native", "needs the shared library libGL.so.1."],
+    ["indirect", "needs the Python module jetanvil_uninstalled_lib."],
     ["early", "ended before the module finished loading."],
   ] as const) {
     const plan = await connection.previewPythonSetup(second.request, ["demo_pkg", "helper_pkg." + name]);

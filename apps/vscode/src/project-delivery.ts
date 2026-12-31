@@ -1,9 +1,11 @@
+import { isDeepStrictEqual } from "node:util";
 import { statSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { InputBoxOptions, Memento } from "vscode";
 import {
   ProjectTransport,
+  type ProjectCommitHooks,
   type ProjectPlan,
   type DeploymentBinding,
   type ProjectProgress,
@@ -122,6 +124,7 @@ export class ProjectDelivery {
   private verified?: ProjectPlan;
   private draft: Pick<ReleaseMetadata, "name" | "notes"> = {};
   processError?: string;
+  setupRecovery?: string;
   /** When the plan was read. An older one can miss files that changed outside VS Code. */
   comparedAt = 0;
   private readFrom = 0;
@@ -380,6 +383,60 @@ export class ProjectDelivery {
     for (const { source } of await projectInputs(this.root, this.settings))
       if ((total += (await stat(join(this.root, source))).size) > limit) return true;
     return false;
+  }
+
+  get setupTarget() {
+    return { projectId: this.project.id!, environment: this.environment, directory: this.view.directory };
+  }
+
+  /** Keep the candidate binding separate from the current lock and ordinary Deploy approvals. */
+  async setupFiles(
+    client: SSHConnection,
+    binding: Extract<DeploymentBinding, { kind: "locked" }>,
+    signal: AbortSignal,
+    progress: (event: ProjectProgress) => void,
+    architecture?: string,
+  ) {
+    if (this.view.blocked || this.build?.plan?.location === "target")
+      throw Error(this.view.blocked ?? "Build on the device separately before deploying.");
+    const { root, sources, target } = await this.inputs(signal, client, architecture);
+    const link = this.view.linkName;
+    const transport = new ProjectTransport(client, root);
+    const details = async () => ({ ...this.draft, ...(await gitProvenance(this.root, signal)) });
+    const metadata = await details();
+    const preview = () => transport.preview(target, sources, signal, progress, binding, link, metadata);
+    const plan = await preview();
+    if (plan.removed.length)
+      throw Error("This deployment removes files. Review the changes and deploy separately.");
+    const changed = () => Error("The deployment changed. Preview setup again.");
+    const local = async () => {
+      const now = await this.inputs(signal, client, architecture);
+      if (
+        link !== this.view.linkName ||
+        root !== now.root ||
+        !isDeepStrictEqual(now.target, target) ||
+        !isDeepStrictEqual(sources, now.sources) ||
+        !isDeepStrictEqual(metadata, await details())
+      )
+        throw changed();
+    };
+    return {
+      plan,
+      async check() {
+        await local();
+        if (!isDeepStrictEqual(plan, await preview())) throw changed();
+      },
+      async sync(hooks: ProjectCommitHooks) {
+        await local();
+        return transport.sync(target, sources, plan, signal, progress, binding, link, metadata, {
+          ...hooks,
+          async beforeCommit() {
+            await local();
+            await hooks.beforeCommit();
+          },
+        });
+      },
+    };
   }
 
   async transfer(

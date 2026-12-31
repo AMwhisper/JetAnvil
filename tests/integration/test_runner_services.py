@@ -405,3 +405,32 @@ def test_inactive_service_retains_its_release_until_explicitly_removed(manager):
         call("project.delete", selection, -32066)
         manager.control("remove", status["revision"])
         assert call("project.delete", selection)["deleted"]
+
+
+def test_foreground_setup_checks_units_without_a_user_bus(manager):
+    """Loss of the systemd bus must not turn an installed service into an absent one."""
+    guarded = {**TARGET, "foregroundOnly": True}
+    manager.fail = "show"
+    assert manager.request(foregroundOnly=True)["state"] == "unavailable"
+    assert not list(manager.home.iterdir())
+    manager.fail = ""
+    installed = manager.install()
+    manager.control("start", installed["revision"])
+    manager.fail = "show"
+    assert manager.request()["state"] == "unavailable"
+    with rejected(-32073):
+        manager.request(foregroundOnly=True)
+    with session(manager.home) as call:
+        call("project.begin", {**guarded, "files": []}, -32602)
+        files = [{"path": "other.py", "size": 0, "sha256": "a" * 64, "executable": False}]
+        call("project.begin", {**guarded, "files": files}, -32073)
+        call("project.status", {**guarded, "files": files}, -32602)
+        call("project.begin", {**TARGET, "foregroundOnly": 1, "files": files}, -32602)
+        call(STATUS, {**TARGET, "foregroundOnly": False}, -32602)
+        assert call("project.status", {**TARGET, "files": files})["previous"] == installed["releaseId"]
+    manager.unit.unlink()
+    manager.link.parent.mkdir(mode=0o700, exist_ok=True)
+    manager.link.symlink_to(manager.unit)
+    with rejected(-32073):
+        manager.request(foregroundOnly=True)
+    assert manager.request(foregroundOnly=True, environment="other", directory="apps/other")["state"] == "unavailable"

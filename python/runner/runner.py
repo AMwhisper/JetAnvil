@@ -993,6 +993,8 @@ def project_params(method, params):
     if not isinstance(params, dict):
         raise ValueError
     if method in (PROJECT_STATUS, PROJECT_BEGIN):
+        if method == PROJECT_BEGIN and params.get("foregroundOnly") is True:
+            params = {key: value for key, value in params.items() if key != "foregroundOnly"}
         if params.keys() - {"binding", "linkName", "metadata"} != PROJECT_TARGET | {"files"}:
             raise ValueError
         if "metadata" in params:
@@ -2041,7 +2043,8 @@ class ProjectTransfer:
     def __init__(self, params):
         # Local link preferences do not change the release identity or the
         # on-disk manifest used by old clients and service launchers.
-        self.params = {key: value for key, value in params.items() if key != "linkName"}
+        self.params = {key: value for key, value in params.items() if key not in ("linkName", "foregroundOnly")}
+        self.foreground_only = params.get("foregroundOnly", False)
         self.link = ProjectLink(params, params["linkName"]) if "linkName" in params else None
         self.files = params["files"]
         self.token = secrets.token_hex(16)
@@ -2058,6 +2061,11 @@ class ProjectTransfer:
     def plan(self, begin):
         try:
             self.root, self.releases = project_root(self.stack, self.params, begin)
+            if self.foreground_only:
+                # Service installation needs this project's shared lock. Check again under the
+                # exclusive lock to cover a new service between approval and project.begin.
+                service_request(SERVICE_STATUS, {**{k: self.params[k] for k in PROJECT_TARGET},
+                                                 "foregroundOnly": True})
             self.previous = current_project(self.root)
             saved, self.source = project_release(self.stack, self.releases, self.previous, self.params)
             previous = {item["path"]: item for item in saved.get("files", [])}
@@ -2100,6 +2108,7 @@ class ProjectTransfer:
             result["token"] = self.token
             if current:
                 self.release_id = self.previous
+                result["releaseId"] = self.release_id
                 self.target = self.source
                 return result
             if "metadata" in self.params:
@@ -2110,6 +2119,8 @@ class ProjectTransfer:
             self.manifest = canonical({"version": 1, **self.params, "nonce": secrets.token_hex(16),
                                        "createdAt": time.time_ns() // 1_000_000})
             self.release_id = hashlib.sha256(self.manifest).hexdigest()
+            # Recovery must distinguish two deployments that use the same Python lock.
+            result["releaseId"] = self.release_id
             os.mkdir(self.release_id, 0o700, dir_fd=self.releases)
             self.release = directory(self.stack, self.releases, self.release_id, False)
             self.stack.callback(self.discard)
@@ -4317,7 +4328,10 @@ try:
     answer = "ok"
 except BaseException as exc:
     answer = type(exc).__name__
-    if isinstance(exc, (ImportError, OSError)):
+    if isinstance(exc, ModuleNotFoundError) and exc.name and exc.name != module and re.fullmatch(
+            r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", exc.name, re.ASCII) and len(exc.name) <= 96:
+        answer = "missing:" + exc.name
+    elif isinstance(exc, (ImportError, OSError)):
         missing = re.match(r"([\w+.-]+\.so(?:\.\d+)*): cannot open shared object file", str(exc), re.ASCII)
         if missing:
             answer = missing[1]
@@ -4351,8 +4365,8 @@ def verify_imports(root, folder, identity, check, imports):
             finally:
                 os.close(fd)
             if answer != "ok":
-                if not re.fullmatch(r"[A-Za-z]\w{0,63}(?:Error|Exit)|[A-Za-z0-9_][\w+.-]{0,95}\.so(?:\.\d+)*",
-                                    answer, re.ASCII):
+                if not re.fullmatch(r"[A-Za-z]\w{0,63}(?:Error|Exit)|[A-Za-z0-9_][\w+.-]{0,95}\.so(?:\.\d+)*"
+                                    r"|missing:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", answer, re.ASCII):
                     answer = "exited"
                 raise PythonEnvironmentError(-32072, {"index": index, "reason": answer})
     if imports:
@@ -4446,6 +4460,21 @@ def installation_space(request):
 def require_space(root, count):
     if count > shutil.disk_usage(root).free:
         raise PythonEnvironmentError(-32071)
+
+
+def require_wheel_cache_space(folder, wheels, check):
+    """Estimate missing downloads on the locked cache volume, independently of installation space."""
+    needed = 0
+    for wheel in wheels:
+        check()
+        size = wheel.get("size")
+        if size is not None:
+            with private_file(folder, wheel["filename"], MAX_ARTIFACT) as cached:
+                # Size only informs this estimate. Each fetch still checks the digest and
+                # rechecks space before replacing a corrupt file or accepting a new size.
+                if cached is None or os.fstat(cached.fileno()).st_size != size:
+                    needed += size
+    require_space(folder, needed)
 
 
 @contextmanager
@@ -4573,6 +4602,9 @@ def prepare_environment(params, spec):
                 stack.callback(signal.signal, sig, signal.signal(sig, disconnect_terminal))
             root, folder, cleanup = wheel_plan_folder(stack, request, wheels, check, action == "fetch")
             if action == "fetch":
+                # The Controller starts at zero even on resume. Scan the plan once per attempt.
+                if index == 0:
+                    require_wheel_cache_space(folder, wheels, check)
                 size, expanded, reused = fetch_wheel(root, folder, wheels[index], check)
                 return {"index": index, "bytes": size, "expandedBytes": expanded, "reused": reused,
                         "freeBytes": installation_space(request)}
@@ -5716,6 +5748,7 @@ class ServiceError(Exception):
         -32059: "Workspace rollback failed. Previous deployments and running services were restored.",
         -32060: "Workspace recovery could not be confirmed. Inspect all services and releases.",
         -32061: "Cannot change the temporary user manager. Recheck the account and active services.",
+        -32073: "This project has a background service.",
     }
 
     def __init__(self, code):
@@ -7278,6 +7311,9 @@ class UserService:
 
 
 def service_request(method, params):
+    foreground = method == SERVICE_STATUS and isinstance(params, dict) and params.get("foregroundOnly") is True
+    if foreground:
+        params = {k: v for k, v in params.items() if k != "foregroundOnly"}
     service_params(method, params)
     try:
         with ExitStack() as stack:
@@ -7285,6 +7321,14 @@ def service_request(method, params):
                 # Probe before creating even a private directory on unsupported hosts.
                 service_properties(service_name(params))
             service = UserService(stack, params, method == SERVICE_INSTALL)
+            if foreground:
+                # An unreachable user bus says nothing about a previously installed unit.
+                # Inspect the precise unit and enablement link, including broken symlinks.
+                for folder in (service.units, service.wants):
+                    if folder is not None:
+                        with suppress(FileNotFoundError):
+                            os.stat(service.unit, dir_fd=folder, follow_symlinks=False)
+                            raise ServiceError(-32073)
             status = service.inspect()
             if method == SERVICE_STATUS:
                 return status
@@ -8516,7 +8560,7 @@ class Session:
                 return self.error(rid, -32602, "Invalid project transfer parameters.")
             try:
                 return packet(rid, result=self.project(method, params, data))
-            except PythonEnvironmentError as error:
+            except (PythonEnvironmentError, ServiceError) as error:
                 return self.error(rid, error.code, str(error))
             except ProjectDestinationError:
                 return self.error(rid, -32013, "Unsafe project destination or conflicting project identity.")

@@ -231,6 +231,7 @@ const rpcReasons: Record<number, string> = {
     "Python lock requires a different interpreter version or platform. Check the selected lock and SSH host.",
   [-32071]: "Not enough free space to prepare the Python environment.",
   [-32072]: "A Python import check failed or timed out. Review the environment before starting.",
+  [-32073]: "This project has a background service. Review it and deploy separately.",
   [-32025]: "Remote release is missing, modified or ineligible for rollback. Refresh deployment history.",
   [-32026]: "The systemd user manager is unavailable. Check the SSH account and user bus.",
   [-32027]:
@@ -652,6 +653,17 @@ export class SSHConnection {
     return this.#state === "open" && !this.#error;
   }
 
+  /** Scope recovery to the same SSH destination, even after a reboot. This alone is not
+   * evidence of publication. Require the exact release and binding on that login too.
+   * Live auxiliary connections still have to match the primary worker's current boot. */
+  get setupTargetId(): string | undefined {
+    if (!this.connected || !this.#workerTarget) return;
+    const { host, port, configFile, jumpHost } = this.#profile;
+    return createHash("sha256")
+      .update(JSON.stringify([host, port, configFile, jumpHost]))
+      .digest("hex");
+  }
+
   /** Give terminals, pages and debuggers one login of their own. Deployments and file transfers never share
    * it, because a large upload would hold up every key press. */
   shareLogin() {
@@ -997,12 +1009,12 @@ export class SSHConnection {
     if (!this.#services) throw new Error("SSH Runner lacks background service support.");
   }
 
-  async serviceStatus(input: ProjectTarget, signal?: AbortSignal) {
+  async serviceStatus(input: ProjectTarget, signal?: AbortSignal, foregroundOnly = false) {
     this.#requireServices();
     const target = serviceTarget(input);
     const result = await this.#request(
       "service.status",
-      target,
+      foregroundOnly ? { ...target, foregroundOnly: true } : target,
       (value) => serviceStatusResult(target, value),
       signal,
     );
@@ -1205,6 +1217,10 @@ export class SSHConnection {
     try {
       await channel.connect(lifetime);
       channel.#requireReleases(method);
+      if (this.#workerTarget && channel.#workerTarget !== this.#workerTarget)
+        throw new Error(
+          "The release connection reached a different SSH target. Reconnect and review the deployment.",
+        );
       return await channel.#request(method, request, decode, lifetime);
     } finally {
       await dispose();

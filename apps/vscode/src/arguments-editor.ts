@@ -26,12 +26,14 @@ export function argumentRows(
     runtime,
     recent,
     running,
+    allowSave = true,
   }: {
     verb: string;
     host: string;
     runtime?: Parameters<typeof nameArguments>[0];
     recent: readonly (readonly string[])[];
     running?: readonly string[];
+    allowSave?: boolean;
   },
 ): Row[] {
   const always = { alwaysShow: true } as const;
@@ -55,7 +57,7 @@ export function argumentRows(
           label: "$(check) " + verb + " " + (args.length ? count(args.length) : "no arguments"),
           detail: args.map((value) => value || "(empty)").join(separate),
           launch: typed,
-          ...(typed.source === "own" && !looksSecret(args) && { buttons: [save] }),
+          ...(allowSave && typed.source === "own" && !looksSecret(args) && { buttons: [save] }),
         },
     ...(!error && looksSecret(args)
       ? [
@@ -86,7 +88,7 @@ export function argumentRows(
       .filter((value) => nameArguments(runtime, value).source === "own")
       .map((value): Row => ({
         ...listed("Used before", "Only on this computer", { args: value, source: "own" }),
-        buttons: [save],
+        ...(allowSave && { buttons: [save] }),
       })),
   ];
 }

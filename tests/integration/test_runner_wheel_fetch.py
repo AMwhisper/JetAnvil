@@ -2,6 +2,7 @@
 
 import subprocess
 import time
+from zipfile import ZipFile
 
 import pytest
 
@@ -60,11 +61,70 @@ client.HTTPSConnection = Peer
 FAKE_PEER = {**BUNDLE, "runner": PEER + BUNDLE["runner"]}
 
 
-def remote_fetch(call, path):
-    approved = plan(call, [path])
+def remote_fetch(call, *paths):
+    approved = plan(call, paths)
     approved["request"]["source"] = "pypi"
-    approved["wheels"][0]["url"] = "https://files.pythonhosted.org/packages/aa/bb/" + path.name
+    for item in approved["wheels"]:
+        item["url"] = "https://files.pythonhosted.org/packages/aa/bb/" + item["filename"]
     return {"action": "fetch", "index": 0, **approved}
+
+
+def limited_cache(free):
+    # The cache is on a separate, constrained volume. The environment has ample space.
+    disk = """
+import shutil
+from types import SimpleNamespace
+def disk_usage(path):
+    target = os.readlink(f"/proc/self/fd/{path}") if isinstance(path, int) else str(path)
+    return SimpleNamespace(free=cache_free if "/.jetanvil/wheel-cache/" in target else 10**10)
+shutil.disk_usage = disk_usage
+"""
+    return {**BUNDLE, "runner": PEER + f"cache_free = {free}\n" + disk + BUNDLE["runner"]}
+
+
+def test_download_budget_checks_all_known_sizes_before_contacting_the_peer(tmp_path):
+    first = wheel(tmp_path, requires="helper-pkg")
+    second = wheel(tmp_path, "helper_pkg")
+    (tmp_path / "replies").write_text("200")
+    free = first.stat().st_size + second.stat().st_size - 1
+    with session(tmp_path, limited_cache(free)) as call:
+        fetch = remote_fetch(call, first, second)
+        call(PREPARE, fetch, -32071)
+        assert not (tmp_path / "attempts").exists()
+        assert not list((tmp_path / ".jetanvil/wheel-cache").glob("*/*.whl"))
+
+
+def test_resume_excludes_complete_files_but_still_checks_their_hash(tmp_path):
+    first = wheel(tmp_path, requires="helper-pkg")
+    second = wheel(tmp_path, "helper_pkg")
+    with ZipFile(first, "a") as archive:
+        archive.comment = b"x" * 4096
+    (tmp_path / "replies").write_text("200")
+    with session(tmp_path, FAKE_PEER) as call:
+        fetch = remote_fetch(call, first, second)
+        assert not call(PREPARE, fetch)["reused"]
+    with session(tmp_path, limited_cache(second.stat().st_size)) as call:
+        assert call(PREPARE, fetch)["reused"]
+        assert not call(PREPARE, {**fetch, "index": 1})["reused"]
+        cached, = (tmp_path / ".jetanvil/wheel-cache").glob("*/" + first.name)
+        cached.write_bytes(first.read_bytes()[:-1] + b"!")
+        call(PREPARE, fetch, -32071)
+        assert (tmp_path / "attempts").stat().st_size == 2
+
+
+def test_unknown_download_size_is_checked_when_the_server_reports_it(tmp_path):
+    first = wheel(tmp_path, requires="helper-pkg")
+    second = wheel(tmp_path, "helper_pkg")
+    with ZipFile(second, "a") as archive:
+        archive.comment = b"x" * 4096
+    (tmp_path / "replies").write_text("200")
+    with session(tmp_path, limited_cache(first.stat().st_size)) as call:
+        fetch = remote_fetch(call, first, second)
+        del fetch["wheels"][1]["size"]
+        assert not call(PREPARE, fetch)["reused"]
+        call(PREPARE, {**fetch, "index": 1}, -32071)
+        assert (tmp_path / "attempts").stat().st_size == 2
+        assert not list((tmp_path / ".jetanvil/wheel-cache").glob("*/" + second.name))
 
 
 @pytest.mark.parametrize(("replies", "attempts", "failure"), [
