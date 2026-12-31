@@ -40,7 +40,8 @@ def session(home, bundle=BUNDLE, wrap=()):
             request = {"jsonrpc": "2.0", "id": rid, "method": method, "params": params}
             process.stdin.write(json.dumps(request).encode() + b"\n")
             process.stdin.flush()
-            assert select.select([process.stdout], [], [], 5)[0]
+            # Creating a virtual environment takes a Jetson more than five seconds.
+            assert select.select([process.stdout], [], [], 30)[0]
             response = json.loads(process.stdout.readline())
             assert response["id"] == rid and response["jsonrpc"] == "2.0"
             if error is not None:
@@ -88,6 +89,17 @@ def upload(call, request, data, needed):
     return {"token": token}
 
 
+def staged_names(folder):
+    """An upload has no name before it is complete. Filesystems such as overlayfs cannot do that, so there the
+    Runner uses a private name, and only that one may exist."""
+    names = [p.name for p in folder.iterdir()]
+    try:
+        os.close(os.open(folder, os.O_TMPFILE | os.O_RDWR, 0o600))
+    except OSError:
+        names = [name for name in names if not name.startswith(".pending-")]
+    return names
+
+
 @pytest.mark.parametrize("env,data", [(DEV, DEVELOP), (RELEASE, PACKAGE)])
 def test_incremental_sync_and_configuration_only_republication(tmp_path, env, data):
     params = workspace(env)
@@ -102,7 +114,7 @@ def test_incremental_sync_and_configuration_only_republication(tmp_path, env, da
         assert call(STATUS, request) == {"files": request["files"], "current": False, "needed": list(data)}
         assert not objects.exists()
         token = upload(call, request, data, list(data))
-        assert not manifest.exists() and not list(objects.iterdir())
+        assert not manifest.exists() and not staged_names(objects)
         current = {"files": request["files"], "current": True, "needed": []}
         assert call(COMMIT, token) == current
         assert json.loads(manifest.read_bytes()) == {"version": 1, **request}

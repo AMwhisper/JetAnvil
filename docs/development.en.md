@@ -14,6 +14,18 @@ The [VS Code extension](../apps/vscode) and command-line examples use the same [
 - The [Controller](../packages/controller/src/index.ts) manages file transfers and scheduling and opens a dedicated SSH connection for each [interactive terminal](../packages/controller/src/process.ts) and [native debug session](../packages/controller/src/debug.ts).
 - The [Runner](../python/runner/runner.py) starts on demand on the target, inspects devices, verifies releases, starts pseudoterminals or debug adapters and cleans up child processes. On confirmed service installation it saves a standalone launcher and a pinned release record for the systemd user manager.
 
+## Build from source
+
+Use Node.js 24 or 26 in the repository root:
+
+```sh
+npm ci
+npm run vsix
+code --install-extension ./dist/jetanvil-0.2.51.vsix
+```
+
+The package and its SHA-256 file are in `dist/`, which is not part of Git.
+
 ## Command line checks
 
 ### Inspect two projects locally
@@ -160,21 +172,23 @@ npm run typecheck
 npm test
 python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
   --check examples/yolov8-tensorrt/debian-facts.json
-.venv/bin/python -m pytest -q
+.venv/bin/python -m pytest -q -n auto
 (cd data/baseline/registry-0.1 && sha256sum -c SHA256SUMS)
 ```
 
 Image tests require `python3-pil`. Video tests need `ffmpeg` with `ffprobe`. Native process and YOLOv8 post-processing tests use `cc` and a C++17-capable `g++`.
 
-Without `python3-apt`, run `.venv/bin/python -m pytest -q python/registry/tests tests/integration/test_mapping.py` for a subset. Some Debian unit tests will skip. The full integration suite fails if the Debian parser is unavailable. Keep a supported Node.js version on `PATH` when running pytest. Cross-language checks skip without Node.js 24 or later.
+`-n auto` runs the Python tests in parallel, one worker for each processor. Without `python3-apt`, run `.venv/bin/python -m pytest -q python/registry/tests tests/integration/test_mapping.py` for a subset. Some Debian unit tests will skip. The full integration suite fails if the Debian parser is unavailable. Keep a supported Node.js version on `PATH` when running pytest. Cross-language checks skip without Node.js 24 or later.
 
 [Registry v2](../contracts/registry/v2.schema.json) defines snapshots. Project configurations support both [Project v1](../contracts/project/v1.schema.json) and [Project v2](../contracts/project/v2.schema.json). [Workspace v1](../contracts/workspace/v1.schema.json), [Local Settings v1](../contracts/local/v1.schema.json) and [Lock v1](../contracts/lock/v1.schema.json) have independent versions. After changing a contract, run `npm run generate` and repeat the tests. The npm suite checks generated types for drift. [TypeScript validators](../packages/contracts/src/index.ts) accept decoded objects and return typed data or errors with paths. Registry publication also requires Python graph validation.
 
 ## Test the packaged extension
 
-Use an Ubuntu graphical session with desktop VS Code, the OpenSSH client and `python3-paramiko` for the system Python. Run `npm run vsix` from the repository root, then choose a test below. The process and service tests also need the system Python `venv` module and `python3-pip`. Each test installs the VSIX in a temporary VS Code profile. No system sshd or Jetson is required.
+Prepare desktop VS Code, the OpenSSH client and `python3-paramiko` for the system Python on Ubuntu. Run `npm run vsix` from the repository root, then choose a test below. The process and service tests also need the system Python `venv` module and `python3-pip`. Each test installs the VSIX in a temporary VS Code profile. No system sshd or Jetson is required.
 
-Each suite opens a VS Code window. Run at most three at once. Linux often limits a user to 128 inotify instances, and further windows then miss file changes. The debug suite needs LLDB. Set `JETANVIL_TEST_LLDB` to use a copy outside the system folders, as described in the [debugging guide](vscode/debug.md).
+`npm run vscode:suites` runs every test below one after another. It shows no window and needs no desktop. Add `-- --jobs 2` to run two at once or `-- editor` for a single group. `-- --help` lists the groups.
+
+A single command from the table opens a VS Code window on the desktop. Run at most three at once. Linux often limits a user to 128 inotify instances, and further windows then miss file changes. The debug suite needs LLDB. Set `JETANVIL_TEST_LLDB` to use a copy outside the system folders, as described in the [debugging guide](vscode/debug.md).
 
 Run `npm run vscode:smoke` without SSH to check both v1 and v2 sidebar layouts and verify that switching profiles, projects and environments preserves the active source file, selection and cursor. The tests below use a temporary loopback SSH server.
 
@@ -196,9 +210,28 @@ Run `npm run vscode:smoke` without SSH to check both v1 and v2 sidebar layouts a
 | `npm run vscode:services` | Creates, enables and removes two temporary diagnostic units in the real systemd user manager. Checks autostart links, crash recovery, separate logs, release pins, reconnects and removal. Requires a user manager. Leaves lingering unchanged and skips reboot |
 | `npm run vscode:processes` | Source and selection retention during SSH connection, deployment, terminal use and process control, deployment history, joint rollback, drift rejection, explicit restart, conflicting versions, direct and transitive pins, failed updates, offline rollback, environment drift, concurrent projects, live and idle host monitoring, pause and resume, running and deployed release comparison, pinned and isolated logs, remote file changes, independent terminals and restarts, Python breakpoints, stepping, cleanup and reconnect |
 | `npm run vscode:projects` | Managed and custom directories, release detail prompts, independent numbering, incremental publishing, digest verification and reconnects |
-| `npm run vscode:ssh-smoke` | SSH host key checks, device discovery, simulated v1 builds and inference, and workspace regression tests |
+| `npm run vscode:ssh-smoke` | SSH host key checks, device discovery, simulated v1 builds and image inference, and workspace regression tests. Run `npm run vscode:build` first and install `ffmpeg` and `python3-pil` |
 
 Append `-- /path/to/project-a /path/to/project-b` to any command in the table except `vscode:ssh-smoke` to use temporary copies of two trusted projects. **`vscode:ros2` runs Python packaging code from the first project and colcon build scripts from the second workspace.** It then starts temporary diagnostic programs. **`vscode:builds` executes the first project’s Python packaging code and the second project’s CMake rules.** Use a package at the first root and a single CMake package at the second root or under `src/`. See [test requirements](vscode/builds.md#工作站验收). The diagnostics and orchestration tests run [two diagnostic processes](../apps/vscode/test/host/orchestration-probe.py). The service test runs a [service probe](../apps/vscode/test/host/service-probe.py). The process test runs a [diagnostic script](../apps/vscode/test/host/probe.py). It compiles the original Python files to check syntax without importing or running the applications. The debug test checks local source mapping with [fixed Python and C++ probes](../examples/debug). Test actual entry points and peripherals separately on the intended host.
+
+## Automated tests and releases
+
+[Tests](../.github/workflows/test.yml) runs on every push to `main` and every pull request, and once a week with the newest VS Code. A skipped test counts as a failure.
+
+| Job | What it covers |
+| --- | --- |
+| TypeScript | Type checks, contracts and unit tests on Node 24 and 26 |
+| Python | Ubuntu 22.04 and 24.04 on x64 and ARM64, the systems below JetPack 6 and 7 |
+| VSIX | The package. Download it under Artifacts on the page of the run |
+| VS Code | Every window suite above with that package on a fresh Ubuntu, and the oldest supported version, 1.150 |
+
+To release a version:
+
+1. Update the version in `apps/vscode/package.json`, run `npm install --package-lock-only` and describe the version under “Recent versions” in both progress reports.
+2. Push to `main` and wait for Tests.
+3. Push a tag with the same version, for example `git tag v0.2.49 && git push origin v0.2.49`.
+
+[Release](../.github/workflows/release.yml) compares the tag, the version and the notes, runs every test again and publishes the VSIX that passed on [Releases](https://github.com/AMwhisper/JetAnvil/releases).
 
 ## Documentation
 

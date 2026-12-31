@@ -262,8 +262,12 @@ try {
     [
       ...profile,
       "--new-window",
-      // Keep the native keyboard navigation test focused even when another desktop window is active.
-      ...(!video && !projects && process.platform === "linux" ? ["--ozone-platform=headless"] : []),
+      // Keep the native keyboard navigation test focused even when another desktop window is active. The
+      // other suites run without a desktop on request, for example in CI.
+      ...(process.platform === "linux" &&
+      (process.env.JETANVIL_TEST_HEADLESS === "1" || (!video && !projects))
+        ? ["--ozone-platform=headless"]
+        : []),
       "--wait",
       "--skip-welcome",
       "--skip-release-notes",

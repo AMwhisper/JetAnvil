@@ -14,6 +14,18 @@
 - [Controller](../packages/controller/src/index.ts) 管理文件传输和任务调度，为每个[交互终端](../packages/controller/src/process.ts)和[原生调试会话](../packages/controller/src/debug.ts)建立独立 SSH 连接。
 - [Runner](../python/runner/runner.py) 在目标端按需启动，探测设备、校验发布文件、启动伪终端或调试适配器并回收会话子进程。确认安装服务时，它会为 systemd 用户管理器保存独立启动器和固定版本信息。
 
+## 从源码打包
+
+在仓库根目录使用 Node.js 24 或 26：
+
+```sh
+npm ci
+npm run vsix
+code --install-extension ./dist/jetanvil-0.2.51.vsix
+```
+
+安装包和它的 SHA-256 文件在 `dist/`，这个目录不进 Git。
+
 ## 命令行检查
 
 ### 在本机检查两个工程
@@ -152,21 +164,23 @@ npm run typecheck
 npm test
 python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
   --check examples/yolov8-tensorrt/debian-facts.json
-.venv/bin/python -m pytest -q
+.venv/bin/python -m pytest -q -n auto
 (cd data/baseline/registry-0.1 && sha256sum -c SHA256SUMS)
 ```
 
 图片测试需要 `python3-pil`，视频测试需要包含 `ffprobe` 的 `ffmpeg` 包。原生进程测试与 YOLOv8 后处理测试还需 `cc` 和支持 C++17 的 `g++`。
 
-没有 python3-apt 时可以单独运行 `.venv/bin/python -m pytest -q python/registry/tests tests/integration/test_mapping.py`。此时个别 Debian 单元测试会跳过。全量集成测试要求 Debian 解析器，缺少它会明确失败。运行 pytest 时请确认 PATH 中使用受支持的 Node，缺少 Node 24+ 时会跳过跨语言对照。
+`-n auto` 按处理器数量并行运行 Python 测试。没有 python3-apt 时可以单独运行 `.venv/bin/python -m pytest -q python/registry/tests tests/integration/test_mapping.py`。此时个别 Debian 单元测试会跳过。全量集成测试要求 Debian 解析器，缺少它会明确失败。运行 pytest 时请确认 PATH 中使用受支持的 Node，缺少 Node 24+ 时会跳过跨语言对照。
 
 [Registry v2](../contracts/registry/v2.schema.json) 定义快照结构。项目配置支持 [Project v1](../contracts/project/v1.schema.json) 和 [Project v2](../contracts/project/v2.schema.json)。[Workspace v1](../contracts/workspace/v1.schema.json)、[Local Settings v1](../contracts/local/v1.schema.json) 和 [Lock v1](../contracts/lock/v1.schema.json) 各自维护版本。修改契约后运行 `npm run generate`，再运行以上测试。`npm test` 会检查生成类型是否过期。[TypeScript 验证器](../packages/contracts/src/index.ts)接受已解码对象，返回带类型的数据或带路径的错误。Registry 发布前还需 Python 的图语义检查。
 
 ## 验收安装版扩展
 
-在 Ubuntu 图形会话中准备桌面版 VS Code、OpenSSH 客户端和系统 Python 的 `python3-paramiko`。从仓库根目录执行 `npm run vsix`，再按需要选一项测试。进程和服务验收还需系统 Python 的 `venv` 模块和 `python3-pip`。每项测试都会在独立的临时 VS Code 配置中安装 VSIX，无需开启系统 sshd 或连接 Jetson。
+在 Ubuntu 上准备桌面版 VS Code、OpenSSH 客户端和系统 Python 的 `python3-paramiko`。从仓库根目录执行 `npm run vsix`，再按需要选一项测试。进程和服务验收还需系统 Python 的 `venv` 模块和 `python3-pip`。每项测试都会在独立的临时 VS Code 配置中安装 VSIX，无需开启系统 sshd 或连接 Jetson。
 
-每个套件会打开一个 VS Code 窗口。并行运行时建议不超过三个，Linux 常见的 128 个 inotify 实例上限会让更多窗口收不到文件变更事件。调试套件需要 LLDB，可用 `JETANVIL_TEST_LLDB` 指定未安装到系统的版本，见[调试指南](vscode/debug.md)。
+`npm run vscode:suites` 依次运行下表的全部测试，不显示窗口，也不需要图形桌面。加 `-- --jobs 2` 同时运行两个，加 `-- editor` 只运行一组，`-- --help` 列出各组。
+
+单独运行下表中的一条命令时，会在桌面上打开一个 VS Code 窗口。并行运行时建议不超过三个，Linux 常见的 128 个 inotify 实例上限会让更多窗口收不到文件变更事件。调试套件需要 LLDB，可用 `JETANVIL_TEST_LLDB` 指定未安装到系统的版本，见[调试指南](vscode/debug.md)。
 
 运行 `npm run vscode:smoke` 可在无需 SSH 的情况下检查 v1 与 v2 侧栏，以及切换 Profile、工程和环境时源码标签、选区与光标是否保留。下列回环测试使用本机临时 SSH 服务。
 
@@ -188,9 +202,28 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 | `npm run vscode:services` | 在真实 systemd 用户管理器中创建、启用并清理两个临时诊断服务。验证自启动链接、崩溃恢复、日志隔离、固定版本、重连及卸载。需要可用的用户管理器，不修改 lingering、不重启工作站 |
 | `npm run vscode:processes` | 检查连接、部署、打开终端和启停时的源码与选区保留，以及部署历史、联合回滚、变更拦截、显式重启、离线安装互斥版本、锁定直接与传递依赖、更新与回滚、失败保护、环境变更检测、双工程并行、主机监控与暂停恢复、空闲采样、运行与部署版本对照、日志固定与隔离、远端文件变更检测、独立终端与重启、Python 断点与单步、断连清理和重连 |
 | `npm run vscode:projects` | 托管目录与自定义目录、发布详情输入、独立编号、增量发布、摘要校验和重连 |
-| `npm run vscode:ssh-smoke` | SSH 主机密钥检查、设备探测、v1 模拟构建和推理、工作区回归 |
+| `npm run vscode:ssh-smoke` | SSH 主机密钥检查、设备探测、v1 模拟构建和图片推理、工作区回归。先运行 `npm run vscode:build`，并准备 `ffmpeg` 和 `python3-pil` |
 
 除 `vscode:ssh-smoke` 外，表中的命令可在末尾添加 `-- /path/to/project-a /path/to/project-b`，改用两个可信工程的临时副本。**`vscode:ros2` 会执行第一个工程的 Python 打包代码和第二个工作区的 colcon 构建脚本**，随后只启动临时诊断入口。**`vscode:builds` 会执行第一个工程的 Python 打包代码和第二个工程的 CMake 规则**，请先检查[工具链和目录要求](vscode/builds.md#工作站验收)。应用诊断和编排测试运行[两个诊断进程](../apps/vscode/test/host/orchestration-probe.py)。单服务测试使用[服务探针](../apps/vscode/test/host/service-probe.py)。进程测试运行[诊断脚本](../apps/vscode/test/host/probe.py)，只对原工程的 Python 文件做编译检查。调试测试用[固定的 Python 与 C++ 探针](../examples/debug)验证本地源码映射。要验证真实入口及外设，请在目标环境另行运行应用。
+
+## 自动测试与发布
+
+[Tests](../.github/workflows/test.yml) 在每次推送到 `main` 和每个 pull request 时运行。每周一还会用最新的 VS Code 再跑一次。有测试被跳过也算失败。
+
+| 任务 | 内容 |
+| --- | --- |
+| TypeScript | Node 24 和 26，类型检查、契约和单元测试 |
+| Python | Ubuntu 22.04 和 24.04 的 x64 与 ARM64，对应 JetPack 6 和 7 的系统 |
+| VSIX | 打包。安装包可以在运行页面的 Artifacts 下载 |
+| VS Code | 在全新的 Ubuntu 上安装这个包，运行上表的全部窗口测试。另用 1.150 检查支持的最低版本 |
+
+发布一个版本：
+
+1. 更新 `apps/vscode/package.json` 的版本号，运行 `npm install --package-lock-only`，并在两份进度报告的“最近几版”写好说明。
+2. 推送到 `main`，等 Tests 通过。
+3. 推送与版本号相同的标签，例如 `git tag v0.2.49 && git push origin v0.2.49`。
+
+[Release](../.github/workflows/release.yml) 会核对标签、版本号和说明，把全部测试重新运行一遍，然后将通过测试的那个 VSIX 发布到 [Releases](https://github.com/AMwhisper/JetAnvil/releases)。
 
 ## 阅读顺序
 
