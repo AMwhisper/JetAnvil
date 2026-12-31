@@ -520,7 +520,10 @@ def test_authorization_and_no_secret_disclosure():
         assert token != key and token.encode() not in get(s)[1]
         assert write(s, "change", token=key)["status"] == "denied"
         time.sleep(.55)
-        assert write(s, "claim", key=key)["status"] == "occupied"
+        latest = write(s, "claim", key=key)
+        assert latest["grant"] > result["grant"]
+        assert write(s, "release", token=token)["status"] == "denied"
+        token = latest["token"]
         assert write(s, "release", token=token)["status"] == "released"
         assert write(s, "change", token=token)["status"] == "denied"
     assert s.write_key is None and not s.error
@@ -537,7 +540,7 @@ def test_change_from_browser_and_busy():
             future = pool.submit(write, s, "change", **fields)
             assert select.select([s._application.sock], [], [], 1)[0]
             assert write(s, "change", **fields)["status"] == "busy"
-            assert write(s, "release", token=token)["status"] == "busy"
+            assert write(s, "verify", token=token)["status"] == "verified"
             assert not json.loads(get(s)[1])["parameters"]["items"][0]["value"]
             assert s.poll(lambda name, value: name == "grid" and value) == "applied"
             assert future.result()["status"] == "applied"
@@ -577,7 +580,7 @@ def test_bad_write_headers():
                 assert sock.recv(512).startswith(b"HTTP/1.1 4")
 
 
-def test_expiry_cannot_be_extended_by_readers_or_denials(monkeypatch):
+def test_control_survives_idle_time_and_denials_until_takeover(monkeypatch):
     from jetanvil_viz import _access, _controls
     from types import SimpleNamespace
 
@@ -593,8 +596,8 @@ def test_expiry_cannot_be_extended_by_readers_or_denials(monkeypatch):
         clock[0] = 159.9
         assert panel.snapshot["items"][0]["value"]
         assert panel.handle(b"/api/claim", dict(msg, key="wrong"))["status"] == "denied"
-        assert panel.handle(b"/api/claim", msg)["status"] == "occupied"
-        clock[0] = 160.
+        clock[0] = 500.
+        assert panel.handle(b"/api/verify", dict(session=msg["session"], token=first))["status"] == "verified"
         assert panel.handle(b"/api/claim", msg)["token"] != first
         assert panel.handle(b"/api/release", dict(session=msg["session"], token=first))["status"] == "denied"
 

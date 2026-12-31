@@ -150,6 +150,23 @@ function clientFixture() {
   return { handle, finished, client: { startProcess } as unknown as SSHConnection, startProcess };
 }
 
+it("only hands a dashboard request to the matching live Run session", async () => {
+  const p = delivery();
+  const sessions = new ProjectSessions(vi.fn());
+  const { client, handle } = clientFixture();
+  handle.dashboard = vi.fn();
+  const signal = new AbortController().signal;
+  await sessions.launch(client, p.key, "shared", processRequest(p, "run"), signal);
+  const { sessionId, pid } = handle;
+  expect(sessions.dashboard(p.key, sessionId, pid)).toBe(handle.dashboard);
+  expect(sessions.dashboard(p.key + "2", sessionId, pid)).toBeUndefined();
+  expect(sessions.dashboard(p.key, "old", pid)).toBeUndefined();
+  expect(sessions.dashboard(p.key, sessionId, pid + 1)).toBeUndefined();
+  await sessions.get(p.key, "app")!.stop();
+  expect(sessions.dashboard(p.key, sessionId, pid)).toBeUndefined();
+  await sessions.close();
+});
+
 it("keeps I/O in the terminal and uses UUID plus environment even when labels are identical", async () => {
   const p = delivery();
   const sessions = new ProjectSessions(vi.fn());

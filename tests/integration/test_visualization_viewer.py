@@ -6,8 +6,9 @@ import subprocess
 import pytest
 
 
-def test_viewer_frame_lifecycle():
+@pytest.mark.parametrize("script", ["visualization_viewer.cjs", "visualization_parameters.cjs"])
+def test_viewer_lifecycle(script):
     node = shutil.which("node")
     if not node or int(subprocess.check_output([node, "-p", "process.versions.node.split('.')[0]"])) < 24:
         pytest.skip("The visualization viewer test requires Node.js 24+")
-    subprocess.run([node, Path(__file__).with_name("visualization_viewer.cjs")], check=True, timeout=15)
+    subprocess.run([node, Path(__file__).with_name(script)], check=True, timeout=15)

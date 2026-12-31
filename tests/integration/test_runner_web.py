@@ -91,3 +91,29 @@ def test_project_process_owns_web_listener_and_only_finite_headers_are_needed(tm
         assert probe("web.probe", dict(params, readiness="http", path="/huge"))["status"] == "not-ready"
         stop(application, handle)
         assert probe("web.probe", params) == dict(status="offline", wildcard=False)
+
+
+def test_new_listener_between_scan_and_connect_needs_a_fresh_owner_check(monkeypatch):
+    import os
+
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        server.settimeout(1)
+        port = server.getsockname()[1]
+        original = runner.web_listeners
+        first = True
+
+        def startup(number):
+            nonlocal first
+            if first:
+                first = False
+                return {}
+            return original(number)
+
+        monkeypatch.setattr(runner, "web_listeners", startup)
+        params = dict(port=port, pid=os.getpid())
+        assert runner.web_probe(dict(params, readiness="http")) == {"status": "not-ready", "wildcard": False}
+        with server.accept()[0] as connection:
+            assert connection.recv(1) == b""
+        assert runner.web_probe(params) == {"status": "verified", "pid": os.getpid(), "wildcard": False}

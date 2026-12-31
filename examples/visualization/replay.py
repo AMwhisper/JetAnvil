@@ -48,7 +48,7 @@ def decode(path, dashboard, settings, stopped, errors):
         stopped.set()
 
 
-def run(port, receiver, video=None, controls=False, reveal=None):
+def run(port, receiver, video=None, controls=False):
     settings = {"gain": 1.0, "sequence": 0}
 
     def apply(name, value):
@@ -62,8 +62,6 @@ def run(port, receiver, video=None, controls=False, reveal=None):
             port=port, preview=video is not None, parameters=declarations) as dashboard:
         if not dashboard.active:
             raise SystemExit(dashboard.error)
-        if controls and reveal:
-            reveal(dashboard.write_key)
         errors = []
         stopped = threading.Event()
         worker = None

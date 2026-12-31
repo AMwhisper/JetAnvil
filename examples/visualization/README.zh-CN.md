@@ -18,9 +18,9 @@ python3 examples/visualization/prepare.py /tmp/jetanvil-demo --sample --controls
 
 ## 使用 VS Code
 
-打开生成的父目录，连接可信 SSH 设备。先为 receiver 再为 replay 选择 **Deploy and Run**，检查两次转发确认。在 **Sessions** 中分别选择 **Open in Browser**，查看接收端最新帧号、回放画面和 **History**。停止 replay 后，receiver 应继续可访问。断开 SSH 可关闭转发。
+打开生成的父目录，连接可信 SSH 设备。先为 receiver 再为 replay 选择 **Deploy and Run**，检查两次转发确认。在 **Sessions** 下分别点击两个工程的网页，或从会话菜单选 **Open Web Application** 再选 **Open in Browser**，查看接收端最新帧号、回放画面和 **History**。停止 replay 后，receiver 应继续可访问。断开 SSH 可关闭转发。
 
-调整画面增益时，用 **Debug in VS Code** 启动 replay，在循环里的 `dashboard.poll(apply)` 处打断点。在私有工作站的 Variables 中查看 `dashboard.write_key`，继续运行后再提交修改。核对以 127.0.0.1 开头的数字地址，在页面解锁，移动滑块再点 **Apply**。结束后点 **Release control**。提交期间长时间停在断点上会导致写入暂停。详见 [SDK 指南](../../python/visualization/README.zh-CN.md#可选显示参数)。
+在 replay 启用 `--controls` 后，用 **Run** 启动。在 **Sessions** 下点击它的主页。看到 **Control granted** 后调整显示增益，点 **Apply**，核对应用确认的值。接收页保持只读。刷新回放页会重新核对权限。从 JetAnvil 再次打开时，新页面可以接管。用完点 **Release control**。共享前请阅读 [SDK 指南](../../python/visualization/README.zh-CN.md#可选显示参数)。
 
 ## 不连接设备试用
 
@@ -31,7 +31,14 @@ python3 /tmp/jetanvil-demo/receiver/main.py
 ```
 
 ```sh
-python3 examples/visualization/local.py --video /tmp/jetanvil-demo/replay/replay.avi --controls --show-key
+python3 examples/visualization/local.py --video /tmp/jetanvil-demo/replay/replay.avi --controls
 ```
 
-打开[回放页](http://127.0.0.1:5100/)和[接收页](http://127.0.0.1:5101/)。分别按 Ctrl+C 退出。独立的本地启动器会在前台控制终端显示一次临时密钥，不随工程部署。共享账号、终端录制、tmux 日志或屏幕共享期间不要使用此选项。终端回滚缓冲可能保留密钥，用完请结束会话。
+在可信 Linux 桌面另开第三个终端，运行以下命令即可打开有调参权限的页面，无需在终端打印密钥。
+
+```sh
+cd /tmp/jetanvil-demo/replay
+python3 -m jetanvil_viz open --port 5100
+```
+
+另开[接收页](http://127.0.0.1:5101/)。[普通回放链接](http://127.0.0.1:5100/)不授予调参权限。分别按 Ctrl+C 停止两个程序。旧选项 `--show-key` 已移除。桌面启动器可见有效期 30 秒的票据，浏览器历史也可能留存。请使用私有浏览器配置，不要分享此网址。

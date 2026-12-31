@@ -8,40 +8,85 @@ const settings = (() => {
   const message = document.getElementById("message");
   const fields = new Map();
   const local = location.hostname === "127.0.0.1";
-  let id, token, expiry, until;
+  const storageKey = "jetanvil.viz.control.v1";
+  const validToken = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+  let id, token, request;
+  let grant = 0, latest = 0;
+  const takeover = "Another page has control now.";
   let blocked = false;
-  let pending = false;
-  let offline = false;
+  let verified = false;
+  let offline = true;
+  let offer = readTicket();
+
+  function readTicket() {
+    const hash = location.hash;
+    if (!hash.startsWith("#ja-v1-")) return;
+    const clean = location.pathname + location.search;
+    try {
+      history.replaceState(null, "", clean);
+    } catch {
+      location.replace(clean);
+      return {};
+    }
+    const parts = /^#ja-v1-([a-f0-9]{32})-([a-f0-9]{64})$/.exec(hash);
+    return local && parts ? { session: parts[1], ticket: parts[2], expires: Date.now() + 30000 } : {};
+  }
 
   function render() {
-    const disabled = offline || blocked || pending;
+    const disabled = offline || blocked || !!request;
     document.getElementById("unlock").hidden = !local || !!token || blocked;
     key.disabled = claim.disabled = disabled;
     release.hidden = !token;
     release.disabled = disabled;
     for (const field of fields.values()) {
-      field.input.disabled = field.apply.disabled = !token || disabled || !!field.waiting;
+      field.input.disabled = offline || blocked || !verified || !!field.waiting || request?.action === "change";
+      field.apply.disabled = field.input.disabled || disabled;
       if (field.slider) field.slider.disabled = field.input.disabled;
     }
     if (blocked) message.textContent = "Outcome unknown. Check the application and restart the session. Do not retry.";
     else if (!local) message.textContent = "Read only. To edit, use the forwarded 127.0.0.1 address in your browser.";
-    document.querySelector("footer").textContent = token ? "JetAnvil · Control granted" : "JetAnvil · Read-only session";
+    document.querySelector("footer").textContent = verified && !offline ? "JetAnvil · Control granted" : "JetAnvil · Read-only session";
+  }
+
+  function forget() {
+    try { sessionStorage.removeItem(storageKey); } catch { /* Storage is optional. */ }
   }
 
   function lock(text) {
-    clearTimeout(expiry);
-    token = undefined;
+    request = token = undefined;
+    grant = 0;
+    verified = false;
+    forget();
     key.value = "";
     message.textContent = text;
     render();
   }
 
+  function restore() {
+    let saved;
+    try { saved = JSON.parse(sessionStorage.getItem(storageKey)); } catch { return forget(); }
+    if (!saved) return;
+    if (saved.session !== id || !validToken(saved.token)) return forget();
+    token = saved.token;
+    post("verify", { token });
+  }
+
+  function granted(result) {
+    if (!Number.isSafeInteger(result.grant) || result.grant < 1) throw new Error();
+    if (result.grant < latest) return lock(takeover);
+    grant = latest = result.grant;
+    verified = !offline;
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify({ session: id, token }));
+    } catch { /* Private browsing can still use control in memory. */ }
+    message.textContent = "Control granted. Apply one change at a time.";
+  }
+
   async function post(action, body) {
-    if (pending || blocked || offline || !id) return;
-    const original = id;
-    const started = performance.now();
-    pending = true;
-    clearTimeout(expiry);
+    if (!local || request || blocked || offline || !id) return;
+    if (action === "change" && (!verified || !token)) return;
+    const call = { action };
+    request = call;
     message.textContent = "Waiting for confirmation…";
     render();
     try {
@@ -52,47 +97,85 @@ const settings = (() => {
       });
       if (!response.ok) throw new Error();
       const result = await response.json();
-      if (original !== id) return;
+      if (request !== call) return;
       switch (result.status) {
         case "claimed":
+          if ((action !== "claim" && action !== "redeem") || !validToken(result.token)) throw new Error();
           token = result.token;
-          until = started + 60000;
-          message.textContent = "Control granted. Apply one change at a time.";
+          granted(result);
+          break;
+        case "verified":
+          if (action !== "verify") throw new Error();
+          granted(result);
           break;
         case "applied":
-          until = started + 60000;
+          if (action !== "change") throw new Error();
           fields.get(body.name).waiting = fields.get(body.name).revision <= body.revision;
           message.textContent = "Applied by the application.";
           refresh();
           break;
         case "released": lock("Control released."); break;
-        case "denied": lock("Invalid key or expired control. Unlock again."); break;
+        case "denied":
+          lock(action === "verify" ? takeover : "Control denied. Reopen from Sessions or unlock again.");
+          break;
         case "wrong_session": replaced(); return;
+        case "unknown": blocked = true; lock(""); break;
         case "rejected": message.textContent = "The application rejected the change."; break;
-        case "busy": message.textContent = "Another change is pending."; break;
-        case "occupied": message.textContent = "Another viewer has control."; break;
+        case "busy":
+          message.textContent = "Another change is pending.";
+          break;
         case "slow_down": message.textContent = "Wait a moment before unlocking again."; break;
         case "stale": message.textContent = "The value changed. Check the latest value."; refresh(); break;
         case "invalid": message.textContent = "Invalid value. Check the limits."; break;
         default: throw new Error();
       }
     } catch {
-      if (original !== id) return;
-      if (action === "change") blocked = true;
-      lock("No confirmation. Control may be held for 60 seconds.");
+      if (request !== call) return;
+      if (action === "verify") {
+        verified = false;
+        message.textContent = "Read only. Waiting to reconnect…";
+      } else {
+        if (action === "change") blocked = true;
+        lock("No confirmation. Reopen from Sessions or unlock again.");
+      }
     } finally {
-      pending = false;
-      if (token) expiry = setTimeout(() => lock("Control expired."), Math.max(0, until - performance.now()));
-      render();
+      if (request === call) {
+        request = undefined;
+        if (token && grant && latest > grant) lock(takeover);
+        else render();
+      }
     }
   }
 
   claim.onclick = () => {
     const secret = key.value;
     key.value = "";
-    post("claim", {key: secret});
+    post("claim", { key: secret });
   };
-  release.onclick = () => post("release", {token});
+  release.onclick = () => {
+    if (!token || request) return;
+    const current = token;
+    // Forget immediately, even if the release acknowledgement never arrives.
+    lock("Control released.");
+    post("release", { token: current });
+  };
+
+  function disconnect() {
+    offline = true;
+    verified = false;
+    if (token && !request) message.textContent = "Read only. Waiting to reconnect…";
+    key.value = "";
+    render();
+  }
+
+  window.addEventListener("pagehide", disconnect);
+  window.addEventListener("hashchange", () => {
+    const next = readTicket();
+    if (next) {
+      offer = next;
+      refresh();
+    }
+  });
 
   function sliderFor(item, input) {
     const { minimum: low, maximum: high } = item;
@@ -159,6 +242,8 @@ const settings = (() => {
 
   return {
     update(sessionId, snapshot) {
+      if (id && id !== sessionId) return replaced();
+      const first = !id;
       id = sessionId;
       offline = false;
       section.hidden = false;
@@ -179,15 +264,29 @@ const settings = (() => {
           field.input.oninput?.();
         }
       }
+      // Claims and snapshots travel independently. Only a newer generation
+      // revokes control. An older snapshot may arrive just after a grant.
+      if (Number.isSafeInteger(snapshot.grant)) latest = Math.max(latest, snapshot.grant);
+      if (token && grant && latest > grant) {
+        verified = false;
+        if (!request) lock(takeover);
+      }
+      if (local && !blocked && !request) {
+        if (offer) {
+          const next = offer;
+          offer = undefined;
+          lock("Invalid or expired invitation. Open from JetAnvil again.");
+          if (next.session === id && next.expires > Date.now()) post("redeem", { ticket: next.ticket });
+        } else if (first) restore();
+        else if (token && !verified) post("verify", { token });
+      }
       render();
     },
-    disconnect() {
-      offline = true;
-      key.value = "";
-      render();
-    },
+    disconnect,
+    invited: () => !blocked && offer?.expires > Date.now(),
     clear() {
-      id = undefined;
+      latest = 0;
+      offer = id = undefined;
       section.hidden = true;
       fields.clear();
       document.getElementById("fields").replaceChildren();

@@ -126,10 +126,31 @@ module.exports = async function web({
     assert.ok(currentFrame > 0, "The loopback receiver needs a real packet.");
     const replay = await snapshots("first");
     assert.notEqual(replay.session, before.session);
+    assert.equal(replay.parameters.items[0].name, "gain");
+    assert.equal(before.parameters, undefined);
+    for (const snapshot of [replay, before]) {
+      assert.doesNotMatch(JSON.stringify(snapshot), /[a-f0-9]{64}/);
+    }
     assert.ok(replay.samples.some((item) => item.stream === "sequence" && item.value > 0));
     checks.push("Two SDK child listeners verified and forwarded. The receiver observed replay frame numbers");
     await select("second");
     await inspect("first");
+    // The dashboard belongs to the project that is not active. Each click hands over control once, in one tab.
+    const grant = async () => (await snapshots("first")).parameters.grant;
+    const open = () => accepting(send({ ...app("first", "vscode"), id: page("first").id }));
+    const granted = async (expected) => {
+      for (let retries = 0; retries < 100 && (await grant()) < expected; retries++) await sleep(100);
+      assert.equal(await grant(), expected);
+    };
+    const tabs = () => vscode.window.tabGroups.all.flatMap((group) => group.tabs).length;
+    assert.equal(await grant(), 0);
+    assert.equal(await open(), true);
+    await granted(1);
+    const opened = tabs();
+    assert.equal(await open(), true);
+    await granted(2);
+    assert.equal(tabs(), opened, "The same dashboard must keep its tab");
+    checks.push("A dashboard got control in the integrated browser, twice in one tab");
     assert.equal(
       await send({ type: "rowSession", action: "stop", key: row("first").key, lane: "app" }),
       true,

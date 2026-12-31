@@ -17,9 +17,10 @@ if __name__ == "__main__":
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import _access
+    import _tickets
     import _wire as wire
 else:
-    from . import _access, _wire as wire
+    from . import _access, _tickets, _wire as wire
 
 
 class Samples:
@@ -258,7 +259,8 @@ class Request(socketserver.BaseRequestHandler):
                          and (path.startswith(b"/frame.jpg?") or path.partition(b"?")[0] == b"/api/snapshot"))
             if write:
                 if (cross_site or tokens[2] != b"HTTP/1.1" or
-                        path not in (b"/api/claim", b"/api/change", b"/api/release")):
+                        path not in (b"/api/claim", b"/api/change", b"/api/release",
+                                     b"/api/redeem", b"/api/verify")):
                     return self.reply("403 Forbidden")
                 try:
                     msg = _access.read_post(self.request, hosts[0], headers, body, deadline)
@@ -433,7 +435,8 @@ def main(parent, port, control, preview, enabled=0, access=-1):
             thread = threading.Thread(target=http.serve_forever, args=(.05,), daemon=True)
             thread.start()
             try:
-                return 0 if collect(link, parent, samples, frames) else 1
+                with _tickets.listen(port, http.panel):
+                    return 0 if collect(link, parent, samples, frames) else 1
             finally:
                 if frames:
                     frames.finish()

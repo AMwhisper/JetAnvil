@@ -95,6 +95,7 @@ PROCESS_START = "process.start"
 PROCESS_POLL = "process.poll"
 PROCESS_STOP = "process.stop"
 PROCESS_METHODS = (PROCESS_START, PROCESS_POLL, PROCESS_STOP)
+PROCESS_DASHBOARD = "process.dashboard"
 DEBUG_START = "debug.start"
 DEBUG_POLL = "debug.poll"
 DEBUG_STOP = "debug.stop"
@@ -124,7 +125,7 @@ if BUNDLE is not None:
                     ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE, *RELEASE_METHODS, *SERVICE_METHODS, *FILES_METHODS,
                     APT_INSPECT, APT_INSTALL, *WORKSPACE_METHODS, SESSION_STATUS, SESSION_CONTROL,
                     DEBUGPY_INSPECT, DEBUGPY_INSTALL, UNINSTALL_PREVIEW, PROJECT_UNINSTALL,
-                    DEVICE_HEADLESS, WEB_PROBE, DEVICE_RUNTIME))
+                    DEVICE_HEADLESS, WEB_PROBE, DEVICE_RUNTIME, PROCESS_DASHBOARD))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -4886,6 +4887,7 @@ class TerminalProcess(SupervisedProcess):
 
     def __init__(self, params):
         process_params(params)
+        self.mode = params["mode"]
         self.session_id = secrets.token_hex(16)
         self.stack = ExitStack()
         with self.stack, ExitStack() as pins:
@@ -4900,6 +4902,9 @@ class TerminalProcess(SupervisedProcess):
             fcntl.ioctl(slave, termios.TIOCSWINSZ, terminal_size(params))
             os.set_blocking(master, False)
             env = process_environment(params, command, ros)
+            if self.mode == "run":
+                # Set after project and ROS variables. The SDK checks this ancestor's peer credentials.
+                env["JETANVIL_VIZ_RUNNER_PID"] = str(os.getpid())
             self.child = subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave,
                                           cwd=f"/proc/self/fd/{cwd}", env=env, pass_fds=inherit,
                                           start_new_session=True, preexec_fn=controlling_terminal)
@@ -6032,19 +6037,24 @@ def device_runtime(params):
     return result
 
 
-def web_listeners(port):
-    # The SSH forward connects to IPv4 loopback only. Incomplete visibility
-    # (including an IPv6-only table) can never establish a verified owner.
-    listeners = {}
-    loopback = f"{int.from_bytes(socket.inet_aton('127.0.0.1'), sys.byteorder):08X}"
-    for line in read_text(Path("/proc/net/tcp"), 2 * 1024 * 1024).splitlines()[1:]:
+IPV4_LOOPBACK = f"{int.from_bytes(socket.inet_aton('127.0.0.1'), sys.byteorder):08X}"
+
+
+def tcp_listeners(port, table):
+    for line in read_text(Path("/proc/net", table), 2 * 1024 * 1024).splitlines()[1:]:
         row = line.split()
         if len(row) < 10 or row[3] != "0A":
             continue
         address, _, number = row[1].partition(":")
-        if number == f"{port:04X}" and address in ("00000000", loopback):
-            listeners[row[9]] = address == "00000000"
-    return listeners
+        if number == f"{port:04X}":
+            yield address, row[9]
+
+
+def web_listeners(port):
+    # The SSH forward connects to IPv4 loopback only. Incomplete visibility
+    # (including an IPv6-only table) can never establish a verified owner.
+    return {inode: address == "00000000" for address, inode in tcp_listeners(port, "tcp")
+            if address in ("00000000", IPV4_LOOPBACK)}
 
 
 def web_owner(root, inode):
@@ -6090,6 +6100,77 @@ def web_owner(root, inode):
     return None
 
 
+def dashboard_listener(child, port, listener):
+    """Pin the only loopback listener to the live application or one of its descendants."""
+    if child.poll() is not None:
+        raise ValueError
+    (address, inode), = tcp_listeners(port, "tcp")
+    if address != IPV4_LOOPBACK or not inode.isdecimal() or not int(inode):
+        raise ValueError
+    # /proc cannot tell whether an IPv6 wildcard accepts IPv4. Fail closed on
+    # wildcard or mapped IPv4 listeners. Some kernels have IPv6 disabled entirely.
+    with suppress(FileNotFoundError):
+        for addr, _ in tcp_listeners(port, "tcp6"):
+            if addr == "0" * 32 or addr.startswith(("0" * 16 + "FFFF0000", "0" * 20 + "FFFF")):
+                raise ValueError
+    if web_owner(child.pid, inode) != listener or child.poll() is not None:
+        raise ValueError
+    return inode
+
+
+def process_dashboard(process, params):
+    """Ask the live dashboard directly. A refusal must never retire the owning PTY."""
+    if (not isinstance(process, TerminalProcess) or process.mode != "run" or not isinstance(params, dict)
+            or params.keys() - {"cancel"} != {"sessionId", "port", "listenerPid"}
+            or params["sessionId"] != process.session_id):
+        return {}
+    port, listener = params["port"], params["listenerPid"]
+    if (type(port) is not int or not 1 <= port <= 65535
+            or type(listener) is not int or not 1 <= listener <= 0x7fffffff):
+        return {}
+    request = {"pid": os.getpid(), "port": port}
+    if "cancel" in params:
+        if not isinstance(params["cancel"], str) or not SHA256.fullmatch(params["cancel"]):
+            return {}
+        request["cancel"] = params["cancel"]
+
+    deadline = time.monotonic() + .5
+
+    def remaining():
+        seconds = deadline - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError
+        return seconds
+
+    try:
+        inode = dashboard_listener(process.child, port, listener)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
+            peer.settimeout(remaining())
+            peer.connect(b"\0jetanvil-viz-v1-" + str(listener).encode("ascii"))
+            pid, uid, _ = struct.unpack("iII", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            if pid != listener or uid != os.geteuid():
+                return {}
+            peer.settimeout(remaining())
+            payload = canonical(request)
+            if peer.send(payload) != len(payload):
+                return {}
+            peer.settimeout(remaining())
+            data, _, flags, _ = peer.recvmsg(512)
+            if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC):
+                return {}
+            if dashboard_listener(process.child, port, listener) != inode:
+                return {}
+            remaining()
+            result = decode(data.decode("utf-8"))
+            if ("cancel" not in params and isinstance(result, dict) and result.keys() == {"session", "ticket"}
+                    and isinstance(result["session"], str) and PROJECT_KEY.fullmatch(result["session"])
+                    and isinstance(result["ticket"], str) and SHA256.fullmatch(result["ticket"])):
+                return result
+    except (OSError, ValueError, OverflowError, RecursionError, struct.error):
+        pass
+    return {}
+
+
 def web_probe(params):
     if not isinstance(params, dict) or params.keys() - {"port", "pid", "path", "readiness", "protocol"}:
         raise ValueError
@@ -6124,8 +6205,9 @@ def web_probe(params):
                     stream.connect(("127.0.0.1", port))
                 except OSError:
                     return {"status": "offline", "wildcard": result["wildcard"]}
-                # Do not send a request if the listener changed during connect.
-                if listeners and web_listeners(port) != listeners:
+                # An empty first scan can race a child binding during connect.
+                # Retry ownership from scratch before sending any HTTP request.
+                if (listeners or pid is not None) and web_listeners(port) != listeners:
                     return {"status": "not-ready", "wildcard": result["wildcard"]}
                 if readiness == "tcp":
                     return result
@@ -7814,7 +7896,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            result = {"protocolVersion": 1, "runnerVersion": "0.2.50", "capabilities": METHODS}
+            result = {"protocolVersion": 1, "runnerVersion": "0.2.53", "capabilities": METHODS}
             if BUNDLE is not None:
                 # Bind separate SSH workers to this boot, root filesystem and login.
                 # Older or restricted targets can still use the main connection.
@@ -7826,6 +7908,8 @@ class Session:
             return packet(rid, result=result)
         if not self.initialized:
             return self.error(rid, code=-32001, message="Initialize the runner first.")
+        if method == PROCESS_DASHBOARD:
+            return packet(rid, result=process_dashboard(self.process, params))
         if method in PROCESS_METHODS or method in DEBUG_METHODS:
             try:
                 return packet(rid, result=self.process_request(method, params))

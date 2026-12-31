@@ -33,18 +33,21 @@ function panel(item) {
     },
     querySelector: () => new Control(),
   };
-  const fetch = vi.fn(async () => ({ ok: true, json: async () => ({ status: "claimed", token: "lease" }) }));
+  const fetch = vi.fn(async () => ({
+    ok: true,
+    json: async () => ({ status: "claimed", grant: 1, token: "a".repeat(64) }),
+  }));
   const settings = runInNewContext(source + "\nsettings", {
     document,
-    location: { hostname: "127.0.0.1" },
-    performance,
+    location: { hostname: "127.0.0.1", hash: "" },
+    window: { addEventListener: vi.fn() },
     fetch,
     clearTimeout: vi.fn(),
     setTimeout: vi.fn(),
     AbortSignal,
   });
   const update = (revision = 0) =>
-    settings.update("session", { items: [{ name: "display", revision, ...item }] });
+    settings.update("b".repeat(32), { items: [{ name: "display", revision, ...item }] });
   update();
   const row = elements.get("fields").children[0];
   return { row, update, fetch, elements, settings };

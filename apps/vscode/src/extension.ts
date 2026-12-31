@@ -319,7 +319,12 @@ class Workspace {
       () => this.updateAccess(),
       this.login,
     );
-    this.web = new WebApplications(this.remote, context.workspaceState, () => this.redraw());
+    this.web = new WebApplications(
+      this.remote,
+      context.workspaceState,
+      () => this.redraw(),
+      (key, sessionId, pid) => this.sessions.dashboard(key, sessionId, pid),
+    );
     this.lastHost =
       rememberedEndpoint(context.workspaceState.get("sshHost")) ??
       rememberedEndpoint(

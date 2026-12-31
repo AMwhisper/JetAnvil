@@ -279,7 +279,9 @@ function replaced() {
 
 let replacedSession = false;
 async function refresh() {
-  if (replacedSession || document.hidden || away) return;
+  // A short-lived invitation may arrive in a background tab. Fetch the
+  // session for redemption, then suspend updates until the tab is visible.
+  if (replacedSession || away || (document.hidden && !settings.invited())) return;
   if (snapshot) {
     pending = true;
     return;
@@ -313,6 +315,7 @@ async function refresh() {
     }
     document.getElementById("empty").hidden = rows.size > 0;
     if (data.parameters) settings.update(data.session, data.parameters);
+    if (document.hidden) settings.disconnect();
     state.textContent = "Connected";
   } catch {
     if (snapshot !== request) return;
@@ -336,8 +339,12 @@ function pausePage() {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) pausePage();
-  else refresh();
+  if (document.hidden) {
+    pausePage();
+    settings.disconnect();
+    // Hiding can cancel the first snapshot before the invitation is exchanged.
+    if (settings.invited()) refresh();
+  } else refresh();
 });
 window.addEventListener("pagehide", () => {
   away = true;

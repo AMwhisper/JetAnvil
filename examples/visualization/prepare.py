@@ -10,7 +10,7 @@ import uuid
 HERE = Path(__file__).resolve().parent
 SDK = HERE.parents[1] / "python/visualization/jetanvil_viz"
 FILES = ("__init__.py", "_access.py", "_child.py", "_controls.py", "_preview.py",
-         "_session.py", "_wire.py", "index.html", "parameters.js", "view.css", "view.js")
+         "_session.py", "_tickets.py", "__main__.py", "_wire.py", "index.html", "parameters.js", "view.css", "view.js")
 MAX_BYTES = 64 * 1024 * 1024
 
 

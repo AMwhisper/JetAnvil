@@ -6,7 +6,8 @@ import { validateRemotePath } from "./remote-files.ts";
 
 export const processMethods = ["process.start", "process.poll", "process.stop"] as const;
 export const debugMethods = ["debug.start", "debug.poll", "debug.stop"] as const;
-export type ProcessMethod = (typeof processMethods)[number] | (typeof debugMethods)[number];
+export type ProcessMethod =
+  (typeof processMethods)[number] | (typeof debugMethods)[number] | "process.dashboard";
 export type ProcessRequest = <T>(
   method: ProcessMethod,
   params: object,
@@ -45,6 +46,12 @@ export type RemoteProcess = {
   readonly sessionId: string;
   readonly pid: number;
   readonly done: Promise<RemoteProcessExit>;
+  /** Optional, bound to this Run's PTY. Never persist the returned one-use ticket. */
+  dashboard?(
+    port: number,
+    listenerPid: number,
+    cancel?: string,
+  ): Promise<{ session: string; ticket: string } | undefined>;
   write(data: string): void;
   resize(cols: number, rows: number): void;
   stop(): Promise<RemoteProcessExit>;
@@ -278,6 +285,7 @@ export async function startRemoteProcess(
   onOutput: (data: string) => void,
   lifetime: AbortSignal,
   dispose: () => Promise<void>,
+  supportsDashboard = false,
 ): Promise<RemoteProcess> {
   const { sessionId, pid } = await rpc(
     "process.start",
@@ -304,7 +312,39 @@ export async function startRemoteProcess(
     const output = decoder.decode(bytes, { stream: !ended });
     if (output) onOutput(output);
   });
-  return Object.freeze({ sessionId, pid, ...stream });
+  const dashboard: RemoteProcess["dashboard"] = async (port, listenerPid, cancel) => {
+    if (
+      lifetime.aborted ||
+      !Number.isInteger(port) ||
+      port < 1024 ||
+      port > 65535 ||
+      !Number.isInteger(listenerPid) ||
+      listenerPid <= 0 ||
+      listenerPid > 0x7fffffff ||
+      (cancel !== undefined && !digest(cancel))
+    )
+      return;
+    // Drain this optional request on the process channel. Cancellation of a browser
+    // picker or a malformed ticket must never terminate the terminal's poll loop.
+    try {
+      return await rpc(
+        "process.dashboard",
+        { sessionId, port, listenerPid, ...(cancel && { cancel }) },
+        (value) => {
+          if (!cancel && fields(value, ["session", "ticket"]) && id(value.session) && digest(value.ticket))
+            return { session: value.session, ticket: value.ticket };
+        },
+      );
+    } catch {
+      return;
+    }
+  };
+  return Object.freeze({
+    sessionId,
+    pid,
+    ...stream,
+    ...(supportsDashboard && input.mode === "run" && { dashboard }),
+  });
 }
 
 /** Share the wire-level flow control and shutdown path without ever decoding DAP bytes as PTY text. */

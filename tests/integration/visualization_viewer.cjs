@@ -12,7 +12,7 @@ const script = readFileSync(join(__dirname, "../../python/visualization/jetanvil
 const session = "a".repeat(32);
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function viewer() {
+function viewer({ hidden = false, invited = false } = {}) {
   let now = 0;
   const advance = ms => { now += ms; };
   const timers = new Map();
@@ -28,7 +28,7 @@ function viewer() {
     .map(id => [id, element()]));
   ui.retry.hidden = true;
   const addEventListener = (name, fn) => { events[name] = fn; };
-  const document = { hidden: false, getElementById: id => ui[id], createElement: element, addEventListener };
+  const document = { hidden, getElementById: id => ui[id], createElement: element, addEventListener };
   function schedule(fn, ms) {
     timers.set(fn, ms);
     return fn;
@@ -55,7 +55,12 @@ function viewer() {
   const cancel = id => timers.delete(id);
   vm.runInNewContext(script, {
     document, window: { addEventListener }, fetch, createImageBitmap, AbortController, performance: { now: () => now },
-    settings: { update: (_, value) => controls.push(value), disconnect() {}, clear: () => controls.push(null) },
+    settings: {
+      invited: () => invited,
+      update(_, value) { controls.push(value); invited = false; },
+      disconnect() {},
+      clear: () => controls.push(null),
+    },
     setTimeout: schedule, clearTimeout: cancel, requestAnimationFrame: fn => schedule(fn, "paint"),
     cancelAnimationFrame: cancel,
   });
@@ -77,6 +82,27 @@ function viewer() {
   }
   return { ui, timers, events, frames, snapshots, decodes, drawn, closed, controls, fire, snapshot, frame, hide, advance };
 }
+
+test("a hidden tab uses one snapshot for an invitation and pulls no video until visible", async () => {
+  assert.equal(viewer({ hidden: true }).snapshots.length, 0);
+  for (const hidden of [true, false]) {
+    const v = viewer({ hidden, invited: true });
+    if (!hidden) {
+      v.hide(true);
+      assert(v.snapshots[0].signal.aborted);
+    }
+    const count = v.snapshots.length;
+    await v.snapshot();
+    assert.deepEqual(v.controls, [1]);
+    await v.fire(1000);
+    assert.equal(v.snapshots.length, count);
+    assert.equal(v.frames.length, 0);
+    v.hide(false);
+    await v.snapshot(2);
+    assert.deepEqual(v.controls, [1, 2]);
+    assert.equal(v.frames.length, 1);
+  }
+});
 
 test("only request the latest frame after drawing, without blocking samples or controls", async () => {
   const v = viewer();

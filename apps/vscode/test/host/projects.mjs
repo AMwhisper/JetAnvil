@@ -40,7 +40,7 @@ export async function prepareProjects(
   if (visualization) {
     const generated = join(dirname(workspace), "visualization");
     const prepare = fileURLToPath(new URL("../../../../examples/visualization/prepare.py", import.meta.url));
-    execFileSync("/usr/bin/python3", ["-I", "-B", prepare, generated, "--ports", ...web.map(String)]);
+    execFileSync("/usr/bin/python3", ["-I", "-B", prepare, generated, "--controls", "--ports", ...web.map(String)]);
     const source = parseWorkspace(readFileSync(join(generated, "jetanvil.workspace.yaml"), "utf8"));
     const projects = new Map();
     for (const [alias, member] of Object.entries(source.projects)) {

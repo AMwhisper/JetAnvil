@@ -464,6 +464,7 @@ function handshake(value: unknown) {
     apt: methods.includes("apt.inspect") && methods.includes("apt.install"),
     pythonLocks: methods.includes("environment.resolve"),
     processes: processMethods.every((method) => methods.includes(method)),
+    dashboard: methods.includes("process.dashboard"),
     debug: debugMethods.every((method) => methods.includes(method)),
     debugpy: new Set(debugpyMethods.filter((method) => methods.includes(method))),
   };
@@ -616,6 +617,7 @@ export class SSHConnection {
   #pythonLocks = false;
   #monitor?: DeviceMonitor;
   #processes = false;
+  #dashboard = false;
   #debug = false;
   #debugpy = new Set<DebugpyMethod>();
   #graceful = false;
@@ -679,6 +681,7 @@ export class SSHConnection {
     this.#apt = capabilities.apt;
     this.#pythonLocks = capabilities.pythonLocks;
     this.#processes = capabilities.projects && capabilities.processes;
+    this.#dashboard = capabilities.dashboard;
     this.#debug = capabilities.projects && capabilities.debug;
     this.#debugpy = capabilities.debugpy;
     if (this.#error || child.exitCode !== null)
@@ -1337,8 +1340,8 @@ export class SSHConnection {
     signal?: AbortSignal,
   ): Promise<RemoteProcess> {
     if (typeof onOutput !== "function") throw new Error("Expected a terminal output handler.");
-    return this.#interactive(input, "process", signal, (request, rpc, lifetime, dispose) =>
-      startRemoteProcess(request, rpc, onOutput, lifetime, dispose),
+    return this.#interactive(input, "process", signal, (request, rpc, lifetime, dispose, dashboard) =>
+      startRemoteProcess(request, rpc, onOutput, lifetime, dispose, dashboard),
     );
   }
 
@@ -1408,6 +1411,7 @@ export class SSHConnection {
       rpc: ProcessRequest,
       lifetime: AbortSignal,
       dispose: () => Promise<void>,
+      dashboard: boolean,
     ) => Promise<T>,
   ) {
     const requireSupport = (channel: SSHConnection) => {
@@ -1434,6 +1438,10 @@ export class SSHConnection {
         (method, params, decode, abort) => channel.#request(method, params, decode, abort),
         lifetime,
         dispose,
+        this.#dashboard &&
+          channel.#dashboard &&
+          !!this.#workerTarget &&
+          this.#workerTarget === channel.#workerTarget,
       );
     } catch (error) {
       await dispose();

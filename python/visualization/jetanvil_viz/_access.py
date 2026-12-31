@@ -58,7 +58,9 @@ class Panel:
         self.broker = controls.Broker(sock, session, specs)
         self._key = data["key"]
         self._holder = None
-        self._until = self._next_claim = 0
+        self._ticket = None
+        self._deadline = self._next_claim = self._grant = 0
+        self._changing = False
         self._gate = threading.Lock()
         self.publish()
         controls.send(sock, dict(session=session, ready=True))
@@ -66,47 +68,73 @@ class Panel:
     def publish(self):
         b = self.broker
         # Replace a whole immutable snapshot. HTTP readers never wait for a callback.
-        self.snapshot = {"unknown": b.frozen, "items": [
+        self.snapshot = {"unknown": b.frozen, "grant": self._grant, "items": [
             dict(name=k, value=b.values[k], revision=b.revisions[k],
                  kind=type(spec.initial).__name__, minimum=spec.minimum, maximum=spec.maximum)
             for k, spec in b.specs.items()
         ]}
 
+    def invitation(self, cancel=None):
+        """Only the local peer-checked socket may issue or cancel invitations."""
+        with self._gate:
+            if cancel is not None:
+                if self._ticket and _matches(cancel, self._ticket):
+                    self._ticket = None
+                return {}
+            if self.broker.frozen:
+                return {}
+            # One pending ticket. The current viewer keeps control until redemption.
+            self._ticket = secrets.token_hex(32)
+            self._deadline = time.monotonic() + 30
+            return {"session": self.broker.session, "ticket": self._ticket}
+
+    def _authorize(self, holder):
+        # Never re-read partially updated broker values during another page's callback.
+        self._holder = holder
+        self._grant += 1
+        self.snapshot = {**self.snapshot, "grant": self._grant}
+
+    def _claim(self):
+        self._ticket = None
+        self._authorize(secrets.token_hex(32))
+        return {"status": "claimed", "token": self._holder, "grant": self._grant}
+
     def handle(self, path, msg):
         if msg.get("session") != self.broker.session:
             return {"status": "wrong_session"}
-        if not self._gate.acquire(False):
-            return {"status": "busy"}
-        try:
+        with self._gate:
             if self.broker.frozen:
                 return {"status": "unknown"}
             now = time.monotonic()
-            if now >= self._until:
-                self._holder = None
             if path == b"/api/claim" and msg.keys() == {"session", "key"}:
                 if not _matches(msg["key"], self._key):
                     if now < self._next_claim:
                         return {"status": "slow_down"}
                     self._next_claim = now + .5
                     return {"status": "denied"}
-                if self._holder:
-                    return {"status": "occupied"}
-                self._holder = secrets.token_hex(32)
-                self._until = now + 60
-                return {"status": "claimed", "token": self._holder}
+                return self._claim()
+            if path == b"/api/redeem" and msg.keys() == {"session", "ticket"}:
+                if not self._ticket or now >= self._deadline or not _matches(msg["ticket"], self._ticket):
+                    return {"status": "denied"}
+                return self._claim()
             if not self._holder or not _matches(msg.get("token"), self._holder):
                 return {"status": "denied"}
+            if path == b"/api/verify" and msg.keys() == {"session", "token"}:
+                return {"status": "verified", "grant": self._grant}
             if path == b"/api/release" and msg.keys() == {"session", "token"}:
-                self._holder = None
+                self._authorize(None)
                 return {"status": "released"}
-            if path == b"/api/change" and msg.keys() == {"session", "name", "value", "revision", "token"}:
-                try:
-                    status = self.broker.change(msg["name"], msg["value"], msg["revision"])
-                finally:
-                    self.publish()
-                if status == "applied":
-                    self._until = time.monotonic() + 60
-                return {"status": status}
-            return {"status": "invalid"}
+            if path != b"/api/change" or msg.keys() != {"session", "name", "value", "revision", "token"}:
+                return {"status": "invalid"}
+            if self._changing:
+                return {"status": "busy"}
+            self._changing = True
+
+        # A takeover cannot undo an edit that was already accepted. Keep admission
+        # serialized but let the next page redeem its ticket during the callback.
+        try:
+            return {"status": self.broker.change(msg["name"], msg["value"], msg["revision"])}
         finally:
-            self._gate.release()
+            with self._gate:
+                self._changing = False
+                self.publish()

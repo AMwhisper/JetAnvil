@@ -138,7 +138,7 @@ def test_synthetic_two_project_video(tmp_path):
         assert get(second)["session"] == other["session"]
 
 
-def test_tty_disclosure_fails_closed(tmp_path):
+def test_show_key_is_no_longer_an_option(tmp_path):
     first, second = ports()
     for options in (["--show-key"], ["--controls", "--show-key"]):
         task = subprocess.run([sys.executable, str(EXAMPLE / "local.py"), "--port", str(first),
@@ -149,22 +149,17 @@ def test_tty_disclosure_fails_closed(tmp_path):
 
 
 def test_standalone_gain_confirmation_changes_video_without_logging_key(tmp_path):
-    import pty
-    import re
-    import select
+    sys.path.insert(0, str(demo.SDK.parent))
+    try:
+        from jetanvil_viz import __main__ as desktop
+    finally:
+        sys.path.pop(0)
 
     cv2 = pytest.importorskip("cv2")
     np = pytest.importorskip("numpy")
     video = tmp_path / "synthetic.avi"
     demo.make_video(video)
     first, second = ports()
-    master, slave = pty.openpty()
-
-    foreground = (
-        "import fcntl,os,sys,termios; "
-        "fcntl.ioctl(int(sys.argv[1]),termios.TIOCSCTTY,0); "
-        "os.execv(sys.executable,[sys.executable,'-B',*sys.argv[2:]])"
-    )
 
     def post(action, body):
         conn = http.client.HTTPConnection("127.0.0.1", first, timeout=4)
@@ -176,45 +171,40 @@ def test_standalone_gain_confirmation_changes_video_without_logging_key(tmp_path
         finally:
             conn.close()
 
-    try:
-        args = [str(EXAMPLE / "local.py"), "--controls", "--show-key", "--video", str(video),
-                "--port", str(first), "--receiver", str(second)]
-        with process(["-c", foreground, str(slave), *args], tmp_path, pass_fds=(slave,)) as task:
-            assert select.select([master], [], [], 5)[0]
-            secret = re.search(rb"[0-9a-f]{64}", os.read(master, 512)).group()
-            data = wait(first, "sequence")
-            assert secret not in json.dumps(data).encode()
-            session = data["session"]
-            token = post("claim", dict(session=session, key=secret.decode()))["token"]
-            response = post("change", dict(session=session, token=token, name="gain",
-                                           value=.25, revision=0))
-            assert response["status"] == "applied"
-            deadline = time.monotonic() + 3
-            after = -1
-            while time.monotonic() < deadline:
-                conn = http.client.HTTPConnection("127.0.0.1", first, timeout=3)
-                try:
-                    conn.request("GET", f"/frame.jpg?session={session}&after={after}")
-                    with conn.getresponse() as res:
-                        if res.status == 204:
-                            continue
-                        assert res.status == 200
-                        seq = int(res.getheader("X-Seq"))
-                        assert seq > after
-                        after = seq
-                        frame = cv2.imdecode(np.frombuffer(res.read(), np.uint8), cv2.IMREAD_COLOR)
-                        # The unclipped background's blue channel was 64 before the change.
-                        if 10 < frame[:30, :30, 0].mean() < 23:
-                            break
-                finally:
-                    conn.close()
-            else:
-                pytest.fail("The preview did not show the confirmed gain")
-        if secret in task.stdout.read() + task.stderr.read():
-            pytest.fail("A key reached the application logs.")
-    finally:
-        os.close(slave)
-        os.close(master)
+    args = [str(EXAMPLE / "local.py"), "--controls", "--video", str(video),
+            "--port", str(first), "--receiver", str(second)]
+    with process(args, tmp_path) as task:
+        session = wait(first, "sequence")["session"]
+        invitation = desktop._request(desktop._listener(first), first)
+        assert invitation["session"] == session
+        token = post("redeem", invitation)["token"]
+        response = post("change", dict(session=session, token=token, name="gain",
+                                       value=.25, revision=0))
+        assert response["status"] == "applied"
+        deadline = time.monotonic() + 3
+        after = -1
+        while time.monotonic() < deadline:
+            conn = http.client.HTTPConnection("127.0.0.1", first, timeout=3)
+            try:
+                conn.request("GET", f"/frame.jpg?session={session}&after={after}")
+                with conn.getresponse() as res:
+                    if res.status == 204:
+                        continue
+                    assert res.status == 200
+                    seq = int(res.getheader("X-Seq"))
+                    assert seq > after
+                    after = seq
+                    frame = cv2.imdecode(np.frombuffer(res.read(), np.uint8), cv2.IMREAD_COLOR)
+                    # The unclipped background's blue channel was 64 before the change.
+                    if 10 < frame[:30, :30, 0].mean() < 23:
+                        break
+            finally:
+                conn.close()
+        else:
+            pytest.fail("The preview did not show the confirmed gain")
+    output = task.stdout.read() + task.stderr.read()
+    if invitation["ticket"].encode() in output or token.encode() in output:
+        pytest.fail("An invitation or token reached the application logs.")
 
 
 def test_invalid_datagrams_and_dashboard_exit(tmp_path):
@@ -243,20 +233,3 @@ def test_invalid_datagrams_and_dashboard_exit(tmp_path):
         os.kill(int(children[0]), signal.SIGKILL)
         assert task.wait(timeout=5) != 0
         assert b"exited" in task.stderr.read()
-
-
-def test_background_tty_refuses_to_show_key():
-    script = """
-from unittest.mock import patch, mock_open
-import local
-tty = mock_open()
-with patch('builtins.open', tty), patch('os.tcgetpgrp', return_value=-1):
-    try:
-        local.reveal('test')
-    except SystemExit:
-        pass
-    else:
-        raise AssertionError("background disclosure")
-tty().write.assert_not_called()
-"""
-    subprocess.run([sys.executable, "-c", script], check=True, cwd=EXAMPLE, timeout=5)

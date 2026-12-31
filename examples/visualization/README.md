@@ -18,9 +18,9 @@ python3 examples/visualization/prepare.py /tmp/jetanvil-demo --sample --controls
 
 ## Use VS Code
 
-Open the generated parent directory. Connect to a trusted SSH target, then **Deploy and Run** the receiver followed by replay. Review both forwarding prompts. Under **Sessions**, open each page with **Open in Browser**. Inspect the receiver's latest frame number, the replay image and **History**. Stopping replay should leave the receiver accessible. Disconnect to close the forwards.
+Open the generated parent directory. Connect to a trusted SSH target, then **Deploy and Run** the receiver followed by replay. Review both forwarding prompts. Under **Sessions**, click each page to open it in VS Code, or choose **Open Web Application** on the session and then **Open in Browser**. Inspect the receiver's latest frame number, the replay image and **History**. Stopping replay should leave the receiver accessible. Disconnect to close the forwards.
 
-To edit display gain, launch the replay with **Debug in VS Code** and set a breakpoint in the loop just before `dashboard.poll(apply)`. Inspect `dashboard.write_key` in the Variables view on a private workstation. Resume before applying changes. Open the verified numeric 127.0.0.1 forward, unlock, move the slider and press **Apply**. Use **Release control** when done. A long breakpoint during a pending change can freeze writes. See the [SDK guide](../../python/visualization/README.md#optional-display-settings).
+Use **Run** for replay with `--controls`. Click its home page under **Sessions**. When **Control granted** appears, adjust the display gain, choose **Apply** and check the confirmed value. The receiver stays read only. Refreshing the replay page rechecks control. Reopening it from JetAnvil lets the new page take control. Choose **Release control** when done. Read the [SDK guide](../../python/visualization/README.md#optional-display-settings) before sharing access.
 
 ## Try it without a device
 
@@ -31,7 +31,14 @@ python3 /tmp/jetanvil-demo/receiver/main.py
 ```
 
 ```sh
-python3 examples/visualization/local.py --video /tmp/jetanvil-demo/replay/replay.avi --controls --show-key
+python3 examples/visualization/local.py --video /tmp/jetanvil-demo/replay/replay.avi --controls
 ```
 
-Open [replay](http://127.0.0.1:5100/) and [receiver](http://127.0.0.1:5101/). Stop both with Ctrl+C. The optional local launcher shows the temporary key once on the foreground controlling terminal. It is excluded from the deployed projects. Do not use this option on shared accounts, in recorded terminals, with tmux logging or during screen sharing. Terminal scrollback may retain the key. Close the session after use.
+From a third terminal on a trusted Linux desktop, open the writable page without printing a key.
+
+```sh
+cd /tmp/jetanvil-demo/replay
+python3 -m jetanvil_viz open --port 5100
+```
+
+Open the [receiver](http://127.0.0.1:5101/) separately. The [plain replay link](http://127.0.0.1:5100/) grants no access to settings. Stop both processes with Ctrl+C. The old `--show-key` switch has been removed. The desktop opener can see a 30-second invitation and the browser can retain it in history. Use a private profile and never share this URL.

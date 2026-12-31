@@ -112,11 +112,13 @@ const models = new Map([
 
 export const visualizationFiles = [
   "__init__.py",
+  "__main__.py",
   "_access.py",
   "_child.py",
   "_controls.py",
   "_preview.py",
   "_session.py",
+  "_tickets.py",
   "_wire.py",
   "index.html",
   "parameters.js",

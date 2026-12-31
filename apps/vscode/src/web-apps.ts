@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ProjectDocument, ResolvedWebApp } from "@jetanvil/core";
-import type { PortForwards, WebProbeResult } from "@jetanvil/controller";
+import type { PortForwards, RemoteProcess, WebProbeResult } from "@jetanvil/controller";
 import type { Catalog } from "./foundation.ts";
 import type { ExplorerView, HeadlessView, WebApplicationMessage } from "./protocol.ts";
 import type { RemoteSession } from "./remote.ts";
@@ -17,6 +17,9 @@ type Access = {
   storageKey: string;
   owner: ReturnType<typeof webOwner>;
   local?: number;
+  forward?: AbortSignal;
+  run?: string;
+  browser?: AbortController;
   probe?: WebProbeResult;
   /** The debugger holds the program, so its server cannot answer. */
   paused?: boolean;
@@ -33,19 +36,22 @@ export const sameAddress = (url: string) => (url.endsWith("/") ? url + "*" : url
 
 /** Keep pages beside the source. The integrated browser replaces Simple Browser but drops its column.
  * Its own side group is reused, so several projects' pages share one split. */
-async function openPage(uri: vscode.Uri) {
-  const browser = "workbench.action.browser.open";
-  if (!(await vscode.commands.getCommands(true)).includes(browser))
-    return vscode.commands.executeCommand("simpleBrowser.api.open", uri, {
+const browser = "workbench.action.browser.open";
+async function openPage(uri: vscode.Uri, integrated: boolean, filter?: string) {
+  if (integrated) {
+    const url = uri.toString(true);
+    await vscode.commands.executeCommand(browser, {
+      url,
+      reuseUrlFilter: sameAddress(filter ?? url),
+      openToSide: true,
+    });
+  } else {
+    await vscode.commands.executeCommand("simpleBrowser.api.open", uri, {
       viewColumn: vscode.ViewColumn.Beside,
       preserveFocus: true,
     });
-  const url = uri.toString(true);
-  return vscode.commands.executeCommand(browser, {
-    url,
-    reuseUrlFilter: sameAddress(url),
-    openToSide: true,
-  });
+  }
+  return true;
 }
 
 /** Application and route identifiers are resolved on the host. The page never supplies a URL or port. */
@@ -58,6 +64,7 @@ export class WebApplications {
     private readonly remote: RemoteSession,
     private readonly store: vscode.Memento,
     private readonly notify: () => void,
+    private readonly dashboard?: (key: string, sessionId: string, pid: number) => RemoteProcess["dashboard"],
   ) {}
 
   configure(project: ProjectDocument, env: string, file: string, catalog?: Catalog) {
@@ -70,6 +77,16 @@ export class WebApplications {
       for (const m of catalog.plan.members)
         add(m.project, m.environment.name, join(catalog.roots.get(m.alias)!, "jetanvil.yaml"));
     else add(project, env, file);
+    for (const row of this.live.values()) {
+      const next = this.projects.get(row.key);
+      if (
+        !next ||
+        row.target.scope !== next.scope ||
+        row.target.file !== next.file ||
+        !entries(next).some((app) => JSON.stringify(app) === JSON.stringify(row.app))
+      )
+        row.browser?.abort();
+    }
   }
 
   private preferred(row: Access) {
@@ -78,8 +95,10 @@ export class WebApplications {
   }
 
   private stop(row: Access) {
+    row.browser?.abort();
     const local = row.local;
     row.local = undefined;
+    row.forward = undefined;
     if (local !== undefined) return this.forwards?.stop(local);
   }
 
@@ -112,6 +131,9 @@ export class WebApplications {
           old.owner.identity === owner.identity &&
           JSON.stringify(old.app) === JSON.stringify(app);
         const entry: Access = reuse ? old : { key: row.key, app, target, storageKey, owner };
+        const run = row.app?.mode === "run" && row.app.status === "running" ? row.app.sessionId : undefined;
+        if (entry.run !== run) entry.browser?.abort();
+        entry.run = run;
         entry.target = target;
         entry.paused = !!row.app?.paused;
         next.set(id, entry);
@@ -199,7 +221,11 @@ export class WebApplications {
         ? list[0]
         : (
             await window.showQuickPick(
-              list.map((r) => ({ label: r.app.name, description: "Device port " + r.app.port, row: r })),
+              list.map((r) => ({
+                label: r.app.name,
+                description: "Device port " + r.app.port,
+                row: r,
+              })),
               { title: "JetAnvil · Open Web Application" },
             )
           )?.row;
@@ -242,7 +268,9 @@ export class WebApplications {
       client === this.remote.client &&
       manager === this.remote.forwards &&
       this.live.get(keyOf(key, app.id)) === row &&
-      row.target === target &&
+      this.projects.get(key) === row.target &&
+      row.target.scope === target.scope &&
+      row.target.file === target.file &&
       vscode.workspace.isTrusted;
     if (!manager || !client || row.busy || !current()) return;
     const title = "JetAnvil · " + target.project.name + " · " + target.env + " · " + app.name;
@@ -383,6 +411,7 @@ export class WebApplications {
           return;
         }
         row.local = allocated.port.localPort;
+        row.forward = manager.lifetime(row.local, app.port);
         if (allocated.save) await this.store.update(row.storageKey, row.local);
       }
       if (!current() || !row.local) return;
@@ -404,19 +433,24 @@ export class WebApplications {
         route = picked.route;
       }
       const port = row.local;
-      const uri = vscode.Uri.parse(localAddress(app, port, route), true);
-      // openExternal resolves the remote URI itself. Resolve fresh for the other consumers.
-      if (action === "browser") {
-        if (!(await vscode.env.openExternal(uri))) throw Error("Unable to open the browser. Try Copy URL.");
-      } else {
-        const resolved = await vscode.env.asExternalUri(uri);
-        if (!current() || row.local !== port) return;
-        if (!["https", "http"].includes(resolved.scheme))
-          throw Error("VS Code did not return a Web address.");
-        if (action === "copy") await vscode.env.clipboard.writeText(resolved.toString(true));
-        else await openPage(resolved);
+      const address = localAddress(app, port, route);
+      const explicit = !auto && route === undefined;
+      if (action === "browser") return await this.openBrowser(row, address, result, explicit, current);
+      // Resolve only the public address. A forwarded domain must never receive a ticket.
+      const resolved = await vscode.env.asExternalUri(vscode.Uri.parse(address, true));
+      if (!current() || row.local !== port) return;
+      if (!["https", "http"].includes(resolved.scheme)) throw Error("VS Code did not return a Web address.");
+      if (action === "copy") {
+        await vscode.env.clipboard.writeText(resolved.toString(true));
+        return true;
       }
-      return true;
+      const integrated = (await vscode.commands.getCommands(true)).includes(browser);
+      if (!current() || row.local !== port) return;
+      if (resolved.toString(true) !== address) return await openPage(resolved, integrated);
+      return await this.openBrowser(row, address, result, explicit, current, {
+        resolved,
+        integrated,
+      });
     } catch (error) {
       row.error = reason(error);
       if (current()) void window.showWarningMessage(title + " · " + row.error);
@@ -424,5 +458,66 @@ export class WebApplications {
       row.busy = false;
       this.notify();
     }
+  }
+
+  private async openBrowser(
+    row: Access,
+    address: string,
+    probe: WebProbeResult,
+    explicitMain: boolean,
+    current: () => boolean,
+    editor?: { resolved: vscode.Uri; integrated: boolean },
+  ) {
+    const { app, run, owner, forward, local } = row;
+    const listener = probe.pid;
+    let fragment = "";
+    let pending: AbortController | undefined;
+    // A remote extension host or browser client can rewrite the loopback address.
+    // Never send credentials to a remote extension host, a forwarded domain or an iframe.
+    const eligible =
+      explicitMain &&
+      vscode.env.uiKind === vscode.UIKind.Desktop &&
+      !vscode.env.remoteName &&
+      app.protocol === "http" &&
+      app.path === "/" &&
+      probe.status === "verified" &&
+      probe.wildcard === false;
+    const dashboard = eligible && run && owner.pid && this.dashboard?.(row.key, run, owner.pid);
+    if (dashboard && listener && owner.pid && run && forward) {
+      if (forward.aborted) return;
+      row.browser?.abort();
+      pending = row.browser = new AbortController();
+      const invalid = AbortSignal.any([forward, pending.signal]);
+      const grant = await dashboard(app.port, listener);
+      if (grant) {
+        // Keep revocation on the original process channel even if the user switches projects.
+        // The SDK ignores cancellation of tickets that have already been redeemed.
+        const revoke = () => void dashboard(app.port, listener, grant.ticket).catch(() => {});
+        if (
+          invalid.aborted ||
+          !current() ||
+          row.local !== local ||
+          this.dashboard?.(row.key, run, owner.pid) !== dashboard
+        ) {
+          revoke();
+          return;
+        }
+        invalid.addEventListener("abort", revoke, { once: true });
+        setTimeout(() => invalid.removeEventListener("abort", revoke), 30_000).unref();
+        fragment = "#ja-v1-" + grant.session + "-" + grant.ticket;
+      }
+    }
+    if (!current() || row.local !== local || pending?.signal.aborted || forward?.aborted) return;
+    try {
+      if (editor && !fragment) return await openPage(editor.resolved, editor.integrated);
+      const uri = vscode.Uri.parse(address + fragment, true);
+      if (editor?.integrated) return await openPage(uri, true, address);
+      // Legacy Simple Browser uses an iframe, which the dashboard deliberately blocks.
+      if (await vscode.env.openExternal(uri)) return true;
+    } catch {
+      // VS Code errors can contain the full address, including the short-lived ticket.
+    }
+    pending?.abort();
+    throw Error("Unable to open the browser. Try Copy URL.");
   }
 }
