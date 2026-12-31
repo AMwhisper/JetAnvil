@@ -1,8 +1,9 @@
 /** Build an ephemeral import from two roots. Never modify them or inherit deployment endpoints. */
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, writeFileSync, lstatSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync, rmSync, writeFileSync, lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { stringify } from "yaml";
 import { draftProject, discoverProject } from "@jetanvil/discovery";
 import { projectInputs } from "@jetanvil/discovery/deployment";
 
@@ -21,6 +22,7 @@ export async function prepareProjects(
   debug,
   web,
   run,
+  jetson,
 ) {
   if (roots.length !== 2 || !/\/jetanvil-loopback-[^/]+\/remote-home$/.test(remote))
     throw Error("Use the isolated SSH test with exactly two project roots.");
@@ -122,7 +124,8 @@ export async function prepareProjects(
       configureRun(config, dir, key);
       counts[key]++;
     }
-    writeFileSync(join(dir, "jetanvil.yaml"), JSON.stringify(config));
+    if (jetson) configureJetson(config, dir);
+    writeFileSync(join(dir, "jetanvil.yaml"), jetson ? stringify(config) : JSON.stringify(config));
     if (processes && !serviceIds && !index) {
       // Only this disposable copy has a repository. Never stage the imported project files.
       const git = (...args) =>
@@ -245,6 +248,37 @@ function configureRun(config, dir, key) {
     env: { JA_MEMBER: key },
     restart: "never",
   };
+}
+
+// A program from this computer: one package is missing in its list, and the camera SDK is on no index.
+function configureJetson(config, dir) {
+  for (const name of readdirSync(dir)) rmSync(join(dir, name), { recursive: true });
+  const write = (path, text) => {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  };
+  write("setup.py", "from setuptools import setup\n\nsetup(\n    install_requires=['numpy', 'gxipy'],\n)\n");
+  write("main.py", "import gxipy\nimport numpy\nimport torch\n\nprint('ready')\n");
+  // The environment that runs it. Only its records are read, so nothing in it can work.
+  write(".venv/bin/python", "");
+  write(".venv/pyvenv.cfg", "version = 3.10.12\n");
+  for (const [name, version, module] of [
+    ["numpy", "1.26.4", "numpy"],
+    ["torch", "2.7.1+cu128", "torch"],
+    ["gxipy", "2.0.2412.9191", "gxipy"],
+  ]) {
+    const site = ".venv/lib/python3.10/site-packages/";
+    write(site + module + "/__init__.py", "raise SystemExit('This must never run')\n");
+    write(
+      site + name + "-" + version + ".dist-info/METADATA",
+      "Name: " + name + "\nVersion: " + version + "\n\n",
+    );
+    write(site + name + "-" + version + ".dist-info/RECORD", module + "/__init__.py,,\n");
+  }
+  delete config.dependencies;
+  delete config.interfaces;
+  config.adapters = { python: {} };
+  config.runtime = { type: "python", entry: "main.py" };
 }
 
 // Review-only SDK declarations for the copied sources. Never run project code.

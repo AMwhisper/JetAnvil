@@ -227,6 +227,25 @@ def registry_observation(root, result):
     return (json.dumps(response) + "\n").encode()
 
 
+def jetson_answer(root, method, result):
+    """Show the adaptation check a Jetson. The Runner has answered the same request on this computer before."""
+    response = json.loads(result)
+    value = response["result"]
+    if method == "device.discover":
+        for device in value["devices"]:
+            if device["id"] == "local":
+                device["architecture"] = "arm64"
+    else:
+        ready = (root / "jetson-scenario").read_text(encoding="ascii") == "ready"
+        value.update(python="3.12.3", machine="aarch64", glibc="2.39", l4t="39.2.2", ros={"jazzy": ["rclpy"]})
+        for row in value["imports"]:
+            name = row["name"]
+            row.clear()
+            row.update({"name": name, "status": "ready", "version": "2.0"} if ready else
+                       {"name": name, "status": "missing", "error": f"No module named '{name}'"})
+    return (json.dumps(response) + "\n").encode()
+
+
 def serve(connection, host_key, client_key, remote, resources, trace, services, echo, registry, private_apt,
           allow_login=False, pages=()):
     options = remote, resources, trace, services, echo, registry, private_apt
@@ -370,7 +389,9 @@ def handle(chan, state, remote, resources, trace, services, echo, registry, priv
                     result = process.stdout.readline(8 * 1024 * 1024 + 1)
                     if not result:
                         break
-                    if registry and method == "device.inspect" and params == {"deviceId": "local"}:
+                    if registry == "jetson" and method in ("device.discover", "device.runtime"):
+                        result = jetson_answer(remote.parent, method, result)
+                    if registry is True and method == "device.inspect" and params == {"deviceId": "local"}:
                         result = registry_observation(remote.parent, result)
                     if method == "video.poll":
                         event = json.loads(result).get("result", {})
@@ -419,7 +440,8 @@ def run_driver(listener, host, client, remote, resources, env, video, echo=None,
                 continue
             worker = threading.Thread(target=serve, args=(conn, host, client, remote, resources, not video,
                                                                  "JETANVIL_SERVICE_TEST" in env, echo,
-                                                                 "JETANVIL_REGISTRY_TEST" in env,
+                                                                 "jetson" if "JETANVIL_JETSON_TEST" in env
+                                                                 else "JETANVIL_REGISTRY_TEST" in env,
                                                                  env.get("JETANVIL_APT_TEST") == "private",
                                                                  "JETANVIL_PROCESS_TEST" in env and
                                                                  "JETANVIL_SERVICE_TEST" not in env, pages),
@@ -530,6 +552,7 @@ def main():
     parser.add_argument("--remote-files", action="store_true", help="test file transfers and loopback forwarding")
     parser.add_argument("--web", action="store_true", help="open a Web page from each of two running projects")
     parser.add_argument("--run", action="store_true", help="edit, deploy and restart with one review each time")
+    parser.add_argument("--jetson", action="store_true", help="check a project for a simulated Jetson")
     parser.add_argument("--diagnostics", action="store_true", help="exercise application health and alerts")
     parser.add_argument("--workspace-rollback", action="store_true", help="restore two orchestrated releases together")
     parser.add_argument("--orchestration", action="store_true", help="exercise service health and dependency recovery")
@@ -541,6 +564,9 @@ def main():
     if args.run and (args.projects is None or args.debug or args.registry or args.apt or args.apt_check or
                      args.ros2 or args.builds or args.processes or args.services or args.remote_files or args.web):
         parser.error("--run requires --projects and cannot use other project tests")
+    if args.jetson and (args.projects is None or args.debug or args.registry or args.apt or args.apt_check or args.ros2 or
+                        args.builds or args.processes or args.services or args.remote_files or args.web or args.run):
+        parser.error("--jetson requires --projects and cannot use other project tests")
     if args.debug and (args.projects is None or args.registry or args.apt or args.apt_check or args.ros2 or
                        args.builds or args.processes or args.services or args.remote_files):
         parser.error("--debug requires --projects and cannot use other project tests")
@@ -621,8 +647,12 @@ Host ja-loopback ja-untrusted
         env.pop("JETANVIL_DEBUG_TEST", None)
         env.pop("JETANVIL_WEB_TEST", None)
         env.pop("JETANVIL_RUN_TEST", None)
+        env.pop("JETANVIL_JETSON_TEST", None)
         if args.run:
             env["JETANVIL_RUN_TEST"] = "1"
+        if args.jetson:
+            (root / "jetson-scenario").write_text("missing", encoding="ascii")
+            env["JETANVIL_JETSON_TEST"] = "1"
         if args.debug:
             sys.path.insert(0, str(HERE))
             import debug_fixture

@@ -337,6 +337,16 @@ def test_uninstall_rechecks_missing_uuid_after_staging(manager, monkeypatch):
     assert (parent / SECOND / DEV / "current/app.py").exists() and not list(parent.glob(".uninstall-*"))
 
 
+def test_uninstall_preview_leaves_the_environment_as_it_is(tmp_path):
+    wheel(tmp_path)
+    with session(tmp_path) as call:
+        folder = Path(call(INSTALL, REQUEST)["directory"])
+        (folder / runner.ENV_STAMP).unlink(missing_ok=True)
+        times = lambda: sorted((path.name, path.stat().st_ctime_ns) for path in (folder, *folder.iterdir()))
+        before = times()
+        assert not call(PREVIEW, PROJECT)["blockers"] and times() == before
+
+
 @pytest.mark.parametrize("same_minor", [True, False])
 def test_uninstall_verifies_original_venv_after_python_update(tmp_path, same_minor):
     from hashlib import sha256

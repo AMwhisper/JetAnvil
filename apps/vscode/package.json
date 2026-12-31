@@ -3,7 +3,7 @@
   "license": "MIT",
   "displayName": "JetAnvil",
   "description": "Edit local sources, build, deploy and debug Python and C++ on Jetson over SSH. Manage services, health and rollback in Compare Projects.",
-  "version": "0.2.48",
+  "version": "0.2.50",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -528,6 +528,20 @@
       },
       {
         "category": "JetAnvil",
+        "command": "jetanvil.checkDevice",
+        "title": "Check for Jetson",
+        "icon": "$(search)",
+        "enablement": "!jetanvil.busy && isWorkspaceTrusted && jetanvil.projectV2 && jetanvil.sshConnected"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.openCheck",
+        "title": "Open Jetson Check",
+        "icon": "$(checklist)",
+        "enablement": "isWorkspaceTrusted && jetanvil.projectV2"
+      },
+      {
+        "category": "JetAnvil",
         "command": "jetanvil.projectPreview",
         "title": "Preview Changes",
         "icon": "$(diff)",
@@ -949,6 +963,12 @@
     "viewsWelcome": [
       {
         "view": "jetanvil.project",
+        "when": "workspaceFolderCount > 0",
+        "contents": "This folder has no JetAnvil project yet. JetAnvil can read it and propose a configuration.\n[Import Existing Projects](command:jetanvil.importProject)\n[Open Workspace…](command:jetanvil.openWorkspace) · [Select Configuration](command:jetanvil.selectProject) · [Open Example](command:jetanvil.openExample)"
+      },
+      {
+        "view": "jetanvil.project",
+        "when": "workspaceFolderCount == 0",
         "contents": "Open a JetAnvil workspace to choose a target.\n[Open Workspace…](command:jetanvil.openWorkspace)\n[Import Existing Projects](command:jetanvil.importProject) · [Select Configuration](command:jetanvil.selectProject) · [Open Example](command:jetanvil.openExample)"
       }
     ],
@@ -1243,6 +1263,21 @@
           "group": "inline@1"
         },
         {
+          "command": "jetanvil.checkDevice",
+          "when": "view == jetanvil.project && viewItem =~ /:next-checkDevice:/",
+          "group": "inline@1"
+        },
+        {
+          "command": "jetanvil.openCheck",
+          "when": "view == jetanvil.project && viewItem =~ /:next-openCheck:/",
+          "group": "inline@1"
+        },
+        {
+          "command": "jetanvil.openYaml",
+          "when": "view == jetanvil.project && viewItem =~ /:next-openYaml:/",
+          "group": "inline@1"
+        },
+        {
           "command": "jetanvil.projectPreview",
           "when": "view == jetanvil.project && viewItem =~ /:next-projectPreview:/",
           "group": "inline@1"
@@ -1326,6 +1361,11 @@
           "command": "jetanvil.projectBuild",
           "when": "view == jetanvil.project && viewItem =~ /:projectBuild:/",
           "group": "2_delivery@1"
+        },
+        {
+          "command": "jetanvil.checkDevice",
+          "when": "view == jetanvil.project && viewItem =~ /:checkDevice:/",
+          "group": "2_delivery@0"
         },
         {
           "command": "jetanvil.projectPreview",
@@ -1631,6 +1671,8 @@
         { "command": "jetanvil.openWebApp", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
         { "command": "jetanvil.checkHeadless", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
         { "command": "jetanvil.portForwarding", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
+        { "command": "jetanvil.checkDevice", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
+        { "command": "jetanvil.openCheck", "when": "jetanvil.projectV2" },
         { "command": "jetanvil.projectPreview", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
         { "command": "jetanvil.projectDeploy", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
         { "command": "jetanvil.processStart", "when": "jetanvil.projectV2" },

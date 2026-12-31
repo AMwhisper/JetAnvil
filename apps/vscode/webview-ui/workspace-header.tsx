@@ -6,11 +6,14 @@ export function WorkspaceHeader({
   state,
   view,
   send,
+  title,
   children,
 }: {
   state: ViewState;
   view: FoundationView;
   send: (message: ViewMessage) => void;
+  /** Name of a page other than the two main ones. */
+  title?: string;
   children?: ReactNode;
 }) {
   const explorer = state.discovery?.allowed && view.explorer;
@@ -22,7 +25,7 @@ export function WorkspaceHeader({
   return (
     <header className="workspace-header">
       <div className="row">
-        <h1>{compare ? "Compare Projects" : "Release Review"}</h1>
+        <h1>{title ?? (compare ? "Compare Projects" : "Release Review")}</h1>
         <div className="controls">
           {explorer && (view.members.length > 1 || (!view.profile && state.environments.length > 1)) ? (
             <button
@@ -37,6 +40,18 @@ export function WorkspaceHeader({
             <span>
               Target · <strong title={state.project}>{target}</strong>
             </span>
+          )}
+          {explorer && title && (
+            <button
+              className="secondary"
+              disabled={disabled}
+              title="Inspect projects without changing the active target"
+              onClick={() =>
+                send({ type: "explorer", action: "select", key: explorer.selected, section: "project" })
+              }
+            >
+              Compare Projects
+            </button>
           )}
           {explorer && (
             <button

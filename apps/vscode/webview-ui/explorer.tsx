@@ -13,6 +13,7 @@ import { ProjectComparison, application, projectName, releaseLabel } from "./pro
 import { WorkspaceHeader } from "./workspace-header.tsx";
 import { NextStep } from "./next-step.tsx";
 import { DiscoveryControl } from "./device.tsx";
+import { DeviceCheck } from "./device-check.tsx";
 import { ServiceAlerts } from "./diagnostics.tsx";
 import { RosInstallation } from "./ros-install.tsx";
 import { SystemPackages } from "./apt.tsx";
@@ -195,6 +196,7 @@ function Deployment({
       <nav aria-label="Project details">
         {projectSections.map((id) => {
           if (id === "uninstall") return null;
+          if (id === "check" && !(row.active && row.member)) return null;
           if (id === "environment" && !row.dependencies) return null;
           if (!row.member && id !== "project" && id !== "logs") return null;
           return (
@@ -510,6 +512,7 @@ function sectionHint(
     return explorer.jetpack ? undefined : "No JetPack compatibility report for this target.";
   if (section === "packages")
     return explorer.apt ? undefined : "No system packages declared for this target.";
+  if (section === "check") return "Set this project as the active target before checking it.";
   if (section === "environment")
     return selected?.dependencies ? undefined : "No Python environment for the selected project.";
   if (!connected)
@@ -549,6 +552,7 @@ function sectionHint(
 
 const detailTitles = {
   project: "Session",
+  check: "Jetson Check",
   history: "Releases",
   environment: "Environment",
   files: "Files",
@@ -673,6 +677,9 @@ export function DeviceExplorer({
     // Refreshes, service polls and live samples should leave keyboard focus alone.
   }, [deviceSectionRequest]);
 
+  // This page is always about the active target, whichever project was inspected before.
+  if (section === "check" && explorer.rows.some((row) => row.active && row.member))
+    return <DeviceCheck state={state} send={send} />;
   return (
     <main className="explorer">
       <WorkspaceHeader state={state} view={foundation!} send={send}>

@@ -40,17 +40,16 @@ export async function inspectFolder(folder: string) {
   const parsed = original === undefined ? undefined : parseProjectDocument(original);
   const report = await discoverProject(root);
   const mode = parsed?.version === 1 ? "upgrade" : parsed ? "existing" : "create";
+  const id = randomUUID();
+  const text = (value: object) => stringify(value, { aliasDuplicateObjects: false });
   const yaml =
     parsed?.version === 2
       ? original!
-      : stringify(
-          parsed?.source.version === 1
-            ? upgradeProjectV1(parsed.source, randomUUID())
-            : draftProject(report, randomUUID()),
-          { aliasDuplicateObjects: false },
-        );
+      : text(parsed?.source.version === 1 ? upgradeProjectV1(parsed.source, id) : draftProject(report, id));
   const project = parseProjectV2(yaml);
-  return { root, path, mode, yaml, project, report } as const;
+  /** The new configuration with the file that starts the project, which only the user can choose. */
+  const startWith = (start: string) => text(draftProject(report, id, start));
+  return { root, path, mode, yaml, project, report, startWith } as const;
 }
 export type FolderPreview = Awaited<ReturnType<typeof inspectFolder>>;
 

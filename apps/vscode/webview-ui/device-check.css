@@ -1,0 +1,40 @@
+/* Some themes draw secondary buttons without a background. */
+.device-check .secondary { border-color: var(--vscode-button-border, var(--line)); }
+.device-check h2 { font-size: 1.08em; margin: 22px 0 6px; }
+.device-check table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.device-check :is(th, td) { text-align: start; vertical-align: top; font-weight: 400; padding: 6px 14px 6px 0; }
+.device-check thead th { color: var(--muted); font-size: .93em; }
+.device-check tbody tr { border-top: 1px solid var(--line); }
+.device-check tbody th { font-weight: 600; }
+.device-check td:last-child { width: 38%; padding-inline-end: 0; }
+.device-check td .muted { font-size: .94em; margin-inline-start: 13px; }
+.device-check section > .muted { margin: 9px 0 0; max-width: 74ch; }
+
+.check-items { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.check-items > li { border-bottom: 1px solid var(--line); padding: 11px 0 13px; }
+.check-items > li.done { padding-block: 7px; }
+/* Text starts below the title, not below its dot. */
+.check-items > li > :not(.row) { margin-inline-start: 13px; }
+/* A long title has several lines. Its dot belongs to the first one. */
+.device-check :is(.check-items > li > .row, .next-step) .status { align-items: baseline; }
+.device-check :is(.check-items > li > .row, .next-step) .status::before { transform: translateY(-.09em); }
+.check-items p { margin: 2px 0 0; color: var(--muted); max-width: 78ch; }
+.check-items > li > .controls { margin-top: 10px; gap: 6px 8px; font-size: 1em; }
+.check-items ol { margin: 7px 0 0; padding-inline-start: 1.4em; }
+.check-items ol li { padding-block: 1px; }
+.check-items ol .link { margin-inline-start: 7px; }
+.check-rows { list-style: none; margin: 7px 0 0; padding: 0; display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 2px 18px; }
+.check-rows li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: baseline; }
+.check-rows .link { font: .96em/1.55 var(--font); }
+.check-rows li > .muted:nth-child(2) { grid-column: 2 / -1; }
+
+@media (max-width: 640px) {
+  .check-rows { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  .check-rows li > * { grid-column: 1; justify-self: start; }
+  .device-check table, .device-check tbody { display: block; }
+  .device-check thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .device-check tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; padding: 8px 0; }
+  .device-check tbody :is(th, td), .device-check td:last-child { padding: 0; width: auto; }
+  .device-check tbody th, .device-check td:last-child { grid-column: 1 / -1; }
+  .device-check td[data-column]:not(:last-child)::before { content: attr(data-column); display: block; font-size: .9em; color: var(--muted); }
+}

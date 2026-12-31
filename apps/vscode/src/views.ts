@@ -4,6 +4,7 @@ import type { TaskName } from "@jetanvil/core";
 import { scenarioLabels, type ViewState } from "./protocol.ts";
 import type { SessionSnapshot } from "./processes.ts";
 import { deviceTree, projectTree, sessionTree, shortcut, type SidebarNode } from "./sidebar.ts";
+import { uploadSize } from "./review-prompts.ts";
 
 const tasks: Record<TaskName, [string, string, string]> = {
   configure: ["Configure", "Validate YAML", "settings"],
@@ -432,6 +433,8 @@ function treeItem(node: SidebarNode): vscode.TreeItem {
 function transferLabel(progress: NonNullable<NonNullable<ViewState["foundation"]>["delivery"]>["progress"]) {
   if (!progress) return "Project deployment";
   const phase = { hash: "Hashing", upload: "Uploading", verify: "Verifying" }[progress.phase];
+  const { all } = progress;
+  if (all?.total) return `${phase} ${Math.floor((100 * all.bytes) / all.total)}% of ${uploadSize(all.total)}`;
   return progress.total
     ? phase + " · File " + Math.floor((100 * progress.bytes) / progress.total) + "%"
     : phase;
@@ -662,6 +665,7 @@ export class NativeViews {
         (state.discovery.step ??
           {
             inspect: "Inspecting device",
+            check: "Checking for Jetson",
             environment: "Preparing Python environment",
             apt: "Managing system packages",
             rosInstall: "Managing ROS 2",

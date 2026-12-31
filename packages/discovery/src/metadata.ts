@@ -4,7 +4,7 @@ import type { DiscoveryReport } from "./index.ts";
 // Keep this trusted helper in the extension bundle. The isolated interpreter
 // receives bounded text via stdin. No project paths, imports or setup calls run.
 const parser = String.raw`
-import ast, json, re, resource, sys, xml.etree.ElementTree as ET
+import ast, configparser, json, re, resource, sys, xml.etree.ElementTree as ET, zipfile
 resource.setrlimit(resource.RLIMIT_CPU, (6,6))
 resource.setrlimit(resource.RLIMIT_AS, (256*1024**2,256*1024**2))
 try:
@@ -13,7 +13,7 @@ except ImportError:
     tomllib = None
 
 data = json.load(sys.stdin)
-out = dict(dependencies=[], packages=[], interfaces=[], issues=[], rosIssues=[], webApps=[])
+out = dict(dependencies=[], packages=[], interfaces=[], issues=[], rosIssues=[], webApps=[], imports=[], listed=[], entries=[])
 def issue(message):
     out["issues"].append(dict(path=path, message=message))
 
@@ -27,6 +27,9 @@ def dependency(kind, name, phase, line, confidence="declared", version=None):
     out["dependencies"].append(item)
 
 def requirement(raw, line, phase="run"):
+    # The adaptation check reads the full text, including extras, markers and options such as -r.
+    if len(out["listed"]) < 2000:
+        out["listed"].append(dict(path=path, line=line, text=raw.strip(), phase=phase))
     # Complex requirements, markers and URLs must not be silently flattened.
     value = re.fullmatch(r"([\w.-]+)(.*)", raw.strip(), re.ASCII)
     spec = value[2].strip() if value else ""
@@ -91,8 +94,52 @@ def web_hints(tree, modules):
                     suggest("Python HTTP", getattr(host.elts[1],"value",None), node)
     Calls().visit(tree)
 
+# An import inside try/except ImportError or "if TYPE_CHECKING" may be missing on purpose.
+class Imports(ast.NodeVisitor):
+    optional = 0
+    def visit_Try(self, node):
+        caught = {getattr(n, "id", "") for h in node.handlers for n in ast.walk(h.type or ast.Name("Exception"))}
+        guarded = bool(caught & {"ImportError", "ModuleNotFoundError", "Exception", "BaseException"})
+        self.optional += guarded
+        for child in node.body:
+            self.visit(child)
+        self.optional -= guarded
+        for child in [*node.handlers, *node.orelse, *node.finalbody]:
+            self.visit(child)
+    def visit_If(self, node):
+        typing = "TYPE_CHECKING" in {getattr(n, "id", getattr(n, "attr", "")) for n in ast.walk(node.test)}
+        self.optional += typing
+        for child in node.body:
+            self.visit(child)
+        self.optional -= typing
+        for child in node.orelse:
+            self.visit(child)
+    def add(self, module, names, node):
+        first = module.split(".")[0]
+        if first not in sys.stdlib_module_names and first not in local and len(out["imports"]) < 5000:
+            out["imports"].append(dict(module=module, names=names, path=path, line=node.lineno, optional=self.optional > 0))
+    def visit_Import(self, node):
+        for item in node.names:
+            self.add(item.name, [], node)
+    def visit_ImportFrom(self, node):
+        if not node.level and node.module:
+            self.add(node.module, [item.name for item in node.names[:16]], node)
+
+# A file that starts something when Python runs it, and only then.
+def starts(tree):
+    for node in tree.body:
+        if isinstance(node, ast.If) and isinstance(node.test, ast.Compare) and len(node.test.comparators) == 1:
+            sides = [node.test.left, node.test.comparators[0]]
+            if (any(getattr(side, "id", "") == "__name__" for side in sides)
+                    and any(getattr(side, "value", "") == "__main__" for side in sides)):
+                return True
+    return False
+
 def python_file(text):
     tree = ast.parse(text)
+    Imports().visit(tree)
+    if starts(tree):
+        out["entries"].append(path)
     modules = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and path.endswith("setup.py") and getattr(node.func,"id",getattr(node.func,"attr","")) == "setup":
@@ -191,7 +238,24 @@ def pyproject(text):
             for raw in ast.literal_eval(match[1]):
                 requirement(raw,line_of(raw),phase)
 
+def setup_config(text):
+    config = configparser.RawConfigParser(strict=False)
+    config.read_string(text)
+    for raw in config.get("options", "install_requires", fallback="").splitlines():
+        if raw.split("#",1)[0].strip():
+            requirement(raw.split("#",1)[0], line_of(raw.strip()))
+
 local = set(data["local"])
+# A project can bring packages in an archive and add it to sys.path. Only the names inside are read.
+for archive in data["archives"]:
+    try:
+        with zipfile.ZipFile(archive) as inside:
+            for name in inside.namelist()[:20000]:
+                top, _, rest = name.partition("/")
+                if rest == "__init__.py" or not rest and top.endswith(".py"):
+                    local.add(top.removesuffix(".py"))
+    except (OSError, ValueError, zipfile.BadZipFile, NotImplementedError):
+        pass
 for path,text in data["files"].items():
     try:
         if path.endswith(".py"):
@@ -200,19 +264,39 @@ for path,text in data["files"].items():
             manifest(text)
         elif path.endswith("pyproject.toml"):
             pyproject(text)
+        elif path.rsplit("/",1)[-1]=="setup.cfg":
+            setup_config(text)
         else:
             for line,raw in enumerate(text.splitlines(),1):
                 raw = raw.split("#",1)[0].strip()
                 if raw:
                     requirement(raw,line)
-    except (ValueError, SyntaxError, ET.ParseError, TypeError, AttributeError, RecursionError):
+    except (ValueError, SyntaxError, ET.ParseError, TypeError, AttributeError, RecursionError, configparser.Error):
         issue("Cannot statically parse this source. Review manually.")
 print(json.dumps(out))
 `;
 
-export function inspectMetadata(files: Record<string, string>, local: string[]) {
+export type ImportedModule = {
+  module: string;
+  names: string[];
+  path: string;
+  line: number;
+  optional: boolean;
+};
+export type ListedLine = { path: string; line: number; text: string; phase: "run" | "build" };
+
+export function inspectMetadata(
+  files: Record<string, string>,
+  local: string[],
+  /** Absolute paths of ZIP archives in the project. */
+  archives: string[] = [],
+) {
   type Evidence = Pick<DiscoveryReport, "dependencies" | "packages" | "interfaces" | "issues" | "webApps"> & {
     rosIssues: DiscoveryReport["issues"];
+    imports: ImportedModule[];
+    listed: ListedLine[];
+    /** Files that start a program, in the order of the request. */
+    entries: string[];
   };
   return new Promise<Evidence>((resolve, reject) => {
     const child = spawn("/usr/bin/python3", ["-I", "-B", "-S", "-c", parser], {
@@ -236,6 +320,6 @@ export function inspectMetadata(files: Record<string, string>, local: string[]) 
         reject(error);
       }
     });
-    child.stdin.end(JSON.stringify({ files, local }));
+    child.stdin.end(JSON.stringify({ files, local, archives }));
   });
 }

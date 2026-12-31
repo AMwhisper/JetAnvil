@@ -464,6 +464,48 @@
         },
         "version": {
           "$ref": "#/$defs/TextValue"
+        },
+        "import": {
+          "description": "Only for sdk. The Python module that shows whether the SDK is installed on the device.",
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*(?![\\s\\S])"
+        },
+        "page": {
+          "description": "Only for sdk. Where the SDK can be downloaded.",
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^https://[^\\s\\x00-\\x1f\\x7f\"'<>\\\\]+(?![\\s\\S])"
+        },
+        "note": {
+          "description": "Only for sdk. What to choose or enter during the installation.",
+          "$ref": "#/$defs/TextValue"
+        }
+      },
+      "dependentSchemas": {
+        "import": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "sdk"
+            }
+          }
+        },
+        "page": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "sdk"
+            }
+          }
+        },
+        "note": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "sdk"
+            }
+          }
         }
       }
     },

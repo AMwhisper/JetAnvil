@@ -58,7 +58,7 @@ def rpc(home, *operations):
     identity = Path("/proc/sys/kernel/random/boot_id").read_bytes()
     identity += f":{os.geteuid()}:{root.st_dev}:{root.st_ino}".encode()
     assert replies[0]["result"].pop("workerTarget") == sha256(identity).hexdigest()
-    assert replies[0]["result"] == {"protocolVersion": 1, "runnerVersion": "0.2.44",
+    assert replies[0]["result"] == {"protocolVersion": 1, "runnerVersion": "0.2.50",
                                     "capabilities": ["device.discover", "device.inspect", STATUS, PREPARE,
                                                      "artifact.status", "artifact.begin", "artifact.chunk",
                                                      "artifact.commit", "artifact.abort",
@@ -81,7 +81,7 @@ def rpc(home, *operations):
                                                      "session.status", "session.control",
                                                      "debugpy.inspect", "debugpy.install",
                                                      "project.uninstallPreview", "project.uninstall",
-                                                     "device.headless", "web.probe"]}
+                                                     "device.headless", "web.probe", "device.runtime"]}
     assert all(r["jsonrpc"] == "2.0" and ("result" in r) != ("error" in r) for r in replies)
     return replies[1:]
 

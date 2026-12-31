@@ -1,4 +1,4 @@
-import { basename, dirname, extname, posix } from "node:path";
+import { basename, dirname, extname, join, posix } from "node:path";
 import type {
   Adapters,
   Dependencies,
@@ -31,6 +31,8 @@ export interface DiscoveryReport {
   models: { path: string; format: NonNullable<ModelResource["format"]> }[];
   dependencies: DependencyEvidence[];
   webApps: WebAppSuggestion[];
+  /** Python files that start a program, the most likely first. */
+  entries: string[];
   interfaces: (InterfaceSpec & { role: "requires" | "provides"; source: string })[];
   issues: FilePreview["issues"];
   files: FilePreview;
@@ -47,6 +49,25 @@ const formats = new Map<string, NonNullable<ModelResource["format"]>>([
   [".safetensors", "safetensors"],
 ]);
 
+/** Archives that can hold Python packages. */
+export const archiveFile = /\.(?:zip|whl|egg|pyz)$/i;
+const usualNames = ["main", "app", "start", "run", "launch", "server", "cli"];
+/** Tests and examples can start too, but they are not the program. */
+function startFiles(paths: readonly string[]) {
+  const depth = (path: string) => path.split("/").length;
+  const rank = (path: string) => {
+    const at = usualNames.indexOf(basename(path, ".py").toLowerCase());
+    return at < 0 ? usualNames.length : at;
+  };
+  return paths
+    .filter(
+      (path) =>
+        !/(?:^|\/)(?:tests?|docs?|examples?|scripts?|tools?|benchmarks?)\//i.test(path) &&
+        !/^(?:setup|conftest|test_.*|.*_test)\.py$/.test(basename(path)),
+    )
+    .sort((a, b) => depth(a) - depth(b) || rank(a) - rank(b) || (a < b ? -1 : 1));
+}
+
 export async function discoverProject(root: string): Promise<DiscoveryReport> {
   const { files, documents, name, manifests } = await scan(root, {}, true);
   const selectedManifests = new Set(manifests);
@@ -60,6 +81,7 @@ export async function discoverProject(root: string): Promise<DiscoveryReport> {
     dependencies: [],
     webApps: [],
     interfaces: [],
+    entries: [],
   };
   const adapters = new Set<keyof Adapters>();
   const local = new Set<string>();
@@ -104,7 +126,13 @@ export async function discoverProject(root: string): Promise<DiscoveryReport> {
   }
   if (Object.keys(sources).length) {
     try {
-      const parsed = await inspectMetadata(sources, [...local]);
+      const archives = report.files.selected.filter(({ path }) => archiveFile.test(path)).slice(0, 32);
+      const parsed = await inspectMetadata(
+        sources,
+        [...local],
+        archives.map(({ path }) => join(root, path)),
+      );
+      report.entries = startFiles(parsed.entries);
       report.dependencies.push(...parsed.dependencies);
       report.webApps = parsed.webApps;
       report.packages = parsed.packages;
@@ -161,7 +189,7 @@ export async function discoverProject(root: string): Promise<DiscoveryReport> {
 }
 
 // Generate a reviewable object only. The caller owns confirmation and writing.
-export function draftProject(report: DiscoveryReport, id: string): SingleProjectV2 {
+export function draftProject(report: DiscoveryReport, id: string, start?: string): SingleProjectV2 {
   const adapters: Adapters = Object.fromEntries(report.adapters.map((a) => [a, {}]));
   const has = (file: string) => report.files.selected.some(({ path }) => path === file);
   if (adapters.python) {
@@ -189,6 +217,7 @@ export function draftProject(report: DiscoveryReport, id: string): SingleProject
     files: { groups: { source: { include: ["**/*"] } } },
   };
   if (report.rosWorkspace) project.build = { system: "colcon", source: report.rosWorkspace.source };
+  if (start !== undefined) project.runtime = { type: "python", entry: start };
   const dependencies: Dependencies = {};
   const localPackages = new Set(report.packages.map((p) => p.name));
   const seen = new Set<string>();

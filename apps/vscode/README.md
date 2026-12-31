@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-**0.2.48 · One confirmation deploys and starts, files are compared after every save, and a start can use other arguments**
+**0.2.50 · Check for Jetson knows ROS 2 and the packages that the device already has**
 
 Open a Project v2 folder or workspace in VS Code and select the JetAnvil icon. Right-click a row or press **Shift+F10** for its menu. New here? Run **Welcome: Open Walkthrough…** and choose **Get started with JetAnvil**. The v1 example keeps its task plan and original view names.
 
@@ -21,6 +21,14 @@ Open the active project's Python entry file to see the run icon in the editor to
 The status bar shows the host, active project, environment and state. Click to select a target. If it shows **Configuration error**, click to open the YAML. Click the separate progress indicator to request cancellation. The button beside the target is the next step of the active project, for example **Deploy and Run**, **Deploy and Restart** or **Run Project**. The project row and the top of **Release Review** suggest the same step. Turn off `jetanvil.showProjectAction` in Settings to hide it.
 
 Press **Ctrl+Alt+W**, release it, then press **N** for the next step, **R** to run or restart, **A** to run with other arguments, **D** to debug, **W** for the Web page, **T** for the device terminal or **C** to compare projects.
+
+### Check a project for Jetson
+
+A project that works on your computer can miss packages, ARM64 versions or libraries on a Jetson. After you connect, **Check for Jetson** is the next step of a project that uses such parts and was never deployed to the device. You can also open it from the project menu or the Command Palette. It reads the project, the Python environment you choose, the device and the package information on PyPI. It installs and uploads nothing.
+
+**Needs you** lists the packages that your dependency list misses, SDKs to install by hand, and compiled files or instructions that only x86 has. **Create requirements.txt…** and **Save to Project…** show the new file first and write it only after you confirm. **JetAnvil can install these** compares the versions on both sides and gives a reason for every difference. A project without a list uses the packages of the device, so the check tries to import them there. The same happens for an SDK. Both run the import code of these packages on the device.
+
+If the device has another ROS 2 distribution, the saved result names it. Message packages of your own have to be built on the device, and the page shows where their source is.
 
 ### Open a Web application
 

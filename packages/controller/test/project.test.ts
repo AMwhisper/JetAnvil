@@ -279,6 +279,11 @@ it("deploys a real Runner tree, changes only one file, removes old paths and iso
   expect(
     progress.filter((e) => e.phase === "upload" && e.path.endsWith("app.py")).map((e) => e.bytes),
   ).toEqual([262144, 262145]);
+  const upload = progress.filter((e) => e.phase === "upload");
+  const total = first.files.reduce((sum, file) => sum + file.size, 0);
+  expect(upload.at(-1)!.all).toEqual({ bytes: total, total });
+  expect(upload.map((e) => e.all!.bytes)).toEqual(upload.map((e) => e.all!.bytes).sort((a, b) => a - b));
+  expect(progress.some((e) => e.phase !== "upload" && e.all)).toBe(false);
   expect(readFileSync(join(current, "运行 files/app.py"))).toEqual(readFileSync(join(root, "input")));
   expect(statSync(join(current, "运行 files/app.py")).mode & 0o100).toBe(0o100);
   expect(statSync(join(current, "lib/__init__.py")).size).toBe(0);

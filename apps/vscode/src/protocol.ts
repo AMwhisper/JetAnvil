@@ -129,6 +129,7 @@ export const canceling = "Canceling";
 export type Discovery = {
   busy?:
     | "discover"
+    | "check"
     | "inspect"
     | "connect"
     | "workspace"
@@ -230,7 +231,14 @@ export type ProjectDeliveryView = {
   checking?: true;
   /** Too large to compare without being asked. */
   large?: true;
-  progress?: { phase: "hash" | "upload" | "verify"; path: string; bytes: number; total: number };
+  progress?: {
+    phase: "hash" | "upload" | "verify";
+    path: string;
+    bytes: number;
+    total: number;
+    /** All files of an upload together. */
+    all?: { bytes: number; total: number };
+  };
   plan?: {
     metadata?: ReleaseMetadata;
     linkPending?: true;
@@ -259,6 +267,81 @@ export const processActions = [
   "closeShell",
 ] as const;
 export type ProcessAction = (typeof processActions)[number];
+/** Everything the page of the adaptation check can ask for. An item names what it is about. */
+export const checkActions = [
+  "run",
+  "python",
+  "list",
+  "saveList",
+  "openList",
+  "project",
+  "saveProject",
+  "discard",
+  "leaveOut",
+  "restore",
+  "page",
+  "address",
+  "terminal",
+  "open",
+  "environment",
+  "rosGuide",
+] as const;
+export type CheckAction = (typeof checkActions)[number];
+export type CheckMessage = { type: "check"; action: CheckAction; item?: string; index?: number };
+type CheckButton = { action: CheckAction; label: string };
+export type CheckItemView = {
+  id: string;
+  tone: "ok" | "info" | "warning" | "error" | "muted";
+  /** Needs nothing any more. */
+  done?: boolean;
+  title: string;
+  text?: string;
+  rows?: { name: string; at?: string; note?: string }[];
+  /** What a person does outside of JetAnvil, in this order. */
+  steps?: { text: string; actions: CheckButton[] }[];
+  /** The answer of the device to the last attempt. */
+  tried?: string;
+  actions?: CheckButton[];
+};
+type CheckRow = {
+  name: string;
+  here?: string;
+  there?: string;
+  tone: CheckItemView["tone"];
+  state: string;
+  why?: string;
+};
+/** Compares the project on this computer with the connected device. It only reads. */
+export type CheckView = {
+  host: string;
+  facts: string[];
+  /** The Python of this computer that the versions come from. */
+  python?: string;
+  list?: string;
+  items: CheckItemView[];
+  packages: CheckRow[];
+  /** Packages that the device has by itself. The program runs with them as long as it has no list. */
+  present?: CheckRow[];
+  libraries: (CheckRow & { package: string })[];
+  /** Python files whose imports could not be read. */
+  skipped?: string[];
+  download?: { count: number; size: string };
+  /** A file that the user looks at before it is written. */
+  draft?: "list" | "project";
+  /** jetanvil.yaml already says everything that the result needs. */
+  saved: boolean;
+};
+export type CheckState = {
+  view?: CheckView;
+  running?: true;
+  error?: string;
+  /** A dependency list changed after the check. */
+  stale?: true;
+  /** This project has parts that can differ on the connected device, and it was never deployed there. */
+  suggested?: true;
+  /** Grows whenever the user asks for the page, so that it returns to its next step. */
+  shown?: number;
+};
 export type ProcessView = {
   /** Which arguments it uses. Their values can be private, so they stay in the extension host. */
   launch?: Pick<LaunchArguments, "source" | "preset">;
@@ -618,7 +701,14 @@ export type RosInstallView = {
 export type AptMessage =
   { type: "aptAction"; action: "check" } | { type: "aptAction"; action: "install"; digest: string };
 export type AptView = {
-  declarations: { name: string; owner: string; phase: string; targetBuild?: boolean; version?: string; allowChanges: boolean }[];
+  declarations: {
+    name: string;
+    owner: string;
+    phase: string;
+    targetBuild?: boolean;
+    version?: string;
+    allowChanges: boolean;
+  }[];
   status: "empty" | "unchecked" | "checking" | "installing" | "error" | AptPlan["status"];
   plan?: AptPlan;
   error?: string;
@@ -668,6 +758,7 @@ export const explorerActions = [
 // Navigation is read-only. A destination never carries a command or an approval.
 export const projectSections = [
   "project",
+  "check",
   "history",
   "environment",
   "files",
@@ -702,6 +793,7 @@ export type FoundationView = {
   explorer?: ExplorerView;
   process?: ProjectProcessView;
   delivery?: ProjectDeliveryView;
+  check?: CheckState;
   projectId: string;
   workspace?: string;
   profile?: string;
@@ -787,6 +879,7 @@ export type HostMessage =
     };
 export type ViewMessage =
   | { type: "selectTarget" | "releaseDetails" }
+  | CheckMessage
   | RowSessionMessage
   | { type: "projectUninstall"; key: string }
   | RemoteFilesMessage

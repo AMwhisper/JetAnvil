@@ -1,6 +1,7 @@
 import { validateRemotePath } from "@jetanvil/controller";
 import { taskNames, type TaskName } from "@jetanvil/core";
 import {
+  checkActions,
   processActions,
   webActions,
   orchestrationActions,
@@ -71,6 +72,19 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
     case "execute":
     case "showLogs":
       return { type };
+    case "check": {
+      const { item, index } = raw as Record<string, unknown>;
+      const action = checkActions.find((key) => key === (raw as Record<string, unknown>).action);
+      if (!action) return;
+      // The host looks both up in the result it keeps. They never carry a path or a command.
+      if (item !== undefined && (typeof item !== "string" || !item || item.length > 1200)) return;
+      if (
+        index !== undefined &&
+        (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index > 200)
+      )
+        return;
+      return { type, action, ...(item !== undefined && { item }), ...(index !== undefined && { index }) };
+    }
     case "monitor": {
       const { action, interval } = raw as Record<string, unknown>;
       if (action === "pause" || action === "resume") return { type, action };

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from fixture_wheel import wheel
+from test_runner import runner
 from test_runner_artifacts import session
 from test_runner_process import START, launch, read, stop
 from test_runner_project import FIRST, SECOND
@@ -95,6 +96,82 @@ input()
         call(START, first, -32022)
         call(INSTALL, REQUEST, -32022)
         assert main.read_text() == "version = '9.9'\n"
+
+
+def test_an_unchanged_environment_is_read_only_once(tmp_path, monkeypatch):
+    wheel(tmp_path)
+    with session(tmp_path) as call:
+        root = Path(call(INSTALL, REQUEST)["directory"])
+        time.sleep(.15)
+        ready = call(INSPECT, REQUEST)
+    stamp = root / runner.ENV_STAMP
+    assert ready["status"] == "ready" and stamp.stat().st_mode & 0o777 == 0o600
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(runner, "environment_guard", lambda install: lambda: None)
+    project = {"projectId": FIRST, "environment": DEV}
+    read = runner.environment_receipt
+    calls = []
+
+    def receipt(*args):
+        calls.append(1)
+        return read(*args)
+
+    monkeypatch.setattr(runner, "environment_receipt", receipt)
+    status = lambda: runner.python_environment(project, SPEC)["status"]
+    assert runner.python_environment(project, SPEC) == ready and not calls
+    main = next(root.glob("lib/*/site-packages/demo_pkg/__init__.py"))
+    data, info = main.read_bytes(), main.stat()
+
+    # The same size and the old time of modification do not hide a change.
+    main.write_bytes(data.replace(b"1.0", b"6.6"))
+    os.utime(main, ns=(info.st_atime_ns, info.st_mtime_ns))
+    assert main.stat().st_size == info.st_size and main.stat().st_mtime_ns == info.st_mtime_ns
+    assert status() == "changed" and len(calls) == 1
+    # The content is right again, but only reading it can tell.
+    main.write_bytes(data)
+    time.sleep(.15)
+    assert status() == "ready" and len(calls) == 2
+    assert status() == "ready" and len(calls) == 2
+
+    # Byte code that Python would prefer to the source counts as a change, too.
+    cache = main.parent / "__pycache__"
+    cache.mkdir(mode=0o700)
+    (cache / "x.pyc").write_bytes(b"x")
+    assert status() == "changed" and len(calls) == 3
+    (cache / "x.pyc").unlink()
+    cache.rmdir()
+    time.sleep(.15)
+    assert status() == "ready" and len(calls) == 4
+
+    # A stamp is only a note. Without a valid one, everything is read.
+    for broken in (b"", b"{}", b"x" * 5000):
+        stamp.write_bytes(broken)
+        assert status() == "ready"
+    assert len(calls) == 7
+    stamp.unlink()
+    stamp.symlink_to(root / runner.ENV_RECEIPT)
+    assert status() == "ready" and len(calls) == 8 and not stamp.is_symlink()
+
+    # The receipt itself is part of the stamp.
+    receipt = root / runner.ENV_RECEIPT
+    receipt.write_bytes(receipt.read_bytes().replace(b'"version":"1.0"', b'"version":"1.1"'))
+    assert status() == "changed"
+
+
+def test_a_file_that_changed_just_now_is_read_again(tmp_path, monkeypatch):
+    wheel(tmp_path)
+    with session(tmp_path) as call:
+        root = Path(call(INSTALL, REQUEST)["directory"])
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(runner, "environment_guard", lambda install: lambda: None)
+    (root / runner.ENV_STAMP).unlink(missing_ok=True)
+    project = {"projectId": FIRST, "environment": DEV}
+    os.chmod(root / "pyvenv.cfg", 0o600)
+    assert runner.python_environment(project, SPEC)["status"] == "ready"
+    assert not (root / runner.ENV_STAMP).exists()
+    time.sleep(.15)
+    assert runner.python_environment(project, SPEC)["status"] == "ready"
+    assert (root / runner.ENV_STAMP).exists()
 
 
 def test_closed_spec_and_source(tmp_path):

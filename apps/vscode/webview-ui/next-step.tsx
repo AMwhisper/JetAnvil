@@ -60,7 +60,29 @@ function nextStep(
         : "A new version of " + deployed + " is ready";
     return { tone: "info" as const, title, text };
   };
+  const deploy: [string, () => void] = ["Deploy Files", act("projectDeploy")];
   const steps: Partial<Record<Action, () => Step>> = {
+    checkDevice: () => ({
+      tone: view.check?.error ? "failed" : view.check?.stale ? "warning" : "muted",
+      title: view.check?.error
+        ? "The check for " + host + " could not finish"
+        : view.check?.stale
+          ? "The dependency list changed"
+          : "Not checked for " + host + " yet",
+      text: detail,
+      main: ["Check for Jetson", () => send({ type: "check", action: "run" })],
+      more: [deploy],
+    }),
+    openCheck: () => ({
+      tone: view.check?.view?.saved === false && status === "Save packages" ? "info" : "warning",
+      title: status === "Save packages" ? "Checked for " + host : status + " before the first deployment",
+      text: detail,
+      main: row && [
+        "Open Jetson Check",
+        () => send({ type: "explorer", action: "select", key: row.key, section: "check" }),
+      ],
+      more: [deploy],
+    }),
     sshReconnect: () => ({
       tone: "muted",
       title: "Not connected to " + host,
@@ -201,6 +223,8 @@ const transfers = { hash: "Hashing", upload: "Uploading", verify: "Verifying" };
 /** The same place shows the running operation, so progress and Cancel never move around the page. */
 function CurrentOperation({ state, view, send }: Pick<SectionProps, "state" | "view" | "send">) {
   const progress = state.discovery?.busy === "project" ? view.delivery?.progress : undefined;
+  // The name tells which file is on its way, the numbers how much is left in total.
+  const { bytes, total } = progress?.all ?? progress ?? { bytes: 0, total: 0 };
   return (
     <section className="next-step" aria-label="Current operation">
       {progress && (
@@ -210,13 +234,13 @@ function CurrentOperation({ state, view, send }: Pick<SectionProps, "state" | "v
               {transfers[progress.phase]} <code>{progress.path}</code>
             </span>
             <span>
-              {fileSize(progress.bytes)} / {fileSize(progress.total)}
+              {fileSize(bytes)} / {fileSize(total)}
             </span>
           </div>
           <progress
             aria-label={transfers[progress.phase] + " " + progress.path}
-            value={progress.bytes}
-            max={progress.total || 1}
+            value={bytes}
+            max={total || 1}
           />
         </div>
       )}

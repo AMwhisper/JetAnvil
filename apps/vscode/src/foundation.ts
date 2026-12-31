@@ -21,7 +21,7 @@ import { inspectWorkspace } from "@jetanvil/discovery/workspace";
 import { dependencyViews } from "./environments.ts";
 import type { FoundationView } from "./protocol.ts";
 
-const { window, workspace, Uri } = vscode;
+const { commands, window, workspace, Uri } = vscode;
 const manifest = "jetanvil.workspace.yaml";
 const trusted = () => {
   if (!workspace.isTrusted)
@@ -215,7 +215,7 @@ export class ImportWizard {
       workspace.onDidCloseTextDocument((doc) => this.documents.delete(doc.uri.toString())),
     );
   }
-  private async review(path: string, content: string, detail: string, create: boolean) {
+  private async review(path: string, content: string, detail: string, create: boolean, findings?: string) {
     const uri = Uri.from({ scheme: "jetanvil-draft", path: "/" + ++this.serial + "/" + basename(path) });
     this.documents.set(uri.toString(), content);
     await window.showTextDocument(await workspace.openTextDocument(uri), { preview: false });
@@ -223,15 +223,52 @@ export class ImportWizard {
       void window.showInformationMessage("Upgrade preview only. The original v1 configuration is unchanged.");
       return false;
     }
-    const choice = await window.showInformationMessage(
-      detail + " · Create " + path + "?",
-      "Create File",
-      "Cancel",
+    const yes = { label: "Create File", description: path, detail };
+    const found = { label: "Show Findings", description: findings };
+    let choice;
+    // Reading the draft takes a while. A notification would hide itself in the meantime.
+    do {
+      choice = await window.showQuickPick([yes, ...(findings ? [found] : []), { label: "Cancel" }], {
+        title: `JetAnvil · Create ${basename(path)} in ${basename(dirname(path))}?`,
+        placeHolder: "Read the new file first. Nothing else in the folder changes.",
+        ignoreFocusOut: true,
+      });
+      if (choice === found) this.output.show(true);
+    } while (choice === found);
+    if (choice === yes) {
+      trusted();
+      await createConfiguration(path, content);
+    }
+    await this.replaceDraft(uri, choice === yes ? path : undefined);
+    return choice === yes;
+  }
+  /** The draft looks like the file, but nobody can edit it. */
+  private async replaceDraft(draft: vscode.Uri, path?: string) {
+    const tabs = window.tabGroups.all
+      .flatMap((group) => group.tabs)
+      .filter(
+        ({ input }) => input instanceof vscode.TabInputText && input.uri.toString() === draft.toString(),
+      );
+    await window.tabGroups.close(tabs, true).then(undefined, () => {});
+    if (path !== undefined) await commands.executeCommand("vscode.open", Uri.file(path));
+  }
+  /** Which file starts the project. Nothing in the source says so for certain. Undefined means that the user left. */
+  private async chooseStart({ report }: FolderPreview): Promise<string | undefined> {
+    // colcon decides where the programs of a ROS 2 workspace go.
+    if (!report.entries.length || report.rosWorkspace) return "";
+    const later = {
+      label: "Choose Later",
+      detail: "The files can be deployed, but nothing starts until jetanvil.yaml has a runtime.entry.",
+    };
+    const choice = await window.showQuickPick(
+      [...report.entries.slice(0, 50).map((label) => ({ label })), later],
+      {
+        title: `JetAnvil · Which file starts ${report.name}?`,
+        placeHolder: "JetAnvil runs this file on the device. You can change it in jetanvil.yaml later.",
+        ignoreFocusOut: true,
+      },
     );
-    if (choice !== "Create File") return false;
-    trusted();
-    await createConfiguration(path, content);
-    return true;
+    return choice && (choice === later ? "" : choice.label);
   }
   async run() {
     trusted();
@@ -240,17 +277,27 @@ export class ImportWizard {
     const choices = roots.length
       ? await window.showQuickPick(
           [
-            ...roots.map((folder) => ({ label: folder.name, description: folder.uri.fsPath, folder })),
+            ...roots.map((folder) => ({
+              label: folder.name,
+              description: folder.uri.fsPath,
+              folder,
+              // Someone with one open folder means this one.
+              picked: roots.length === 1,
+            })),
             browse,
           ],
           {
             title: "JetAnvil · Import Existing Projects",
             canPickMany: true,
-            placeHolder: "Select one or more project roots",
+            placeHolder: "Tick the project folders, then press Enter",
           },
         )
       : [browse];
-    if (!choices?.length) return;
+    if (!choices) return;
+    if (!choices.length) {
+      void window.showWarningMessage("JetAnvil · No folder was ticked, so nothing was imported.");
+      return;
+    }
     const selected = choices.flatMap((choice) => (choice.folder ? [choice.folder.uri] : []));
     if (choices.includes(browse)) {
       const picked = await window.showOpenDialog({
@@ -270,12 +317,17 @@ export class ImportWizard {
         () => inspectFolder(root),
       );
       const { report, mode } = item;
+      const start = mode === "create" ? await this.chooseStart(item) : "";
+      if (start === undefined) return;
       const summary = [
-        report.name,
         report.adapters.join(" + "),
         report.files.selected.length + " files",
-        report.dependencies.length + " dependency observations",
-        report.issues.length + " warnings",
+        ...(start ? ["starts " + start] : []),
+      ].join(" · ");
+      const count = (n: number, noun: string) => n + " " + noun + (n === 1 ? "" : "s");
+      const findings = [
+        count(report.dependencies.length, "dependency observation"),
+        count(report.issues.length, "warning"),
       ].join(" · ");
       const evidence = report.dependencies.map((d) =>
         [d.name, d.version, d.confidence, d.source + ":" + d.line].filter(Boolean).join(" · "),
@@ -292,7 +344,7 @@ export class ImportWizard {
           " · Review with Add Web Application",
       );
       const notes = [
-        summary,
+        [report.name, summary, findings].join(" · "),
         ...suggestions,
         ...report.issues.map((x) => x.path + " · " + x.message),
         ...evidence,
@@ -301,8 +353,8 @@ export class ImportWizard {
         .join("\n");
       // Keep observations out of the shared manifest. Only reviewed YAML is written.
       this.output.appendLine(notes);
-      this.output.show(true);
-      if (mode !== "existing" && !(await this.review(item.path, item.yaml, summary, mode === "create")))
+      const yaml = start ? item.startWith(start) : item.yaml;
+      if (mode !== "existing" && !(await this.review(item.path, yaml, summary, mode === "create", findings)))
         return;
       projects.push(item);
     }

@@ -82,3 +82,25 @@ export {
   type JetPackReport,
   type JetPackCheck,
 } from "./jetpack.ts";
+export {
+  fitsTarget,
+  markerEnvironment,
+  matchesMarker,
+  normalizeName,
+  parseRequirement,
+  parseSpecifiers,
+  parseVersion,
+  satisfies,
+  type PythonRequirement,
+  type PythonTarget,
+} from "./python-release.ts";
+export {
+  cudaRelease,
+  planPackages,
+  type PackagePlan,
+  type PlanReason,
+  type PlannedPackage,
+  type PythonFile,
+  type PythonIndex,
+  type WantedPackage,
+} from "./python-packages.ts";

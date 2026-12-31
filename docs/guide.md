@@ -7,7 +7,7 @@
 - **从这里开始** · [选择一个示例](#选择一个示例) · [当前可以做什么](#当前可以做什么) · [在 VS Code 里离线试用](#在-vs-code-里离线试用)
 - **日常操作** · [从侧栏操作工程](#从侧栏操作工程) · [SSH 登录与工程短路径](#ssh-登录与工程短路径) · [在 VS Code 终端运行和调试工程](#在-vs-code-终端运行和调试工程) · [在编辑器里并行调试两个工程](#在编辑器里并行调试两个工程) · [访问设备上的 Web 应用](#访问设备上的-web-应用) · [浏览远程文件与转发端口](#浏览远程文件与转发端口) · [实时查看设备负载和功耗](#实时查看设备负载和功耗) · [对照多个工程并审查发布](#对照多个工程并审查发布)
 - **部署版本** · [查看和回滚部署版本](#查看和回滚部署版本) · [卸载远端工程](#卸载远端工程)
-- **接入自己的工程** · [导入或预览自己的工程](#导入或预览自己的工程) · [为自己的工程配置启动入口](#为自己的工程配置启动入口) · [将两个工程发布到同一台 SSH 主机](#将两个工程发布到同一台-ssh-主机)
+- **接入自己的工程** · [导入或预览自己的工程](#导入或预览自己的工程) · [检查工程能否在 Jetson 上运行](#检查工程能否在-jetson-上运行) · [为自己的工程配置启动入口](#为自己的工程配置启动入口) · [将两个工程发布到同一台 SSH 主机](#将两个工程发布到同一台-ssh-主机)
 - **构建与依赖** · [构建并发布工程](#构建并发布工程) · [在 Jetson 上构建两个工程](#在-jetson-上构建两个工程) · [构建并共享 ROS 2 接口](#构建并共享-ros-2-接口) · [检查 JetPack 兼容性](#检查-jetpack-兼容性) · [管理设备上的 APT 依赖](#管理设备上的-apt-依赖) · [隔离两个工程的 Python 依赖](#隔离两个工程的-python-依赖) · [锁定、更新和回滚 Python 环境](#锁定更新和回滚-python-环境)
 - **后台服务** · [后台服务与开机自启动](#后台服务与开机自启动) · [编排服务与检查健康状态](#编排服务与检查健康状态) · [诊断应用故障与查看告警](#诊断应用故障与查看告警) · [联合回滚工作区](#联合回滚工作区)
 - **AI 推理示例** · [在 Orin Nano Super 上运行 YOLOv8n](#在-orin-nano-super-上运行-yolov8n) · [在工作站体验实时流](#在工作站体验实时流) · [用咖啡短片体验视频监控](#用咖啡短片体验视频监控) · [远程设备与工作区](#远程设备与工作区) · [本机设备发现和匹配](#本机设备发现和匹配) · [本地演练](#本地演练)
@@ -41,10 +41,11 @@
 
 新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
-| 目标 | 0.2.48 已支持 |
+| 目标 | 0.2.50 已支持 |
 | --- | --- |
 | 访问 Web 应用 | 按工程和环境管理页面，验证端口归属，记住本机端口，检查无显示器环境 |
 | 导入已有工程 | 静态检查源码和清单，预览 v2 配置，确认后创建新文件。已有 v1 文件保持原样 |
+| 检查能否在 Jetson 上运行 | 首次部署前只读对照依赖清单、代码里的导入和编译好的文件，指出漏写的包、要手动安装的 SDK 和版本差别，生成 `requirements.txt` 草稿 |
 | 检查多工程工作区 | 按 Profile 选择各工程的环境，检查 UUID、接口绑定、目标约束和文件筛选结果 |
 | 匹配 JetPack | 对照 19 组 JetPack、渠道和 L4T 组合，核对模块、内存、Ubuntu 及声明的 CUDA、TensorRT、cuDNN 版本 |
 | 管理系统包 | 合并当前 Profile 的 APT 需求，检查已装版本、候选和间接依赖。仅在明确允许并确认后自动安装缺失包 |
@@ -77,8 +78,8 @@
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。已有 VSIX 时，使用 **Extensions → … → Install from VSIX…** 选择安装包，或使用下面的校验和安装命令。若从源码构建，先在仓库根目录用 Node.js 24 或 26 运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.48.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.48.vsix
+(cd dist && sha256sum -c jetanvil-0.2.50.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.50.vsix
 ```
 
 ## 日常操作
@@ -232,9 +233,54 @@ JetAnvil 按工程 UUID 扫描所有托管环境。自定义目录依靠当前�
 
 ### 导入或预览自己的工程
 
-执行 **JetAnvil: Import Existing Projects**，选择一个或多个工程根目录。逐一审阅候选配置，点击 **Create File** 才会创建新文件。已有 v1 配置只预览迁移结果。
+执行 **JetAnvil: Import Existing Projects**。窗口里只有一个文件夹时它已经勾选，也可以另选一个或多个工程根目录。Python 工程会先问由哪个文件启动，列出的是带有 `if __name__ == "__main__"` 的文件，以后可以在 `jetanvil.yaml` 里修改。接着逐一审阅候选配置，选择 **Create File** 才会创建新文件。**Show Findings** 会打开分析依据和警告。已有 v1 配置只预览迁移结果。
 
 要查看多环境配置，执行 **JetAnvil: Open JetAnvil Workspace**，选择 [dashboard 和 metrics 工作区](../examples/workspace/jetanvil.workspace.yaml)，或打开 [Multi-root 示例](../examples/workspace/metrics-lab.code-workspace)。用 **Projects** 或 **JetAnvil: Switch Workspace Project** 切换成员，在 **Release Review** 检查 **File preview** 和 **Interface bindings**。从工作区行选择 **Switch Profile…** 或运行 **JetAnvil: Switch Profile…**。核对环境变化并切换到 `release` 后，`dashboard` 将提示冻结模式缺少锁文件。示例工程仍有未求解的依赖，不能生成完整锁文件。
+
+### 检查工程能否在 Jetson 上运行
+
+在电脑上能跑的工程，到了 Jetson 上常缺三样东西：清单里漏写的包、没有 ARM64 版本的包、只能在 x86 上用的库。**JetAnvil: Check for Jetson** 在部署之前把它们找出来。它只读取工程、你选的 Python 环境、设备和 PyPI 上的包信息，不安装、不上传。发给 PyPI 的只有包名和版本。
+
+1. 选择 **Connect via SSH** 连接设备。工程用到第三方包或编译好的文件，又没有在这台设备上部署过时，状态栏的下一步就是 **Check for Jetson**。卸载远端工程后也会重新推荐。其他时候从 **Projects** 的右键菜单或命令面板打开。
+2. 第一次会问平时用哪个 Python 运行这个工程，可以选 conda 环境、虚拟环境或系统 Python，列表写明各自缺什么。没有合适的就选 **Use the List Only**，没写版本的包会用最新版。选择只记在这台电脑上，点页面上的环境名可以更换。
+3. **Needs you** 列出要你处理的事，写明原因和所在的行，点位置打开源码。顶部的按钮总是第一件要做的事。用不到的可以跳过，随时能 **Undo**。
+
+| 发现 | 怎么处理 |
+| --- | --- |
+| 代码用到、清单没写的包 | 点 **Create requirements.txt…**，草稿在右侧打开，版本取自你选的环境。点 **Save File** 才写入，随后自动重新检查。已有 `requirements.txt` 时只在末尾补行 |
+| 所选环境里也没有的模块 | 电脑上别的环境有这个模块时，页面会写出名字，换成那个环境。都没有时，自己把包名写进清单。JetAnvil 不猜包名 |
+| PyPI 上没有的包，例如相机厂商的 `gxipy` | 按页面上的三步下载、安装，再点 **Check Again**。设备上真的能 `import` 才算装好，这一步会执行该模块的导入代码 |
+| x86 的 `.so`、`.a` 和 SSE、AVX 指令 | 向厂商要 ARM64 版本，或修改这段代码。JetAnvil 不改源码 |
+| TensorRT engine | 它只适合制作它的那种显卡，要在设备上重新生成 |
+| 设备的 ROS 2 与电脑上的发行版不同 | 不用处理。保存结果时，设备上的发行版会写进 `target.rosDistribution`，程序也会启用 ROS 2 环境。ROS 2 要用的 PyYAML 和 NumPy 也会加进工程的环境。设备没有 ROS 2 时先保存，再到 **Device → ROS 2** 安装 |
+| 设备的 ROS 2 缺少代码用到的模块，例如精简安装里没有 `sensor_msgs` | 在设备上补装对应的包。页面会给出 apt 包名的写法 |
+| 不属于 ROS 2 的消息包，例如自己写的 `interface` | 它要在设备上构建。页面会写出源码所在的文件夹，做法见 [ROS 2 工作区](vscode/ros2.md) |
+
+4. **JetAnvil can install these** 对照两边的版本，默认与电脑上相同。不同的写明原因，例如 PyTorch 2.7.1 的 ARM64 包不支持显卡，会改用支持设备 CUDA 的版本。没有清单的工程直接用设备自带的包，检查会在设备上试着导入代码用到的模块。全部可用时不需要处理，页面会单独列出它们的版本。想换成电脑上的版本，再点那里的 **Create requirements.txt…**。
+5. 都处理完后点 **Save to Project…**，在差异视图里核对，再点 **Save to Project**。设备要用的版本和 SDK 的安装步骤会写进 `jetanvil.yaml`，`requirements.txt` 仍是电脑上的版本。然后点 **Open Python Environment** 和 **Install dependencies** 安装，来源默认是 PyPI，步骤见[隔离两个工程的 Python 依赖](#隔离两个工程的-python-依赖)。
+
+决定装什么的是清单，`import` 只用来找漏写的包。Python 清单取第一个存在的：`requirements.txt`（包括 `-r` 和 `-c` 引用的文件）、`pyproject.toml` 的 `[project]`、`setup.py` 和 `setup.cfg`。C++ 读取 `CMakeLists.txt` 和 `*.cmake`，再从电脑上已装的文件查出系统包名。工程里的 `.zip`、`.whl` 和 `.egg` 提供的模块算工程自带，不列为依赖。
+
+要手动安装的 SDK 记在 `jetanvil.yaml` 里，别人打开工程也能看到同样的步骤。`note` 可以自己补充：
+
+```yaml
+dependencies:
+  run:
+    - kind: sdk
+      name: gxipy
+      import: gxipy
+      page: https://en.daheng-imaging.com/list-58-1.html
+      note: Linux SDK for ARM64, with the Python package
+```
+
+目前还有这些限制：
+
+- 带显卡支持的 PyTorch 需要 JetPack 7。JetPack 6 要用 NVIDIA 单独发布的包，检查会注明只能用 CPU 运行。
+- 只发布了源码的 Python 包不能在设备上编译，会改选有现成包的版本。
+- 手动安装的 SDK 在系统 Python 里，默认的隔离环境看不到它。需要用到时，把 `isolation.python.mode` 设为 `system-site`。
+- C++ 工程缺少的系统包要自己写进 `dependencies.build`，再到 **Device → System Packages** 安装。
+- ROS 2 只核对发行版和 Python 模块，不检查 C++ 用到的包。
+- `environment.yml`、`poetry.lock`、`uv.lock` 和 `conanfile` 暂不读取。
 
 ### 为自己的工程配置启动入口
 

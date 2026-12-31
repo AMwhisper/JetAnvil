@@ -96,6 +96,10 @@ const invalid: Record<string, unknown>[] = [
   { web: { apps: { monitor: { routes: { "bad/name": "/" } } } } },
   { web: { apps: { monitor: { routes: { other: "//another-host" } } } } },
   { tasks: { task: { command: "shell" } } },
+  { dependencies: { run: [{ kind: "python", name: "numpy", page: "https://example.com" }] } },
+  { dependencies: { run: [{ kind: "sdk", name: "gxipy", page: "http://example.com" }] } },
+  { dependencies: { run: [{ kind: "sdk", name: "gxipy", page: "https://example.com/a b" }] } },
+  { dependencies: { run: [{ kind: "sdk", name: "gxipy", import: "gxipy; import os" }] } },
   { debug: { password: "secret" } },
   { lock: { mode: "other" } },
   { isolation: { system: { allowChanges: "true" } } },
@@ -151,4 +155,18 @@ it("limits ROS runtime overrides to a workspace alias and an integer domain ID",
     expect(full(input)).toBe(false);
     expect(validate(input).ok).toBe(false);
   }
+});
+
+it("keeps the steps of an SDK that a person installs", () => {
+  const sdk = {
+    kind: "sdk",
+    name: "gxipy",
+    import: "gxipy",
+    page: "https://example.com/downloads?os=linux",
+    note: "Linux SDK for ARM64 with Python",
+  };
+  const run = [sdk, { kind: "sdk", name: "cuda", version: "13.2" }];
+  const result = validate({ ...base, dependencies: { run } });
+  expect(result.ok ? [] : result.issues).toEqual([]);
+  expect(full({ ...base, dependencies: { run } })).toBe(true);
 });

@@ -24,6 +24,7 @@ export function deviceLabel(id: DeviceId, host?: string) {
 const operations = {
   discover: "Discovering devices…",
   inspect: "Inspecting device…",
+  check: "Checking for Jetson…",
   connect: "Connecting via SSH…",
   workspace: "Checking remote workspace…",
   project: "Checking project files…",

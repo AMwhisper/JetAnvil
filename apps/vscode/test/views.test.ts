@@ -723,6 +723,9 @@ it("keeps target selection stable and cancellation separate from the optional ac
   expect(host.status.command).toBe("jetanvil.selectTarget");
   expect(host.progress.command).toBe("jetanvil.cancelProbe");
   expect(host.progress.text).toContain("Uploading · File 25%");
+  delivery.progress.all = { bytes: 90 * 1024 ** 2, total: 248.5 * 1024 ** 2 };
+  views.update({ ...current, discovery: { allowed: true, devices: [], busy: "project" } });
+  expect(host.progress.text).toContain("Uploading 36% of 248.5 MiB");
   expect(host.progress.tooltip).toContain("model.onnx");
   expect(host.progress.show).toHaveBeenCalled();
   expect(host.shortcut.command).toBeUndefined();

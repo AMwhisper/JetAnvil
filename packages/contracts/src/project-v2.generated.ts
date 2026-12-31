@@ -118,6 +118,18 @@ export interface PackageRequirement {
   kind: "python" | "apt" | "library" | "ros2" | "tool" | "sdk";
   name: TextValue;
   version?: TextValue;
+  /**
+   * Only for sdk. The Python module that shows whether the SDK is installed on the device.
+   */
+  import?: string;
+  /**
+   * Only for sdk. Where the SDK can be downloaded.
+   */
+  page?: string;
+  /**
+   * Only for sdk. What to choose or enter during the installation.
+   */
+  note?: string;
 }
 export interface PhaseCapabilities {
   build?: CapabilityList;

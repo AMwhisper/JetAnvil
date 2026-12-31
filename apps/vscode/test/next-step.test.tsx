@@ -205,6 +205,16 @@ it("replaces the action with progress and a single Cancel while the device is bu
   expect(busy.main).toBeUndefined();
   expect(busy.html).toContain("&lt;model&gt;.onnx");
   expect(busy.html.match(/>Cancel</g)).toHaveLength(1);
+  // Many files count together. Otherwise the bar starts over with each of them.
+  const several = render(
+    {
+      plan,
+      progress: { phase: "upload", path: "b.onnx", bytes: 1, total: 4, all: { bytes: 5000, total: 8000 } },
+    },
+    {},
+    { discovery: { allowed: true, devices: [], busy: "project" } },
+  );
+  expect(several.html).toContain('value="5000" max="8000"');
   const stopping = { allowed: true, devices: [], busy: "process" as const, step: "Stopping #001" };
   expect(render({ plan }, {}, { discovery: stopping }).html).toContain("Stopping #001…");
   // The last block of an upload can take seconds. The click is answered at once and needs no second one.

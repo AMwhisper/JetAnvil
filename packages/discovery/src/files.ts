@@ -30,7 +30,7 @@ const generated = new Set([
 const privatePath =
   /^(?:\.git|\.ssh|\.aws|\.gnupg|\.azure|\.kube|\.docker|\.codex|\.vscode|\.idea|\.jetanvil|\.env(?:\..*)?|\.netrc|\.npmrc|\.pypirc|id_(?:rsa|dsa|ed25519|ecdsa)(?:\..*)?|credentials(?:\..*)?|secrets?(?:\..*)?|.*\.(?:key|pem|pfx|p12|kdbx))$/i;
 const metadata =
-  /^(?:.*\.py|package\.xml|pyproject\.toml|requirements[^/]*\.txt|CMakeLists\.txt|MANIFEST\.in)$/;
+  /^(?:.*\.py|package\.xml|pyproject\.toml|setup\.cfg|requirements[^/]*\.txt|CMakeLists\.txt|MANIFEST\.in)$/;
 const portable = (path: string) =>
   path.length <= 1024 &&
   path.trim() === path &&

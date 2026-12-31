@@ -21,7 +21,7 @@ npm run --silent inspect -- --discover examples/ros2/workspace
 
 ## 检查和安装设备上的 ROS 2
 
-从 0.2.41 开始，在受信任的窗口保存 ROS 2 工程并连接 SSH 后，可点击 **Device → ROS 2** 查看对应发行版。发行版取自当前成员的 `target.rosDistribution`，默认 `humble`。
+从 0.2.41 开始，在受信任的窗口保存 ROS 2 工程并连接 SSH 后，可点击 **Device → ROS 2** 查看对应发行版。发行版取自当前成员的 `target.rosDistribution`，默认 `humble`。从 0.2.50 开始，[适配检查](../guide.md#检查工程能否在-jetson-上运行)会按设备上已有的发行版填写这一项。
 
 1. **Check ROS 2** 离线检查设备的 `/opt/ros/<发行版>`、目录权限、`rclpy`、`geometry_msgs`、`ament_cmake` 和 `rosidl_default_generators` 的 ament 索引、当前 Python 对应的 rclpy 和 geometry_msgs 类型支持库以及 colcon 可执行文件。**Existing · Ready** 表示已有安装通过上述检查，**Managed · Ready** 表示还核对了 JetAnvil 的安装记录。**Missing** 表示目录不存在。已有目录不完整或权限不符合要求时会显示 **Blocked**，请先由管理员检查。
 2. **Preview installation** 仅为缺少 **Jazzy** 的 **Ubuntu 24.04 ARM64** 设备生成安装计划。预览和安装都需要以 **root** 身份连接 SSH。设备需有 `curl`、`gpgv`、Ubuntu 归档密钥、APT 和 `dpkg-deb`。预览会联网获取 ROS 签名密钥，在临时目录中刷新 ROS 和 Ubuntu 的软件包索引并校验签名。展开计划核对包名、精确版本、下载大小和摘要，最多 512 个包、合计 512 MiB。

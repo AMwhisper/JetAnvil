@@ -295,13 +295,19 @@ it("isolates a busy installation, delivers EOF on cancellation and frees the sco
     expect(result.value.exitCode ?? result.value.signalCode).not.toBeNull();
 });
 
-it("stops a stalled installer within six minutes and preserves the parent connection", async () => {
+it("gives a large installation half an hour, then stops it and preserves the parent connection", async () => {
   const { connection, dir } = setup(blocked);
   await connection.connect();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const pending = expect(connection.installEnvironment(input)).rejects.toThrow(/timed out.*state is unknown/);
+  let ended = false;
+  const pending = expect(connection.installEnvironment(input).finally(() => (ended = true))).rejects.toThrow(
+    /timed out.*state is unknown/,
+  );
   await vi.waitFor(() => expect(existsSync(join(dir, "pending"))).toBe(true));
-  vi.advanceTimersByTime(330_000);
+  vi.advanceTimersByTime(1_800_000);
+  await new Promise(setImmediate);
+  expect(ended).toBe(false);
+  vi.advanceTimersByTime(30_000);
   vi.useRealTimers();
   await pending;
   await expect(connection.inspect("local")).resolves.toEqual({ deviceId: "local" });

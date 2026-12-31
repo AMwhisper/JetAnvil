@@ -1,0 +1,285 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, it } from "vitest";
+import { parseMessage } from "../src/bridge.ts";
+import type { CheckItemView, CheckState, CheckView, FoundationView, ViewState } from "../src/protocol.ts";
+import { projectState } from "../src/sidebar.ts";
+import { DeviceCheck } from "../webview-ui/device-check.tsx";
+import { NextStep } from "../webview-ui/next-step.tsx";
+
+const key = "0194c12a-2d17-4c88-b827-93a0c93bb840/web";
+const item = (change: Partial<CheckItemView> = {}): CheckItemView => ({
+  id: "omitted",
+  tone: "warning",
+  title: "Your code uses 1 package that setup.py does not list",
+  rows: [{ name: "torch", at: "detector.py:6", note: "2.7.1 on this computer" }],
+  actions: [
+    { action: "list", label: "Create requirements.txt…" },
+    { action: "leaveOut", label: "It Is Not Needed" },
+  ],
+  ...change,
+});
+const view = (change: Partial<CheckView> = {}): CheckView => ({
+  host: "orin-nano",
+  facts: ["JetPack 7.2.2", "Python 3.12"],
+  python: "autoaim",
+  list: "setup.py",
+  items: [],
+  packages: [{ name: "numpy", here: "1.26.4", there: "1.26.4", tone: "ok", state: "Same version" }],
+  libraries: [],
+  download: { count: 3, size: "61 MB" },
+  saved: false,
+  ...change,
+});
+const waiting = { current: false, previous: null, needed: [0], removed: [], files: [] };
+
+function state(
+  check: CheckState | undefined,
+  patch: Partial<ViewState> = {},
+  plan: object = waiting,
+): ViewState {
+  const foundation: FoundationView = {
+    projectId: key.split("/")[0]!,
+    alias: "Autoaim_2026",
+    profiles: [],
+    members: [],
+    adapters: ["python"],
+    bindings: [],
+    pending: [],
+    dependencies: [],
+    isolation: [],
+    lock: "Not generated",
+    ...(check && { check }),
+    process: { type: "python", entry: "start.py", waiting: {} },
+    delivery: { directory: "JetAnvil/a", mode: "managed", override: false, plan: plan as never },
+    explorer: {
+      rows: [{ key, projectId: "p", name: "Autoaim_2026", environment: "web", active: true, member: true }],
+      selected: key,
+      logKey: key,
+      pinned: false,
+      events: [],
+    },
+  };
+  return {
+    revision: 1,
+    project: "Autoaim_2026",
+    environment: "web",
+    environments: ["web"],
+    available: [],
+    requested: [],
+    source: { kind: "none" },
+    discovery: { devices: [], allowed: true },
+    ssh: { connected: true, host: "orin-nano" },
+    tab: "device",
+    deviceSection: "check",
+    dirty: false,
+    loading: false,
+    foundation,
+    ...patch,
+  };
+}
+const text = (markup: string) =>
+  markup
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#x27;/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+const page = (check?: CheckState, patch?: Partial<ViewState>) =>
+  text(renderToStaticMarkup(<DeviceCheck state={state(check, patch)} send={() => {}} />));
+
+it("asks for one thing at a time", () => {
+  expect(page({})).toContain(
+    "Not checked for orin-nano yet Reads your files, the Python that you choose, the device and the package list of PyPI. Nothing is installed or changed. Check for Jetson",
+  );
+  const open = page({ view: view({ items: [item(), item({ id: "x", title: "Another" })] }) });
+  expect(open).toContain("Autoaim_2026 on orin-nano · JetPack 7.2.2 · Python 3.12 · compared with autoaim");
+  expect(open).toContain(
+    "2 things need you before this can run on orin-nano Nothing has been changed on the device. Create requirements.txt…",
+  );
+  expect(open).toContain("Needs you");
+  expect(open).toContain("torch detector.py:6 2.7.1 on this computer");
+  const clear = page({ view: view({ items: [item({ done: true, tone: "ok", actions: undefined })] }) });
+  expect(clear).toContain(
+    "Everything is clear for orin-nano Save the result, and JetAnvil asks for exactly these versions there. Save to Project…",
+  );
+  expect(clear).toContain("Checked Your code uses");
+  expect(clear).toContain(
+    "61 MB to download in 3 packages, with everything they need. They go into an environment of this project only, after you confirm it.",
+  );
+  expect(page({ view: view({ draft: "project" }) })).toContain(
+    "The new jetanvil.yaml is open beside this page On orin-nano it asks for the versions below, from PyPI. setup.py stays as it is. Discard Save to Project",
+  );
+  expect(page({ view: view({ draft: "list", items: [item()] }) })).toContain(
+    "The new requirements.txt is open beside this page Your code and setup.py stay as they are. Discard Save File",
+  );
+  // Then the page continues with the step that every other view shows.
+  expect(page({ view: view({ saved: true }) })).toContain("Not deployed to orin-nano yet");
+  expect(page({ view: view(), error: "PyPI is gone." })).toContain(
+    "The check could not finish PyPI is gone. Check Again",
+  );
+  expect(page({ view: view(), stale: true })).toContain(
+    "The dependency list changed after this check Check Again",
+  );
+});
+
+it("keeps the result readable while the device is away or busy", () => {
+  const away = page({ view: view({ items: [item()] }) }, { ssh: { connected: false, host: "orin-nano" } });
+  expect(away).toContain("Not connected to orin-nano");
+  expect(away).toContain("Your code uses 1 package");
+  const busy = page(
+    { view: view(), running: true },
+    { discovery: { devices: [], allowed: true, busy: "check", step: "Looking for versions on PyPI" } },
+  );
+  expect(busy).toContain("Looking for versions on PyPI… Cancel");
+  expect(busy).not.toContain("Save to Project…");
+});
+
+it("never recommends to set something aside", () => {
+  const actions = [{ action: "leaveOut" as const, label: "It Is Not Needed" }];
+  // Checking again would not help either. The page says where the question is.
+  expect(page({ view: view({ items: [item({ actions })] }) })).toContain(
+    "Answer below: Your code uses 1 package that setup.py does not list. Needs you",
+  );
+  const open = { action: "open" as const, label: "Open filter.cpp" };
+  expect(page({ view: view({ items: [item({ actions: [...actions, open] })] }) })).toContain(
+    "changed on the device. Open filter.cpp",
+  );
+});
+
+it("offers a list even if the device has every package", () => {
+  const present = [
+    { name: "opencv-python", here: "5.1.0", there: "4.6.0", tone: "info" as const, state: "Other version" },
+  ];
+  const base = { packages: [], download: undefined, list: undefined, saved: true, present };
+  const shown = page({ view: view(base) });
+  expect(shown).toContain("orin-nano already has these Python package This computer orin-nano Result");
+  expect(shown).toContain(
+    "opencv-python 5.1.0 4.6.0 Other version The program runs with them as they are. For the versions of this computer, write a list. The project then gets an environment of its own. Create requirements.txt…",
+  );
+  const draft = page({ view: view({ ...base, draft: "list" }) });
+  expect(draft).toContain("Your code stays as it is. Discard Save File");
+  expect(draft).not.toContain("Create requirements.txt…");
+  // Only the ROS 2 distribution changes here.
+  expect(page({ view: view({ ...base, saved: false }) })).toContain(
+    "Everything is clear for orin-nano Save the result, and the project uses what this device has. Save to Project…",
+  );
+});
+
+it("shows the steps of an SDK and the last answer of the device", () => {
+  const sdk = item({
+    id: "sdk:gxipy",
+    title: "gxipy has to be installed by hand",
+    rows: undefined,
+    steps: [
+      { text: "Download the version for ARM64.", actions: [{ action: "page", label: "Open Download Page" }] },
+      { text: "Try it.", actions: [{ action: "run", label: "Check Again" }] },
+    ],
+    actions: [{ action: "leaveOut", label: "Continue without It" }],
+  });
+  expect(page({ view: view({ items: [sdk] }) })).toContain("changed on the device. Open Download Page");
+  const tried = page({ view: view({ items: [{ ...sdk, tried: "No module named 'gxipy'" }] }) });
+  expect(tried).toContain("changed on the device. Check Again");
+  expect(tried).toContain("Tried on the device · No module named 'gxipy' Continue without It");
+});
+
+const step = (check: CheckState | undefined, plan?: object) => {
+  const current = state(check, {}, plan);
+  return projectState(current, current.foundation!, current.foundation!.explorer!.rows[0]);
+};
+it("comes before the first deployment only when something can differ", () => {
+  expect(step({ suggested: true })).toMatchObject({ status: "Not checked", next: "checkDevice" });
+  expect(step({ suggested: true, view: view({ items: [item(), item({ id: "b" })] }) })).toMatchObject({
+    status: "2 things to do",
+    next: "openCheck",
+    detail: "Your code uses 1 package that setup.py does not list",
+  });
+  expect(step({ suggested: true, view: view() })).toMatchObject({
+    status: "Save packages",
+    next: "openCheck",
+  });
+  expect(step({ suggested: true, view: view({ saved: true }), stale: true })).toMatchObject({
+    status: "List changed",
+    next: "checkDevice",
+  });
+  // Deploying right away stays possible from the menu and from the button on the entry file.
+  expect(step({ suggested: true })).toMatchObject({
+    flags: expect.arrayContaining(["checkDevice", "deployRun", "projectDeploy", "next-checkDevice"]),
+    button: "deployRun",
+  });
+  const usual = { status: "Deploy", next: "deployRun" };
+  expect(step({ suggested: true, view: view({ saved: true }) })).toMatchObject(usual);
+  expect(step({})).toMatchObject(usual);
+  expect(step(undefined)).toMatchObject(usual);
+  expect(step({ suggested: true }, { ...waiting, previous: "a".repeat(64) })).toMatchObject(usual);
+  // A large project is compared only when the user asks. The check does not wait for that.
+  const large = state({ suggested: true });
+  delete large.foundation!.delivery!.plan;
+  expect(projectState(large, large.foundation!, undefined)).toMatchObject({
+    status: "Not checked",
+    next: "checkDevice",
+  });
+  large.foundation!.check = {};
+  expect(projectState(large, large.foundation!, undefined)).toMatchObject({
+    status: "Preview",
+    next: "projectPreview",
+  });
+});
+
+it("opens jetanvil.yaml when nothing says how the project starts", () => {
+  const current = state({}, {}, { ...waiting, current: true, previous: "a".repeat(64) });
+  const { process } = current.foundation!;
+  current.foundation!.process = {
+    ...process!,
+    type: undefined,
+    entry: undefined,
+    blocked: "Set runtime.type.",
+  };
+  expect(projectState(current, current.foundation!, current.foundation!.explorer!.rows[0])).toMatchObject({
+    status: "No start file",
+    next: "openYaml",
+    detail: "Set runtime.type.",
+  });
+});
+
+it("offers the same step in the other pages, with a way around it", () => {
+  const show = (check: CheckState) => {
+    const current = state(check);
+    return text(
+      renderToStaticMarkup(
+        <NextStep
+          state={current}
+          view={current.foundation!}
+          row={current.foundation!.explorer!.rows[0]}
+          disabled={false}
+          send={() => {}}
+        />,
+      ),
+    );
+  };
+  expect(show({ suggested: true })).toBe(
+    "Not checked for orin-nano yet Find out what orin-nano needs before the first deployment. This only reads. Deploy Files Check for Jetson",
+  );
+  expect(show({ suggested: true, view: view({ items: [item()] }) })).toBe(
+    "1 thing to do before the first deployment Your code uses 1 package that setup.py does not list Deploy Files Open Jetson Check",
+  );
+});
+
+it("accepts only known requests from the page", () => {
+  const read = (value: object) => parseMessage({ type: "check", revision: 1, ...value }, 1);
+  expect(read({ action: "leaveOut", item: "sdk:gxipy", index: 2, path: "/etc/passwd" })).toEqual({
+    type: "check",
+    action: "leaveOut",
+    item: "sdk:gxipy",
+    index: 2,
+  });
+  expect(read({ action: "run" })).toEqual({ type: "check", action: "run" });
+  for (const bad of [
+    {},
+    { action: "install" },
+    { action: "open", item: 4 },
+    { action: "open", item: "x".repeat(1300) },
+    { action: "open", index: -1 },
+    { action: "open", index: 1.5 },
+  ])
+    expect(read(bad)).toBeUndefined();
+  expect(parseMessage({ type: "check", action: "run", revision: 2 }, 1)).toBeUndefined();
+});

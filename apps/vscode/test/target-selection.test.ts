@@ -8,7 +8,12 @@ import { foundationView, type Selection } from "../src/foundation.ts";
 import { pickProfile, retainedProfileAlias, reviewProfile, selectTarget } from "../src/target-selection.ts";
 
 const pick = vi.hoisted(() => vi.fn<(items: QuickPickItem[]) => Promise<QuickPickItem | undefined>>());
-vi.mock("vscode", () => ({ Uri: {}, window: { showQuickPick: pick }, workspace: { isTrusted: true } }));
+vi.mock("vscode", () => ({
+  Uri: {},
+  commands: {},
+  window: { showQuickPick: pick },
+  workspace: { isTrusted: true },
+}));
 
 const path = fileURLToPath(new URL("../../../examples/workspace/jetanvil.workspace.yaml", import.meta.url));
 const workspace = await inspectWorkspace(path);

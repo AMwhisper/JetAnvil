@@ -83,6 +83,7 @@ import { WebApplications } from "./web-apps.ts";
 import { ArgumentHistory, formatArguments, keepArguments, type LaunchArguments } from "./arguments.ts";
 import { askPresetName, editArguments } from "./arguments-editor.ts";
 import { BackgroundCheck } from "./background-check.ts";
+import { DeviceCheck } from "./device-check.ts";
 import { editProject } from "./project-edit.ts";
 import { askReview } from "./review-box.ts";
 import { argumentsIntro, deployReview, installReview, launchReview } from "./review-prompts.ts";
@@ -95,6 +96,7 @@ import type {
   RemoteFilesMessage,
   AcknowledgeAlertMessage,
   Binding,
+  CheckMessage,
   DeviceId,
   Discovery,
   ExplorerMessage,
@@ -196,6 +198,10 @@ class Workspace {
   private entry?: string;
   private readonly debugpy = new DebugpySetup();
   private readonly check = new BackgroundCheck((signal) => this.compareQuietly(signal));
+  /** What another computer needs before it can run the active project. */
+  private readonly adaptation: DeviceCheck;
+  /** Open documents with changes that are not on disk. */
+  private readonly unsaved = new Set<string>();
   private readonly usedArguments: ArgumentHistory;
   /** The last release of each project that did not fail right after its start. */
   private readonly worked = new Map<string, string>();
@@ -277,6 +283,7 @@ class Workspace {
   constructor(private readonly context: vscode.ExtensionContext) {
     this.releaseDiff = new ReleaseDiffDocuments(context);
     this.usedArguments = new ArgumentHistory(context.workspaceState);
+    this.adaptation = new DeviceCheck(context);
     this.views = new NativeViews(context);
     this.serviceTimer = setInterval(() => void this.safe(() => this.pollServices()), 5000);
     this.wizard = new ImportWizard(context, this.output);
@@ -339,12 +346,20 @@ class Workspace {
       workspace.registerTextDocumentContentProvider(example.scheme, {
         provideTextDocumentContent: (uri) => (same(example, uri) ? this.exampleText() : undefined),
       }),
-      workspace.onDidChangeTextDocument((e) => {
-        if (e.contentChanges.length) this.changed(e.document.uri);
+      workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
+        const name = document.uri.toString();
+        if (document.isDirty) this.unsaved.add(name);
+        else this.unsaved.delete(name);
+        if (contentChanges.length) this.changed(document.uri);
       }),
-      workspace.onDidSaveTextDocument((d) => this.saved(d.uri)),
+      workspace.onDidSaveTextDocument((d) => {
+        this.unsaved.delete(d.uri.toString());
+        this.saved(d.uri);
+      }),
+      // VS Code also closes documents that no editor shows, minutes after an edit. That must not cancel a
+      // running installation. Only closing without saving brings back other content.
       workspace.onDidCloseTextDocument((d) => {
-        if (!same(example, d.uri)) this.changed(d.uri);
+        if (this.unsaved.delete(d.uri.toString()) && !same(example, d.uri)) this.changed(d.uri);
       }),
       changes.onDidChange((uri) => this.changed(uri)),
       changes.onDidCreate((uri) => (this.uri ? this.changed(uri) : void this.safe(() => this.discover()))),
@@ -443,6 +458,8 @@ class Workspace {
         : undefined,
     );
     scoped("viewService", () => this.delivery && this.inspectMember(this.delivery.key, "service"));
+    scoped("checkDevice", () => this.checkDevice());
+    scoped("openCheck", () => this.openCheck());
     register("importProject", async () => {
       if (this.controller.activeId) return;
       const result = await this.wizard.run();
@@ -505,6 +522,7 @@ class Workspace {
       if (intent?.type === "orchestrationAction") return this.groupAction(intent);
       if (intent?.type === "serviceAction") return this.serviceAction(intent);
       if (intent?.type === "releaseAction") return this.releaseAction(intent);
+      if (intent?.type === "check") return this.checkAction(intent);
       if (intent?.type === "projectDiff") return this.comparePreview(intent.index);
       if (intent?.type === "projectUninstall") return this.uninstallProject(intent.key);
       if (intent?.type === "rosInstall") return this.manageRos(intent);
@@ -1089,6 +1107,9 @@ class Workspace {
           )
         : state.foundation && { ...state.foundation, explorer: undefined };
     if (foundation && this.delivery && observed) {
+      // Whoever deployed here before knows what the device needs.
+      if (ssh.connected && ssh.host && this.delivery.view.plan?.previous) this.adaptation.settle(ssh.host);
+      foundation.check = this.adaptation.state(ssh.host, ssh.connected && this.differs);
       const app = foundation.process;
       if (app?.type === "python" && !app.nativeBlocked && this.remote.client)
         app.debugpy = this.debugpy.view(this.remote.client, processRequest(this.delivery, "native"));
@@ -1299,19 +1320,21 @@ class Workspace {
           ? "Project build canceled."
           : kind === "apt"
             ? "APT operation interrupted. Recheck system packages before retrying."
-            : kind === "environment"
-              ? "Python environment action canceled."
-              : kind === "process"
-                ? "Process action interrupted. Check the session status."
-                : kind === "project"
-                  ? "Transfer interrupted. The active release may have changed. Reconnect if needed and preview again."
-                  : kind === "artifacts"
-                    ? "Transfer canceled. Preview changes again."
-                    : kind === "video"
-                      ? "Video selection canceled."
-                      : kind === "image"
-                        ? "Image selection canceled."
-                        : "Device probe canceled."
+            : kind === "check"
+              ? "Check canceled. Nothing was changed."
+              : kind === "environment"
+                ? "Python environment action canceled."
+                : kind === "process"
+                  ? "Process action interrupted. Check the session status."
+                  : kind === "project"
+                    ? "Transfer interrupted. The active release may have changed. Reconnect if needed and preview again."
+                    : kind === "artifacts"
+                      ? "Transfer canceled. Preview changes again."
+                      : kind === "video"
+                        ? "Video selection canceled."
+                        : kind === "image"
+                          ? "Image selection canceled."
+                          : "Device probe canceled."
         : message(error);
       if (kind === "connect" || kind === "workspace") this.remote.error = issue;
       else if (kind === "explorer")
@@ -2900,6 +2923,7 @@ class Workspace {
       false,
     );
     if (!reply?.result) return;
+    if (host) await this.adaptation.forget(projectId, host);
     this.output.appendLine("Uninstalled · " + tag + " · " + reviewed.summary);
     void window.showInformationMessage(
       "JetAnvil · Uninstalled " + project + " from " + host + ". Local files were preserved.",
@@ -3531,7 +3555,8 @@ class Workspace {
         deviceSection: section,
         deviceSectionRequest: state.deviceSectionRequest,
       });
-      if (entering || action === "refresh" || (action === "open" && !section)) {
+      // The adaptation check compares no releases, so it does not wait for them.
+      if ((entering && section !== "check") || action === "refresh" || (action === "open" && !section)) {
         const refresh = this.refreshExplorer();
         const stamp = this.revision;
         await refresh;
@@ -4489,6 +4514,92 @@ class Workspace {
     return reply?.result;
   }
 
+  /** Open the page of the adaptation check without starting anything. */
+  private openCheck() {
+    this.adaptation.show();
+    return this.delivery && this.inspectMember(this.delivery.key, "check");
+  }
+
+  /** Find out what the connected device needs for the active project. It reads this computer, the device and
+   * PyPI. Nothing is installed, uploaded or written. */
+  private async checkDevice(ask = false) {
+    const state = this.current;
+    const { client } = this.remote;
+    const { delivery } = this;
+    if (
+      !workspace.isTrusted ||
+      !state?.foundation ||
+      !delivery ||
+      this.stopped ||
+      this.probe ||
+      this.confirming ||
+      this.controller.activeId ||
+      state.loading ||
+      state.revision !== this.revision
+    )
+      return;
+    if (!client || state.dirty) {
+      void window.showWarningMessage(
+        "JetAnvil · " + (client ? "Save jetanvil.yaml first." : "Connect via SSH first."),
+      );
+      return;
+    }
+    const host = state.ssh?.host;
+    this.confirming = true;
+    let python;
+    try {
+      python = await this.adaptation.choosePython(ask);
+    } finally {
+      this.confirming = false;
+    }
+    if (python === undefined || !host) return;
+    if (delivery !== this.delivery || client !== this.remote.client) return this.dropped();
+    await this.openCheck();
+    const done = await this.deviceOperation(
+      "check",
+      async (signal) => {
+        await this.adaptation.run(client, host, python, signal, (text) => this.step(text));
+        return true;
+      },
+      false,
+    );
+    return done?.result;
+  }
+
+  private async checkAction(intent: CheckMessage) {
+    const { action } = intent;
+    if (action === "run" || action === "python") return this.checkDevice(action === "python");
+    const state = this.current;
+    const { delivery } = this;
+    const host = state?.ssh?.host;
+    if (
+      !workspace.isTrusted ||
+      !state?.foundation ||
+      !delivery ||
+      !host ||
+      this.stopped ||
+      this.probe ||
+      this.confirming ||
+      state.loading ||
+      state.revision !== this.revision
+    )
+      return;
+    if (action === "terminal") return this.remote.connected ? this.remote.openTerminal() : undefined;
+    if (action === "environment") return this.inspectMember(delivery.key, "environment");
+    this.confirming = true;
+    let again;
+    try {
+      if (action === "saveProject" && state.foundation.check?.view?.packages.length)
+        await this.environments.usePyPI(delivery.key);
+      again = await this.adaptation.act(intent, host, () => !this.stopped && delivery === this.delivery);
+    } finally {
+      this.confirming = false;
+      if (this.current && !this.current.loading && this.current.revision === this.revision)
+        this.publish({ ...this.current, revision: ++this.revision });
+    }
+    return again && this.remote.connected ? this.checkDevice() : true;
+  }
+
   private async buildProject() {
     const state = this.current;
     const delivery = this.delivery;
@@ -5310,6 +5421,7 @@ class Workspace {
   }
 
   private saved(uri: vscode.Uri) {
+    if (uri.scheme === "file") this.adaptation.touched(uri.fsPath);
     this.changed(uri);
     const delivery = this.delivery;
     const state = this.current;
@@ -5341,6 +5453,12 @@ class Workspace {
   private planCheck(delay = 0) {
     const delivery = this.delivery;
     if (!delivery) return false;
+    // This takes a moment and only reads the project. The comparison with the device takes longer.
+    if (workspace.isTrusted && this.remote.connected && this.differs)
+      void this.adaptation.prescan().then(
+        () => delivery === this.delivery && this.redraw(),
+        () => {},
+      );
     const { view } = delivery;
     const wanted =
       !this.stopped &&
@@ -5419,6 +5537,10 @@ class Workspace {
 
   private get architecture() {
     return this.candidates.find((device) => device.id === "local")?.architecture;
+  }
+  /** Packages and compiled files of this computer do not fit the processor of the device. */
+  private get differs() {
+    return this.architecture === "arm64" && process.arch !== "arm64";
   }
 
   private changed(uri: vscode.Uri) {
@@ -5523,6 +5645,15 @@ class Workspace {
           );
           foundation.delivery = this.delivery.view;
           this.explorer.configure(project, env, catalog, this.directories);
+          this.adaptation.configure({
+            key: this.delivery.key,
+            name: foundation.alias ?? project.name,
+            root: this.delivery.root,
+            file: file.fsPath,
+            project,
+            env,
+            settings: this.delivery.settings,
+          });
           this.web.configure(project, env, file.fsPath, catalog);
           const scope = this.remote.checkpointScope;
           this.environments.configure(
@@ -5552,6 +5683,10 @@ class Workspace {
           dirty,
           loading: false,
           foundation,
+          // Saving the result of the check changes jetanvil.yaml. The page stays where it is.
+          ...(tab === "device" &&
+            this.current?.tab === tab &&
+            this.current.deviceSection === "check" && { deviceSection: "check" as const }),
         });
         void this.mapEntry();
         return;
@@ -5774,6 +5909,7 @@ class Workspace {
     if (m.type === "orchestrationAction") return this.groupAction(m);
     if (m.type === "serviceAction") return this.serviceAction(m);
     if (m.type === "releaseAction") return this.releaseAction(m);
+    if (m.type === "check") return this.checkAction(m);
     if (m.type === "projectDiff") return this.comparePreview(m.index);
     if (m.type === "projectUninstall") return this.uninstallProject(m.key);
     if (m.type === "rosInstall") return this.manageRos(m);

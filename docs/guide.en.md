@@ -7,7 +7,7 @@ Each section covers one task. If you are new here, follow the [illustrated guide
 - **Start here** · [Choose an example](#choose-an-example) · [What works today](#what-works-today) · [Try the VS Code extension offline](#try-the-vs-code-extension-offline)
 - **Everyday work** · [Work from the sidebar](#work-from-the-sidebar) · [SSH login and project paths](#ssh-login-and-project-paths) · [Run and debug projects in VS Code terminals](#run-and-debug-projects-in-vs-code-terminals) · [Debug two projects in the editor](#debug-two-projects-in-the-editor) · [Access a Web application on the device](#access-a-web-application-on-the-device) · [Browse remote files and forward ports](#browse-remote-files-and-forward-ports) · [Monitor device load and power](#monitor-device-load-and-power) · [Compare projects and review a release](#compare-projects-and-review-a-release)
 - **Deployed versions** · [Restore a deployment](#restore-a-deployment) · [Uninstall a remote project](#uninstall-a-remote-project)
-- **Your own project** · [Import or preview your own projects](#import-or-preview-your-own-projects) · [Configure an application entry point](#configure-an-application-entry-point) · [Publish two projects to the same SSH host](#publish-two-projects-to-the-same-ssh-host)
+- **Your own project** · [Import or preview your own projects](#import-or-preview-your-own-projects) · [Check whether a project can run on Jetson](#check-whether-a-project-can-run-on-jetson) · [Configure an application entry point](#configure-an-application-entry-point) · [Publish two projects to the same SSH host](#publish-two-projects-to-the-same-ssh-host)
 - **Builds and dependencies** · [Build and deploy projects](#build-and-deploy-projects) · [Build two projects on Jetson](#build-two-projects-on-jetson) · [Build and share ROS 2 interfaces](#build-and-share-ros-2-interfaces) · [Check JetPack compatibility](#check-jetpack-compatibility) · [Manage shared APT packages](#manage-shared-apt-packages) · [Isolate Python dependencies](#isolate-python-dependencies) · [Lock, update and roll back Python environments](#lock-update-and-roll-back-python-environments)
 - **Background services** · [Run a background service](#run-a-background-service) · [Orchestrate services and check health](#orchestrate-services-and-check-health) · [Diagnose application faults](#diagnose-application-faults) · [Roll back a workspace](#roll-back-a-workspace)
 - **AI inference examples** · [Run YOLOv8n on Orin Nano Super](#run-yolov8n-on-orin-nano-super) · [Try a live stream on the workstation](#try-a-live-stream-on-the-workstation) · [Monitor the sample coffee video](#monitor-the-sample-coffee-video) · [Remote devices and workspaces](#remote-devices-and-workspaces) · [Discover and match a local device](#discover-and-match-a-local-device) · [Rehearse locally](#rehearse-locally)
@@ -41,10 +41,11 @@ Each section covers one task. If you are new here, follow the [illustrated guide
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in 0.2.48 |
+| Goal | Available in 0.2.50 |
 | --- | --- |
 | Access Web applications | Manage pages per project and environment, check port ownership, remember local ports and inspect headless devices |
 | Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
+| Check a project for Jetson | Before the first deployment, compare the dependency list, the imports and the compiled files with the device. Find forgotten packages, SDKs to install by hand and different versions, and draft a `requirements.txt` |
 | Check a workspace | Select project environments by profile and verify UUIDs, interface bindings, target constraints and file selections |
 | Match JetPack releases | Compare 19 JetPack, channel and L4T combinations. Check the module, memory, Ubuntu and declared CUDA, TensorRT and cuDNN versions |
 | Manage system packages | Combine APT requirements for the active profile, compare installed and candidate versions, and install missing packages and their dependencies after approval |
@@ -77,8 +78,8 @@ In the **Release packages installed** scenario in VS Code, the simulated device 
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. To build from source, use Node.js 24 or 26 and run `npm ci` and `npm run vsix` from the repository root. Git does not include the generated `dist/` directory. If you already have the VSIX, use **Extensions → … → Install from VSIX…** or verify and install it from the command line.
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.48.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.48.vsix
+(cd dist && sha256sum -c jetanvil-0.2.50.vsix.sha256)
+code --install-extension ./dist/jetanvil-0.2.50.vsix
 ```
 
 ## Everyday work
@@ -232,9 +233,54 @@ JetAnvil scans managed environments by project UUID. It locates custom paths usi
 
 ### Import or preview your own projects
 
-Run **JetAnvil: Import Existing Projects** and select one or more project roots. Review each proposal and select **Create File** to write a new configuration. Upgrades from v1 are preview-only.
+Run **JetAnvil: Import Existing Projects**. If the window has one folder, it is ticked already. You can also choose one or more other project roots. For a Python project, JetAnvil asks which file starts it. It lists the files with `if __name__ == "__main__"`, and you can change the choice in `jetanvil.yaml` later. Then review each proposal and select **Create File** to write a new configuration. **Show Findings** opens the evidence and warnings. Upgrades from v1 are preview-only.
 
 To explore multiple environments, use **JetAnvil: Open JetAnvil Workspace** to select the [dashboard and metrics workspace](../examples/workspace/jetanvil.workspace.yaml) or open the [multi-root example](../examples/workspace/metrics-lab.code-workspace). Switch members in **Projects** or run **JetAnvil: Switch Workspace Project**. Open **Release Review** to inspect **File preview** and **Interface bindings**. Choose **Switch Profile…** on the workspace row or run **JetAnvil: Switch Profile…**. Review the changes and switch to `release`. The frozen `dashboard` environment flags its missing lock. Unresolved dependencies prevent this sample from generating a complete lock.
+
+### Check whether a project can run on Jetson
+
+A project that works on your computer often lacks three things on a Jetson: packages that its list forgot, packages without an ARM64 version, and libraries that only run on x86. **JetAnvil: Check for Jetson** finds them before you deploy. It only reads the project, the Python environment you choose, the device and the package information on PyPI. It installs and uploads nothing. PyPI receives package names and versions, nothing else.
+
+1. Choose **Connect via SSH**. If the project uses third-party packages or compiled files and was never deployed to this device, the next step in the status bar is **Check for Jetson**. It is suggested again after you uninstall the project from the device. At any other time, open it from the context menu in **Projects** or from the Command Palette.
+2. The first time, JetAnvil asks which Python runs this project. Choose a conda environment, a virtual environment or the system Python. The list says what each one lacks. If none fits, choose **Use the List Only**, and packages without a version get the newest one. The choice stays on this computer. Click the environment name on the page to change it.
+3. **Needs you** lists what is left for you, with the reason and the line. Click a place to open the source. The button at the top is always the first thing to do. Skip what you do not need, and take it back with **Undo**.
+
+| Finding | What to do |
+| --- | --- |
+| Packages that the code uses and the list misses | Click **Create requirements.txt…**. The draft opens on the right, with the versions of your environment. Only **Save File** writes it, and the check runs again. An existing `requirements.txt` gets new lines at the end |
+| Modules that the chosen environment does not have either | If another environment of your computer has the module, the page names it, so choose that one. Otherwise add the package to the list yourself. JetAnvil does not guess package names |
+| Packages that are not on PyPI, such as `gxipy` from a camera maker | Follow the three steps on the page to download and install it, then click **Check Again**. It counts as installed once the device can really `import` it. This runs the import code of that module |
+| x86 `.so` and `.a` files, SSE and AVX instructions | Ask the maker for the ARM64 version or change that code. JetAnvil never edits your source |
+| TensorRT engines | They only fit the kind of GPU that made them, so make them again on the device |
+| Another ROS 2 distribution on the device | Nothing. When you save the result, `target.rosDistribution` gets the one of the device, and the program starts with the ROS 2 environment. The environment of the project also gets PyYAML and NumPy, which ROS 2 needs. If the device has no ROS 2, save first and then install it in **Device → ROS 2** |
+| Modules that the ROS 2 of the device lacks, such as `sensor_msgs` in a minimal installation | Install the package on the device. The page shows how its apt name is formed |
+| Message packages that are not part of ROS 2, such as your own `interface` | They have to be built on the device. The page names the folder with the source. See [ROS 2 workspaces](vscode/ros2.md) (Chinese) for the steps |
+
+4. **JetAnvil can install these** compares the versions. They are the same as on your computer unless the page gives a reason. For example, PyTorch 2.7.1 for ARM64 has no GPU support, so a version for the CUDA of the device takes its place. A project without a list uses the packages of the device. The check then tries on the device to import what the code needs. If all of it is there, you have nothing to do, and the page shows the versions. For the versions of your computer, click **Create requirements.txt…** there.
+5. When nothing is left, click **Save to Project…**, look at the difference and click **Save to Project**. `jetanvil.yaml` then holds the versions for the device and the steps for the SDK. `requirements.txt` keeps the versions of your computer. Next, click **Open Python Environment** and **Install dependencies**. The source is PyPI by default. More about this is in [Isolate Python dependencies](#isolate-python-dependencies).
+
+The list decides what is installed. Imports only help to find what it misses. For Python, the first of these counts: `requirements.txt` with the files behind `-r` and `-c`, `[project]` in `pyproject.toml`, then `setup.py` and `setup.cfg`. For C++, JetAnvil reads `CMakeLists.txt` and `*.cmake` and finds the system packages from the files installed on your computer. Modules from a `.zip`, `.whl` or `.egg` inside the project belong to the project and are not listed as dependencies.
+
+An SDK that you install by hand is recorded in `jetanvil.yaml`, so that everyone who opens the project sees the same steps. You can add a `note`:
+
+```yaml
+dependencies:
+  run:
+    - kind: sdk
+      name: gxipy
+      import: gxipy
+      page: https://en.daheng-imaging.com/list-58-1.html
+      note: Linux SDK for ARM64, with the Python package
+```
+
+Known limits:
+
+- PyTorch with GPU support needs JetPack 7. JetPack 6 needs builds that only NVIDIA publishes. The check then says that the package runs on the CPU.
+- Python packages that are published only as source are not built on the device. Another version with a ready-made package is chosen.
+- An SDK installed by hand belongs to the system Python, which the default isolated environment does not see. Set `isolation.python.mode` to `system-site` when the program needs it.
+- Add missing system packages of a C++ project to `dependencies.build` yourself, then install them in **Device → System Packages**.
+- For ROS 2, the distribution and its Python modules are compared, but not the packages that C++ code uses.
+- `environment.yml`, `poetry.lock`, `uv.lock` and `conanfile` are not read yet.
 
 ### Configure an application entry point
 

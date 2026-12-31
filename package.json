@@ -25,6 +25,7 @@
     "vscode:remote-files": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --remote-files --projects",
     "vscode:web": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --web --projects",
     "vscode:run": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --run --projects",
+    "vscode:check": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --jetson --projects",
     "vscode:projects": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --projects",
     "vscode:debug": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --debug --projects",
     "vscode:processes": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --processes --projects",

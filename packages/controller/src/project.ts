@@ -74,6 +74,8 @@ export type ProjectProgress = {
   path: string;
   bytes: number;
   total: number;
+  /** All files of this upload together. */
+  all?: { bytes: number; total: number };
 };
 export type ProjectFile = { path: string; size: number; sha256: string; executable: boolean };
 type Status = {
@@ -343,8 +345,15 @@ export async function transferProject(
 
   const inputs: LocalInput<string>[] = [];
   const files: ProjectFile[] = [];
+  const all = { sent: 0, total: 0 };
   const report: LocalProgress<string> = ({ role, phase, bytes, total }) =>
-    onProgress?.({ path: role, phase, bytes, total });
+    onProgress?.({
+      path: role,
+      phase,
+      bytes,
+      total,
+      ...(phase === "upload" && { all: { bytes: all.sent + bytes, total: all.total } }),
+    });
   for (const source of sources) {
     const input = await stream(root, source, signal, report, undefined, true);
     inputs.push(input);
@@ -405,6 +414,7 @@ export async function transferProject(
       signal.throwIfAborted();
       return { ...request, ...begin, uploaded };
     }
+    all.total = begin.needed.reduce((sum, index) => sum + files[index]!.size, 0);
     for (const index of begin.needed) {
       const expected = inputs[index]!;
       await stream(
@@ -432,6 +442,7 @@ export async function transferProject(
         true,
       );
       if (!expected.file.size) report({ role: expected.file.role, phase: "upload", bytes: 0, total: 0 });
+      all.sent += expected.file.size;
       uploaded.push(index);
     }
     verify(false);

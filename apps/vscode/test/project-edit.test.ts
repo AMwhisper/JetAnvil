@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { parseProjectV2 } from "@jetanvil/core";
-import { editProject } from "../src/project-edit.ts";
+import { editProject, prepareEdit } from "../src/project-edit.ts";
 
 const host = vi.hoisted(() => ({ read: vi.fn(), open: vi.fn(), apply: vi.fn(), trusted: true }));
 vi.mock("@jetanvil/discovery/import", () => ({ readManifest: host.read }));
@@ -121,4 +121,136 @@ it("never overwrites unsaved, changed or invalid files", async () => {
   host.trusted = false;
   await expect(restricted.save()).resolves.toBe(false);
   expect(host.apply).not.toHaveBeenCalled();
+});
+
+const packages = [
+  { kind: "python", name: "numpy", version: "==1.26.4" },
+  { kind: "python", name: "torch", version: "==2.16.0" },
+  { kind: "sdk", name: "gxipy", import: "gxipy", page: "https://example.com/sdk" },
+  { kind: "apt", name: "libusb-1.0-0" },
+];
+it("replaces a list in place and keeps every other line, with the comments of what stays", async () => {
+  const before = [
+    ...head.trimEnd().split("\n"),
+    "dependencies:",
+    "  # On the device",
+    "  run:",
+    "    # Needed by OpenCV",
+    "    - kind: python",
+    "      name: NumPy",
+    "    - { kind: python, name: gxipy }",
+    "    - kind: apt",
+    "      name: libusb-1.0-0 # USB",
+    "  verify:",
+    "    - { kind: python,  name: pytest }",
+    "",
+    "# Start of the program",
+    "runtime: { type: python,   entry: detect.py }",
+    "",
+  ].join("\n");
+  const run = async (source: string, path: string[], value: unknown) => {
+    const { text } = setup(source);
+    const project = parseProjectV2(source);
+    const target = { file: "/work/jetanvil.yaml", project, env: project.defaultEnvironment };
+    const edit = await prepareEdit(target, [[path, value]], { current: () => true, unsaved: "" });
+    expect(host.apply).not.toHaveBeenCalled();
+    expect(edit!.original).toBe(source);
+    await expect(edit!.save()).resolves.toBe(true);
+    expect(text()).toBe(edit!.updated);
+    host.apply.mockClear();
+    return edit!.updated;
+  };
+  const verify = [{ kind: "python", name: "pytest" }];
+  const after = await run(before, ["dependencies"], { run: packages, verify });
+  expect(after.split("\n")).toEqual([
+    ...head.trimEnd().split("\n"),
+    "dependencies:",
+    "  # On the device",
+    "  run:",
+    "    # Needed by OpenCV",
+    "    - kind: python",
+    "      name: numpy",
+    "      version: ==1.26.4",
+    "    - kind: python",
+    "      name: torch",
+    "      version: ==2.16.0",
+    "    - kind: sdk",
+    "      name: gxipy",
+    "      import: gxipy",
+    "      page: https://example.com/sdk",
+    "    - kind: apt",
+    "      name: libusb-1.0-0 # USB",
+    "  verify:",
+    "    - { kind: python, name: pytest }",
+    "",
+    "# Start of the program",
+    "runtime: { type: python,   entry: detect.py }",
+    "",
+  ]);
+  expect(await run(after, ["dependencies"], { run: packages, verify })).toBe(after);
+  // At the end of the file, without a line break, and with Windows line breaks
+  const short = head + "dependencies:\n  run:\n    - { kind: python, name: numpy }";
+  for (const source of [short, short.replaceAll("\n", "\r\n") + "\r\n"]) {
+    const text = await run(source, ["dependencies"], { run: packages.slice(0, 1) });
+    expect(parseProjectV2(text).environments.get("default")!.settings.dependencies).toEqual({
+      run: packages.slice(0, 1),
+    });
+    expect(text.replaceAll("\r\n", "\n")).toContain("# How it starts\ndependencies:\n  run:\n");
+  }
+  const several = await run(
+    head +
+      "environments:\n  dev:\n    dependencies:\n      run:\n        - { kind: python, name: numpy }\n    runtime: { type: python }\n",
+    ["dependencies"],
+    { run: packages.slice(0, 1) },
+  );
+  expect(several).toContain(
+    "    dependencies:\n      run:\n        - { kind: python, name: numpy, version: ==1.26.4 }\n    runtime: { type: python }\n",
+  );
+});
+
+it("does not save over a file that changed during the preview", async () => {
+  const source = head + "runtime: { type: python, entry: detect.py }\n";
+  setup(source);
+  const project = parseProjectV2(source);
+  const target = { file: "/work/jetanvil.yaml", project, env: project.defaultEnvironment };
+  const edit = await prepareEdit(target, [[["dependencies"], { run: packages }]], {
+    current: () => true,
+    unsaved: "",
+  });
+  expect(edit!.updated.startsWith(source)).toBe(true);
+  host.read.mockResolvedValue(source + "# Changed\n");
+  await expect(edit!.save()).rejects.toThrow("The project changed.");
+  expect(host.apply).not.toHaveBeenCalled();
+});
+
+it("changes several entries in one step and touches no other line", async () => {
+  const edit = async (source: string, ...changes: [string[], unknown][]) => {
+    setup(source);
+    const project = parseProjectV2(source);
+    const target = { file: "/work/jetanvil.yaml", project, env: project.defaultEnvironment };
+    return (await prepareEdit(target, changes, { current: () => true, unsaved: "" }))!.updated;
+  };
+  const source =
+    head +
+    "runtime:\n  type: python # Not a binary\n  entry: node.py\ntarget: # The robot\n  architecture:   arm64\n";
+  const ros: [string[], unknown][] = [
+    [["dependencies"], { run: packages.slice(0, 1) }],
+    [["target", "rosDistribution"], "jazzy"],
+    [["runtime", "ros2"], {}],
+  ];
+  const after = await edit(source, ...ros);
+  expect(after).toBe(
+    head +
+      "runtime:\n  type: python # Not a binary\n  entry: node.py\n  ros2: {}\n" +
+      "target: # The robot\n  architecture:   arm64\n  rosDistribution: jazzy\n" +
+      "dependencies:\n  run:\n    - kind: python\n      name: numpy\n      version: ==1.26.4\n",
+  );
+  expect(await edit(after, ...ros)).toBe(after);
+  // A value that exists changes in its place, and a missing group is added with it.
+  expect(await edit(after.replace("jazzy", "humble # Ubuntu 22.04"), ros[1]!)).toBe(
+    after.replace("jazzy", "jazzy # Ubuntu 22.04"),
+  );
+  expect(await edit(head + "adapters: { python: {} }\n", ros[1]!)).toBe(
+    head + "adapters: { python: {} }\ntarget:\n  rosDistribution: jazzy\n",
+  );
 });

@@ -1,5 +1,6 @@
 @import "./project-comparison.css";
 @import "./release-review.css";
+@import "./device-check.css";
 
 :root {
   --canvas: var(--vscode-editor-background, #1f1f1f);

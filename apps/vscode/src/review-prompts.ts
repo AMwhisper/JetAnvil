@@ -9,7 +9,7 @@ type Page = { name: string; port: number; open?: string };
 const count = (n: number, noun: string) => n + " " + noun + (n === 1 ? "" : "s");
 const folder = (directory: string, link?: string) =>
   link ? "~/JetAnvil/" + link : (directory.startsWith("/") ? "" : "~/") + directory + "/current";
-const size = (bytes: number) =>
+export const uploadSize = (bytes: number) =>
   bytes < 1024
     ? bytes + " B"
     : bytes < 1024 ** 2
@@ -83,7 +83,7 @@ export function launchReview({
       label: action,
       description: waiting
         ? (only ?? (changed.length ? count(changed.length, "file") : "Reuses every file")) +
-          (changed.length ? " · " + size(uploadBytes(waiting)) : "")
+          (changed.length ? " · " + uploadSize(uploadBytes(waiting)) : "")
         : from && from !== releaseId
           ? label(from) + " → " + label(releaseId)
           : "Release " + label(releaseId),
@@ -236,7 +236,7 @@ export function deployReview(
     option: {
       label: "Deploy Files",
       description: plan.needed.length
-        ? count(plan.needed.length, "file") + " to upload · " + size(uploadBytes(plan))
+        ? count(plan.needed.length, "file") + " to upload · " + uploadSize(uploadBytes(plan))
         : "Reuses every file",
       detail: [
         (plan.previous ? "Replaces " + label(plan.previous) + " in " : "First deployment to ") +

@@ -1,0 +1,215 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, test } from "vitest";
+import { binaryMachine, cmakeLibraries, x86Lines } from "../src/native.ts";
+import { projectNeeds } from "../src/needs.ts";
+
+let root: string;
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "ja-needs-"));
+});
+afterEach(() => rm(root, { recursive: true, force: true }));
+async function write(files: Record<string, string | Buffer>) {
+  for (const [path, data] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), data);
+  }
+}
+/** The first bytes of a compiled file. 62 is x86-64 and 183 is ARM64. */
+function elf(machine: number) {
+  const data = Buffer.alloc(120);
+  data.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
+  data.writeUInt16LE(machine, 18);
+  return data;
+}
+const names = (items: { name: string; line: number }[]) => items.map((p) => p.name + ":" + p.line);
+
+test("requirements.txt decides before other files, with its includes and limits", async () => {
+  await write({
+    "requirements.txt": [
+      "# comment",
+      "--extra-index-url https://download.pytorch.org/whl/cu128",
+      "-r requirements-gpu.txt",
+      "-c constraints/requirements-limits.txt",
+      "Flask>=3 ; python_version >= '3.8'",
+      "numpy==1.26.4 \\",
+      "    --hash=sha256:aa",
+      "uvicorn[standard]",
+      "-e .",
+      "-e ../shared",
+      "tool @ git+https://example.com/tool",
+      "./wheels/local.whl",
+      "what is this",
+      "-r missing.txt",
+    ].join("\n"),
+    "requirements-gpu.txt": "torch==2.7.1\n-r requirements.txt\n",
+    "constraints/requirements-limits.txt": "pillow<11\n",
+    "requirements-dev.txt": "pytest\n",
+    "setup.py": "from setuptools import setup\nsetup(install_requires=['filterpy'])\n",
+  });
+  const { list } = await projectNeeds(root);
+  assert.deepEqual(list!.files, ["requirements.txt"]);
+  assert.deepEqual(names(list!.packages), ["torch:1", "flask:5", "numpy:6", "uvicorn:8"]);
+  assert.deepEqual(names(list!.constraints), ["pillow:1"]);
+  assert.deepEqual(
+    list!.elsewhere.map((item) => item.text),
+    ["../shared", "git+https://example.com/tool", "./wheels/local.whl"],
+  );
+  assert.deepEqual(
+    list!.unread.map((item) => item.text),
+    ["what is this", "-r missing.txt"],
+  );
+});
+
+test("falls back to pyproject.toml, then to setup files", async () => {
+  await write({
+    "setup.py":
+      "from setuptools import setup\nsetup(name='a', install_requires=[\n  'gxipy',\n  'opencv-python'])\n",
+    "setup.cfg": "[metadata]\nname = a\n[options]\ninstall_requires =\n    filterpy\n    numpy>=1.20\n",
+    "tests/setup.py": "from setuptools import setup\nsetup(install_requires=['mock'])\n",
+  });
+  let { list } = await projectNeeds(root);
+  assert.deepEqual(list!.files, ["setup.cfg", "setup.py"]);
+  assert.deepEqual(names(list!.packages), ["filterpy:5", "numpy:6", "gxipy:3", "opencv-python:4"]);
+  await write({
+    "pyproject.toml":
+      '[build-system]\nrequires = ["setuptools"]\n[project]\nname = "a"\ndependencies = [\n  "rich>=13",\n]\n',
+  });
+  ({ list } = await projectNeeds(root));
+  assert.deepEqual([list!.files, names(list!.packages)], [["pyproject.toml"], ["rich:6"]]);
+});
+
+test("reports a missing list and where each package is imported", async () => {
+  await write({
+    "count.py":
+      "import cv2\nimport os\nfrom google.protobuf import message\ntry:\n    import cupy\nexcept ImportError:\n    cupy = None\n",
+    "app/main.py":
+      "from typing import TYPE_CHECKING\nfrom helpers import tool\nfrom . import view\nif TYPE_CHECKING:\n    import pandas\nelse:\n    import yaml\ndef late():\n    import cupy.linalg, cv2\n",
+    "app/helpers/tool.py": "import app.main\n",
+    "tests/test_count.py": "import pytest\n",
+    "setup_env.py": "import torch\n",
+    "data/table.py": "x = '" + "0".repeat(300 * 1024) + "'\n",
+  });
+  const { list, imports, skipped } = await projectNeeds(root);
+  assert.equal(list, undefined);
+  assert.deepEqual(skipped, ["data/table.py"]);
+  assert.deepEqual(imports.map((i) => [i.module, i.path + ":" + i.line, i.optional]).sort(), [
+    ["cupy", "count.py:5", true],
+    ["cupy.linalg", "app/main.py:9", false],
+    ["cv2", "app/main.py:9", false],
+    ["google.protobuf", "count.py:3", false],
+    ["pandas", "app/main.py:5", true],
+    ["torch", "setup_env.py:1", false],
+    ["yaml", "app/main.py:7", false],
+  ]);
+});
+
+test("finds the list outside of the deployed files, and reads only deployed code", async () => {
+  await write({
+    "requirements.txt": "numpy\n",
+    "helpers.py": "import scipy\n",
+    "src/main.py": "import helpers\nimport cv2\n",
+    "tools/train.py": "import wandb\n",
+    "tools/lib.so": elf(62),
+  });
+  const { list, imports, native } = await projectNeeds(root, { groups: { source: { include: ["src/**"] } } });
+  assert.deepEqual([list!.files, names(list!.packages)], [["requirements.txt"], ["numpy:1"]]);
+  // helpers.py belongs to the project, so it is no package that somebody forgot.
+  assert.deepEqual(
+    imports.map((item) => item.module),
+    ["cv2"],
+  );
+  assert.deepEqual(native.binaries, []);
+});
+
+test("recognizes compiled files by their header", async () => {
+  const member = (name: string, data: Buffer) =>
+    Buffer.concat([Buffer.from(name.padEnd(48) + String(data.length).padEnd(10) + "`\n", "latin1"), data]);
+  await write({
+    "lib/librangefinder.so.2": elf(62),
+    "lib/libok.so": elf(183),
+    "lib/libstatic.a": Buffer.concat([
+      Buffer.from("!<arch>\n"),
+      member("/", Buffer.alloc(4)),
+      member("a.o/", elf(62)),
+    ]),
+    "bin/tool": elf(62),
+    "bin/script": "#!/bin/sh\n" + "echo hello\n".repeat(10),
+    "lib/fake.so": "not a library",
+    "weight/best.engine": "x",
+    "weight/best.pt": "x",
+    "weight/other.engine": "x",
+  });
+  const { native, models } = await projectNeeds(root);
+  assert.deepEqual(native.binaries, [
+    { path: "bin/tool", machine: "x86-64" },
+    { path: "lib/libok.so", machine: "arm64" },
+    { path: "lib/librangefinder.so.2", machine: "x86-64" },
+    { path: "lib/libstatic.a", machine: "x86-64" },
+  ]);
+  assert.deepEqual(models, [
+    { path: "weight/best.engine", format: "tensorrt", from: "weight/best.pt" },
+    { path: "weight/best.pt", format: "pytorch" },
+    { path: "weight/other.engine", format: "tensorrt" },
+  ]);
+  assert.equal(await binaryMachine(join(root, "missing")), undefined);
+  assert.equal(await binaryMachine(root), undefined);
+});
+
+test("finds x86 instructions, but not behind a check of the processor", () => {
+  const lines = (...text: string[]) => x86Lines(text.join("\n"));
+  assert.deepEqual(lines("#include <immintrin.h>", "__m256 a = _mm256_setzero_ps();", "int b;"), [1, 2]);
+  assert.deepEqual(lines("// _mm_add_ps(", "/* __m128", " __m128 */", "int _mm;"), []);
+  assert.deepEqual(lines("#ifdef __AVX2__", "#include <immintrin.h>", "#else", "__m128 x;", "#endif"), [4]);
+  assert.deepEqual(
+    lines("#if defined(__aarch64__)", "#include <arm_neon.h>", "#else", "__m128 x;", "#endif"),
+    [],
+  );
+  assert.deepEqual(lines("#ifndef __ARM_NEON", "__m128 x;", "#else", "__m128 y;", "#endif"), [4]);
+  assert.deepEqual(
+    lines("#if !defined(__SSE2__)", "__m128 x;", "#elif FOO", "__m128 y;", "#endif", "__m128 z;"),
+    [2, 4, 6],
+  );
+  assert.deepEqual(lines('#include "sse2neon.h"', "__m128 x;"), []);
+});
+
+test("reads the libraries that CMake looks for", () => {
+  const { libraries, instructions, mentions } = cmakeLibraries(
+    new Map([
+      [
+        "CMakeLists.txt",
+        [
+          "cmake_minimum_required(VERSION 3.16)",
+          "find_package(OpenCV 4 REQUIRED COMPONENTS core) # find_package(Old)",
+          "find_package(Eigen3)",
+          "find_package(Own REQUIRED)",
+          "find_package(${NAME} REQUIRED)",
+          "pkg_check_modules(USB REQUIRED",
+          "  IMPORTED_TARGET libusb-1.0>=1.0.20)",
+          'set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3 -mavx2")',
+          "add_library(core STATIC a.cpp)",
+          "target_link_libraries(app PRIVATE core pthread Eigen3 gxiapi ${OpenCV_LIBS} Eigen3::Eigen",
+          '  "${CMAKE_SOURCE_DIR}/third_party/librangefinder.so")',
+        ].join("\n"),
+      ],
+      ["cmake/FindOwn.cmake", "find_library(OWN own)"],
+      [
+        "arm/CMakeLists.txt",
+        'if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86")\nadd_compile_options(-mavx2)\nendif()',
+      ],
+    ]),
+  );
+  assert.deepEqual(
+    libraries.map((l) => [l.kind, l.name, l.required, l.line]),
+    [
+      ["package", "OpenCV", true, 2],
+      ["package", "Eigen3", false, 3],
+      ["pkgconfig", "libusb-1.0", true, 6],
+      ["library", "gxiapi", true, 10],
+    ],
+  );
+  assert.deepEqual(instructions, [{ path: "CMakeLists.txt", lines: [8] }]);
+  assert.equal(mentions.get("librangefinder.so"), "CMakeLists.txt:11");
+});

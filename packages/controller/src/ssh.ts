@@ -1,3 +1,4 @@
+import { deviceRuntime, type DeviceRuntimeRequest } from "./device-runtime.ts";
 import { headlessDiagnostics, webProbeRequest, webProbeResult, type WebProbeRequest } from "./web-probe.ts";
 import { rosInstall, type RosInstallRequest } from "./ros-install.ts";
 import type { ProjectBuildPlan } from "@jetanvil/core";
@@ -174,6 +175,7 @@ type Method =
   | "device.inspect"
   | "device.sample"
   | "device.headless"
+  | "device.runtime"
   | "web.probe"
   | "project.inspect"
   | (typeof artifactMethods)[number]
@@ -457,6 +459,7 @@ function handshake(value: unknown) {
     inspection: methods.includes("project.inspect"),
     monitoring: methods.includes("device.sample"),
     web: methods.includes("web.probe") && methods.includes("device.headless"),
+    runtime: methods.includes("device.runtime"),
     environments: methods.includes("environment.inspect") && methods.includes("environment.install"),
     apt: methods.includes("apt.inspect") && methods.includes("apt.install"),
     pythonLocks: methods.includes("environment.resolve"),
@@ -606,6 +609,7 @@ export class SSHConnection {
   #inspection = false;
   #monitoring = false;
   #web = false;
+  #runtime = false;
   #environments = false;
   #apt = false;
   #aptApproval?: AptApproval;
@@ -670,6 +674,7 @@ export class SSHConnection {
     this.#inspection = capabilities.inspection;
     this.#monitoring = capabilities.monitoring;
     this.#web = capabilities.web;
+    this.#runtime = capabilities.runtime;
     this.#environments = capabilities.environments;
     this.#apt = capabilities.apt;
     this.#pythonLocks = capabilities.pythonLocks;
@@ -704,6 +709,29 @@ export class SSHConnection {
     const result = await this.#request("device.headless", {}, headlessDiagnostics, signal);
     if (signal?.aborted) throw canceled();
     return result;
+  }
+
+  /** What a program finds on this device. An import can take seconds, so a separate channel keeps the
+   * connection free and lets the caller stop waiting. */
+  async inspectRuntime(input: DeviceRuntimeRequest, signal?: AbortSignal) {
+    if (!this.#runtime) throw Error("SSH Runner lacks the runtime query.");
+    if (!input.imports.length) {
+      const result = await this.#request("device.runtime", input, (value) => deviceRuntime(value, input));
+      if (signal?.aborted) throw canceled();
+      return result;
+    }
+    const { channel, lifetime, dispose } = this.#session("device-runtime", signal);
+    try {
+      await channel.connect(lifetime);
+      return await channel.#request(
+        "device.runtime",
+        input,
+        (value) => deviceRuntime(value, input),
+        lifetime,
+      );
+    } finally {
+      await dispose();
+    }
   }
 
   async probeWebApp(input: WebProbeRequest, signal?: AbortSignal) {
@@ -1629,7 +1657,10 @@ export class SSHConnection {
             ].includes(entry.method)
           ? 15 * 60_000
           : entry.method.startsWith("environment.")
-            ? 330_000 // Leave 30 s for connection setup within a six-minute operation budget.
+            ? // The Runner stops by itself after 30 or 5 minutes. Leave it time to answer.
+              entry.method === "environment.inspect"
+              ? 330_000
+              : 1_830_000
             : entry.method === "device.sample"
               ? 8_000
               : 60_000,

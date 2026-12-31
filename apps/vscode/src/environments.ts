@@ -254,6 +254,14 @@ export class ProjectEnvironments {
     if (prefs.storage.get(key) !== entry.spec.source) await prefs.storage.update(key, entry.spec.source);
   }
 
+  /** The versions of an adaptation check come from PyPI. An earlier choice of the user stays. */
+  async usePyPI(key: string) {
+    const prefs = this.preferences;
+    if (!prefs?.scope || prefs.storage.get(sourceKey(prefs.scope, key)) !== undefined) return;
+    await prefs.storage.update(sourceKey(prefs.scope, key), "pypi");
+    this.setSource(key, "pypi");
+  }
+
   decorate(view: ExplorerView) {
     if (this.registry?.applicable) view.jetpack = this.registry.view;
     if (this.apt) view.apt = this.apt.view;

@@ -1,0 +1,251 @@
+// The adaptation check in the installed VSIX, with a simulated Jetson and a package index in memory.
+const assert = require("node:assert/strict");
+const { existsSync, readFileSync, readdirSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const vscode = require("vscode");
+
+/** Name → version → what a wheel for ARM64 requires. All extensions of a window share this fetch. */
+const published = {
+  numpy: { "1.26.4": [], "2.6.0": [] },
+  torch: { "2.7.1": ["numpy"], "2.16.0": ["numpy", 'cuda-toolkit==13.2.2; platform_system == "Linux"'] },
+  "cuda-toolkit": { "13.2.2": [] },
+};
+function packageIndex() {
+  const original = globalThis.fetch;
+  const requests = [];
+  let held;
+  const files = "https://files.pythonhosted.org/packages/";
+  globalThis.fetch = async (input, options) => {
+    const url = String(input);
+    if (!url.startsWith("https://pypi.org/") && !url.startsWith(files)) return original(input, options);
+    requests.push(url);
+    if (held)
+      await new Promise((resolve, reject) => {
+        held.push(resolve);
+        options?.signal?.addEventListener("abort", () => reject(options.signal.reason));
+      });
+    const name = /^https:\/\/pypi\.org\/simple\/([^/]+)\/$/.exec(url)?.[1];
+    if (name) {
+      const versions = published[name];
+      if (!versions) return new Response("", { status: 404 });
+      const list = Object.keys(versions).map((version) => {
+        const filename =
+          name.replaceAll("-", "_") + "-" + version + "-cp312-cp312-manylinux_2_28_aarch64.whl";
+        return { filename, url: files + name + "/" + filename, size: 1_000_000 };
+      });
+      return new Response(JSON.stringify({ files: list }));
+    }
+    const [, project, version] = /\/packages\/([^/]+)\/[^/-]+-([^-]+)-[^/]+\.metadata$/.exec(url);
+    const lines = published[project][version].map((line) => "Requires-Dist: " + line);
+    return new Response(["Metadata-Version: 2.1", ...lines, "", ""].join("\n"));
+  };
+  return {
+    requests,
+    hold: () => (held = []),
+    release: () => {
+      const waiting = held ?? [];
+      held = undefined;
+      for (const resolve of waiting) resolve();
+    },
+    restore: () => (globalThis.fetch = original),
+  };
+}
+
+module.exports = async function jetson({ api, command, checks, waitFor, expected, workspace, wire }) {
+  const home = expected.loopbackHome;
+  const root = join(workspace, "first");
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const accept = () => vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+  const state = () => api.getState();
+  const check = () => state().foundation.check;
+  const items = () => check().view.items.map((item) => (item.done ? "done " : "") + item.id);
+  const act = (action, item, index) =>
+    command("deviceExplorer", { type: "check", action, item, index, revision: state().revision });
+  const preview = () =>
+    vscode.window.tabGroups.all
+      .flatMap((group) => group.tabs)
+      .find(({ input }) => [input?.uri, input?.modified].some((uri) => uri?.scheme === "jetanvil-check"));
+  const index = packageIndex();
+  const nothingWritten = () => {
+    assert.equal(wire(), 0, "the check must not upload");
+    assert(!existsSync(join(home, "JetAnvil")), "the check must not create a deployment");
+    assert(!existsSync(join(home, ".jetanvil/environments")), "the check must not install");
+  };
+  try {
+    // A new project with packages of its own gets the check as its next step.
+    await command("sshReconnect");
+    assert(state().ssh.connected, state().ssh.error);
+    await waitFor(() => check()?.suggested && !state().foundation.delivery.checking, "suggested check");
+    assert.equal(check().view, undefined);
+    assert.equal(index.requests.length, 0, "PyPI is asked only after the user started the check");
+    const first = command("nextStep");
+    await waitFor(() => api.isReviewOpen(), "choice of a Python");
+    await pause(400);
+    await accept();
+    await first;
+    const { view } = check();
+    assert.equal(check().error, undefined);
+    assert.equal(view.python, ".venv");
+    assert.deepEqual(view.facts, ["JetPack 7.2.2", "Python 3.12", "CUDA 13.2"]);
+    assert.deepEqual(items(), ["omitted", "sdk:gxipy"]);
+    assert.deepEqual(view.items[0].rows, [
+      { name: "torch", at: "main.py:3", note: "2.7.1+cu128 on this computer" },
+    ]);
+    assert.equal(state().deviceSection, "check");
+    await waitFor(() => api.isPanelReady(), "page of the check");
+    assert(
+      index.requests.every((url) => /\/(?:simple|packages)\/(?:numpy|torch|gxipy|cuda-toolkit)\//.test(url)),
+    );
+    nothingWritten();
+    checks.push("Connect and check · one missing package and one SDK, nothing written to the device");
+
+    // The first list is shown before it is written.
+    const list = join(root, "requirements.txt");
+    await act("list", "omitted");
+    await waitFor(preview, "preview of requirements.txt");
+    assert(!existsSync(list));
+    await act("discard");
+    await waitFor(() => !preview(), "closed preview");
+    assert(!existsSync(list));
+    await act("list", "omitted");
+    await waitFor(preview, "second preview");
+    await act("saveList", "omitted");
+    assert.equal(
+      readFileSync(list, "utf8"),
+      '# Versions of ".venv" on this computer\nnumpy==1.26.4\ntorch==2.7.1\n# gxipy is installed by hand, see jetanvil.yaml.\n',
+    );
+    assert.match(readFileSync(join(root, "setup.py"), "utf8"), /'numpy', 'gxipy'/);
+    assert.deepEqual(items(), ["done created", "sdk:gxipy"]);
+    const torch = check().view.packages.find((item) => item.name === "torch");
+    assert.deepEqual(
+      [torch.here, torch.there, torch.why],
+      ["2.7.1+cu128", "2.16.0", "2.7.1 for ARM64 has no GPU support"],
+    );
+    assert(!preview());
+    checks.push(
+      "Preview, discard and save of requirements.txt · the next check ran by itself with the new list",
+    );
+
+    // Installing the SDK happens outside of JetAnvil. The device decides whether it worked.
+    await act("run");
+    assert.match(check().view.items.find((item) => item.id === "sdk:gxipy").tried, /No module named 'gxipy'/);
+    await act("leaveOut", "sdk:gxipy");
+    assert.deepEqual(items(), ["done created", "done sdk:gxipy"]);
+    await act("restore", "sdk:gxipy");
+    writeFileSync(join(dirname(home), "jetson-scenario"), "ready");
+    await act("run");
+    assert.equal(check().view.items.at(-1).title, "gxipy 2.0 works on ja-loopback");
+    checks.push("SDK missing, set aside, taken back and recognized after its installation");
+
+    // The result goes into jetanvil.yaml after one more look.
+    const file = join(root, "jetanvil.yaml");
+    const before = readFileSync(file, "utf8");
+    assert.equal(check().view.saved, false);
+    await act("project");
+    await waitFor(preview, "preview of jetanvil.yaml");
+    assert.equal(readFileSync(file, "utf8"), before);
+    await act("saveProject");
+    await waitFor(() => !state().loading && check()?.view?.saved, "saved result");
+    assert.equal(state().deviceSection, "check", "saving must not leave the page");
+    const after = readFileSync(file, "utf8");
+    assert(after.startsWith(before.trimEnd()), "existing lines must stay");
+    assert.match(after, /name: torch\n\s+version: ==2\.16\.0/);
+    assert.match(after, /kind: sdk\n\s+name: gxipy\n\s+import: gxipy\n\s+page: https:/);
+    const { requirements, source } = state().foundation.explorer.rows.find((row) => row.active).dependencies;
+    assert.deepEqual(requirements, ["numpy==1.26.4", "torch==2.16.0"]);
+    // The versions come from PyPI, so the packages do too.
+    assert.equal(source, "pypi");
+    nothingWritten();
+    checks.push(
+      "jetanvil.yaml asks for the versions of the device, requirements.txt keeps those of this computer",
+    );
+
+    // Closing a document that is saved changes nothing. It used to reload the project and cancel an operation.
+    // A document that an extension asked for stays open for minutes. This one is opened as the user does.
+    const other = vscode.Uri.file(join(workspace, "second/jetanvil.yaml"));
+    const content = readFileSync(other.fsPath, "utf8");
+    const show = async () => {
+      await vscode.commands.executeCommand("vscode.open", other, { preview: false });
+      return waitFor(() => {
+        const editor = vscode.window.activeTextEditor;
+        return editor?.document.uri.fsPath === other.fsPath && editor;
+      }, "jetanvil.yaml of the other project");
+    };
+    const { document: shown } = await show();
+    const known = state().revision;
+    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+    await waitFor(() => shown.isClosed, "closed jetanvil.yaml");
+    await pause(600);
+    assert.equal(state().revision, known, "closing a saved file must not reload the project");
+    const edited = await show();
+    assert(await edited.edit((change) => change.insert(new vscode.Position(0, 0), "# not saved\n")));
+    await waitFor(() => state().revision > known && !state().loading, "unsaved change");
+    const typed = state().revision;
+    await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+    await waitFor(() => state().revision > typed && !state().loading, "discarded change");
+    assert.equal(readFileSync(other.fsPath, "utf8"), content);
+    checks.push("Closing jetanvil.yaml reloads the project only when changes were discarded");
+
+    // A changed list makes the result old. A canceled check keeps it.
+    const document = await vscode.workspace.openTextDocument(list);
+    const edit = new vscode.WorkspaceEdit();
+    edit.insert(document.uri, document.positionAt(document.getText().length), "# later\n");
+    assert(await vscode.workspace.applyEdit(edit));
+    assert(await document.save());
+    await waitFor(() => check()?.stale, "old result after a change of the list");
+    const items2 = items();
+    writeFileSync(join(root, "extra.py"), "import private_thing\n");
+    index.hold();
+    published.numpy["2.7.0"] = [];
+    const running = act("run");
+    await waitFor(() => state().discovery.busy === "check", "running check");
+    await command("cancelProbe");
+    index.release();
+    await running;
+    await waitFor(() => !state().discovery.busy, "canceled check");
+    assert.deepEqual(items(), items2);
+    nothingWritten();
+    checks.push("Changed list marks the result as old · cancel keeps the last result");
+
+    // A project that was deployed needs no check before that. After an uninstall it starts over.
+    const next = (name) => vscode.commands.executeCommand("workbench.action." + name);
+    await waitFor(() => !state().foundation.delivery.checking, "comparison");
+    await command("projectPreview");
+    const deployed = command("projectDeploy");
+    await waitFor(() => api.isReviewOpen(), "deployment review");
+    await pause(400);
+    await accept();
+    await deployed;
+    assert(state().foundation.delivery.plan.current, state().foundation.delivery.error);
+    assert.equal(check().suggested, undefined);
+    const key = state().foundation.explorer.rows.find((row) => row.active).key;
+    await command("deviceExplorer", { type: "explorer", action: "select", key, revision: state().revision });
+    const removal = command("deviceExplorer", {
+      type: "projectUninstall",
+      key,
+      revision: state().revision,
+    });
+    await waitFor(() => api.isReviewOpen(), "uninstall review");
+    await pause(500);
+    // Tick the deployment and its shortcut, then confirm. Cancel is the default there.
+    for (let i = 0; i < 2; i++) {
+      await next("quickOpenSelectNext");
+      await next("quickPickManyToggle");
+    }
+    await accept();
+    await pause(500);
+    await next("quickOpenSelectNext");
+    await accept();
+    assert.equal(await removal, true, state().foundation.explorer.error);
+    assert(!existsSync(join(home, "JetAnvil/first")));
+    await waitFor(() => check()?.suggested, "suggested check after the uninstall");
+    assert.equal(check().view, undefined);
+    checks.push("Deployed project needs no check · after an uninstall it is suggested again");
+    assert.deepEqual(
+      readdirSync(root).sort(),
+      [".venv", "extra.py", "jetanvil.yaml", "main.py", "requirements.txt", "setup.py"].sort(),
+    );
+  } finally {
+    index.restore();
+  }
+};

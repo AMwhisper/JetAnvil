@@ -47,6 +47,8 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   };
   if (expected.run)
     return require("./continuous.cjs")({ api, command, checks, waitFor, expected, confirm, workspace, wire });
+  if (expected.jetson)
+    return require("./jetson.cjs")({ api, command, checks, waitFor, expected, workspace, wire });
   let kept;
   if (entry) {
     noPanel();

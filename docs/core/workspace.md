@@ -202,7 +202,7 @@ npm run --silent inspect -- --workspace examples/workspace/jetanvil.workspace.ya
 1. 执行 **JetAnvil: Open JetAnvil Workspace**。扩展会在已打开的根目录和 VS Code 工作区文件旁查找同名清单。找不到时，选择 `examples/workspace/jetanvil.workspace.yaml`。
 2. 用 **JetAnvil: Switch Profile…** 切换环境组合，用 **JetAnvil: Switch Workspace Project** 或左侧工程列表切换成员。有 Profile 时按其指定的环境检查。无 Profile 时可逐个切换环境，当前会话按工程 UUID 保留选择，并对所有成员重新分析。
 3. 查看 **Interface bindings**、**Workspace dependencies** 和 **Isolation plan**。发布示例开启了冻结锁检查，锁文件缺失会显示 **Needs review**。**File preview** 列出选中和排除原因，两类各显示前 200 项，搜索只作用于已显示的路径。修改源码或本地设置后用 **Refresh preview** 更新。
-4. 导入自己的目录时执行 **JetAnvil: Import Existing Projects**。先在 **Output → JetAnvil** 查阅证据和警告，再在只读编辑器审阅配置。点击 **Create File** 只创建当前确认的文件。多选时，最后单独选定工作区配置目录并审阅。中途取消会保留之前已确认创建的文件。已有 v1 文件只展示升级草案。
+4. 导入自己的目录时执行 **JetAnvil: Import Existing Projects**。Python 工程先选启动文件，再在只读编辑器审阅配置。确认框里的 **Show Findings** 会打开 **Output → JetAnvil** 里的证据和警告。选择 **Create File** 只创建当前确认的文件。多选时，最后单独选定工作区配置目录并审阅。中途取消会保留之前已确认创建的文件。已有 v1 文件只展示升级草案。
 
 扩展从宿主机的 `~/.jetanvil/settings.json` 读取本地映射。工作区外的工程目录需要单独确认，已作为 VS Code 根目录打开的工程除外。Restricted Mode 禁用目录导入、工作区加载和文件扫描。工程预览本身不会触发部署。从 0.2.18 开始，可以通过[多文件部署](../vscode/projects.md)将选中的工程独立发布到 SSH 主机。需要运行现有示例时选择 **JetAnvil: Open YOLOv8 Example**。
 

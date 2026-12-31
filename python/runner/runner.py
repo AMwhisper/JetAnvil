@@ -44,6 +44,7 @@ DISCOVER = "device.discover"
 INSPECT = "device.inspect"
 DEVICE_SAMPLE = "device.sample"
 DEVICE_HEADLESS = "device.headless"
+DEVICE_RUNTIME = "device.runtime"
 WEB_PROBE = "web.probe"
 APT_INSPECT = "apt.inspect"
 APT_INSTALL = "apt.install"
@@ -123,7 +124,7 @@ if BUNDLE is not None:
                     ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE, *RELEASE_METHODS, *SERVICE_METHODS, *FILES_METHODS,
                     APT_INSPECT, APT_INSTALL, *WORKSPACE_METHODS, SESSION_STATUS, SESSION_CONTROL,
                     DEBUGPY_INSPECT, DEBUGPY_INSTALL, UNINSTALL_PREVIEW, PROJECT_UNINSTALL,
-                    DEVICE_HEADLESS, WEB_PROBE))
+                    DEVICE_HEADLESS, WEB_PROBE, DEVICE_RUNTIME))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -340,6 +341,11 @@ def jetson_probe(installed):
     return result
 
 
+def l4t_release(text):
+    release = re.match(r"#\s*R(\d+)\s+\(release\),\s*REVISION:\s*(\d+(?:\.\d+)*)(?:,|$)", text)
+    return ".".join(release.groups()) if release else None
+
+
 def inspect_local() -> dict:
     device = local_device()
     warnings = []
@@ -360,9 +366,9 @@ def inspect_local() -> dict:
             result["os"] = line.partition("=")[2].strip("\"'")[:256]
             break
     tegra = optional("/etc/nv_tegra_release")
-    release = re.match(r"#\s*R(\d+)\s+\(release\),\s*REVISION:\s*(\d+(?:\.\d+)*)(?:,|$)", tegra)
+    release = l4t_release(tegra)
     if release:
-        result["l4t"] = ".".join(release.groups())
+        result["l4t"] = release
         if device["architecture"] == "arm64":
             result["jetson"] = jetson_probe(installed)
     elif tegra:
@@ -3934,6 +3940,7 @@ def apt_request(params):
 
 
 ENV_RECEIPT = ".jetanvil-environment.json"
+ENV_STAMP = ".jetanvil-environment-stamp.json"
 PY_NAME = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 PY_CONSTRAINT = r"(?:==|<=|>=|<|>)[0-9]+(?:\.[0-9]+)*"
 PY_REQUIREMENT = re.compile(rf"({PY_NAME})(?:{PY_CONSTRAINT}(?:,{PY_CONSTRAINT})*)?")
@@ -4047,8 +4054,9 @@ sys.exit(main(sys.argv[1:]))
 
 
 def environment_guard(install):
-    """One budget covers resolution, installation and full-tree verification."""
-    deadline = time.monotonic() + 300
+    """One budget covers resolution, installation and full-tree verification. PyTorch with CUDA alone has
+    more than 3 GB to download and 6 GB to verify, which takes over six minutes on an Orin Nano."""
+    deadline = time.monotonic() + (1800 if install else 300)
     watcher = select.poll()
     watcher.register(sys.stdin, select.POLLHUP | select.POLLERR)
     if not install and watcher.poll(0):
@@ -4220,7 +4228,7 @@ def environment_receipt(folder, identity, check):
         dirs.sort()
         for name in sorted(dirs + files):
             key = os.path.relpath(os.path.join(path, name))
-            if key == ENV_RECEIPT:
+            if key in (ENV_RECEIPT, ENV_STAMP):
                 continue
             info = os.stat(name, dir_fd=fd, follow_symlinks=False)
             check()
@@ -4259,6 +4267,62 @@ def environment_receipt(folder, identity, check):
                                              for p in identity["lock"]["packages"]]:
         raise ValueError
     return {"identity": identity, "packages": inventory, "sha256": digest.hexdigest()}
+
+
+def environment_stat(folder, check):
+    """A digest of what every change leaves behind, without reading a file, and the time of the last change."""
+    digest, newest = hashlib.sha256(), 0
+    for path, dirs, files, fd in os.fwalk(".", dir_fd=folder):
+        dirs.sort()
+        for name in sorted(dirs + files):
+            key = os.path.relpath(os.path.join(path, name))
+            if key in (ENV_RECEIPT, ENV_STAMP):
+                continue
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            check()
+            newest = max(newest, info.st_ctime_ns)
+            digest.update(canonical([key, info.st_mode, info.st_uid, info.st_nlink, info.st_size,
+                                     info.st_mtime_ns, info.st_ctime_ns]))
+    return digest.hexdigest(), newest
+
+
+def environment_stamp(saved, state):
+    return canonical({"receipt": hashlib.sha256(saved).hexdigest(), "stat": state[0]})
+
+
+def remember_environment(folder, saved, state, check):
+    """Note that a complete check has just passed. A file that changed a moment ago could change again within
+    the same tick of the clock, so such an environment is read once more the next time."""
+    if state[1] < time.time_ns() - 100_000_000 and environment_stat(folder, check) == state:
+        with suppress(OSError):
+            atomic_write(folder, ENV_STAMP, environment_stamp(saved, state))
+
+
+def verified_environment(folder, identity, check, remember=True):
+    """The receipt of an environment that still matches it. Everything else raises ValueError.
+
+    An environment with PyTorch has gigabytes, and reading them takes longer than starting the program. After
+    a complete check, the times of all files tell whether something changed, as in the index of Git. The change
+    time follows every write, and no program can set it back."""
+    saved = workspace_file(folder, ENV_RECEIPT, 1024 * 1024)
+    if not saved:
+        raise ValueError
+    state = environment_stat(folder, check)
+    try:
+        stamp = workspace_file(folder, ENV_STAMP, 1024)
+    except (OSError, ValueError):
+        stamp = None
+    if stamp == environment_stamp(saved, state):
+        receipt = decode(saved.decode())
+        if receipt["identity"] != identity:
+            raise ValueError
+        return receipt
+    receipt = environment_receipt(folder, identity, check)
+    if saved != canonical(receipt):
+        raise ValueError
+    if remember:
+        remember_environment(folder, saved, state, check)
+    return receipt
 
 
 def environment_home(stack):
@@ -4305,13 +4369,8 @@ def python_environment(project, spec, install=False):
             folder = directory(stack, parent, fingerprint, False)
             if folder is not None:
                 try:
-                    saved = workspace_file(folder, ENV_RECEIPT, 1024 * 1024)
-                    if not saved:
-                        raise ValueError
                     verify_interpreter(root, folder)
-                    receipt = environment_receipt(folder, identity, check)
-                    if saved != canonical(receipt):
-                        raise ValueError
+                    receipt = verified_environment(folder, identity, check)
                     return {**result, "status": "ready", "packages": receipt["packages"], "reused": install}
                 except (OSError, ValueError, RuntimeError):
                     if install:
@@ -4327,12 +4386,15 @@ def python_environment(project, spec, install=False):
                 raise ValueError
             try:
                 install_packages(root, folder, identity, check)
+                state = environment_stat(folder, check)
                 try:
                     receipt = environment_receipt(folder, identity, check)
                 except ValueError:
                     raise PythonEnvironmentError(-32021)
                 check()
-                atomic_write(folder, ENV_RECEIPT, canonical(receipt))
+                saved = canonical(receipt)
+                atomic_write(folder, ENV_RECEIPT, saved)
+                remember_environment(folder, saved, state, check)
             except BaseException:
                 # Only remove a directory we just created. Never touch an older
                 # fingerprint, a changed tree or a path substituted mid-install.
@@ -5865,6 +5927,111 @@ def inspect_headless():
     return result
 
 
+# Imports a module the way a started program does. The module can print too, so the answer is the last line.
+IMPORT_CHECK = r"""
+import importlib, json, sys
+name = sys.argv[1]
+try:
+    module = importlib.import_module(name)
+except ModuleNotFoundError as error:
+    own = (error.name or "").split(".")[0] == name.split(".")[0]
+    result = {"status": "missing" if own else "failed", "error": str(error)}
+except BaseException as error:
+    result = {"status": "failed", "error": type(error).__name__ + ": " + str(error)}
+else:
+    result = {"status": "ready"}
+    try:
+        from importlib import metadata
+        owners = metadata.packages_distributions().get(name.split(".")[0])
+        result["version"] = metadata.version(owners[0]) if owners else str(module.__version__)
+    except Exception:
+        pass
+print("\n" + json.dumps(result), flush=True)
+"""
+
+
+def import_check(name):
+    """Runs code of an installed package, so only after the user asked for this check."""
+    env = {"HOME": os.environ["HOME"], "LC_ALL": "C.UTF-8", "PATH": "/usr/local/bin:/usr/bin:/bin"}
+    row = {"name": name, "status": "failed"}
+    try:
+        with tempfile.TemporaryFile() as output:
+            subprocess.run(["/usr/bin/python3", "-B", "-c", IMPORT_CHECK, name], stdin=subprocess.DEVNULL,
+                           stdout=output, stderr=subprocess.DEVNULL, cwd="/", env=env, timeout=20)
+            output.seek(max(0, output.seek(0, os.SEEK_END) - 4096))
+            answer = json.loads(output.read().rpartition(b"\n{")[2].join((b"{", b"")))
+        row["status"] = answer["status"]
+        for key, limit in (("error", 300), ("version", 64)):
+            if key in answer:
+                row[key] = " ".join(str(answer[key]).split())[:limit]
+    except subprocess.TimeoutExpired:
+        row["error"] = "The import did not finish within 20 seconds."
+    except (OSError, ValueError, KeyError, TypeError):
+        row["error"] = "The import ended the interpreter."
+    return row
+
+
+def ros_modules(prefix):
+    """Names of the Python modules in a ROS 2 distribution, for the interpreter that starts the programs."""
+    names = set()
+    for folder in ("lib", "local/lib"):
+        for site in ("site-packages", "dist-packages"):
+            with suppress(OSError):
+                for entry in os.scandir(prefix / folder / f"python{PY_VERSION.rpartition('.')[0]}" / site):
+                    name = entry.name.removesuffix(".py")
+                    if re.fullmatch(r"[A-Za-z_]\w{0,63}", name, re.ASCII):
+                        names.add(name)
+    return sorted(names)[:2000]
+
+
+def device_runtime(params):
+    """What a program finds on this device. Nothing is installed or changed."""
+    if (not isinstance(params, dict) or params.keys() != {"imports", "packages"}
+            or any(not isinstance(value, list) for value in params.values())
+            or len(params["imports"]) > 64 or len(params["packages"]) > 256
+            or any(not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_]\w{0,63}(?:\.[A-Za-z_]\w{0,63}){0,7}", name, re.ASCII)
+                   for name in params["imports"])
+            or any(not isinstance(name, str) or not APT_NAME.fullmatch(name) for name in params["packages"])):
+        raise ValueError
+    result = {"python": PY_VERSION, "machine": os.uname().machine, "imports": [], "packages": []}
+    with suppress(OSError, ValueError, AttributeError):
+        result["glibc"] = os.confstr("CS_GNU_LIBC_VERSION").removeprefix("glibc ")
+    release = l4t_release(optional("/etc/nv_tegra_release"))
+    if release:
+        result["l4t"] = release
+    with suppress(OSError):
+        space = os.statvfs(os.environ["HOME"])
+        result["freeBytes"] = max(0, space.f_bavail) * space.f_frsize
+    with suppress(OSError):
+        folders = sorted(path.parent for path in ROS_ROOT.glob("*/setup.bash"))
+        result["ros"] = {path.name: ros_modules(path) for path in folders if re.fullmatch("[a-z]{1,32}", path.name)}
+    if params["packages"]:
+        try:
+            architecture = apt_run(["/usr/bin/dpkg", "--print-architecture"]).strip()
+            installed = apt_inventory(architecture)[1]
+            candidates = apt_candidates([{"name": name} for name in params["packages"]], architecture)
+        except (AptError, OSError, ValueError, subprocess.SubprocessError):
+            result["aptUnavailable"] = True
+        else:
+            for name in dict.fromkeys(params["packages"]):
+                found = {"installed": installed.get(name), "candidate": candidates.get(name)}
+                result["packages"].append({"name": name, **{key: value for key, value in found.items() if value}})
+    # Most of the time goes to starting interpreters, so a few run side by side.
+    names, rows = list(dict.fromkeys(params["imports"])), {}
+
+    def work(part):
+        for name in part:
+            rows[name] = import_check(name)
+
+    workers = [threading.Thread(target=work, args=(names[n::4],), daemon=True) for n in range(min(4, len(names)))]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    result["imports"] = [rows[name] for name in names if name in rows]
+    return result
+
+
 def web_listeners(port):
     # The SSH forward connects to IPv4 loopback only. Incomplete visibility
     # (including an IPv6-only table) can never establish a verified owner.
@@ -7050,8 +7217,8 @@ def uninstall_venvs(parent, project, environment):
             environment_spec({key: value for key, value in identity.items()
                               if key not in ("version", "projectId", "environment", "pythonVersion")},
                              check_platform=False)
-            if raw != canonical(environment_receipt(folder, identity, lambda: None)):
-                raise ValueError
+            # The preview describes this tree exactly, so it must not leave a note in it.
+            verified_environment(folder, identity, lambda: None, remember=False)
 
 
 class UninstallPlan:
@@ -7647,7 +7814,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            result = {"protocolVersion": 1, "runnerVersion": "0.2.44", "capabilities": METHODS}
+            result = {"protocolVersion": 1, "runnerVersion": "0.2.50", "capabilities": METHODS}
             if BUNDLE is not None:
                 # Bind separate SSH workers to this boot, root filesystem and login.
                 # Older or restricted targets can still use the main connection.
@@ -7756,15 +7923,17 @@ class Session:
                 return packet(rid, code=-32602, message="Invalid Python environment parameters.")
             except PythonEnvironmentError as error:
                 return packet(rid, code=error.code, message=str(error))
-        if method in (WEB_PROBE, DEVICE_HEADLESS):
+        if method in (WEB_PROBE, DEVICE_HEADLESS, DEVICE_RUNTIME):
             if self.transfer is not None or self.job is not None or self.frame is not None:
                 return packet(rid, code=-32015, message="Another operation is active.")
             try:
                 if method == DEVICE_HEADLESS and params != {}:
                     raise ValueError
+                if method == DEVICE_RUNTIME:
+                    return packet(rid, result=device_runtime(params))
                 return packet(rid, result=web_probe(params) if method == WEB_PROBE else inspect_headless())
             except ValueError:
-                return packet(rid, code=-32602, message="Invalid Web or headless probe parameters.")
+                return packet(rid, code=-32602, message="Invalid read-only device query.")
         if method == DEVICE_SAMPLE:
             if request.get("params") != {}:
                 return packet(rid, code=-32602, message="Device sampling takes no parameters.")

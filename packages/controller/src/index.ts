@@ -93,3 +93,5 @@ export type {
 export type { ManagerControl, ManagerStatus } from "./user-manager.ts";
 export type { WorkspacePin, WorkspaceMember } from "./workspace-recovery.ts";
 export type { WebProbeRequest, WebProbeResult, HeadlessDiagnostics } from "./web-probe.ts";
+export { PyPI } from "./pypi.ts";
+export type { DeviceRuntime, DeviceRuntimeRequest } from "./device-runtime.ts";

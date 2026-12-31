@@ -60,6 +60,7 @@ const release = video && process.argv.includes("--release");
 const restricted = !video && process.env.JETANVIL_TEST_RESTRICTED === "1";
 const projects = process.env.JETANVIL_PROJECT_TEST;
 const run = process.env.JETANVIL_RUN_TEST === "1";
+const jetson = process.env.JETANVIL_JETSON_TEST === "1";
 const sshConfig = process.env.JETANVIL_SSH_TEST_CONFIG;
 const dir = (name) => join(temp, name);
 async function prepareSmoke() {
@@ -102,8 +103,10 @@ async function prepareSmoke() {
       debug,
       web,
       run,
+      jetson,
     );
     if (run) copyFileSync(new URL("./continuous.cjs", import.meta.url), dir("driver/continuous.cjs"));
+    if (jetson) copyFileSync(new URL("./jetson.cjs", import.meta.url), dir("driver/jetson.cjs"));
     if (web) copyFileSync(new URL("./web.cjs", import.meta.url), dir("driver/web.cjs"));
     if (debug) copyFileSync(new URL("./debug.cjs", import.meta.url), dir("driver/debug.cjs"));
     if (apt) copyFileSync(new URL("./apt.cjs", import.meta.url), dir("driver/apt.cjs"));
@@ -159,6 +162,7 @@ async function prepareSmoke() {
     debug,
     web,
     run,
+    jetson,
     services: !!services,
     echoPort,
     diagnostics,
@@ -203,7 +207,7 @@ try {
   save(dir("profile/User/settings.json"), {
     ...(sshConfig && { "jetanvil.ssh.configFile": sshConfig, "jetanvil.ssh.defaultHost": "ja-loopback" }),
     // The other suites check every manual step, which must keep working without the automatic comparison.
-    "jetanvil.checkFilesAutomatically": run,
+    "jetanvil.checkFilesAutomatically": run || jetson,
     "extensions.autoCheckUpdates": false,
     "extensions.autoUpdate": false,
     "extensions.ignoreRecommendations": true,

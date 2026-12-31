@@ -8,6 +8,7 @@ import {
   releaseLabel,
   serviceBadge,
   serviceRunning,
+  type CheckState,
   type ExplorerRow,
   type FoundationView,
   type ProcessView,
@@ -62,6 +63,9 @@ function phase(view: ProcessView) {
 }
 
 const labels = {
+  checkDevice: ["Check for Jetson", "search"],
+  openCheck: ["Open Jetson Check", "checklist"],
+  openYaml: ["Open jetanvil.yaml", "file-code"],
   projectBuild: ["Build", "tools"],
   projectPreview: ["Preview Changes", "diff"],
   projectDeploy: ["Deploy Files", "cloud-upload"],
@@ -84,6 +88,35 @@ export type Action = keyof typeof labels;
 export function shortcut(action: Action) {
   const [title, icon] = labels[action];
   return { text: "$(" + icon + ") " + title, title, command: "jetanvil." + action };
+}
+
+/** Items of the adaptation check that still wait for the user. */
+export const openItems = (check?: CheckState) => check?.view?.items.filter((item) => !item.done) ?? [];
+
+/** What the adaptation check asks for before the first deployment. Later it never stands in the way. */
+export function checkStep(
+  check: CheckState | undefined,
+  host: string,
+): [status: string, next: Action, detail: string] | undefined {
+  if (!check?.suggested) return;
+  const { view } = check;
+  if (!view || check.error)
+    return [
+      "Not checked",
+      "checkDevice",
+      check.error ?? "Find out what " + host + " needs before the first deployment. This only reads.",
+    ];
+  if (check.stale)
+    return ["List changed", "checkDevice", "The dependency list changed after the last check."];
+  const { length } = openItems(check);
+  if (length)
+    return [
+      length + (length === 1 ? " thing" : " things") + " to do",
+      "openCheck",
+      view.items.find((item) => !item.done)!.title,
+    ];
+  if (!view.saved)
+    return ["Save packages", "openCheck", "Everything is clear. Save the result to jetanvil.yaml."];
 }
 
 // Presentation only. ProjectDelivery and ProjectSessions still authorize every operation.
@@ -122,6 +155,7 @@ export function projectState(state: ViewState, foundation: FoundationView, row?:
   if (state.loading) return result("Checking…");
   if (!delivery || state.discovery?.allowed === false) return result("Read-only");
   if (process?.type === "python" && process.entry) flags.push("openEntry");
+  if (online && !state.dirty) flags.push("checkDevice");
   flags.push("settings");
   if (state.dirty) return result("Save YAML", undefined, "Save jetanvil.yaml first.");
   // The release on the device can start while local changes still wait for a build or review.
@@ -151,7 +185,10 @@ export function projectState(state: ViewState, foundation: FoundationView, row?:
   flags.push("projectPreview");
   // Reads in the background after a save. A start waits for it, so no button is needed meanwhile.
   if (delivery.checking) return result("Checking files", undefined, "Comparing your files with the device.");
-  if (!plan || delivery.error) return result("Preview", "projectPreview", delivery.error);
+  // The check comes first for a new project. It needs no comparison, which a large project starts by hand.
+  const first = !plan?.previous && checkStep(foundation.check, state.ssh?.host ?? "the device");
+  if (!plan || delivery.error)
+    return first && !delivery.error ? result(...first) : result("Preview", "projectPreview", delivery.error);
   const detail = [
     gitStatusLabel(plan.metadata, "preview"),
     plan.needed.length + " to upload",
@@ -162,12 +199,13 @@ export function projectState(state: ViewState, foundation: FoundationView, row?:
     // One review can deploy and start. A service, an unknown process or files without an entry cannot.
     const { waiting } = process ?? {};
     const reason = running && app.native ? waiting?.nativeBlocked : waiting?.blocked;
-    if (!waiting || !button) return result("Deploy", "projectDeploy", detail);
+    if (!waiting || !button) return first ? result(...first) : result("Deploy", "projectDeploy", detail);
     if (!waiting.nativeBlocked) flags.push("nativeDebug", "debugArguments");
     if (!waiting.debugBlocked) flags.push("processDebug");
-    if (reason) return result("Deploy", "projectDeploy", detail);
+    if (reason) return first ? result(...first) : result("Deploy", "projectDeploy", detail);
     flags.push(button, "runArguments");
     if (failed?.back) flags.push("goBack");
+    if (first) return result(...first);
     return result(failed ? stopped : "Deploy", button, detail);
   }
   if (!plan.previous) return result("Preview", "projectPreview");
@@ -221,6 +259,8 @@ export function projectState(state: ViewState, foundation: FoundationView, row?:
   if (flags.includes("processStart")) return result(failed ? stopped : "Ready", "processStart", detail);
   if (flags.includes("nativeDebug")) return result("Debug", "nativeDebug", process?.blocked);
   if (flags.includes("installDebugpy")) return result("Install debugpy", "installDebugpy");
+  // Without an entry nothing can start, and only the user knows it.
+  if (process && !process.entry) return result("No start file", "openYaml", process.blocked);
   return result("Review runtime", undefined, process?.blocked);
 }
 

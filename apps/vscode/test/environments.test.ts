@@ -185,3 +185,26 @@ it("accepts only known intents for this revision and never trusts page-supplied 
   expect(parseMessage({ ...input, key: "../other" }, 8)).toBeUndefined();
   expect(parseMessage({ ...input, action: "execute" }, 8)).toBeUndefined();
 });
+
+it("takes packages from PyPI after an adaptation check, unless the user chose another source before", async () => {
+  const values = new Map<string, unknown>();
+  const prefs = preferences("A", values);
+  const open = () => {
+    const { env } = fixture();
+    env.configure(a!.project, a!.environment.name, "unused", catalog, prefs);
+    return env;
+  };
+  const env = open();
+  await env.usePyPI(first);
+  expect(env.get(first)!.view.source).toBe("pypi");
+  expect(env.get(second)!.view.source).toBe("wheelhouse");
+  expect(open().get(first)!.view.source).toBe("pypi");
+  env.setSource(first, "wheelhouse");
+  await env.rememberSource(env.get(first)!);
+  await env.usePyPI(first);
+  expect(env.get(first)!.view.source).toBe("wheelhouse");
+  // Without a verified device there is nothing to remember it for.
+  const { env: offline } = fixture();
+  await offline.usePyPI(first);
+  expect(offline.get(first)!.view.source).toBe("wheelhouse");
+});
