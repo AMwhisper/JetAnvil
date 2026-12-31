@@ -124,7 +124,9 @@ jobs:
       matrix:
         include:
           - group: editor
+            packages: python3-pil
           - group: editor
+            packages: python3-pil
             vscode: 1.150.0 # The oldest version that the extension accepts.
           - group: programs
             packages: cmake lldb-18 python3-pip python3-venv

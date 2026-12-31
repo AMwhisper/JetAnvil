@@ -202,7 +202,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 | `npm run vscode:services` | 在真实 systemd 用户管理器中创建、启用并清理两个临时诊断服务。验证自启动链接、崩溃恢复、日志隔离、固定版本、重连及卸载。需要可用的用户管理器，不修改 lingering、不重启工作站 |
 | `npm run vscode:processes` | 检查连接、部署、打开终端和启停时的源码与选区保留，以及部署历史、联合回滚、变更拦截、显式重启、离线安装互斥版本、锁定直接与传递依赖、更新与回滚、失败保护、环境变更检测、双工程并行、主机监控与暂停恢复、空闲采样、运行与部署版本对照、日志固定与隔离、远端文件变更检测、独立终端与重启、Python 断点与单步、断连清理和重连 |
 | `npm run vscode:projects` | 托管目录与自定义目录、发布详情输入、独立编号、增量发布、摘要校验和重连 |
-| `npm run vscode:ssh-smoke` | SSH 主机密钥检查、设备探测、v1 模拟构建和推理、工作区回归 |
+| `npm run vscode:ssh-smoke` | SSH 主机密钥检查、设备探测、v1 模拟构建和图片推理、工作区回归。先运行 `npm run vscode:build`，并准备 `python3-pil` |
 
 除 `vscode:ssh-smoke` 外，表中的命令可在末尾添加 `-- /path/to/project-a /path/to/project-b`，改用两个可信工程的临时副本。**`vscode:ros2` 会执行第一个工程的 Python 打包代码和第二个工作区的 colcon 构建脚本**，随后只启动临时诊断入口。**`vscode:builds` 会执行第一个工程的 Python 打包代码和第二个工程的 CMake 规则**，请先检查[工具链和目录要求](vscode/builds.md#工作站验收)。应用诊断和编排测试运行[两个诊断进程](../apps/vscode/test/host/orchestration-probe.py)。单服务测试使用[服务探针](../apps/vscode/test/host/service-probe.py)。进程测试运行[诊断脚本](../apps/vscode/test/host/probe.py)，只对原工程的 Python 文件做编译检查。调试测试用[固定的 Python 与 C++ 探针](../examples/debug)验证本地源码映射。要验证真实入口及外设，请在目标环境另行运行应用。
 
