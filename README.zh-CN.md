@@ -6,13 +6,13 @@
 
 ![左侧是工程和会话，中间是正在编辑的源码和程序输出，右侧是设备上的程序提供的网页](docs/images/page.png)
 
-当前版本 **0.2.51** · [功能](#功能) · [安装](#安装) · [图解操作](#图解操作) · [接入自己的工程](#接入自己的工程) · [操作手册](docs/guide.md) · [进度报告](docs/progress.md)
+当前版本 **0.2.52** · [功能](#功能) · [安装](#安装) · [图解操作](#图解操作) · [接入自己的工程](#接入自己的工程) · [操作手册](docs/guide.md) · [进度报告](docs/progress.md)
 
 ## 功能
 
 | 功能 | 能做什么 | 详细步骤 |
 | --- | --- | --- |
-| 适配检查 | 首次部署前，对照工程在电脑和设备上的差别：哪些包能装相同的版本，清单漏写了什么，哪些要手动安装。只读取，不改设备 | [检查](docs/guide.md#检查工程能否在-jetson-上运行) |
+| 适配检查与安装 | 首次部署前，对照工程在电脑和设备上的差别：哪些包能装相同的版本，清单漏写了什么，哪些要手动安装。检查只读取，不改设备。处理完后确认一次，就装好 Python 依赖、部署并启动 | [检查](docs/guide.md#检查工程能否在-jetson-上运行) · [装好并启动](docs/guide.md#一次确认装好依赖并启动) |
 | 增量部署 | 保存后自动和设备比较，只上传改过的部分。改完代码，确认一次就部署并重启 | [部署](docs/guide.md#将两个工程发布到同一台-ssh-主机) |
 | 版本与回滚 | 每次部署都有编号、名称和 Git 记录。对比差异后，可以回到保留的旧版本 | [部署版本](docs/guide.md#查看和回滚部署版本) |
 | 运行与终端 | 几个程序同时运行，各用各的终端。启动时可以换一组参数，启动失败会说明原因。另有完整的设备登录终端 | [运行](docs/guide.md#在-vs-code-终端运行和调试工程) · [终端](docs/guide.md#ssh-登录与工程短路径) |
@@ -34,10 +34,10 @@
 | 工作站 | Ubuntu，桌面版 VS Code 1.150 或更新的 1.x 版本，OpenSSH 客户端 |
 | 设备 | Jetson 或其他 Linux 主机，`/usr/bin/python3` 3.10 以上，能用公钥或 SSH agent 登录 |
 
-从 [Releases](https://github.com/AMwhisper/JetAnvil/releases) 下载 `jetanvil-0.2.51.vsix`，在下载目录安装：
+从 [Releases](https://github.com/AMwhisper/JetAnvil/releases) 下载 `jetanvil-0.2.52.vsix`，在下载目录安装：
 
 ```sh
-code --install-extension jetanvil-0.2.51.vsix
+code --install-extension jetanvil-0.2.52.vsix
 ```
 
 也可以在 VS Code 选择 **Extensions → … → Install from VSIX…**。设备上不用预先安装 JetAnvil。若 Releases 暂无对应版本，可[从源码打包](docs/development.md#从源码打包)。
@@ -175,7 +175,7 @@ web:  # Only when the program serves a page.
 
 要一起管理几个工程，在上一级文件夹加一个 `jetanvil.workspace.yaml`，写法见 [quickstart 示例](examples/quickstart/jetanvil.workspace.yaml)。其他字段见[启动入口](docs/guide.md#为自己的工程配置启动入口)、[工程与工作区](docs/core/workspace.md)和 [Web 应用](docs/vscode/web-apps.md)。
 
-文件写好后连接设备，再运行 **JetAnvil: Check for Jetson**，先看清缺什么，步骤见[适配检查](docs/guide.md#检查工程能否在-jetson-上运行)。
+文件写好后连接设备，再运行 **JetAnvil: Check for Jetson**，先看清缺什么，步骤见[适配检查](docs/guide.md#检查工程能否在-jetson-上运行)。保存结果后点 **Set Up and Run…**，确认一次就能[装好依赖并启动](docs/guide.md#一次确认装好依赖并启动)。
 
 ## 更多文档
 

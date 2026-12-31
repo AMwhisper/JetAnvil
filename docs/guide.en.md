@@ -41,11 +41,12 @@ Each section covers one task. If you are new here, follow the [illustrated guide
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in 0.2.51 |
+| Goal | Available in 0.2.52 |
 | --- | --- |
 | Access Web applications | Manage pages per project and environment, check port ownership, remember local ports and inspect headless devices |
 | Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
 | Check a project for Jetson | Before the first deployment, compare the dependency list, the imports and the compiled files with the device. Find forgotten packages, SDKs to install by hand and different versions, and draft a `requirements.txt` |
+| Set up and run with one confirmation | Turn the checked result into exact package versions. After one confirmation, download, install and import them on the device, then deploy and start. An interrupted setup can be picked up again |
 | Check a workspace | Select project environments by profile and verify UUIDs, interface bindings, target constraints and file selections |
 | Match JetPack releases | Compare 19 JetPack, channel and L4T combinations. Check the module, memory, Ubuntu and declared CUDA, TensorRT and cuDNN versions |
 | Manage system packages | Combine APT requirements for the active profile, compare installed and candidate versions, and install missing packages and their dependencies after approval |
@@ -78,8 +79,8 @@ In the **Release packages installed** scenario in VS Code, the simulated device 
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. Download the VSIX and its `.sha256` file from [Releases](https://github.com/AMwhisper/JetAnvil/releases), verify it and install it. You can also choose it under **Extensions → … → Install from VSIX…**. If this version is not listed yet, [build it from source](development.en.md#build-from-source).
 
 ```sh
-sha256sum -c jetanvil-0.2.51.vsix.sha256
-code --install-extension jetanvil-0.2.51.vsix
+sha256sum -c jetanvil-0.2.52.vsix.sha256
+code --install-extension jetanvil-0.2.52.vsix
 ```
 
 ## Everyday work
@@ -261,7 +262,8 @@ A project that works on your computer often lacks three things on a Jetson: pack
 | Message packages that are not part of ROS 2, such as your own `interface` | They have to be built on the device. The page names the folder with the source. See [ROS 2 workspaces](vscode/ros2.md) (Chinese) for the steps |
 
 4. **JetAnvil can install these** compares the versions. They are the same as on your computer unless the page gives a reason. For example, PyTorch 2.7.1 for ARM64 has no GPU support, so a version for the CUDA of the device takes its place. A project without a list uses the packages of the device. The check then tries on the device to import what the code needs. If all of it is there, you have nothing to do, and the page shows the versions. For the versions of your computer, click **Create requirements.txt…** there.
-5. When nothing is left, click **Save to Project…**, look at the difference and click **Save to Project**. `jetanvil.yaml` then holds the versions for the device and the steps for the SDK. `requirements.txt` keeps the versions of your computer. Next, click **Open Python Environment** and **Install dependencies**. The source is PyPI by default. More about this is in [Isolate Python dependencies](#isolate-python-dependencies).
+5. When nothing is left, click **Save to Project…**, look at the difference and click **Save to Project**. `jetanvil.yaml` then holds the versions for the device and the steps for the SDK. `requirements.txt` keeps the versions of your computer.
+6. The button at the top becomes **Set Up and Run…**. Continue with [Set up and run with one confirmation](#set-up-and-run-with-one-confirmation). To go step by step instead, click **Open Python Environment** and **Install dependencies**. The source is PyPI by default. More about this is in [Isolate Python dependencies](#isolate-python-dependencies).
 
 The list decides what is installed. Imports only help to find what it misses. For Python, the first of these counts: `requirements.txt` with the files behind `-r` and `-c`, `[project]` in `pyproject.toml`, then `setup.py` and `setup.cfg`. For C++, JetAnvil reads `CMakeLists.txt` and `*.cmake` and finds the system packages from the files installed on your computer. Modules from a `.zip`, `.whl` or `.egg` inside the project belong to the project and are not listed as dependencies.
 
@@ -285,6 +287,35 @@ Known limits:
 - Add missing system packages of a C++ project to `dependencies.build` yourself, then install them in **Device → System Packages**.
 - For ROS 2, the distribution and its Python modules are compared, but not the packages that C++ code uses.
 - `environment.yml`, `poetry.lock`, `uv.lock` and `conanfile` are not read yet.
+
+### Set up and run with one confirmation
+
+Once the result of the check is in `jetanvil.yaml`, the button at the top of the page is **Set Up and Run…**. JetAnvil first works out what to install and asks you once. Then it downloads, installs, uploads and starts. Nothing changes on the device before you confirm.
+
+1. Click **Set Up and Run…**. Your computer reads the package information on PyPI and picks the exact version of every package for the device. It downloads no packages for this. If the project uses the packages in `~/.jetanvil/wheels` on the device, only those files are checked, without the network.
+2. Review the confirmation. The first row says how many packages it installs, how much it downloads and whether it stops a running program. Below are the start command, the deployment folder, the files to upload, the free space and the version of every package. It warns you when the space may not be enough.
+3. To start with other arguments, choose **Arguments**. Edit them or pick a preset. You return to the same confirmation, and the change counts for this start only.
+4. Choose **Set Up and Run**. The device downloads the packages one by one, checks their SHA-256 and installs them in the virtual environment of this project. It then tries to import the ones that your code uses directly. After that JetAnvil uploads and deploys the files, records the versions in `jetanvil.lock` and starts the program. An old program keeps running until the new files are verified.
+5. The top of the page shows the progress, and **Cancel** stops it. Verified packages stay on the device, so the next try does not download them again. They are removed after a successful installation.
+
+Once the program runs, the top of the page shows the usual next step, such as **Restart**. The button returns after you change the dependency list and check again. An environment that is already installed is only checked, not installed again.
+
+After a lost connection, a power cut or a closed VS Code, reconnect. The page then shows **A previous setup needs review**. Click **Review Pending Setup** and choose one of the options. None of them starts a program:
+
+| Option | When it appears | What it does |
+| --- | --- | --- |
+| **Clear Pending Setup** | The deployment was not submitted | Clears the record on your computer. The lock file did not change, and you can start again |
+| **Verify and Finish** | The deployment was submitted, and its outcome is unknown | If the device has exactly that release, `jetanvil.lock` is completed. Otherwise it gives the reason and changes nothing |
+| **Discard Record…** | The deployment was submitted. Use it when the release does not match or you no longer use that device | Asks once more, then removes only the record on your computer. Compare the release and the lock file in **Deployment history** afterwards |
+
+Finish what the check still lists first. An SDK that you install by hand is the exception. The button then sits beside the main one, so a project that can use a video instead of the camera can already run. After you reconnect, click **Check Again** to get the button back.
+
+These projects are installed and deployed in separate steps, and JetAnvil gives the reason:
+
+- Projects that are built on the device or run as a background service.
+- Projects that build their own ROS 2 packages with colcon, or use another project through `runtime.ros2.provider`.
+- Projects where `isolation.python.mode` is not `isolated`, or without Python packages to install.
+- Projects with missing APT packages or ROS 2 modules. Install those, and the button works.
 
 ### Configure an application entry point
 

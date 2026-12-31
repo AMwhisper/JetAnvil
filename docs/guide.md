@@ -41,11 +41,12 @@
 
 新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
-| 目标 | 0.2.51 已支持 |
+| 目标 | 0.2.52 已支持 |
 | --- | --- |
 | 访问 Web 应用 | 按工程和环境管理页面，验证端口归属，记住本机端口，检查无显示器环境 |
 | 导入已有工程 | 静态检查源码和清单，预览 v2 配置，确认后创建新文件。已有 v1 文件保持原样 |
 | 检查能否在 Jetson 上运行 | 首次部署前只读对照依赖清单、代码里的导入和编译好的文件，指出漏写的包、要手动安装的 SDK 和版本差别，生成 `requirements.txt` 草稿 |
+| 一次确认装好并启动 | 按检查结果算出每个包的准确版本，确认一次后在设备上下载、安装、试导入，再部署并启动。中途断开可以接着处理 |
 | 检查多工程工作区 | 按 Profile 选择各工程的环境，检查 UUID、接口绑定、目标约束和文件筛选结果 |
 | 匹配 JetPack | 对照 19 组 JetPack、渠道和 L4T 组合，核对模块、内存、Ubuntu 及声明的 CUDA、TensorRT、cuDNN 版本 |
 | 管理系统包 | 合并当前 Profile 的 APT 需求，检查已装版本、候选和间接依赖。仅在明确允许并确认后自动安装缺失包 |
@@ -78,8 +79,8 @@
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。从 [Releases](https://github.com/AMwhisper/JetAnvil/releases) 下载安装包和同名的 `.sha256` 文件，核对后安装，也可以用 **Extensions → … → Install from VSIX…** 选择安装包。若 Releases 暂无对应版本，可[从源码打包](development.md#从源码打包)。
 
 ```sh
-sha256sum -c jetanvil-0.2.51.vsix.sha256
-code --install-extension jetanvil-0.2.51.vsix
+sha256sum -c jetanvil-0.2.52.vsix.sha256
+code --install-extension jetanvil-0.2.52.vsix
 ```
 
 ## 日常操作
@@ -261,7 +262,8 @@ JetAnvil 按工程 UUID 扫描所有托管环境。自定义目录依靠当前�
 | 不属于 ROS 2 的消息包，例如自己写的 `interface` | 它要在设备上构建。页面会写出源码所在的文件夹，做法见 [ROS 2 工作区](vscode/ros2.md) |
 
 4. **JetAnvil can install these** 对照两边的版本，默认与电脑上相同。不同的写明原因，例如 PyTorch 2.7.1 的 ARM64 包不支持显卡，会改用支持设备 CUDA 的版本。没有清单的工程直接用设备自带的包，检查会在设备上试着导入代码用到的模块。全部可用时不需要处理，页面会单独列出它们的版本。想换成电脑上的版本，再点那里的 **Create requirements.txt…**。
-5. 都处理完后点 **Save to Project…**，在差异视图里核对，再点 **Save to Project**。设备要用的版本和 SDK 的安装步骤会写进 `jetanvil.yaml`，`requirements.txt` 仍是电脑上的版本。然后点 **Open Python Environment** 和 **Install dependencies** 安装，来源默认是 PyPI，步骤见[隔离两个工程的 Python 依赖](#隔离两个工程的-python-依赖)。
+5. 都处理完后点 **Save to Project…**，在差异视图里核对，再点 **Save to Project**。设备要用的版本和 SDK 的安装步骤会写进 `jetanvil.yaml`，`requirements.txt` 仍是电脑上的版本。
+6. 顶部的按钮变成 **Set Up and Run…**，接下来看[一次确认，装好依赖并启动](#一次确认装好依赖并启动)。想分步做，就点 **Open Python Environment** 和 **Install dependencies** 安装，来源默认是 PyPI，步骤见[隔离两个工程的 Python 依赖](#隔离两个工程的-python-依赖)。
 
 决定装什么的是清单，`import` 只用来找漏写的包。Python 清单取第一个存在的：`requirements.txt`（包括 `-r` 和 `-c` 引用的文件）、`pyproject.toml` 的 `[project]`、`setup.py` 和 `setup.cfg`。C++ 读取 `CMakeLists.txt` 和 `*.cmake`，再从电脑上已装的文件查出系统包名。工程里的 `.zip`、`.whl` 和 `.egg` 提供的模块算工程自带，不列为依赖。
 
@@ -285,6 +287,35 @@ dependencies:
 - C++ 工程缺少的系统包要自己写进 `dependencies.build`，再到 **Device → System Packages** 安装。
 - ROS 2 只核对发行版和 Python 模块，不检查 C++ 用到的包。
 - `environment.yml`、`poetry.lock`、`uv.lock` 和 `conanfile` 暂不读取。
+
+### 一次确认，装好依赖并启动
+
+检查结果存进 `jetanvil.yaml` 后，检查页顶部的按钮是 **Set Up and Run…**。JetAnvil 先算清要装什么，请你确认一次，再依次下载、安装、上传和启动。确认之前不改设备。
+
+1. 点 **Set Up and Run…**。电脑读取 PyPI 上的包信息，为设备选出每个包的准确版本，这一步不下载包。工程选用设备上 `~/.jetanvil/wheels` 里的包时，只核对那些文件，不联网。
+2. 核对确认框。第一行写明装几个包、下载多少、要不要停掉正在运行的程序。往下是启动命令、部署位置、要上传的文件、可用空间和每个包的版本。空间可能不够时会提醒。
+3. 要换启动参数，选 **Arguments**。可以修改，也可以选预设。改完回到同一个确认框，只用于这一次启动。
+4. 选 **Set Up and Run**。设备逐个下载并核对 SHA-256，装进这个工程自己的虚拟环境，再试着导入代码直接用到的包。随后上传文件并部署，把版本记进 `jetanvil.lock`，最后启动程序。旧程序一直运行到新文件核对完。
+5. 进度显示在页面顶部，点 **Cancel** 可以取消。核对过的包会留在设备上，再来一次不用重新下载，全部装好后清理。
+
+程序启动后，页面顶部换成平常的下一步，例如 **Restart**。改了依赖清单并重新检查后，这个按钮会再出现。已经装好的环境只核对，不重装。
+
+断网、断电或关掉 VS Code 后，重新连接，检查页会显示 **A previous setup needs review**。点 **Review Pending Setup**，按显示的选项处理。这些选项都不会启动程序：
+
+| 选项 | 什么时候出现 | 会做什么 |
+| --- | --- | --- |
+| **Clear Pending Setup** | 部署还没有提交 | 清掉电脑上的这条记录。锁文件没有变，可以重新开始 |
+| **Verify and Finish** | 部署已经提交，不知道结果 | 设备上正是那次部署的版本时，补写 `jetanvil.lock`。对不上就写明原因，什么都不改 |
+| **Discard Record…** | 部署已经提交。核对不上，或不再用那台设备时选它 | 再确认一次，只删除电脑上的记录。之后在 **Deployment history** 里核对版本和锁文件 |
+
+检查里还有没处理的事时，先处理完。只剩要手动安装的 SDK 时例外，按钮放在旁边，用视频代替相机的工程可以先跑。重新连接设备后，先点 **Check Again**，按钮才会回来。
+
+下面的工程要分步安装和部署，JetAnvil 会写明原因：
+
+- 在设备上构建，或作为后台服务运行。
+- 用 colcon 构建自己的 ROS 2 包，或在 `runtime.ros2.provider` 里引用别的工程。
+- `isolation.python.mode` 不是 `isolated`，或没有要安装的 Python 包。
+- 缺少 APT 包，或设备缺少需要的 ROS 2 模块。装好以后就能用这个按钮。
 
 ### 为自己的工程配置启动入口
 

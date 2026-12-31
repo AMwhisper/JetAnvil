@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-**0.2.51 · A program can write files and still start again and roll back**
+**0.2.52 · Install, deploy and start with one confirmation**
 
 Open a Project v2 folder or workspace in VS Code and select the JetAnvil icon. Right-click a row or press **Shift+F10** for its menu. New here? Run **Welcome: Open Walkthrough…** and choose **Get started with JetAnvil**. The v1 example keeps its task plan and original view names.
 
@@ -27,6 +27,8 @@ Press **Ctrl+Alt+W**, release it, then press **N** for the next step, **R** to r
 A project that works on your computer can miss packages, ARM64 versions or libraries on a Jetson. After you connect, **Check for Jetson** is the next step of a project that uses such parts and was never deployed to the device. You can also open it from the project menu or the Command Palette. It reads the project, the Python environment you choose, the device and the package information on PyPI. It installs and uploads nothing.
 
 **Needs you** lists the packages that your dependency list misses, SDKs to install by hand, and compiled files or instructions that only x86 has. **Create requirements.txt…** and **Save to Project…** show the new file first and write it only after you confirm. **JetAnvil can install these** compares the versions on both sides and gives a reason for every difference. A project without a list uses the packages of the device, so the check tries to import them there. The same happens for an SDK. Both run the import code of these packages on the device.
+
+Once the result is saved, **Set Up and Run…** shows one confirmation with the packages, the download size, the free space and the arguments. The device then downloads and verifies the packages, installs them in the environment of this project and tries to import them. After that JetAnvil deploys the files, saves the versions in `jetanvil.lock` and starts the program. An old program stops only after the new files are verified. If the connection or the power is lost, **Review Pending Setup** on the same page finishes or clears the attempt.
 
 If the device has another ROS 2 distribution, the saved result names it. Message packages of your own have to be built on the device, and the page shows where their source is.
 
