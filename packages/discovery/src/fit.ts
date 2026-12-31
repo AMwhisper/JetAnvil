@@ -93,6 +93,7 @@ export type RosUse = {
   python: string[];
 };
 export type Fit = {
+  visualization?: ProjectNeeds["visualization"];
   device: { python: string; machine: string; jetpack?: string; cuda?: string };
   /** The files that decide. Missing when the project has no list. */
   list?: string[];
@@ -588,5 +589,6 @@ export async function checkFit(request: FitRequest): Promise<Fit> {
     models: needs.models,
     ...(ros && { ros }),
     skipped: needs.skipped,
+    ...(needs.visualization && { visualization: needs.visualization }),
   };
 }

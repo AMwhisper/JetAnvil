@@ -28,6 +28,7 @@ export type ModelFile = {
 export type ProjectNeeds = {
   list?: DependencyList;
   imports: ImportedModule[];
+  visualization?: { missing: string[] };
   native: NativeNeeds;
   models: ModelFile[];
   /** Python files that were too large or not UTF-8. */
@@ -109,6 +110,49 @@ const models = new Map([
   [".plan", "tensorrt"],
 ]);
 
+export const visualizationFiles = [
+  "__init__.py",
+  "_access.py",
+  "_child.py",
+  "_controls.py",
+  "_preview.py",
+  "_session.py",
+  "_wire.py",
+  "index.html",
+  "parameters.js",
+  "view.css",
+  "view.js",
+] as const;
+
+function visualizationSelection(callers: string[], all: Set<string>, selected: Set<string>) {
+  const roots = new Set<string>();
+  for (const caller of callers) {
+    if (!selected.has(caller) || aside.test(caller)) continue;
+    const parent = posix.dirname(caller);
+    let directory = parent;
+    while (true) {
+      const folder = posix.join(directory, "jetanvil_viz");
+      if (all.has(folder + ".py")) break;
+      if (["_wire.py", "_child.py", "_session.py"].some((file) => all.has(folder + "/" + file))) {
+        roots.add(folder);
+        break;
+      }
+      // An unrelated package with the same name keeps normal import handling.
+      if (all.has(folder + "/__init__.py")) break;
+      if (directory === ".") {
+        roots.add(posix.join(parent, "jetanvil_viz"));
+        break;
+      }
+      directory = posix.dirname(directory);
+    }
+  }
+  if (!roots.size) return;
+  const missing = [...roots].flatMap((root) =>
+    visualizationFiles.map((file) => root + "/" + file).filter((path) => !selected.has(path)),
+  );
+  return { missing };
+}
+
 export async function projectNeeds(folder: string, selection: FileSelection = {}): Promise<ProjectNeeds> {
   const root = await realpath(folder);
   // The list counts even if it is never deployed. The code counts only as far as it is.
@@ -131,29 +175,41 @@ export async function projectNeeds(folder: string, selection: FileSelection = {}
   const sources: Record<string, string> = Object.create(null);
   for (const [path, text] of [...documents, ...lists.documents])
     if (/\.(?:py|toml|cfg|txt)$/.test(path) && basename(path) !== "CMakeLists.txt") sources[path] = text;
-  const empty = { listed: [], imports: [] };
+  const empty = { listed: [], imports: [], visualization: [] as string[] };
   // Only an archive that is deployed can serve an import there.
   const archives = paths.filter((path) => archiveFile.test(path)).slice(0, 32);
-  const { listed, imports } = Object.keys(sources).length
+  const {
+    listed,
+    imports,
+    visualization: callers,
+  } = Object.keys(sources).length
     ? await inspectMetadata(
         sources,
         [...local],
         archives.map((path) => join(root, path)),
       )
     : empty;
+  const known = new Set(paths);
+  const visualization = visualizationSelection(
+    callers,
+    new Set(all.selected.map((file) => file.path)),
+    known,
+  );
   const used = new Map<string, ImportedModule>();
   for (const item of imports) {
     if (!documents.has(item.path)) continue;
+    if (visualization && item.module.split(".")[0] === "jetanvil_viz" && callers.includes(item.path))
+      continue;
     const name = basename(item.path);
     if (aside.test(item.path) || /^(?:setup|conftest|noxfile|test_.*|.*_test)\.py$/.test(name)) continue;
     const known = used.get(item.module);
     if (!known || (known.optional && !item.optional)) used.set(item.module, item);
   }
-  const known = new Set(paths);
   const list = dependencyList(listed, lists.documents);
   return {
     ...(list && { list }),
     imports: [...used.values()],
+    ...(visualization && { visualization }),
     native: await nativeNeeds(root, files.selected),
     skipped: files.issues.flatMap(({ path }) => (path.endsWith(".py") && !aside.test(path) ? [path] : [])),
     models: paths.flatMap((path): ModelFile[] => {

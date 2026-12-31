@@ -13,7 +13,7 @@ except ImportError:
     tomllib = None
 
 data = json.load(sys.stdin)
-out = dict(dependencies=[], packages=[], interfaces=[], issues=[], rosIssues=[], webApps=[], imports=[], listed=[], entries=[])
+out = dict(dependencies=[], packages=[], interfaces=[], issues=[], rosIssues=[], webApps=[], visualization=[], imports=[], listed=[], entries=[])
 def issue(message):
     out["issues"].append(dict(path=path, message=message))
 
@@ -38,6 +38,70 @@ def requirement(raw, line, phase="run"):
     else:
         issue("Review unsupported Python requirement at line " + str(line))
 
+def visualization_hints(tree, suggest):
+    # Accept top-level bindings only. Refuse ambiguous names anywhere in the
+    # file instead of guessing which function scope owns a shadowed import.
+    bindings = {}
+    excluded = set()
+    for stmt in tree.body:
+        if not isinstance(stmt, (ast.Import, ast.ImportFrom)):
+            continue
+        for item in stmt.names:
+            if isinstance(stmt, ast.Import) and item.name == "jetanvil_viz":
+                kind = "module"
+            elif (isinstance(stmt, ast.ImportFrom) and not stmt.level and
+                  stmt.module == "jetanvil_viz" and item.name == "start"):
+                kind = "function"
+            else:
+                continue
+            name = item.asname or item.name
+            if name in bindings:
+                excluded.add(name)
+            bindings[name] = (kind, item)
+    if not bindings:
+        return
+    for n in ast.walk(tree):
+        if isinstance(n, ast.alias):
+            if n.name == "*":
+                return
+            name = n.asname or n.name.split(".")[0]
+            if name in bindings and bindings[name][1] is not n:
+                excluded.add(name)
+        elif isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
+            excluded.add(n.id)
+        elif isinstance(n, ast.Attribute) and isinstance(n.ctx, (ast.Store, ast.Del)):
+            if n.attr == "start" and isinstance(n.value, ast.Name):
+                excluded.add(n.value.id)
+        elif isinstance(n, ast.arg):
+            excluded.add(n.arg)
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler,
+                            ast.MatchAs, ast.MatchStar)):
+            excluded.add(n.name)
+        elif isinstance(n, ast.MatchMapping):
+            excluded.add(n.rest)
+    if not (bindings.keys() - excluded):
+        return
+    for n in ast.walk(tree):
+        if not isinstance(n, ast.Call) or n.args or any(arg.arg is None for arg in n.keywords):
+            continue
+        if isinstance(n.func, ast.Name):
+            key, kind = n.func.id, "function"
+        elif (isinstance(n.func, ast.Attribute) and n.func.attr == "start"
+              and isinstance(n.func.value, ast.Name)):
+            key, kind = n.func.value.id, "module"
+        else:
+            continue
+        if key not in bindings or key in excluded:
+            continue
+        actual, binding = bindings[key]
+        if actual != kind or binding.lineno > n.lineno:
+            continue
+        ports = [arg.value for arg in n.keywords if arg.arg == "port"]
+        if len(ports) == 1 and isinstance(ports[0], ast.Constant):
+            number = ports[0].value
+            if type(number) is int and 1024 <= number <= 65535:
+                suggest("JetAnvil Visualization", number, n)
+
 # These hints are never executable defaults. Only read literal call arguments
 # and simple self.port assignments in the class that owns the web server.
 def web_hints(tree, modules):
@@ -46,6 +110,10 @@ def web_hints(tree, modules):
     def suggest(name, number, node):
         if type(number) is int and 1 <= number <= 65535 and len(out["webApps"]) < 128:
             out["webApps"].append(dict(name=name, port=number, path="/", source=path, line=node.lineno))
+    if any(name.split(".")[0] == "jetanvil_viz" for name in modules):
+        # Deployment checks do not need to infer a callable or its port.
+        out["visualization"].append(path)
+        visualization_hints(tree, suggest)
     if "streamlit" in modules:
         suggest("Streamlit (default)", 8501, tree.body[0])
     if "django.core.management" in modules and path.rsplit("/", 1)[-1] == "manage.py":
@@ -293,6 +361,7 @@ export function inspectMetadata(
 ) {
   type Evidence = Pick<DiscoveryReport, "dependencies" | "packages" | "interfaces" | "issues" | "webApps"> & {
     rosIssues: DiscoveryReport["issues"];
+    visualization: string[];
     imports: ImportedModule[];
     listed: ListedLine[];
     /** Files that start a program, in the order of the request. */

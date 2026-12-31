@@ -6,7 +6,10 @@ from . import _wire as wire
 
 
 def _jpeg(frame):
-    import cv2
+    try:
+        import cv2
+    except ImportError:
+        raise RuntimeError("JPEG support requires OpenCV.") from None
     ok, data = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
     if not ok:
         raise ValueError("encoding failed")

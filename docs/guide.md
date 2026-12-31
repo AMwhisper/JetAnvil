@@ -154,6 +154,8 @@ code --install-extension ./dist/jetanvil-0.2.50.vsix
 2. 点 **Check service**，再选 **Open in VS Code**、**Open in Browser** 或 **Copy URL**。确认 SSH 转发，选择 **Main page** 查看 `/time`，或选 **health** 查看 `/health`。两个页面共用一个端口。
 3. 程序停在断点时无法响应，网页行会显示 **Waits at the breakpoint**，继续运行后恢复。**Change port…** 可指定本机端口。**Stop forwarding** 只关闭访问通道。切换到另一工程时，已运行工程的页面仍可使用。需要随启动转发时，在应用声明中设置 `forward: onRun`，并在启动确认框核对端口。
 
+对于没有自建 Web 服务的 Python 工程，将[可视化 SDK](../python/visualization/README.zh-CN.md) 完整复制到入口脚本旁。**Check for Jetson** 会列出部署时漏选的 SDK 文件。顶层明确导入 SDK 且用 `viz.start(port=5100)` 等常量端口调用时，**Add Web Application…** 可建议设备端口，也能识别函数和 with 块中的调用。端口动态计算时请手动填写，路径保留 `/`。调整显示参数请选 **Open in Browser**，核对转发地址以 `http://127.0.0.1:` 开头。扩展不接触写入密钥。
+
 打开页面的入口各有明确的作用对象。**Device → Web Applications** 和 **Projects** 右键菜单针对活动工程，**Sessions** 中的网页行和右键菜单针对该行应用所属的工程，对照页中的操作针对 **Inspecting** 标出的工程和环境。切换 Profile 时，若某个成员被移出或更换环境，它的转发会关闭，确认前会列出受影响的页面，程序继续运行。
 
 无显示器时，可从 **Device → Headless Environment** 进入检查，也可运行 **JetAnvil: Check Headless Environment**。只读检查会显示 SSH 会话与显示器状态。服务仍需自行提供 HTTP 或 HTTPS 页面。见 [Web 应用配置与真机验收](vscode/web-apps.md)。

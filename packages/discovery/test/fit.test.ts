@@ -477,3 +477,13 @@ test("knows JetPack releases and ROS modules", () => {
   ] as const)
     assert.equal(isRosModule(module, known), ros, module);
 });
+
+test("a missing visualization folder is a file issue even when the import is inside a function", async () => {
+  await write({
+    "robot/app/start.py": "def main():\n    import jetanvil_viz as v\n    v.start(port=5100)\n",
+  });
+  await install(["jetanvil-viz", "1.0", "jetanvil_viz"]);
+  const fit = await check({});
+  assert.ok(fit.visualization?.missing.includes("app/jetanvil_viz/parameters.js"));
+  assert.deepEqual([fit.omitted, fit.unknown, fit.sdks, fit.packages], [[], [], [], []]);
+});

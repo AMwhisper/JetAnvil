@@ -572,3 +572,14 @@ it("prints sizes in the units of a download page", () => {
     "12 GB",
   ]);
 });
+
+it("checks the deployed visualization folder without proposing a package installation", () => {
+  const missing = ["jetanvil_viz/parameters.js"];
+  const issue = show({ visualization: { missing } }).items.find((x) => x.id === "visualization");
+  expect(issue?.tone).toBe("warning");
+  expect(issue?.rows).toEqual([{ name: missing[0] }]);
+  expect(issue?.actions).toBeUndefined();
+  const ready = show({ visualization: { missing: [] } }).items.find((x) => x.id === "visualization");
+  expect(ready?.text).toContain("NumPy and OpenCV");
+  expect(ready?.done).toBe(true);
+});

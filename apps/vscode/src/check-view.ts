@@ -221,6 +221,30 @@ function items(fit: Fit, context: CheckContext): CheckItemView[] {
         actions: [button("restore", "Undo")],
       });
   };
+  if (fit.visualization) {
+    const missing = fit.visualization.missing;
+    const preview =
+      "Image previews require NumPy and OpenCV with JPEG support. Values and charts work without them.";
+    result.push(
+      missing.length
+        ? {
+            id: "visualization",
+            tone: "warning",
+            title: plural(missing.length, "JetAnvil Visualization file") + " missing from deployment",
+            text:
+              "Copy the complete jetanvil_viz folder beside your script and include it in File Selection. " +
+              preview,
+            rows: missing.slice(0, 24).map((name) => ({ name })),
+          }
+        : {
+            id: "visualization",
+            tone: "ok",
+            done: true,
+            title: "JetAnvil Visualization files are selected",
+            text: preview,
+          },
+    );
+  }
   const list = fit.list?.[0] && basename(fit.list[0]);
   if (context.created && list && !fit.omitted.length)
     result.push({
