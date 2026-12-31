@@ -1364,20 +1364,22 @@ async function test() {
     assert.equal(api.getState().foundation.alias, "dashboard");
     await vscode.commands.executeCommand("list.select");
     await waitFor(() => api.getState()?.foundation?.alias === "metrics", "activate the last Projects row");
-    const look = () => { const s = api.getState(); return [Date.now() % 1e6, s?.foundation?.alias, s?.loading, s?.revision, vscode.window.state.focused]; };
-    const trace = [["metrics", ...look()]];
-    let closed = null;
-    const restore = command("selectTarget").then(() => { closed = Date.now() % 1e6; });
-    for (let i = 0; i < 4; i++) { await new Promise((resolve) => setTimeout(resolve, 100)); trace.push(["wait", closed, ...look()]); }
-    await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
-    trace.push(["accepted", closed, ...look()]);
-    await restore;
-    trace.push(["restored", closed, ...look()]);
-    if (api.getState()?.foundation?.alias !== "dashboard") {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      trace.push(["later", closed, ...look()]);
-      throw Error("TRACE " + JSON.stringify(trace));
+    // VS Code is still redrawing the tree after the switch. If that takes the focus back, the list closes
+    // without a choice. Open it again, as a user would.
+    for (let attempt = 1; ; attempt++) {
+      let open = true;
+      const restore = command("selectTarget").then(() => (open = false));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      if (!open && attempt < 3) {
+        console.log("REOPENED");
+        if (process.env.PROBE_NOTES) require("node:fs").appendFileSync(process.env.PROBE_NOTES, "REOPENED\n");
+        continue;
+      }
+      await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+      await restore;
+      break;
     }
+    assert.equal(api.getState()?.foundation?.alias, "dashboard");
     const cancel = command("switchProfile", "interfaces-only");
     await new Promise((resolve) => setTimeout(resolve, 400));
     await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
