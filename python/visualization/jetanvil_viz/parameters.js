@@ -20,7 +20,8 @@ const settings = (() => {
     release.hidden = !token;
     release.disabled = disabled;
     for (const field of fields.values()) {
-      field.input.disabled = field.apply.disabled = !token || disabled || field.waiting;
+      field.input.disabled = field.apply.disabled = !token || disabled || !!field.waiting;
+      if (field.slider) field.slider.disabled = field.input.disabled;
     }
     if (blocked) message.textContent = "Outcome unknown. Check the application and restart the session. Do not retry.";
     else if (!local) message.textContent = "Read only. To edit, use the forwarded 127.0.0.1 address in your browser.";
@@ -93,6 +94,38 @@ const settings = (() => {
   };
   release.onclick = () => post("release", {token});
 
+  function sliderFor(item, input) {
+    const { minimum: low, maximum: high } = item;
+    const integer = item.kind === "int";
+    const width = high - low;
+    if (item.kind === "bool" || width <= 0 || Math.max(Math.abs(low), Math.abs(high)) > 1e9 ||
+        (integer ? width > 10000 : width < 1e-8 * Math.max(1, Math.abs(low), Math.abs(high)))) return;
+    const steps = integer ? width : 1000;
+    const slider = document.createElement("input");
+    slider.type = "range";
+    slider.min = "0";
+    slider.max = String(steps);
+    slider.step = "1";
+    slider.setAttribute("aria-label", "Adjust " + item.name);
+    slider.oninput = () => {
+      const tick = slider.valueAsNumber;
+      const value = integer ? low + tick : Number((low + width * tick / steps).toPrecision(12));
+      input.value = tick === 0 ? low : tick === steps ? high : Math.min(high, Math.max(low, value));
+      input.oninput();
+    };
+    // A slider approximates a typed draft. Only the number input supplies the requested value.
+    input.oninput = () => {
+      input.setAttribute("aria-invalid", String(!input.validity.valid));
+      if (!input.validity.valid) {
+        slider.setAttribute("aria-valuetext", "Invalid draft. Enter a value within the limits.");
+        return;
+      }
+      slider.value = Math.round((input.valueAsNumber - low) / width * steps);
+      slider.setAttribute("aria-valuetext", input.value);
+    };
+    return slider;
+  }
+
   function add(item) {
     const row = document.createElement("div");
     const label = document.createElement("label");
@@ -109,13 +142,16 @@ const settings = (() => {
     }
     apply.textContent = "Apply";
     apply.setAttribute("aria-label", "Apply " + item.name);
-    const field = { input, label, apply };
+    const slider = sliderFor(item, input);
+    const field = { input, label, apply, slider };
     apply.onclick = () => {
       if (!input.reportValidity()) return;
       const value = item.kind === "bool" ? input.checked : input.valueAsNumber;
       post("change", { token, name: item.name, value, revision: field.revision });
     };
-    row.append(label, input, apply);
+    row.append(label);
+    if (slider) row.append(slider);
+    row.append(input, apply);
     document.getElementById("fields").append(row);
     fields.set(item.name, field);
     return field;
@@ -138,7 +174,10 @@ const settings = (() => {
         const bounds = item.kind === "bool" ? "" : " [" + item.minimum + ", " + item.maximum + "]";
         field.label.textContent = item.name + bounds + " · Confirmed " + item.value;
         if (item.kind === "bool") field.input.checked = item.value;
-        else field.input.value = item.value;
+        else {
+          field.input.value = item.value;
+          field.input.oninput?.();
+        }
       }
       render();
     },

@@ -25,3 +25,5 @@ h2 { font-size: 1rem; }
 input { padding: .3rem; max-width: 100%; box-sizing: border-box; }
 #fields input[type=number] { width: 8rem; }
 #message { font-size: .9rem; }
+#fields input[type=range] { flex: 1 1 8rem; min-width: 6rem; accent-color: light-dark(#086c72, #69e3cd); }
+#fields input[aria-invalid=true] { outline: 2px solid light-dark(#b42318, #ff988d); }
