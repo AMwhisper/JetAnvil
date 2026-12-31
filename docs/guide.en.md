@@ -75,11 +75,11 @@ In the **Release packages installed** scenario in VS Code, the simulated device 
 
 ### Try the VS Code extension offline
 
-Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. To build from source, use Node.js 24 or 26 and run `npm ci` and `npm run vsix` from the repository root. Git does not include the generated `dist/` directory. If you already have the VSIX, use **Extensions → … → Install from VSIX…** or verify and install it from the command line.
+Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. Download the VSIX and its `.sha256` file from [Releases](https://github.com/AMwhisper/JetAnvil/releases/latest), verify it and install it. You can also choose it under **Extensions → … → Install from VSIX…**. To compile it yourself, see [build from source](development.en.md#build-from-source).
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.50.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.50.vsix
+sha256sum -c jetanvil-0.2.50.vsix.sha256
+code --install-extension jetanvil-0.2.50.vsix
 ```
 
 ## Everyday work

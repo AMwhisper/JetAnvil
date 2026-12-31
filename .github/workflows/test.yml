@@ -1,0 +1,175 @@
+# Every push to main and every pull request. A release runs exactly the same tests before it is published.
+name: Tests
+
+on:
+  push:
+    branches: [main, ci-setup]
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      vscode:
+        description: VS Code version, or "latest"
+        type: string
+  schedule:
+    # Once a week with the newest VS Code, which changes without any change here.
+    - cron: "23 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    # Unlike the default shell, this one also fails when the first command of a pipe fails.
+    shell: bash
+
+jobs:
+  typescript:
+    name: TypeScript · Node ${{ matrix.node }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [24, 26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - name: Install system packages
+        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends cmake ffmpeg python3-apt python3-pil python3-pip python3-venv
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Test
+        run: |
+          npm test | tee test.log
+          ! grep -E "Tests .*skipped" test.log
+
+  python:
+    name: Python · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # JetPack 6 is Ubuntu 22.04 and JetPack 7 is Ubuntu 24.04. The Runner works on the device, so ARM64 counts too.
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-22.04-arm, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install system packages
+        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends cmake dpkg-dev ffmpeg python3-apt python3-pil python3-pip python3-venv
+      - run: npm ci
+      - name: Install the Registry package
+        run: |
+          /usr/bin/python3 -m venv --system-site-packages .venv
+          .venv/bin/python -m pip install --quiet './python/registry[test]'
+      - name: Test
+        # Ubuntu 24.04 keeps user namespaces from ordinary programs. One test mounts an overlay filesystem in its own,
+        # because the root of some Jetson images is one.
+        run: |
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          .venv/bin/python -m pytest -q -n auto | tee test.log
+          ! tail -n 1 test.log | grep skipped
+      - name: Check the frozen data
+        run: |
+          /usr/bin/python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json --check examples/yolov8-tensorrt/debian-facts.json
+          cd data/baseline/registry-0.1 && sha256sum --check --quiet SHA256SUMS
+
+  package:
+    name: VSIX
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Package
+        # The commit time instead of the clock, so that the same commit gives the same file.
+        run: SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) npm run vsix
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vsix
+          path: |
+            dist/jetanvil-*.vsix
+            dist/jetanvil-*.vsix.sha256
+          if-no-files-found: error
+
+  editor:
+    # These install that package in VS Code and work with a temporary SSH server.
+    name: VS Code · ${{ matrix.group }}${{ matrix.vscode && format(' · {0}', matrix.vscode) }}
+    needs: package
+    runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: editor
+          - group: editor
+            vscode: 1.150.0 # The oldest version that the extension accepts.
+          - group: programs
+            packages: cmake lldb-18 python3-pip python3-venv
+          - group: services
+            packages: python3-pip python3-venv
+          - group: media
+            packages: ffmpeg
+          - group: ros
+            os: ubuntu-22.04 # ROS 2 Humble has packages for this release only.
+            packages: apt-utils dpkg-dev python3-colcon-common-extensions ros-humble-ros-base
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Add the ROS 2 packages
+        if: matrix.group == 'ros'
+        run: |
+          curl -fsSL -o /tmp/ros2-apt-source.deb https://github.com/ros-infrastructure/ros-apt-source/releases/download/1.3.0/ros2-apt-source_1.3.0.jammy_all.deb
+          echo "110b9a462d55252decb8b7c816f61c2ba0d9890ce5fb93ac504e97cae5860d76  /tmp/ros2-apt-source.deb" | sha256sum --check --quiet
+          sudo dpkg -i /tmp/ros2-apt-source.deb
+      - name: Install system packages
+        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends python3-paramiko ${{ matrix.packages }}
+      - name: Install VS Code
+        env:
+          # The version that the last release was accepted with, unless this run asks for another one.
+          VERSION: ${{ matrix.vscode || inputs.vscode || (github.event_name == 'schedule' && 'latest') || '1.151.1' }}
+        run: .github/install-vscode.sh "$VERSION"
+      - name: Start a systemd user session
+        if: matrix.group == 'services'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vsix
+          path: dist
+      - name: Download debugpy
+        if: matrix.group == 'programs'
+        run: |
+          /usr/bin/python3 -m pip download --quiet --no-deps --only-binary :all: --platform any --dest dist debugpy==1.8.20
+          echo "JETANVIL_TEST_DEBUGPY_WHEEL=$PWD/dist/debugpy-1.8.20-py2.py3-none-any.whl" >> "$GITHUB_ENV"
+      - name: Test
+        run: npm run --silent vscode:suites -- ${{ matrix.group }}

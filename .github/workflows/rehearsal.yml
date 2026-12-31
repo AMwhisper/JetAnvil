@@ -1,0 +1,33 @@
+# Temporary: create the release as a draft that nobody else can see, look at it and delete it again.
+name: Release rehearsal
+on:
+  push:
+    branches: [ci-setup]
+permissions:
+  contents: write
+defaults:
+  run:
+    shell: bash
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) npm run vsix
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p 'require("./apps/vscode/package.json").version')
+          (cd dist && sha256sum --check "jetanvil-$version.vsix.sha256")
+          node .github/release-notes.mjs "$version" > notes.md
+          gh release create "rehearsal-$version" "dist/jetanvil-$version.vsix" "dist/jetanvil-$version.vsix.sha256" --draft --title "JetAnvil $version" --notes-file notes.md
+          gh release view "rehearsal-$version" --json name,isDraft,isPrerelease,assets --jq '{name, isDraft, isPrerelease, assets: [.assets[] | {name, size, digest}]}'
+          gh release delete "rehearsal-$version" --yes

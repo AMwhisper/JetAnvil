@@ -85,18 +85,13 @@ it("streams every sample frame in order and renders the exact unpadded RGB bytes
 
 it("follows the display rotation and stops a running decoder on cancel", async () => {
   const path = join(home, "rotate.MP4");
-  await promisify(execFile)("/usr/bin/ffmpeg", [
-    "-v",
-    "error",
-    "-nostdin",
-    "-i",
-    fixture,
-    "-c",
-    "copy",
-    "-metadata:s:v:0",
-    "rotate=90",
-    path,
-  ]);
+  // A phone stores a portrait clip like this: the frames stay as they are and the track is shown turned by
+  // 90 degrees. Set that in the file, because FFmpeg 6 dropped the metadata option that used to do it.
+  const clip = readFileSync(fixture);
+  const matrix = clip.indexOf("tkhd") + 44;
+  for (const [i, value] of [0, 1 << 16, 0, -1 << 16, 0, 0, 0, 0, 1 << 30].entries())
+    clip.writeInt32BE(value, matrix + 4 * i);
+  writeFileSync(path, clip);
   const input = await loadVideo(path);
   expect(input.view.preview).toMatchObject({
     width: 426,

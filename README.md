@@ -1,6 +1,6 @@
 # JetAnvil
 
-**English** · [简体中文](README.zh-CN.md) · [MIT License](LICENSE)
+**English** · [简体中文](README.zh-CN.md) · [MIT License](LICENSE) · [![Tests](https://github.com/AMwhisper/JetAnvil/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/AMwhisper/JetAnvil/actions/workflows/test.yml)
 
 **Develop programs for NVIDIA Jetson from VS Code.** Your source stays on your workstation. JetAnvil deploys the changes over SSH, then helps you run, debug, open Web pages and roll back. One Jetson can hold several independent projects. Ordinary Python, C++ and ROS 2 projects work without an AI model.
 
@@ -34,15 +34,13 @@ The [user guide](docs/guide.en.md#what-works-today) has a more detailed list.
 | Workstation | Ubuntu, desktop VS Code 1.150 or later in the 1.x series, and an OpenSSH client |
 | Device | A Jetson or another Linux host with `/usr/bin/python3` 3.10 or later that accepts a public key or SSH agent |
 
-Build and install the extension from the repository root with Node.js 24 or 26:
+Download `jetanvil-0.2.50.vsix` from [Releases](https://github.com/AMwhisper/JetAnvil/releases/latest) and install it from that folder:
 
 ```sh
-npm ci
-npm run vsix
-code --install-extension ./dist/jetanvil-0.2.50.vsix
+code --install-extension jetanvil-0.2.50.vsix
 ```
 
-If you already have the package, choose **Extensions → … → Install from VSIX…** in VS Code. JetAnvil needs no installation on the device.
+You can also choose **Extensions → … → Install from VSIX…** in VS Code. JetAnvil needs no installation on the device. To compile it yourself, see [build from source](docs/development.en.md#build-from-source).
 
 ## Illustrated guide
 

@@ -16,6 +16,7 @@
     "vscode:live": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --video --live",
     "vscode:video": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --video",
     "vsix": "npm run vsix -w ./apps/vscode",
+    "vscode:suites": "node apps/vscode/test/host/suites.mjs",
     "vscode:smoke": "node apps/vscode/test/host/smoke.mjs",
     "vscode:registry": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --registry --projects",
     "vscode:apt": "/usr/bin/python3 -I -B apps/vscode/test/host/loopback.py --apt --projects",

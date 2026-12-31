@@ -75,11 +75,11 @@
 
 ### 在 VS Code 里离线试用
 
-在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。已有 VSIX 时，使用 **Extensions → … → Install from VSIX…** 选择安装包，或使用下面的校验和安装命令。若从源码构建，先在仓库根目录用 Node.js 24 或 26 运行 `npm ci` 和 `npm run vsix`。构建产物位于 `dist/`，该目录不随 Git 版本发布。
+在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。从 [Releases](https://github.com/AMwhisper/JetAnvil/releases/latest) 下载安装包和同名的 `.sha256` 文件，核对后安装，也可以用 **Extensions → … → Install from VSIX…** 选择安装包。想自己编译，见[从源码打包](development.md#从源码打包)。
 
 ```sh
-(cd dist && sha256sum -c jetanvil-0.2.50.vsix.sha256)
-code --install-extension ./dist/jetanvil-0.2.50.vsix
+sha256sum -c jetanvil-0.2.50.vsix.sha256
+code --install-extension jetanvil-0.2.50.vsix
 ```
 
 ## 日常操作
