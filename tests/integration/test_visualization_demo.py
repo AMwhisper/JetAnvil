@@ -189,25 +189,27 @@ def test_standalone_gain_confirmation_changes_video_without_logging_key(tmp_path
             response = post("change", dict(session=session, token=token, name="gain",
                                            value=.25, revision=0))
             assert response["status"] == "applied"
-            conn = http.client.HTTPConnection("127.0.0.1", first, timeout=3)
-            try:
-                conn.request("GET", "/stream.mjpg")
-                with conn.getresponse() as res:
-                    deadline = time.monotonic() + 3
-                    while time.monotonic() < deadline:
-                        res.readline()
-                        res.readline()
-                        size = int(res.readline().split(b":")[1])
-                        res.readline()
-                        frame = cv2.imdecode(np.frombuffer(res.read(size), np.uint8), cv2.IMREAD_COLOR)
-                        res.readline()
+            deadline = time.monotonic() + 3
+            after = -1
+            while time.monotonic() < deadline:
+                conn = http.client.HTTPConnection("127.0.0.1", first, timeout=3)
+                try:
+                    conn.request("GET", f"/frame.jpg?session={session}&after={after}")
+                    with conn.getresponse() as res:
+                        if res.status == 204:
+                            continue
+                        assert res.status == 200
+                        seq = int(res.getheader("X-Seq"))
+                        assert seq > after
+                        after = seq
+                        frame = cv2.imdecode(np.frombuffer(res.read(), np.uint8), cv2.IMREAD_COLOR)
                         # The unclipped background's blue channel was 64 before the change.
                         if 10 < frame[:30, :30, 0].mean() < 23:
                             break
-                    else:
-                        pytest.fail("The preview did not show the confirmed gain")
-            finally:
-                conn.close()
+                finally:
+                    conn.close()
+            else:
+                pytest.fail("The preview did not show the confirmed gain")
         if secret in task.stdout.read() + task.stderr.read():
             pytest.fail("A key reached the application logs.")
     finally:

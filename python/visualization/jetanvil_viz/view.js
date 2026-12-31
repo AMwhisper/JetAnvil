@@ -8,22 +8,163 @@ const retry = document.getElementById("retry");
 const notice = document.getElementById("notice");
 let session;
 let ended = false;
+let viewer;
+// Bitmap decoding cannot be aborted. Its slot survives even a retry or page suspension.
+const jobs = new Set();
+let lastFrame = -1;
+let drawnAt = 0;
+let away = false;
+
+function pausePreview() {
+  const run = viewer;
+  viewer = undefined;
+  if (run) {
+    for (const job of jobs) {
+      if (job.run !== run) continue;
+      job.request.abort();
+      if (!job.decoding) jobs.delete(job);
+    }
+    clearTimeout(run.timer);
+    cancelAnimationFrame(run.paint);
+  }
+  retry.hidden = true;
+  video.hidden = true;
+  // Release the canvas backing store as well as the decoded bitmap when leaving a session.
+  if (video.dataset.seq !== undefined) {
+    video.width = video.height = 1;
+    delete video.dataset.seq;
+  }
+}
+
+function endPreview() {
+  ended = true;
+  pausePreview();
+  notice.textContent = "Preview connection lost. Check image_error and restart the session.";
+}
+
+function newViewer(delay) {
+  return { delay, newest: lastFrame, sampled: lastFrame, body: Infinity, wait: 0 };
+}
 
 function connectPreview() {
-  retry.hidden = false;
-  video.removeAttribute("src");
-  notice.textContent = "";
-  video.src = "/stream.mjpg?session=" + session;
+  if (viewer || ended || away || document.hidden || !session) return;
+  notice.textContent = "Waiting for video…";
+  viewer = newViewer(500);
+  pullFrame(viewer);
 }
-video.onerror = () => {
-  if (ended) return;
-  notice.textContent = "Preview unavailable. Check the session or close another viewer.";
+
+function later(run, delay) {
+  run.timer = setTimeout(() => {
+    if (run !== viewer) return;
+    run.timer = undefined;
+    retry.hidden = true;
+    pullFrame(run);
+  }, delay);
+}
+
+function failed(run) {
+  if (run !== viewer) return;
+  // Invalidate both jobs before their aborts or late decodes can schedule another retry.
+  pausePreview();
   retry.hidden = false;
+  notice.textContent = "Preview unavailable. Retrying…";
+  viewer = newViewer(Math.min(run.delay * 2, 5000));
+  later(viewer, run.delay);
+}
+
+async function pullFrame(run) {
+  if (run !== viewer || document.hidden || away || run.asking ||
+      run.timer !== undefined || run.paint !== undefined) return;
+  const early = run.body < run.wait;
+  const active = [...jobs].some(job => job.run === run);
+  if (jobs.size >= 2) {
+    // If both slots are held by obsolete decodes, no current job can wake us.
+    run.waiting = !active;
+    return;
+  }
+  if (!early && active) return;
+  run.waiting = false;
+  const request = new AbortController();
+  const job = { run, request };
+  jobs.add(job);
+  run.asking = true;
+  const timeout = setTimeout(() => failed(run), 15000);
+  request.signal.onabort = () => clearTimeout(timeout);
+  try {
+    const asked = performance.now();
+    const url = "/frame.jpg?session=" + session + "&after=" + run.newest + (early ? "&soon=1" : "");
+    const response = await fetch(url, { cache: "no-store", signal: request.signal });
+    if (run !== viewer) return;
+    run.asking = false;
+    const answered = performance.now();
+    if (response.status === 409) return replaced();
+    if (response.status === 410) return endPreview();
+    if (response.status === 204) {
+      const still = Math.floor((answered - drawnAt) / 1000);
+      notice.textContent = video.hidden ? "Waiting for video…" : still > 3 ? "No new image for " + still + " s" : "";
+      run.delay = 500;
+      later(run, 80);
+      return;
+    }
+    const seq = response.headers.get("X-Seq");
+    if (response.status !== 200 || !/^image\/jpeg(?:;|$)/i.test(response.headers.get("Content-Type")) ||
+        !/^(0|[1-9]\d*)$/.test(seq) || !Number.isSafeInteger(Number(seq)) || Number(seq) <= run.newest)
+      throw new Error("Invalid preview response");
+    job.seq = Number(seq);
+    run.newest = job.seq;
+    // Overlap a single header wait with a fast transfer. A slow link stays sequential.
+    if (early && jobs.size < 2) pullFrame(run);
+    const jpeg = await response.blob();
+    if (run !== viewer || job.seq <= lastFrame) return;
+    if (job.seq > run.sampled) {
+      run.sampled = job.seq;
+      run.wait = answered - asked;
+      run.body = performance.now() - answered;
+    }
+    job.decoding = true;
+    const image = await createImageBitmap(jpeg);
+    try {
+      if (run !== viewer || document.hidden || away || job.seq <= lastFrame) return;
+      if (video.width !== image.width) video.width = image.width;
+      if (video.height !== image.height) video.height = image.height;
+      video.getContext("2d").drawImage(image, 0, 0);
+      video.hidden = false;
+      video.dataset.seq = seq;
+      lastFrame = job.seq;
+      // A superseded body's error or decode timeout must not retire the newer picture.
+      for (const older of jobs) {
+        if (older.run === run && older.seq < lastFrame) older.request.abort();
+      }
+      drawnAt = performance.now();
+      notice.textContent = "";
+      run.delay = 500;
+    } finally {
+      image.close();
+    }
+  } catch {
+    if (!request.signal.aborted) failed(run);
+  } finally {
+    clearTimeout(timeout);
+    jobs.delete(job);
+    if (viewer?.waiting) pullFrame(viewer);
+    if (run === viewer && !run.asking && run.timer === undefined && run.paint === undefined) {
+      run.paint = requestAnimationFrame(() => {
+        if (run !== viewer) return;
+        run.paint = undefined;
+        later(run, 0);
+      });
+    }
+  }
+}
+
+retry.onclick = () => {
+  if (retry.hidden) return;
+  pausePreview();
+  connectPreview();
 };
-retry.onclick = connectPreview;
 
 const selected = new Set();
-let busy = false;
+let snapshot;
 let timer;
 let pending = false;
 
@@ -127,8 +268,7 @@ function replaced() {
   replacedSession = true;
   settings.clear();
   ended = true;
-  video.removeAttribute("src");
-  retry.hidden = true;
+  pausePage();
   document.getElementById("preview").hidden = true;
   document.getElementById("empty").hidden = true;
   rows.clear();
@@ -139,33 +279,31 @@ function replaced() {
 
 let replacedSession = false;
 async function refresh() {
-  if (replacedSession) return;
-  if (busy) {
+  if (replacedSession || document.hidden || away) return;
+  if (snapshot) {
     pending = true;
     return;
   }
   pending = false;
-  busy = true;
+  const request = new AbortController();
+  snapshot = request;
+  const timeout = setTimeout(() => request.abort(), 5000);
+  request.signal.onabort = () => clearTimeout(timeout);
   clearTimeout(timer);
   try {
     const query = selected.size ? "?session=" + session + "&history=" + [...selected].join(",") : "";
-    const response = await fetch("/api/snapshot" + query, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+    const response = await fetch("/api/snapshot" + query, { cache: "no-store", signal: request.signal });
+    if (snapshot !== request) return;
     if (response.status === 409) return replaced();
     if (!response.ok) throw new Error("Unavailable");
     const data = await response.json();
+    if (snapshot !== request) return;
     if (session && session !== data.session) return replaced();
-    const initial = !session;
     session = data.session;
-    if (data.preview) {
+    if (data.preview && !ended) {
       document.getElementById("preview").hidden = false;
-      if (data.preview === "ended") {
-        ended = true;
-        video.removeAttribute("src");
-        retry.hidden = true;
-        notice.textContent = "Preview connection lost. Check image_error and restart the session.";
-      } else if (initial) {
-        connectPreview();
-      }
+      if (data.preview === "ended") endPreview();
+      else connectPreview();
     }
     for (const sample of data.samples) {
       const row = rows.get(sample.stream) || addRow(sample);
@@ -177,15 +315,37 @@ async function refresh() {
     if (data.parameters) settings.update(data.session, data.parameters);
     state.textContent = "Connected";
   } catch {
+    if (snapshot !== request) return;
+    pausePreview();
     settings.disconnect();
     state.textContent = "Disconnected · Last known values";
   } finally {
-    busy = false;
-    if (!replacedSession) timer = setTimeout(refresh, pending ? 0 : 1000);
+    clearTimeout(timeout);
+    if (snapshot === request) {
+      snapshot = undefined;
+      timer = setTimeout(refresh, pending ? 0 : 1000);
+    }
   }
 }
 
+function pausePage() {
+  clearTimeout(timer);
+  snapshot?.abort();
+  snapshot = undefined;
+  pausePreview();
+}
+
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) refresh();
+  if (document.hidden) pausePage();
+  else refresh();
+});
+window.addEventListener("pagehide", () => {
+  away = true;
+  pausePage();
+});
+window.addEventListener("pageshow", () => {
+  if (!away) return;
+  away = false;
+  refresh();
 });
 refresh();

@@ -64,9 +64,20 @@ class Frames:
 
     def __init__(self):
         self.condition = threading.Condition()
+        # A blocked send still uses a slot but no longer demands more encodes.
+        self.slots = threading.BoundedSemaphore(3)
         self.count = 0
+        self.until = 0
         self.latest = None
         self.ended = False
+
+    def wanted(self):
+        """A page that said it comes right back keeps the encoder going for a moment."""
+        with self.condition:
+            if self.count or time.monotonic() < self.until:
+                return True
+            self.latest = None
+            return False
 
     def finish(self):
         with self.condition:
@@ -84,7 +95,7 @@ class Frames:
                     continue
                 h, data = lane.receive(wire.PREVIEW)
                 with self.condition:
-                    if self.count and not self.ended:
+                    if (self.count or time.monotonic() < self.until) and not self.ended:
                         self.latest = h["seq"], data
                         self.condition.notify_all()
         except (OSError, EOFError, wire.ProtocolError, ValueError):
@@ -93,9 +104,26 @@ class Frames:
             lane.abort()
             self.finish()
 
+    def take(self, after, soon=False):
+        """Wait for one newer frame. Only an immutable reference leaves the lock."""
+        with self.condition:
+            self.count += 1
+            try:
+                ready = self.condition.wait_for(
+                    lambda: self.ended or (self.latest is not None and self.latest[0] > after), 1)
+                if self.ended:
+                    return None
+                if ready and soon:
+                    self.until = time.monotonic() + .25
+                return self.latest if ready else ()
+            finally:
+                self.count -= 1
+                if not self.count and time.monotonic() >= self.until:
+                    self.latest = None
+
     def stream(self, client):
         with self.condition:
-            if self.ended or self.count >= 3:
+            if self.ended:
                 return False
             self.count += 1
         try:
@@ -121,7 +149,7 @@ class Frames:
         finally:
             with self.condition:
                 self.count -= 1
-                if not self.count:
+                if not self.count and time.monotonic() >= self.until:
                     self.latest = None
 
 
@@ -134,7 +162,7 @@ class LocalHTTP(socketserver.ThreadingMixIn, socketserver.TCPServer):
     def __init__(self, port, session, samples, frames=None):
         self.panel = None
         self.frames = frames
-        self.slots = threading.BoundedSemaphore(8)
+        self.slots = threading.BoundedSemaphore(16)
         self.session = session
         self.samples = samples
         self.assets = {}
@@ -162,9 +190,23 @@ class LocalHTTP(socketserver.ThreadingMixIn, socketserver.TCPServer):
 
 
 class Request(socketserver.BaseRequestHandler):
-    """Accept one bounded request per connection. Never map URL paths to files."""
+    """Accept one bounded request at a time. Never map URL paths to files."""
 
     def handle(self):
+        # Through SSH every new connection costs a process and a channel, so a page keeps its own.
+        while True:
+            self.head = self.keep = False
+            self.once()
+            if not self.keep:
+                return
+            try:
+                # A page asks at least once a second. An unused connection makes room for others.
+                if not select.select([self.request], [], [], 1.5)[0]:
+                    return
+            except (OSError, ValueError):
+                return
+
+    def once(self):
         try:
             deadline = time.monotonic() + 2
             data = bytearray()
@@ -185,6 +227,7 @@ class Request(socketserver.BaseRequestHandler):
                 return self.reply("400 Bad Request")
             method, path, _ = tokens
             self.head = method == b"HEAD"
+            reuse = method == b"GET" and tokens[2] == b"HTTP/1.1"
             write = method == b"POST" and self.server.panel is not None
             if not write and method not in (b"GET", b"HEAD"):
                 return self.reply("405 Method Not Allowed")
@@ -195,7 +238,8 @@ class Request(socketserver.BaseRequestHandler):
                 name, sep, value = line.partition(b":")
                 if not sep or not re.fullmatch(rb"[a-zA-Z0-9_-]+", name):
                     return self.reply("400 Bad Request")
-                if write and (name.lower() in headers or re.search(rb"[\x00-\x08\x0a-\x1f\x7f]", value)):
+                if (re.search(rb"[\x00-\x08\x0a-\x1f\x7f]", value) or
+                        (name.lower() in headers and (write or name.lower() in (b"connection", b"content-length")))):
                     return self.reply("400 Bad Request")
                 headers[name.lower()] = value.strip()
                 if name.lower() == b"sec-fetch-site" and value.strip() not in (b"same-origin", b"none"):
@@ -205,6 +249,13 @@ class Request(socketserver.BaseRequestHandler):
             if len(hosts) != 1 or not re.fullmatch(
                     rb"(?:localhost|127\.0\.0\.1)(?::[0-9]{1,5})?", hosts[0]):
                 return self.reply("403 Forbidden")
+            # Never parse a read body or pipelined bytes as another request.
+            if not write and (body or b"transfer-encoding" in headers or b"expect" in headers
+                              or headers.get(b"content-length", b"0") != b"0"):
+                return self.reply("400 Bad Request")
+            # Only successful frame and snapshot reads can reuse a connection.
+            self.keep = (reuse and headers.get(b"connection", b"keep-alive").lower() == b"keep-alive"
+                         and (path.startswith(b"/frame.jpg?") or path.partition(b"?")[0] == b"/api/snapshot"))
             if write:
                 if (cross_site or tokens[2] != b"HTTP/1.1" or
                         path not in (b"/api/claim", b"/api/change", b"/api/release")):
@@ -216,15 +267,16 @@ class Request(socketserver.BaseRequestHandler):
                 result = self.server.panel.handle(path, msg)
                 return self.reply("200 OK", "application/json", json.dumps(result).encode())
             frames = self.server.frames
-            if frames and path in (b"/stream.mjpg", f"/stream.mjpg?session={self.server.session}".encode()):
+            if frames and (path.startswith(b"/frame.jpg?") or path in (
+                    b"/stream.mjpg", f"/stream.mjpg?session={self.server.session}".encode())):
                 if cross_site:
                     return self.reply("403 Forbidden")
                 if self.head:
                     return self.reply("405 Method Not Allowed")
-                if not frames.stream(self.request):
-                    return self.reply("503 Service Unavailable")
-                return
+                return self.preview(frames, path)
             if path == b"/api/snapshot" or path.startswith(b"/api/snapshot?"):
+                if cross_site:
+                    return self.reply("403 Forbidden")
                 streams = []
                 if b"?" in path:
                     query = re.fullmatch(rb"session=([a-f0-9]{32})&history=([a-z0-9_,-]{1,259})",
@@ -255,9 +307,46 @@ class Request(socketserver.BaseRequestHandler):
                 return self.reply("404 Not Found")
             self.reply("200 OK", *asset)
         except (OSError, UnicodeError):
-            return
+            self.keep = False
+
+    def preview(self, frames, path):
+        after = None
+        if path.startswith(b"/frame.jpg?"):
+            match = re.fullmatch(rb"/frame\.jpg\?session=([a-f0-9]{32})&after=(-1|0|[1-9][0-9]{0,15})(&soon=1)?", path)
+            if not match or int(match[2]) > wire.MAX_INT:
+                return self.reply("404 Not Found")
+            if match[1] != self.server.session.encode("ascii"):
+                return self.reply("409 Conflict")
+            after = int(match[2])
+        if not frames.slots.acquire(False):
+            return self.reply("503 Service Unavailable")
+        try:
+            if after is None:
+                if not frames.stream(self.request):
+                    return self.reply("503 Service Unavailable")
+                return
+            result = frames.take(after, match[3] is not None)
+            if result is None:
+                return self.reply("410 Gone")
+            if not result:
+                return self.request.sendall(
+                    b"HTTP/1.1 204 No Content\r\nConnection: " + (b"keep-alive" if self.keep else b"close") +
+                    b"\r\nCache-Control: no-store\r\n\r\n")
+            seq, jpeg = result
+            # A single large JPEG can take several seconds over a remote channel.
+            self.request.settimeout(12)
+            self.request.sendall((
+                "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\n"
+                f"Content-Length: {len(jpeg)}\r\nX-Seq: {seq}\r\n"
+                f"Connection: {'keep-alive' if self.keep else 'close'}\r\n"
+                "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+                "Cross-Origin-Resource-Policy: same-origin\r\n\r\n").encode("ascii"))
+            self.request.sendall(jpeg)
+        finally:
+            frames.slots.release()
 
     def reply(self, status, kind="text/plain", body=b""):
+        self.keep = self.keep and status.startswith("2")
         if status.startswith("4"):
             # Discard only already-buffered input. Never trust a rejected request's length.
             try:
@@ -270,7 +359,7 @@ class Request(socketserver.BaseRequestHandler):
         framing = "; frame-ancestors 'none'" if self.server.panel else ""
         head = (
             f"HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\n"
-            f"Content-Length: {len(body)}\r\nConnection: close\r\n"
+            f"Content-Length: {len(body)}\r\nConnection: {'keep-alive' if self.keep else 'close'}\r\n"
             "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
             f"Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'none'{framing}\r\n"
             "Referrer-Policy: no-referrer\r\n\r\n"
@@ -290,7 +379,7 @@ def collect(link, parent, samples, frames=None):
     while link.active:
         if not wire.parent_alive(parent):
             return False
-        if frames and not frames.ended and requested != bool(frames.count):
+        if frames and not frames.ended and requested != frames.wanted():
             requested = not requested
             try:
                 link.send_demand(requested)

@@ -10,14 +10,14 @@ h1 { font-size: 1.15rem; }
 .label, .value { border-top: 1px solid var(--line); margin: 0; padding: .75rem 0; overflow-wrap: anywhere; }
 .value { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
 footer, #state { font-size: .85rem; opacity: .82; }
-#video { display: block; max-width: 100%; max-height: 65vh; margin: 0 auto; }
+#video:not([hidden]) { display: block; max-width: 100%; max-height: 65vh; margin: 0 auto; }
 #notice:empty { display: none; }
 button { font: inherit; font-size: .85rem; padding: .2rem .65rem; margin-left: .7rem; }
 .value small { display: block; font-weight: normal; opacity: .8; }
 .chart { grid-column: 1 / -1; padding-bottom: 1rem; }
 .chart p { margin: .25rem 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .chart small { opacity: .8; }
-canvas { width: 100%; height: 7rem; color: light-dark(#086c72, #69e3cd); background: color-mix(in srgb, CanvasText 5%, transparent); }
+.chart canvas { width: 100%; height: 7rem; color: light-dark(#086c72, #69e3cd); background: color-mix(in srgb, CanvasText 5%, transparent); }
 h2 { font-size: 1rem; }
 #parameters { margin: 1rem 0; border-top: 1px solid var(--line); }
 #fields > div { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin: .5rem 0; }

@@ -30,7 +30,8 @@ Use `viz.start(port=5100, preview=True)` and call `dashboard.image(frame)` from 
 
 - Submit a uint8 NumPy array, grayscale (H × W) or BGR (H × W × 3), at most 4096 per side and 8,294,400 pixels total. Strided views work. After acceptance the array can be reused. One frame may be encoding and one waiting. Newer pending frames replace older ones. Check `images_dropped` for replacements and JPEG size drops.
 - No viewer, invalid input, a busy copy, disabled preview or the 10 fps cap returns False. True means queued. JPEG encoding runs asynchronously at quality 75. Frames above 4 MiB are skipped. See `image_error` for invalid inputs, oversize images and encoder errors. Restart the session after a permanent failure. A stalled native encoder can retain a daemon thread after close.
-- Up to three viewers share the MJPEG stream. A slow viewer skips frames or disconnects. Click **Retry preview** to try again. The last viewer leaving turns off demand after a short delay. An in-flight encode may finish. Metrics continue if preview fails.
+- The dashboard reuses its HTTP connections. If a picture transfers faster than the wait for a response, it can request one more in advance. On a slow transfer it waits for the current picture and skips intermediate frames. A paused tab resumes with a recent image. After several seconds without a new image, a notice appears above the values. Values and controls refresh independently.
+- The dashboard and existing `/stream.mjpg` clients share three concurrent preview slots. Close another viewer if all slots are busy. Use **Retry preview** after a connection error. After the last request, prefetch can keep encoding active for another 250 ms before demand drops. An in-flight encode may finish.
 
 ## Value history
 
