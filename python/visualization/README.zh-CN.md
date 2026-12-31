@@ -1,6 +1,6 @@
 # JetAnvil Python 可视化
 
-[English](README.md) · [本机协议](../../contracts/visualization/v1/README.zh-CN.md)
+[English](README.md) · [双工程示例](../../examples/visualization/README.zh-CN.md) · [本机协议](../../contracts/visualization/v1/README.zh-CN.md)
 
 源码预览版适用于 Linux 上的 CPython 3.10 或更新版本。把整个 `jetanvil_viz` 目录放到入口脚本旁边，连同其中的 HTML、JavaScript 和 CSS 一起部署。服务仅使用标准库，无需安装系统服务、额外包或更换扩展。
 

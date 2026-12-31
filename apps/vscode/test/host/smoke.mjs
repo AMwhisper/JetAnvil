@@ -161,6 +161,7 @@ async function prepareSmoke() {
     registry,
     debug,
     web,
+    visualization: !!web && process.env.JETANVIL_VIZ_TEST === "1",
     run,
     jetson,
     services: !!services,

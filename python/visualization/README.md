@@ -1,6 +1,6 @@
 # JetAnvil Visualization for Python
 
-[简体中文](README.zh-CN.md) · [IPC contract](../../contracts/visualization/v1/README.md)
+[简体中文](README.zh-CN.md) · [Two-project example](../../examples/visualization/README.md) · [IPC contract](../../contracts/visualization/v1/README.md)
 
 This source preview runs on Linux with CPython 3.10 or newer. Put the `jetanvil_viz` directory beside your entry script, including the HTML, JavaScript and CSS files. Deploy the entire directory. The service needs only the standard library. No package installation, system service or change to the extension is required.
 

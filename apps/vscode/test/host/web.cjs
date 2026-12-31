@@ -96,6 +96,58 @@ module.exports = async function web({
     assert.equal(page(alias).devicePort, expected.web[index]);
     assert.equal(page(alias).local, undefined);
   }
+  if (expected.visualization) {
+    const snapshots = async (alias) => {
+      const response = await get(page(alias).local, "/api/snapshot");
+      assert.equal(response.status, 200);
+      return JSON.parse(response.text);
+    };
+    const local = {};
+    for (const alias of ["second", "first"]) {
+      await select(alias);
+      const entry = vscode.Uri.file(join(workspace, alias, "main.py"));
+      const started = await confirm("processStart", entry);
+      assert.equal(started?.status, "running", JSON.stringify(current().process));
+      const app = page(alias);
+      assert.equal(app.status?.status, "verified", JSON.stringify(app));
+      assert.equal(app.status.httpStatus, 200);
+      assert.ok(app.status.pid && app.status.pid !== started.pid);
+      local[alias] = app.local;
+      assert.match((await get(app.local)).text, /Live values/);
+    }
+    assert.notEqual(local.first, local.second);
+    assert.deepEqual(ports(), Object.values(local).sort());
+    const before = await snapshots("second");
+    let currentFrame;
+    for (let retries = 0; retries < 30 && !currentFrame; retries++) {
+      await sleep(100);
+      currentFrame = (await snapshots("second")).samples.find((item) => item.stream === "last")?.value;
+    }
+    assert.ok(currentFrame > 0, "The loopback receiver needs a real packet.");
+    const replay = await snapshots("first");
+    assert.notEqual(replay.session, before.session);
+    assert.ok(replay.samples.some((item) => item.stream === "sequence" && item.value > 0));
+    checks.push("Two SDK child listeners verified and forwarded. The receiver observed replay frame numbers");
+    await select("second");
+    await inspect("first");
+    assert.equal(
+      await send({ type: "rowSession", action: "stop", key: row("first").key, lane: "app" }),
+      true,
+    );
+    assert.deepEqual(ports(), [local.second]);
+    await rebind(local.first);
+    assert.equal((await snapshots("second")).session, before.session);
+    await inspect("second");
+    assert.equal(
+      await send({ type: "rowSession", action: "stop", key: row("second").key, lane: "app" }),
+      true,
+    );
+    assert.deepEqual(ports(), []);
+    await rebind(local.second);
+    await command("sshDisconnect");
+    checks.push("The receiver stayed live across project switches and replay shutdown. Both ports released");
+    return;
+  }
   const local = {};
   for (const alias of ["first", "second"]) {
     await select(alias);

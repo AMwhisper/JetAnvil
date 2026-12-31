@@ -1,0 +1,113 @@
+"""Create two independent Python projects. Never replace an existing directory."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import uuid
+
+HERE = Path(__file__).resolve().parent
+SDK = HERE.parents[1] / "python/visualization/jetanvil_viz"
+FILES = ("__init__.py", "_access.py", "_child.py", "_controls.py", "_preview.py",
+         "_session.py", "_wire.py", "index.html", "parameters.js", "view.css", "view.js")
+MAX_BYTES = 64 * 1024 * 1024
+
+
+def copy_video(source, destination):
+    with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as src:
+        info = os.fstat(src.fileno())
+        if not stat.S_ISREG(info.st_mode) or not 12 < info.st_size <= MAX_BYTES:
+            raise ValueError("Choose a local AVI file up to 64 MiB.")
+        header = src.read(12)
+        if header[:4] != b"RIFF" or header[8:] != b"AVI ":
+            raise ValueError("Expected a local AVI file.")
+        with destination.open("xb") as out:
+            out.write(header)
+            remaining = info.st_size - 12
+            while remaining:
+                chunk = src.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    raise ValueError("Video changed while copying.")
+                out.write(chunk)
+                remaining -= len(chunk)
+
+
+def make_video(path):
+    """Generate a short non-sensitive test clip without any camera or download."""
+    import cv2
+    import numpy as np
+
+    out = cv2.VideoWriter(str(path), cv2.CAP_FFMPEG, cv2.VideoWriter_fourcc(*"MJPG"), 10, (480, 270))
+    try:
+        if not out.isOpened():
+            raise ValueError("OpenCV needs FFmpeg with MJPEG encoding support.")
+        for index in range(60):
+            frame = np.full((270, 480, 3), (64, 40, 24), dtype=np.uint8)
+            cv2.circle(frame, (36 + index * 7, 132), 26, (120, 218, 53), -1)
+            cv2.putText(frame, f"Replay {index + 1:02} / 60", (22, 241),
+                        cv2.FONT_HERSHEY_SIMPLEX, .7, (250, 250, 250), 2)
+            out.write(frame)
+    finally:
+        out.release()
+
+
+def save(folder, name, document):
+    # JSON is valid YAML. Keep setup free of a PyYAML dependency.
+    (folder / name).write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+
+
+def prepare(folder, video=None, controls=False, ports=(5100, 5101), sample=False):
+    if len(set(ports)) != 2 or not all(type(p) is int and 1024 <= p <= 65535 for p in ports):
+        raise ValueError("Choose two distinct device ports from 1024 to 65535.")
+    folder.mkdir(mode=0o700)
+    try:
+        projects = {}
+        for i, name in enumerate(("replay", "receiver")):
+            root = folder / name
+            directory = root / "jetanvil_viz"
+            directory.mkdir(parents=True)
+            for file in FILES:
+                source = SDK / file
+                if not source.is_file() or source.is_symlink():
+                    raise ValueError("Source SDK is incomplete.")
+                shutil.copyfile(source, directory / file)
+            shutil.copyfile(HERE / (name + ".py"), root / "main.py")
+            project_id = str(uuid.uuid4())
+            projects[name] = dict(path=name, projectId=project_id)
+            args = ["--port", str(ports[i])]
+            include = ["main.py", "jetanvil_viz/**"]
+            if not i:
+                args.extend(["--receiver", str(ports[1])])
+                if video is not None or sample:
+                    if sample:
+                        make_video(root / "replay.avi")
+                    else:
+                        copy_video(video, root / "replay.avi")
+                    include.append("replay.avi")
+                    args.append("--video")
+                if controls:
+                    args.append("--controls")
+            save(root, "jetanvil.yaml", dict(
+                version=2, project=dict(id=project_id, name=name),
+                adapters=dict(python={}), files=dict(groups=dict(source=dict(include=include, required=True))),
+                runtime=dict(type="python", entry="main.py", args=args, restart="never"),
+                web=dict(apps=dict(dashboard=dict(name=name.title(), port=ports[i],
+                                                  readiness="http", forward="onRun")))))
+        save(folder, "jetanvil.workspace.yaml", dict(
+            version=1, workspace=dict(id=str(uuid.uuid4()), name="visualization-demo"), projects=projects))
+    except BaseException:
+        shutil.rmtree(folder)
+        raise
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--sample", action="store_true", help="Generate a six-second synthetic test clip.")
+    source.add_argument("--video", type=Path, help="Copy one trusted local MJPEG AVI, up to 64 MiB.")
+    parser.add_argument("--controls", action="store_true", help="Enable explicit display adjustments.")
+    parser.add_argument("--ports", type=int, nargs=2, default=(5100, 5101), metavar=("REPLAY", "RECEIVER"))
+    options = parser.parse_args()
+    prepare(options.directory, options.video, options.controls, options.ports, options.sample)

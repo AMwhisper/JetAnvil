@@ -2,14 +2,16 @@
 
 [简体中文](progress.md) · [Back to README](../README.md) · [User guide](guide.en.md) · [Development](development.en.md)
 
-Updated 2026-12-30. The current version is **0.2.50**. **9 of 12** main roadmap milestones have shipped.
+Updated 2026-12-31. The current version is **0.2.50**. **9 of 12** main roadmap milestones have shipped.
 
 | Status | Scope |
 | --- | --- |
 | Shipped | P2.25–P2.33, from background services to Web application access |
-| Next | Automated tests with packages, a Python visualization SDK and C++ visualization |
+| Next | Automated tests with packages and C++ visualization |
 | Planned | P2.34 container deployment, P2.35 universal AI runtime, P2.36 stability and release preparation |
 | Not verified yet | Full applications, cameras, serial devices, control paths and remote power cycling |
+
+**Development branch · Python visualization** passed [synthetic two-project tests](../examples/visualization/README.md) on Ubuntu. Isolated VS Code and loopback SSH covered deployment, port ownership and independent shutdown. Separate process tests covered AVI playback, history and confirmed display gain. This feature is unreleased and has not been validated on Jetson.
 
 ## Roadmap
 
@@ -18,7 +20,7 @@ From VS Code you can already deploy, run and debug Python and C++ projects on on
 | Order | Step | Result |
 | --- | --- | --- |
 | 1 | **Automated tests and packages** | Every commit runs the tests. GitHub Releases offers a VSIX, so nobody has to build it |
-| 2 | **Python visualization SDK** | A few lines of code show images and numbers on a page and adjust parameters with sliders. It starts with one image stream, verified with video replay |
+| 2 | **Python visualization SDK (development branch)** | A few lines of code show images and numbers on a page and adjust parameters with sliders. It starts with one image stream, verified with video replay |
 | 3 | **C++ visualization** | The same interface publishes OpenCV images directly |
 | 4 | **P2.34 container deployment** | Docker and Compose isolate conflicting system dependencies, with GPU support on Jetson |
 | 5 | **P2.35 universal AI runtime** | More model formats and inference backends besides YOLOv8 and TensorRT. Dependency data starts with JetPack 7.2.2 |

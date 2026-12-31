@@ -1,9 +1,19 @@
 /** Build an ephemeral import from two roots. Never modify them or inherit deployment endpoints. */
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readdirSync, rmSync, writeFileSync, lstatSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+  lstatSync,
+} from "node:fs";
+import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { stringify } from "yaml";
+import { parseProjectDocument, parseWorkspace, resolveWorkspace } from "@jetanvil/core";
 import { draftProject, discoverProject } from "@jetanvil/discovery";
 import { projectInputs } from "@jetanvil/discovery/deployment";
 
@@ -26,6 +36,21 @@ export async function prepareProjects(
 ) {
   if (roots.length !== 2 || !/\/jetanvil-loopback-[^/]+\/remote-home$/.test(remote))
     throw Error("Use the isolated SSH test with exactly two project roots.");
+  const visualization = web && process.env.JETANVIL_VIZ_TEST === "1";
+  if (visualization) {
+    const generated = join(dirname(workspace), "visualization");
+    const prepare = fileURLToPath(new URL("../../../../examples/visualization/prepare.py", import.meta.url));
+    execFileSync("/usr/bin/python3", ["-I", "-B", prepare, generated, "--ports", ...web.map(String)]);
+    const source = parseWorkspace(readFileSync(join(generated, "jetanvil.workspace.yaml"), "utf8"));
+    const projects = new Map();
+    for (const [alias, member] of Object.entries(source.projects)) {
+      const path = join(generated, member.path, "jetanvil.yaml");
+      projects.set(alias, parseProjectDocument(readFileSync(path, "utf8")));
+    }
+    const resolved = resolveWorkspace(source, projects);
+    if (!resolved.ok || resolved.members.length !== 2) throw Error("Invalid visualization demo workspace");
+    roots = ["replay", "receiver"].map((name) => join(generated, name));
+  }
   const projects = {};
   const counts = {};
   const target = registry
@@ -35,7 +60,9 @@ export async function prepareProjects(
     const key = index ? "second" : "first";
     const dir = join(workspace, key);
     const report = await discoverProject(root);
-    let config = draftProject(report, serviceIds?.[index] ?? randomUUID());
+    let config = visualization
+      ? JSON.parse(readFileSync(join(root, "jetanvil.yaml"), "utf8"))
+      : draftProject(report, serviceIds?.[index] ?? randomUUID());
     config.environment = "orin-nano-dev";
     config.target = { ...target };
     config.deployment = index
@@ -116,7 +143,7 @@ export async function prepareProjects(
       configureDebug(config, dir, index);
       counts[key] += index ? 3 : 1;
     }
-    if (web) {
+    if (web && !visualization) {
       configureWeb(config, dir, key, web[index]);
       counts[key]++;
     }
