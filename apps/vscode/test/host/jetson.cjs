@@ -60,6 +60,16 @@ module.exports = async function jetson({ api, command, checks, waitFor, expected
   const root = join(workspace, "first");
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const accept = () => vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+  /** Press Enter until the list is answered. It opens only after a look at every Python of this computer. */
+  const answer = async (done) => {
+    for (const end = Date.now() + 20_000; !done() && Date.now() < end; await pause(150)) await accept();
+  };
+  const explained = () =>
+    readdirSync(expected.logs, { recursive: true })
+      .filter((name) => /JetAnvil\.log$/.test(name))
+      .map((name) => readFileSync(join(expected.logs, name), "utf8"))
+      .join("")
+      .split("Nothing was done because").length - 1;
   const state = () => api.getState();
   const check = () => state().foundation.check;
   const items = () => check().view.items.map((item) => (item.done ? "done " : "") + item.id);
@@ -209,6 +219,23 @@ module.exports = async function jetson({ api, command, checks, waitFor, expected
     await waitFor(() => state().revision > typed && settled(), "discarded change");
     assert.equal(readFileSync(other.fsPath, "utf8"), content);
     checks.push("Closing jetanvil.yaml reloads the project only when changes were discarded");
+
+    // The project is read again while the list of Pythons is open. The answer starts nothing, and JetAnvil says why.
+    const told = explained();
+    const asked = act("python");
+    await waitFor(() => api.isReviewOpen(), "list of Pythons");
+    const draft = await show();
+    const opened = state().revision;
+    assert(await draft.edit((change) => change.insert(new vscode.Position(0, 0), "# not saved\n")));
+    await waitFor(() => state().revision > opened && !state().loading, "project read again behind the list");
+    await answer(() => !api.isReviewOpen());
+    await asked;
+    await waitFor(() => explained() === told + 1, "an explanation for the dropped choice");
+    await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+    await waitFor(settled, "comparison after the dropped choice");
+    checks.push(
+      "The project was read again behind the list of Pythons · nothing started and the output says why",
+    );
 
     // A changed list makes the result old. A canceled check keeps it.
     const document = await vscode.workspace.openTextDocument(list);
