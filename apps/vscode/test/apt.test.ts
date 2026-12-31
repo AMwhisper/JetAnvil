@@ -46,6 +46,7 @@ function workspace(version = "<2", allowChanges = true, incomplete = false) {
     config,
     plan: resolveWorkspace(config, projects),
     roots,
+    manifestDigests: new Map(),
     dependencies: [],
   });
 }

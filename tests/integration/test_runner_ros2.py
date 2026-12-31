@@ -81,6 +81,7 @@ def test_verified_merged_overlays_in_order_while_provider_is_running(tmp_path, b
                          "runtime": {**RUNTIME, "entry": "server.py"}, "ros2": {**ROS, "overlay": "install"}}
         active = server(START, launch_server)
         read(server, active, b"running")
+        (retained(home, external) / "provider.log").touch()
         state, output = read(client, client(START, app))
         assert state["exitCode"] == 0, output
         custom, local, base, env = json.loads(output)

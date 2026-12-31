@@ -15,6 +15,7 @@ from fixture_wheel import wheel
 from test_runner import runner
 from test_runner_artifacts import session
 from test_runner_environment import INSTALL, REQUEST, RESOLVE, SPEC
+from test_runner_process import WORKERS
 from test_runner_releases import TARGET, UNLOCKED, locked, publish
 from test_runner_workspace import BUNDLE
 
@@ -325,6 +326,23 @@ def notified(manager, monkeypatch):
     source = BUNDLE["runner"].replace("        notify_service_ready()", "        print('READY=1', flush=True)")
     monkeypatch.setattr(runner, "__jetanvil_source__", source)
     return manager
+
+
+def test_installed_python_workers_use_the_pinned_release_after_an_update(notified):
+    with session(notified.home) as call:
+        files = {**WORKERS, "src/node.py": WORKERS["src/node.py"] + b"open('camera_web.log', 'a').close()\n"}
+        release = publish(call, files)
+    runtime = {**RUNTIME, "entry": "src/app.py", "args": ["fork", "spawn", "forkserver"]}
+    revision = notified.install(release, runtime=runtime)["revision"]
+    with session(notified.home) as call:
+        publish(call, {"app.py": b"print('new')\n"})
+    for _ in range(2):
+        with notified.launch(revision) as process:
+            assert process.wait(timeout=5) == 0
+        lines = (notified.path / "output.log").read_text().splitlines()
+        assert lines[-4:] == ["worker 17"] * 3 + ["sibling 17"]
+        assert not list(notified.home.rglob("__pycache__"))
+        assert (notified.home / TARGET["directory"] / "releases" / release / "files/camera_web.log").exists()
 
 
 def test_installed_binary_launch_keeps_exit_status_and_rotates_previous_logs(notified):

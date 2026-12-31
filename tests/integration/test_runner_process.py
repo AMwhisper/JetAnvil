@@ -6,10 +6,12 @@ import os
 import re
 import signal
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
 import pytest
 
+from test_runner import runner
 from test_runner_artifacts import session
 from test_runner_project import COMMIT, SECOND, plan, upload
 from test_runner_workspace import BUNDLE
@@ -30,6 +32,21 @@ for line in sys.stdin:
 """
 DATA = {"src/app.py": SCRIPT, "src/helper.py": b"x = 17\n", "settings/value": b"fixed\n",
         "bin/version": b"#!/bin/sh\nprintf 'version %s' \"$1\"\n"}
+WORKERS = {"src/app.py": b"""import multiprocessing as mp, subprocess, sys
+from pathlib import Path
+
+def worker():
+    import helper
+    print("worker", helper.x, flush=True)
+
+if __name__ == "__main__":
+    for method in sys.argv[1:]:
+        child = mp.get_context(method).Process(target=worker)
+        child.start()
+        child.join()
+        assert child.exitcode == 0
+    subprocess.run([sys.executable, Path(__file__).with_name("node.py")], check=True)
+""", "src/node.py": b"import helper; print('sibling', helper.x)\n", "src/helper.py": b"x = 17\n"}
 
 
 def launch(home, data=None, *, mode="run", entry="src/app.py", project=None, directory=None):
@@ -104,6 +121,59 @@ def test_run_with_controlling_terminal_args_env_cwd_resize_input_and_status(tmp_
         assert state["exitCode"] == 23
         call(START, request, -32017)
         call(STOP, token(start), -32018)
+
+
+@pytest.mark.parametrize("mode", ["run", "debug", "shell"])
+def test_child_interpreters_reopen_the_release_without_leaving_bytecode(tmp_path, mode):
+    request = launch(tmp_path, WORKERS, mode=mode)
+    # pdb runs the script in its own __main__, which spawn cannot re-import.
+    methods = ["fork", "spawn", "forkserver"] if mode == "run" else ["fork"]
+    if mode != "shell":
+        request["runtime"].update(args=methods, cwd="src")
+    for _ in range(2):
+        with session(tmp_path) as call:
+            start = call(START, request)
+            if mode == "debug":
+                read(call, start, b"(Pdb)")
+                _, output = read(call, start, b"sibling 17", b"continue\n")
+                stop(call, start)
+            else:
+                shell = b"python3 src/app.py fork; exit\n" if mode == "shell" else None
+                state, output = read(call, start, send=shell)
+                assert state["exitCode"] == 0, output
+            assert output.count(b"worker 17") == len(methods) and b"sibling 17" in output
+        assert not list(tmp_path.rglob("__pycache__"))
+
+
+@pytest.mark.parametrize("space", ["\u3000", "\u00a0"])
+def test_shell_wrapper_can_start_python_workers_relative_to_argv_zero(tmp_path, space):
+    script = b'#!/bin/sh\nexec python3 "$(dirname "$0")/../src/app.py" spawn forkserver\n'
+    request = launch(tmp_path, {**WORKERS, "bin/run.sh": script}, entry="bin/run.sh",
+                     directory=f"apps/我的{space}机器人")
+    request["runtime"]["type"] = "binary"
+    with session(tmp_path) as call:
+        state, output = read(call, call(START, request))
+        assert state["exitCode"] == 0, output
+        assert output.count(b"worker 17") == 2 and b"sibling 17" in output
+    assert not list(tmp_path.rglob("__pycache__"))
+
+
+def test_replaced_entry_parent_cannot_supply_a_python_path(tmp_path, monkeypatch):
+    request = launch(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    original = runner.project_tree
+
+    def replace_after_check(*args, **kwargs):
+        assert original(*args, **kwargs)
+        parent = tmp_path / request["directory"] / "current/src"
+        parent.rename(parent.with_name("moved"))
+        parent.mkdir()
+        (parent / "app.py").write_text("pass")
+        return True
+
+    monkeypatch.setattr(runner, "project_tree", replace_after_check)
+    with ExitStack() as stack, pytest.raises(runner.ProjectDestinationError):
+        runner.execution_files(stack, request)
 
 
 def test_terminal_binary_and_python_debugger(tmp_path):

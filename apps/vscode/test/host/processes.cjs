@@ -534,7 +534,7 @@ module.exports = async function processes({
   assert.equal(await releaseAction("discard"), true);
   checks.push("Native read-only rollback diff · current on the left and verified older source on the right");
   const oldPath = join(dirname(upstream.first), "releases", oldRelease, "files");
-  for (const marker of [join(oldPath, "ja-probe", "untracked.txt"), join(prefixes.first, "drift")]) {
+  for (const marker of [join(oldPath, "ja-probe", "untracked.py"), join(prefixes.first, "drift")]) {
     await verifyOld();
     writeFileSync(marker, "unexpected", { flag: "wx" });
     try {
@@ -702,7 +702,7 @@ module.exports = async function processes({
   checks.push("Inactive member rollback · both PIDs, editing target and active member approval preserved");
   // An out-of-band change invalidates launch approval. Read-only checks
   // can restore integrity status, but cannot grant that approval again.
-  const extra = join(upstream.second, "ja-probe/untracked.txt");
+  const extra = join(upstream.second, "ja-probe/untracked.py");
   writeFileSync(extra, "unexpected", { flag: "wx" });
   await command("refreshDeviceExplorer");
   assert.equal(row("second").integrity, "changed");
