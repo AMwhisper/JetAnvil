@@ -161,7 +161,7 @@ code --install-extension jetanvil-0.2.53.vsix
 
 程序启动较慢时，自动检查可能先结束。若程序仍在运行但提示 `No service is listening on the device port.`，请查看终端输出。等服务开始监听后，在 **Session → Web applications** 中选择 **Check service**，再打开页面，无需重启程序。
 
-C++17 工程可[启用图像预览](../cpp/visualization/README.zh-CN.md#显示图像)，在 **Add Web Application…** 手动填写与会话一致的设备端口，路径用 `/`。每个工程使用独立端口。启动后从 **Sessions** 打开页面，图像和曲线共用一个转发。看板在 C++ 进程内运行。开启[显示参数](../cpp/visualization/README.zh-CN.md#由应用确认显示参数)后，可在可信工作站手动解锁，修改由应用在下一次轮询时确认。
+C++17 工程可[启用图像预览](../cpp/visualization/README.zh-CN.md#显示图像)，在 **Add Web Application…** 手动填写与会话一致的设备端口，路径用 `/`。每个工程使用独立端口。启动后从 **Sessions** 打开页面，图像和曲线共用一个转发。看板在 C++ 进程内运行。开启[显示参数](../cpp/visualization/README.zh-CN.md#由应用确认显示参数)后，在本地桌面 VS Code 用普通 **Run** 启动，从 **Sessions** 选择 **Open in VS Code** 或 **Open in Browser**。已核验的 HTTP 主页会收到 30 秒有效的一次性邀请，各端口独立授权。也可在可信工作站手动解锁，修改由应用在下一次轮询时确认。
 
 对于没有自建 Web 服务的 Python 工程，将[可视化 SDK](../python/visualization/README.zh-CN.md) 完整复制到入口脚本旁。**Check for Jetson** 会列出部署时漏选的 SDK 文件。顶层明确导入 SDK 且用 `viz.start(port=5100)` 等常量端口调用时，**Add Web Application…** 可建议设备端口，也能识别函数和 with 块中的调用。端口动态计算时请手动填写，路径保留 `/`。调整显示参数请选 **Open in VS Code** 或 **Open in Browser**，核对转发地址以 `http://127.0.0.1:` 开头。在本地桌面使用普通 Run，只有手动打开已核验的 HTTP 主页才会带上一次性票据。新页兑换后旧页失去修改权限。用完请点 **Release control**。票据可能留在浏览器历史中，未用时 30 秒过期。扩展不接触写入密钥。
 

@@ -1,11 +1,14 @@
 """Exercise dashboard invitations through a real Runner-owned PTY. All traffic stays local."""
+from contextlib import ExitStack
 import http.client
 import json
 import os
 from pathlib import Path
 import re
+import select
 import socket
 import struct
+import subprocess
 import time
 from types import SimpleNamespace
 
@@ -15,6 +18,8 @@ from test_runner import runner
 from test_runner_artifacts import session
 from test_runner_process import START, launch, poll, read, stop
 from test_runner_project import SECOND
+from test_visualization_http import native
+from jetanvil_viz import __main__ as desktop
 
 
 DASHBOARD = "process.dashboard"
@@ -264,4 +269,98 @@ def test_never_send_a_request_to_a_different_unix_peer(monkeypatch, pid, uid):
     for mode in ("debug", "shell", "run"):
         process.mode = mode
         assert runner.process_dashboard(process, params) == {}
-    assert connections == [b"\0jetanvil-viz-v1-21"]
+    assert connections == [b"\0jetanvil-viz-v1-21-8080"]
+
+
+def reserve_ports():
+    with socket.socket() as a, socket.socket() as b:
+        a.bind(("127.0.0.1", 0))
+        b.bind(("127.0.0.1", 0))
+        return [sock.getsockname()[1] for sock in (a, b)]
+
+
+def test_native_invitation_packets(native):
+    first, second = reserve_ports()
+    env = os.environ.copy()
+    env.pop("JETANVIL_VIZ_RUNNER_PID", None)
+    with subprocess.Popen([native.with_name("pages"), str(first), str(second)], env=env,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as app:
+        assert select.select([app.stdout], [], [], 5)[0]
+        assert app.stdout.readline().strip() == f"{app.pid} ready".encode()
+
+        def send(data, ancillary=()):
+            with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
+                peer.settimeout(2)
+                peer.connect(f"\0jetanvil-viz-v1-{app.pid}-{first}".encode())
+                peer.sendmsg([data], ancillary)
+                return peer.recv(513)
+
+        pid = os.getpid()
+        body = json.dumps(dict(pid=pid, port=first)).encode()
+        old = json.loads(send(body))
+        current = json.loads(send(body))
+        assert post(first, "redeem", old)["status"] == "denied"
+        for invalid in (body.ljust(513), body + b"{}", body[:-1] + b', "cancel": false}',
+                        body[:-1] + f', "port": {first}}}'.encode(), json.dumps(dict(pid=pid, port=second)).encode()):
+            assert not send(invalid)
+        assert not send(body, [(socket.SOL_SOCKET, socket.SCM_RIGHTS, struct.pack("i", app.stdin.fileno()))])
+        assert post(first, "redeem", current)["status"] == "claimed"
+        # The optional desktop opener can address either native port without starting a Python server.
+        for port in first, second:
+            owner = desktop._listener(port)
+            assert owner[0] == app.pid
+            invitation = desktop._request(owner, port)
+            assert post(port, "redeem", invitation)["status"] == "claimed"
+        app.stdin.close()
+        assert app.wait(timeout=3) == 0
+
+
+def test_native_invitation_per_port(tmp_path, native):
+    ports = reserve_ports()
+    request = launch(tmp_path, {"bin/pages": native.with_name("pages").read_bytes()}, entry="bin/pages")
+    request["runtime"].update(type="binary", args=list(map(str, ports)))
+    with session(tmp_path) as call:
+        handle = call(START, request)
+        _, output = read(call, handle, b"ready")
+        pid = handle["pid"]
+        assert f"{pid} ready".encode() in output
+        one, two = [dict(sessionId=handle["sessionId"], listenerPid=pid, port=p) for p in ports]
+        first, second = call(DASHBOARD, one), call(DASHBOARD, two)
+        assert first["session"] != second["session"]
+        assert post(ports[0], "redeem", second)["status"] == "wrong_session"
+        assert call(DASHBOARD, {**one, "cancel": first["ticket"]}) == {}
+        assert post(ports[0], "redeem", first)["status"] == "denied"
+        fresh = call(DASHBOARD, one)
+        assert call(DASHBOARD, {**one, "cancel": first["ticket"]}) == {}
+        assert post(ports[0], "redeem", fresh)["status"] == "claimed"
+        assert post(ports[0], "redeem", fresh)["status"] == "denied"
+
+        # This test process shares the UID, but only the launching Runner may issue or cancel.
+        address = f"\0jetanvil-viz-v1-{pid}-{ports[1]}".encode()
+        for caller, fields in ((os.getpid(), {}), (call.pid, {}), (os.getpid(), {"cancel": second["ticket"]})):
+            with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
+                peer.settimeout(1)
+                peer.connect(address)
+                try:
+                    peer.send(json.dumps(dict(pid=caller, port=ports[1], **fields)).encode())
+                    assert not peer.recv(513)
+                except (ConnectionResetError, BrokenPipeError):
+                    # Rejecting a peer before reading its packet can reset the local socket.
+                    pass
+        read(call, handle, b"first closed", b"close\n")
+        assert call(DASHBOARD, one) == {}
+        claim = post(ports[1], "redeem", second)
+        assert claim["status"] == "claimed"
+        assert post(ports[1], "change", dict(token=claim["token"], session=second["session"],
+                    operation="2" * 32, name="grid", value=True, revision=0))["status"] == "applied"
+        # Three unrelated idle peers must not exhaust the Runner's 500 ms invitation budget.
+        with ExitStack() as stack:
+            for _ in range(3):
+                idle = stack.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET))
+                idle.settimeout(1)
+                idle.connect(address)
+            again = call(DASHBOARD, two)
+            assert "ticket" in again
+        assert post(ports[1], "redeem", again)["grant"] == claim["grant"] + 1
+        assert post(ports[1], "verify", dict(token=claim["token"], session=second["session"]))["status"] == "denied"
+        stop(call, handle)

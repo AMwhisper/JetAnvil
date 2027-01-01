@@ -194,7 +194,7 @@ struct Session::Impl {
 void Session::fail(const Options& options, const char* reason) noexcept {
     std::snprintf(failure_, sizeof failure_, "JetAnvil dashboard on port %d. %s", options.port, reason);
     if (options.diagnostics) {
-        char line[160];
+        char line[sizeof failure_ + 2];
         std::snprintf(line, sizeof line, "%s\n", failure_);
         detail::report(line);
     }

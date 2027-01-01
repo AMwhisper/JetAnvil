@@ -82,6 +82,11 @@ private:
     const int pid = getpid();
     std::thread worker;
     int listener = -1, wake = -1;
+    int invitations = -1, issuer = -1;
+    int runner = 0;
+    void openInvitations() noexcept;
+    int inviter() const noexcept;
+    void answerInvitation();
     std::array<int, slots> clients;
     Server* next = nullptr;
 

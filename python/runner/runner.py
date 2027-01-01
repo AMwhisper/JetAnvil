@@ -6866,9 +6866,17 @@ def process_dashboard(process, params):
 
     try:
         inode = dashboard_listener(process.child, port, listener)
-        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
+        with ExitStack() as stack:
+            # Native dashboards share an application PID. Legacy Python hosts have one PID per page.
+            address = b"\0jetanvil-viz-v1-" + str(listener).encode("ascii")
+            peer = stack.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET))
             peer.settimeout(remaining())
-            peer.connect(b"\0jetanvil-viz-v1-" + str(listener).encode("ascii"))
+            try:
+                peer.connect(address + b"-" + str(port).encode("ascii"))
+            except (ConnectionRefusedError, FileNotFoundError):
+                peer = stack.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET))
+                peer.settimeout(remaining())
+                peer.connect(address)
             pid, uid, _ = struct.unpack("iII", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
             if pid != listener or uid != os.geteuid():
                 return {}
@@ -8630,7 +8638,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            result = {"protocolVersion": 1, "runnerVersion": "0.2.54", "capabilities": METHODS}
+            result = {"protocolVersion": 1, "runnerVersion": "0.2.55", "capabilities": METHODS}
             if BUNDLE is not None:
                 # Bind separate SSH workers to this boot, root filesystem and login.
                 # Older or restricted targets can still use the main connection.

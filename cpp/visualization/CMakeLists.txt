@@ -35,7 +35,7 @@ if(NOT JETANVIL_VIZ_LINKS)
 endif()
 
 add_library(jetanvil_viz STATIC src/session.cpp src/http.cpp src/server.cpp src/preview.cpp src/jpeg.cpp
-  src/controls.cpp src/fields.cpp)
+  src/controls.cpp src/fields.cpp src/invitations.cpp)
 # Keep the preview encoder usable in debug builds without changing application flags.
 set_source_files_properties(src/jpeg.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 add_library(JetAnvil::viz ALIAS jetanvil_viz)

@@ -137,7 +137,7 @@ private:
                  std::int64_t integer, double real) noexcept;
     struct Impl;
     Impl* impl_ = nullptr;
-    char failure_[144]{};
+    char failure_[256]{};
     bool rejectInteger(std::string_view name) noexcept;
     void fail(const Options& options, const char* reason) noexcept;
 };

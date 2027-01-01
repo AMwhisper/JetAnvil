@@ -14,8 +14,9 @@ else:
     import _wire as wire
 
 
-def address(pid):
-    return b"\0jetanvil-viz-v1-" + str(pid).encode("ascii")
+def address(pid, port=None):
+    # A C++ program can serve several dashboards, so its addresses end with the port.
+    return b"\0jetanvil-viz-v1-" + b"-".join(str(n).encode("ascii") for n in (pid, port) if n is not None)
 
 
 def peer(connection):

@@ -99,6 +99,8 @@ void Server::shutdownAll() {
 
 void Server::release() noexcept {
     dispose(listener);
+    dispose(issuer);
+    dispose(invitations);
     dispose(wake);
     for (int& client : clients) dispose(client);
 }
@@ -125,6 +127,8 @@ const char* Server::start() {
         return occupied ? "Dashboard port is already in use." : "Cannot listen on the dashboard port.";
     }
 
+    openInvitations();
+
     // Inherit a blocked mask instead of changing any process-wide signal handler.
     sigset_t all, previous;
     sigfillset(&all);
@@ -150,6 +154,8 @@ const char* Server::start() {
             // in the owner before closing, even if the descriptor is still shared.
             shutdown(listener, SHUT_RDWR);
             dispose(listener);
+            dispose(issuer);
+            dispose(invitations);
             for (int& client : clients) dispose(client);
         });
     } catch (...) {
@@ -183,8 +189,8 @@ void Server::stopLocked() noexcept {
 
 void Server::run() {
     std::array<Client, slots> state{};
-    std::array<pollfd, slots + 2> fds{};
-    Clock::time_point resume{};
+    std::array<pollfd, slots + 3> fds{};
+    Clock::time_point resume{}, issueDeadline{}, retryInvitations{};
     while (running) {
         fds[0] = {wake, POLLIN, 0};
         fds[1] = {listener, POLLIN, 0};
@@ -193,6 +199,18 @@ void Server::run() {
         if (now < resume) {
             fds[1].fd = -1;  // A waiting connection would wake us again at once.
             timeout = static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(resume - now).count());
+        }
+        // The optional invitation channel has its own deadline and never consumes an HTTP slot.
+        if (issuer >= 0 && now >= issueDeadline) {
+            std::lock_guard lock(descriptors);
+            dispose(issuer);
+        }
+        fds.back() = {issuer >= 0 ? issuer : invitations, POLLIN, 0};
+        if (issuer >= 0 || now < retryInvitations) {
+            auto until = issuer >= 0 ? issueDeadline : retryInvitations;
+            if (issuer < 0) fds.back().fd = -1;
+            auto ms = static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(until - now).count());
+            if (timeout < 0 || ms < timeout) timeout = ms;
         }
         for (size_t i = 0; i < slots; ++i) {
             auto& client = state[i];
@@ -248,6 +266,23 @@ void Server::run() {
             state[i] = Client{};
             std::lock_guard lock(descriptors);
             dispose(clients[i]);
+        }
+        if (fds.back().revents) {
+            if (issuer >= 0) {
+                try {
+                    if (Clock::now() < issueDeadline) answerInvitation();
+                } catch (...) {
+                    // A failed invitation must not interrupt the dashboard.
+                }
+                std::lock_guard lock(descriptors);
+                dispose(issuer);
+            } else {
+                std::lock_guard lock(descriptors);
+                issuer = accept4(invitations, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+                if (issuer < 0) retryInvitations = Clock::now() + 200ms;
+                else if (inviter()) issueDeadline = Clock::now() + 200ms;
+                else dispose(issuer);
+            }
         }
         if (fds[1].revents) {
             std::lock_guard lock(descriptors);

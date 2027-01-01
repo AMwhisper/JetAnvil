@@ -15,19 +15,27 @@ using View = std::string_view;
 
 bool safe(std::int64_t n) { return n >= -limit && n <= limit; }
 
-bool valid(const Parameter& p) {
-    if (p.name.empty() || p.name.size() > 64 || p.name.front() < 'a' || p.name.front() > 'z'
-        || p.name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos)
-        return false;
-    if (p.initial.index() != p.minimum.index() || p.initial.index() != p.maximum.index()) return false;
-    if (std::holds_alternative<bool>(p.initial))
-        return !std::get<bool>(p.minimum) && std::get<bool>(p.maximum);
+bool goodName(View name) {
+    return !name.empty() && name.size() <= 64 && name.front() >= 'a' && name.front() <= 'z'
+           && name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") == View::npos;
+}
+
+// What is wrong with a declaration, or nullptr.
+const char* problem(const Parameter& p) {
+    if (!goodName(p.name))
+        return "Use a name of 1-64 lowercase letters, digits, _ or -, starting with a letter.";
+    if (p.initial.index() != p.minimum.index() || p.initial.index() != p.maximum.index()
+        || (std::holds_alternative<bool>(p.initial) && (std::get<bool>(p.minimum) || !std::get<bool>(p.maximum))))
+        return "Use Parameter::toggle, integer or real.";
+    if (std::holds_alternative<bool>(p.initial)) return nullptr;
     for (const auto* x : {&p.initial, &p.minimum, &p.maximum}) {
         if (auto integer = std::get_if<std::int64_t>(x)) {
-            if (!safe(*integer)) return false;
-        } else if (!finiteNumber(std::get<double>(*x))) return false;
+            if (!safe(*integer)) return "Use integers between -9007199254740991 and 9007199254740991.";
+        } else if (!finiteNumber(std::get<double>(*x))) return "Use finite numbers.";
     }
-    return p.minimum <= p.initial && p.initial <= p.maximum;
+    if (p.minimum > p.maximum) return "The minimum is above the maximum.";
+    if (p.initial < p.minimum || p.initial > p.maximum) return "The initial value is outside the bounds.";
+    return nullptr;
 }
 
 std::optional<Setting> checked(const Parameter& p, const Json::Value& raw) {
@@ -86,9 +94,11 @@ std::string Controls::setup(const Options& options) {
     diagnostics = options.diagnostics;
     port = options.port;
     for (const auto& p : options.parameters) {
-        if (!valid(p))
-            return "Check the name, type, initial value and bounds of display parameter #"
-                   + std::to_string(items.size() + 1) + ".";
+        if (const char* reason = problem(p)) {
+            // A name that breaks the rules may hold anything, so count instead of printing it.
+            const auto which = goodName(p.name) ? p.name : "#" + std::to_string(items.size() + 1);
+            return "Display parameter " + which + ". " + reason;
+        }
         for (const auto& item : items)
             if (p.name == item.spec.name) return "Duplicate display parameter " + p.name + ".";
         items.push_back({p, p.initial});
@@ -171,11 +181,30 @@ const char* Controls::change(const Json::Value& request, std::shared_ptr<Edit>& 
     return nullptr;
 }
 
+// Only the peer-checked local socket can create an invitation. Issuing one does not transfer control.
+void Controls::invite(const Json::Value& request, Json::Value& reply) {
+    std::lock_guard lock(mutex);
+    if (request.isMember("cancel")) {
+        if (matches(request["cancel"], ticket)) ticket.clear();
+        return;
+    }
+    ticket = randomKey();
+    if (ticket.empty()) return;
+    expiry = ControlClock::now() + 30s;
+    reply["ticket"] = ticket;
+}
+
 void Controls::handle(View path, const Json::Value& request, Json::Value& reply,
                       std::shared_ptr<Edit>& wait) {
     std::lock_guard lock(mutex);
-    if (path == "/api/claim" && request.size() == 2 && request.isMember("key")) {
-        if (!matches(request["key"], secret)) {
+    const bool claim = path == "/api/claim" && request.isMember("key");
+    const bool redeem = path == "/api/redeem" && request.isMember("ticket");
+    if ((claim || redeem) && request.size() == 2) {
+        if (redeem && (ControlClock::now() >= expiry || !matches(request["ticket"], ticket))) {
+            reply["status"] = "denied";
+            return;
+        }
+        if (claim && !matches(request["key"], secret)) {
             auto now = ControlClock::now();
             if (now < nextAttempt) reply["status"] = "slow_down";
             else {
@@ -189,6 +218,7 @@ void Controls::handle(View path, const Json::Value& request, Json::Value& reply,
             reply["status"] = "denied";
             return;
         }
+        ticket.clear();
         holder = std::move(token);
         reply["token"] = holder;
         reply["status"] = "claimed";

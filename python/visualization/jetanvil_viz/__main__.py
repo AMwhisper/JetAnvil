@@ -11,12 +11,25 @@ from . import _tickets
 
 
 def _rows(name):
+    remaining = 2**24
     with open("/proc/net/" + name, "rb") as source:
-        data = source.read(2**21 + 1)
-    if len(data) > 2**21:
-        raise ValueError
-    for line in data.splitlines()[1:]:
-        yield line.split()
+        header = source.readline(1024)
+        if not header.endswith(b"\n") or (name != "unix" and header.split()[:2] != [b"sl", b"local_address"]):
+            raise ValueError
+        while line := source.readline(1024):
+            remaining -= len(line)
+            row = line.split()
+            if remaining < 0 or not line.endswith(b"\n"):
+                raise ValueError
+            if name != "unix":
+                if len(row) < 4 or not re.fullmatch(rb"[0-9A-F]{2}", row[3]):
+                    raise ValueError
+                # Linux lists every TCP listener first. Stop before the potentially large TIME_WAIT tail.
+                if row[3] != b"0A":
+                    return
+                if len(row) < 10 or not row[9].isdigit():
+                    raise ValueError
+            yield row
 
 
 def _listener(port):
@@ -25,8 +38,6 @@ def _listener(port):
     loopback = socket.inet_aton("127.0.0.1")[::-1].hex().upper().encode()
     inode = None
     for row in _rows("tcp"):
-        if row[3] != b"0A":
-            continue
         if row[1] == b"00000000" + number:
             raise ValueError
         if row[1] == loopback + number:
@@ -37,13 +48,13 @@ def _listener(port):
         raise ValueError
     if Path("/proc/net/tcp6").exists():
         for row in _rows("tcp6"):
-            if row[3] == b"0A" and row[1].endswith(number) and row[1][:-5] in (
+            if row[1].endswith(number) and row[1][:-5] in (
                     b"0" * 32, b"0" * 16 + b"FFFF0000" + loopback, b"0" * 16 + b"FFFF000000000000"):
                 raise ValueError
     for row in _rows("unix"):
         if len(row) != 8:
             continue
-        match = re.fullmatch(rb"@jetanvil-viz-v1-([1-9][0-9]{0,9})", row[-1])
+        match = re.fullmatch(rb"@jetanvil-viz-v1-([1-9][0-9]{0,9})(-%d)?" % port, row[-1])
         if not match:
             continue
         pid = int(match[1])
@@ -52,7 +63,7 @@ def _listener(port):
                 for fd in fds:
                     try:
                         if os.readlink(fd.path).encode() == b"socket:[" + inode + b"]":
-                            return pid, inode
+                            return pid, inode, _tickets.address(pid, match[2] and port)
                     except FileNotFoundError:
                         continue
         except (FileNotFoundError, PermissionError):
@@ -63,7 +74,7 @@ def _listener(port):
 def _request(owner, port, cancel=None):
     with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as connection:
         connection.settimeout(.5)
-        connection.connect(_tickets.address(owner[0]))
+        connection.connect(owner[2])
         if _tickets.peer(connection) != owner[0]:
             raise ValueError
         data = {"pid": os.getpid(), "port": port}

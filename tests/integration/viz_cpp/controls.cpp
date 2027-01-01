@@ -20,10 +20,14 @@ void declarations(int port) {
     auto fail = [&](std::vector<Parameter> specs) {
         Session invalid({port, {}, false, false, std::move(specs)});
         assert(!invalid.active() && !invalid.error().empty() && invalid.write_key().empty());
+        return std::string(invalid.error());
     };
     fail({grid, grid});
-    fail({Parameter::toggle("Grid", false)});
-    fail({Parameter::integer("n", 3, 4, 5)});
+    auto name = fail({grid, Parameter::toggle("Invalid Name", false)});
+    assert(name.find("#2") != name.npos && name.find("Invalid Name") == name.npos);
+    assert(fail({Parameter::integer("size", 3, 4, 5)}).find("size. The initial") != name.npos);
+    auto bounds = fail({Parameter::integer(std::string(64, 'x'), 3, 4, 2)});
+    assert(bounds.find("minimum is above the maximum.") != name.npos);
     fail({Parameter::integer("n", 1, 0, std::numeric_limits<unsigned long long>::max())});
     fail({Parameter::real("n", 0.0, 0, std::numeric_limits<double>::infinity())});
     fail({Parameter::real("n", std::numeric_limits<double>::quiet_NaN(), 0, 1)});

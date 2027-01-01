@@ -14,7 +14,7 @@ FILES = ("__init__.py", "_access.py", "_child.py", "_controls.py", "_preview.py"
 CPP = HERE.parents[1] / "cpp/visualization"
 CPP_FILES = ("CMakeLists.txt", "include/jetanvil_viz/viz.hpp", "src/assets.generated.hpp",
              "include/jetanvil_viz/opencv.hpp", "src/preview.hpp", "src/preview.cpp", "src/jpeg.cpp",
-             "src/controls.hpp", "src/controls.cpp", "src/fields.hpp", "src/fields.cpp",
+             "src/invitations.cpp", "src/controls.hpp", "src/controls.cpp", "src/fields.hpp", "src/fields.cpp",
              "src/dashboard.hpp", "src/http.cpp", "src/server.cpp", "src/session.cpp", "src/stream_id.hpp")
 MAX_BYTES = 64 * 1024 * 1024
 

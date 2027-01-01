@@ -87,7 +87,11 @@ dashboard.poll([&](std::string_view name, const viz::Setting& value) -> bool {
 });
 ```
 
-1. 手动操作时，通过私密渠道传递 `write_key()` 的结果，不要写入日志、命令行或网址。在 `127.0.0.1` 打开 HTTP 页面，将密钥填入 **Write key** 并选择 **Unlock**。能在本机访问页面的进程都可以读到已确认值。再次解锁会接管控制权，用完请点 **Release control**。
+在本地桌面 VS Code 用普通 **Run** 启动。从 **Sessions** 对已核验的 HTTP 主页（`/`）选择 **Open in VS Code** 或 **Open in Browser**。页面有 30 秒在 `http://127.0.0.1` 兑换一次性邀请。这样打开第二页时，兑换成功后才会接管控制权。同一进程内的看板各用一个端口，彼此独立。直接访问转发地址不会签发邀请。
+
+应用在可信的 Linux 桌面独立运行时，也可从这份源码的 `python/visualization` 目录运行可选的[桌面命令](../../python/visualization/README.zh-CN.md) `python3 -m jetanvil_viz open --port 5101`，端口换成实际端口。它信任本机同一账户，仅适用于本机看板，不能用于 SSH 转发端口。C++ 应用仍可独立运行，无需 Python。
+
+1. 若页面仍为只读，通过私密渠道传递 `write_key()` 的结果，不要写入日志、命令行或网址。在 `127.0.0.1` 打开 HTTP 页面，将密钥填入 **Write key** 并选择 **Unlock**。能在本机访问页面的进程都可以读到已确认值。再次解锁会接管控制权，用完请点 **Release control**。
 2. 编辑后点 **Apply**。应用定期调用 `poll`，一次最多在当前线程执行一个回调。允许不同线程轮流调用，并发或重入时返回 `PollResult::Busy`。跨线程共享的应用变量要自行同步。没有请求时返回 `Idle`。
 3. 先设置一个绝对值再返回 true（`Applied`）。拒绝时保持原值并返回 false（`Rejected`）。30 秒内未开始的请求在下次轮询时跳过（`Expired`）。已经进入回调就不会被中断。若回调抛出异常，仅该项标成未知（`Failed`）。可用 `parameter_error()` 查原因，重新设置成功后恢复。
 4. 会话仍在时，丢失 HTTP 回复或换页接管都不会取消已受理的修改。[确认结果](../../contracts/visualization/v1/README.md#optional-parameter-side-channel)可从快照查看，旧修订号不能重复生效。不要再从其他地方修改同一参数，销毁会话前结束所有调用。

@@ -30,6 +30,7 @@ public:
     std::string_view key() const { return secret; }
     std::string error() const;
     void listen(int descriptor);
+    void invite(const Json::Value& request, Json::Value& reply);
     void detach();
     void snapshot(Json::Value& out) const;
     void handle(std::string_view path, const Json::Value& request, Json::Value& reply,
@@ -47,7 +48,8 @@ private:
     std::atomic<Phase> phase{Phase::Idle};
     mutable std::mutex mutex;
     std::vector<Item> items;
-    std::string secret, holder;
+    std::string secret, holder, ticket;
+    ControlClock::time_point expiry{};
     ControlClock::time_point nextAttempt{};
     std::int64_t grant = 0, sequence = 0;
     std::shared_ptr<Edit> pending;
