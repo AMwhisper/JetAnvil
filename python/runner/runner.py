@@ -6551,14 +6551,34 @@ def device_runtime(params):
 IPV4_LOOPBACK = f"{int.from_bytes(socket.inet_aton('127.0.0.1'), sys.byteorder):08X}"
 
 
+TCP_TABLES = Path("/proc/net")
+
+
 def tcp_listeners(port, table):
-    for line in read_text(Path("/proc/net", table), 2 * 1024 * 1024).splitlines()[1:]:
-        row = line.split()
-        if len(row) < 10 or row[3] != "0A":
-            continue
-        address, _, number = row[1].partition(":")
-        if number == f"{port:04X}":
-            yield address, row[9]
+    # Linux emits listeners before connected sockets in both seq files.
+    # https://docs.kernel.org/networking/proc_net_tcp.html
+    # A busy host may have megabytes of TIME_WAIT rows after the listeners.
+    # Bound the listener section itself and reject incomplete ownership data.
+    number = f"{port:04X}"
+    width = 8 if table == "tcp" else 32
+    with (TCP_TABLES / table).open("rb") as stream:
+        header = stream.readline(1024)
+        if not header.endswith(b"\n") or header.split()[:2] != [b"sl", b"local_address"]:
+            raise ValueError("Invalid TCP table header")
+        remaining = 16 * 1024 * 1024
+        while line := stream.readline(1024):
+            remaining -= len(line)
+            row = line.decode("ascii").split()
+            if remaining < 0 or not line.endswith(b"\n") or len(row) < 4 or not re.fullmatch("[0-9A-F]{2}", row[3]):
+                raise ValueError("Incomplete TCP table")
+            if row[3] != "0A":
+                return
+            address, _, local = row[1].partition(":")
+            if (len(row) < 10 or len(address) != width or not re.fullmatch("[0-9A-F]+", address)
+                    or not re.fullmatch("[0-9A-F]{4}", local) or not row[9].isdecimal()):
+                raise ValueError("Invalid TCP listener")
+            if local == number:
+                yield address, row[9]
 
 
 def web_listeners(port):
@@ -8418,7 +8438,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            result = {"protocolVersion": 1, "runnerVersion": "0.2.53", "capabilities": METHODS}
+            result = {"protocolVersion": 1, "runnerVersion": "0.2.54", "capabilities": METHODS}
             if BUNDLE is not None:
                 # Bind separate SSH workers to this boot, root filesystem and login.
                 # Older or restricted targets can still use the main connection.

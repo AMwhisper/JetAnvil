@@ -26,13 +26,14 @@ def test_headless_and_web_checks_reject_non_loopback_inputs(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
-def test_web_probe_matches_only_requested_port_and_reports_wildcard(monkeypatch):
+def test_web_probe_matches_only_requested_port_and_reports_wildcard(monkeypatch, tmp_path):
     table = ("sl local_address rem_address st flags timer retry uid timeout inode\n"
              "0: 00000000:1F90 remote 0A 0 0 0 0 0 1234\n"
              "1: 00000000:1F91 remote 0A 0 0 0 0 0 9999\n"
-             "2: 00000000:1F90 remote 01 0 0 0 0 0 7777\n"
-             "3: 0102A8C0:1F90 remote 0A 0 0 0 0 0 8888\n")
-    monkeypatch.setattr(runner, "read_text", lambda *_: table)
+             "2: 0102A8C0:1F90 remote 0A 0 0 0 0 0 8888\n"
+             "3: 00000000:1F90 remote 01 0 0 0 0 0 7777\n")
+    monkeypatch.setattr(runner, "TCP_TABLES", tmp_path)
+    (tmp_path / "tcp").write_text(table)
     assert runner.web_listeners(8080) == {"1234": True}
 
 

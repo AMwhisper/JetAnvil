@@ -178,16 +178,19 @@ def test_only_well_formed_local_packets_pass_and_replaced_listener_is_refused(tm
         stop(call, handle)
 
 
-def test_reject_wildcard_shared_and_ambiguous_listeners(monkeypatch):
+def test_reject_wildcard_shared_and_ambiguous_listeners(monkeypatch, tmp_path):
     child = SimpleNamespace(pid=100, poll=lambda: None)
     loopback = runner.IPV4_LOOPBACK
-    rows = {"tcp": [loopback], "tcp6": []}
+    monkeypatch.setattr(runner, "TCP_TABLES", tmp_path)
 
-    def table(path, limit):
-        return "header\n" + "".join(f"0: {address}:1F90 remote 0A 0 0 0 0 0 {n}\n"
-                                     for n, address in enumerate(rows[path.name], 1234))
+    def table(name, rows):
+        header = "sl local_address remote_address st flags timer retry uid timeout inode\n"
+        entries = "".join(f"0: {address}:1F90 remote 0A 0 0 0 0 0 {n}\n"
+                          for n, address in enumerate(rows, 1234))
+        (tmp_path / name).write_text(header + entries)
 
-    monkeypatch.setattr(runner, "read_text", table)
+    table("tcp", [loopback])
+    table("tcp6", [])
     monkeypatch.setattr(runner, "web_owner", lambda pid, inode: 101)
     assert runner.dashboard_listener(child, 8080, 101) == "1234"
     # A descendant may still hold the socket when its owning application exits mid-lookup.
@@ -199,7 +202,31 @@ def test_reject_wildcard_shared_and_ambiguous_listeners(monkeypatch):
             runner.dashboard_listener(child, port, pid)
     for ipv4, ipv6 in [(["00000000"], []), ([loopback, loopback], []), ([loopback], ["0" * 32]),
                        ([loopback], ["0" * 16 + "FFFF0000" + loopback])]:
-        rows.update(tcp=ipv4, tcp6=ipv6)
+        table("tcp", ipv4)
+        table("tcp6", ipv6)
+        with pytest.raises(ValueError):
+            runner.dashboard_listener(child, 8080, 101)
+
+
+def test_busy_listener_check_bounds_only_the_listener_section(monkeypatch, tmp_path):
+    monkeypatch.setattr(runner, "TCP_TABLES", tmp_path)
+    monkeypatch.setattr(runner, "web_owner", lambda pid, inode: 101)
+    child = SimpleNamespace(pid=100, poll=lambda: None)
+    header = "sl local_address remote_address st flags timer retry uid timeout inode\n"
+    listener = f"0: {runner.IPV4_LOOPBACK}:1F90 remote 0A 0 0 0 0 0 1234\n"
+    # TIME_WAIT can dwarf the listener list. Neither table should need to reach EOF.
+    tail = "1: 00000000:1F90 remote 06 0 0 0 0 0 0\n" * 60000
+    assert len(tail) > 2 * 1024 * 1024
+    (tmp_path / "tcp").write_text(header + listener + tail)
+    (tmp_path / "tcp6").write_text(header + tail)
+    assert runner.web_listeners(8080) == {"1234": False}
+    assert runner.dashboard_listener(child, 8080, 101) == "1234"
+
+    # A second owner beyond the old limit must still invalidate a match.
+    others = listener.replace(":1F90", ":1F91") * 60000
+    assert len(others) > 2 * 1024 * 1024
+    for extra in (others + listener.replace("1234", "2345"), listener[:-1], "bad\n", "0" * 1024):
+        (tmp_path / "tcp").write_text(header + listener + extra)
         with pytest.raises(ValueError):
             runner.dashboard_listener(child, 8080, 101)
 
