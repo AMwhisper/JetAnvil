@@ -1195,6 +1195,7 @@ it("keeps menu contributions resolvable and the palette scoped to the workflow",
   expect(palette.get("jetanvil.run")).toBe("jetanvil.legacy");
   // Run and Debug guide a missing connection. Every other remote action needs one.
   expect(palette.get("jetanvil.processStart")).toBe("jetanvil.projectV2");
+  expect(palette.get("jetanvil.addVisualizationSdk")).toBe("jetanvil.projectV2");
   expect(palette.get("jetanvil.nativeDebug")).toBe("jetanvil.projectV2");
   expect(palette.get("jetanvil.runDeployed")).toContain("jetanvil.sshConnected");
   expect(palette.get("jetanvil.stopSession")).toBe("false");

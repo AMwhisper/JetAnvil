@@ -27,8 +27,9 @@ const machines = new Map<number, Machine>([
   [183, "arm64"],
 ]);
 /** The processor of a compiled program or library, taken from its header. */
-export async function binaryMachine(path: string): Promise<Machine | undefined> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK).catch(() => undefined);
+export async function binaryMachine(path: string, { noFollow = false } = {}): Promise<Machine | undefined> {
+  const flags = constants.O_RDONLY | constants.O_NONBLOCK | (noFollow ? constants.O_NOFOLLOW : 0);
+  const file = await open(path, flags).catch(() => undefined);
   if (!file) return;
   try {
     if (!(await file.stat()).isFile()) return;
@@ -117,8 +118,11 @@ export function cmakeLibraries(files: ReadonlyMap<string, string>) {
       const args = [...match[2]!.matchAll(/"((?:[^"\\]|\\[^])*)"|[^\s"]+/g)].map((m) => m[1] ?? m[0]);
       const line = lineAt(match.index);
       const add = (name: string, kind: CMakeLibrary["kind"], required: boolean) => {
-        if (!/^[\w.+-]+$/.test(name) || libraries.has(kind + name)) return;
-        libraries.set(kind + name, { name, kind, required, path, line });
+        if (!/^[\w.+-]+$/.test(name)) return;
+        // A quiet probe can precede a required lookup with an installation hint.
+        const previous = libraries.get(kind + name);
+        if (!previous || (required && !previous.required))
+          libraries.set(kind + name, { name, kind, required, path, line });
       };
       if (command === "find_package" && args[0] && !provided.has(args[0]))
         add(args[0], "package", args.includes("REQUIRED"));

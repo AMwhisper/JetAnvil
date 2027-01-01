@@ -385,7 +385,7 @@ export const packageLibraries = (python: DesktopPython, names: readonly string[]
     libraries: names,
   });
 
-/** Libraries whose CMake module ships with CMake itself, so that no file names the package. */
+/** Known development packages when a CMake module has no local package owner. */
 const cmakeModules: Record<string, string> = {
   ALSA: "libasound2-dev",
   BZip2: "libbz2-dev",
@@ -394,6 +394,7 @@ const cmakeModules: Record<string, string> = {
   Freetype: "libfreetype-dev",
   GLUT: "freeglut3-dev",
   JPEG: "libjpeg-dev",
+  jsoncpp: "libjsoncpp-dev",
   LAPACK: "liblapack-dev",
   BLAS: "libblas-dev",
   LibLZMA: "liblzma-dev",

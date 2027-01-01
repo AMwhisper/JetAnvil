@@ -2,7 +2,7 @@
  * installs by itself and what a person has to do. Nothing is installed and no project file is changed. */
 import { access } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import type { FileSelection } from "@jetanvil/contracts";
+import type { EnvironmentPatchV2, FileSelection } from "@jetanvil/contracts";
 import {
   cudaRelease,
   jetPackReleases,
@@ -218,6 +218,7 @@ async function evidence(python: DesktopPython, name: string) {
 
 export type FitRequest = {
   root: string;
+  settings?: Pick<EnvironmentPatchV2, "runtime" | "build" | "deployment">;
   files?: FileSelection;
   /** The Python that runs the project here. Without one, only the list counts. */
   python?: DesktopPython;
@@ -258,7 +259,7 @@ export async function checkFit(request: FitRequest): Promise<Fit> {
     system = "/",
   } = request;
   step("Reading the project");
-  const needs: ProjectNeeds = await projectNeeds(root, request.files);
+  const needs: ProjectNeeds = await projectNeeds(root, request.files, request.settings);
   const known = await rosModules({ system });
   const own = needs.imports.filter((item) => !isRosModule(item.module, known));
   const nodes = needs.imports.filter((item) => !own.includes(item));

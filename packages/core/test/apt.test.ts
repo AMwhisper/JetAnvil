@@ -65,7 +65,7 @@ it("normalizes bounds, compares intersections and verifies a candidate without w
 });
 
 it("rejects options, architecture qualifiers, globs, release and action suffixes and malformed versions", () => {
-  for (const name of ["libstdc++6", "python3.10", "cmake", "ros-humble-rclpy", "a".repeat(128)]) {
+  for (const name of ["libstdc++6", "g++", "python3.10", "cmake", "ros-humble-rclpy", "a".repeat(128)]) {
     expect(isAptPackageName(name), name).toBe(true);
   }
   for (const name of [
@@ -74,6 +74,10 @@ it("rejects options, architecture qualifiers, globs, release and action suffixes
     "Curl",
     "curl-",
     "curl+",
+    "curl++",
+    "g+",
+    "g+++",
+    "g++-",
     "--help",
     "lib*",
     "zz/xx",
@@ -272,6 +276,20 @@ it("blocks a workspace request larger than the transport even when each member f
     }),
   );
   expect(planAptEnvironment(members).blocked).toMatch(/480 KiB/);
+});
+
+it("accepts both C++ dashboard builds without granting system changes", () => {
+  const projects = ["receiver", "replay"].map((id) =>
+    project(id, {
+      build: { system: "cmake", location: "target" },
+      dependencies: { build: [apt("cmake"), apt("g++"), apt("libjsoncpp-dev")] },
+    }),
+  );
+  const plan = planAptEnvironment(projects);
+  expect(plan.blocked).toBeUndefined();
+  expect(plan.requirements).toEqual(
+    ["cmake", "g++", "libjsoncpp-dev"].map((name) => ({ name, constraints: [], allowChanges: false })),
+  );
 });
 
 it("checks ARM64 build packages against every user of the device package database", () => {

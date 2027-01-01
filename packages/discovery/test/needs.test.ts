@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "vitest";
 import { binaryMachine, cmakeLibraries, x86Lines } from "../src/native.ts";
-import { projectNeeds, visualizationFiles } from "../src/needs.ts";
+import { projectNeeds, visualizationFiles, cppVisualizationFiles } from "../src/needs.ts";
 
 let root: string;
 beforeEach(async () => {
@@ -157,6 +157,11 @@ test("recognizes compiled files by their header", async () => {
   ]);
   assert.equal(await binaryMachine(join(root, "missing")), undefined);
   assert.equal(await binaryMachine(root), undefined);
+  // System development packages commonly link libfoo.so to the current ABI.
+  const link = join(root, "lib/liblinked.so");
+  await symlink("libok.so", link);
+  assert.equal(await binaryMachine(link), "arm64");
+  assert.equal(await binaryMachine(link, { noFollow: true }), undefined);
 });
 
 test("finds x86 instructions, but not behind a check of the processor", () => {
@@ -254,4 +259,131 @@ test("locates an ancestor SDK for nested callers independently of port inference
   assert.ok(partial.visualization?.missing.includes("app/jetanvil_viz/__init__.py"));
   assert.ok(partial.visualization!.missing.includes("app/jetanvil_viz/parameters.js"));
   assert.ok(partial.visualization!.missing.every((name) => name.startsWith("app/jetanvil_viz/")));
+});
+
+test("a helper imports from the entry directory, even if a partial copy exists by the helper", async () => {
+  await write({
+    "app/main.py": "from lib import plot",
+    "app/lib/plot.py": "import jetanvil_viz",
+    "app/lib/jetanvil_viz/_session.py": "",
+    "app/jetanvil_viz/view.js": "",
+  });
+  const { visualization } = await projectNeeds(
+    root,
+    { exclude: ["app/jetanvil_viz/view.js"] },
+    { runtime: { type: "python", entry: "app/main.py" } },
+  );
+  const [site] = visualization!.sites!;
+  assert.equal(site!.root, "app/jetanvil_viz");
+  assert.deepEqual(site!.excluded, ["app/jetanvil_viz/view.js"]);
+  assert.equal(site!.absent.length, visualizationFiles.length - 1);
+});
+
+test("ROS Python imports require the package next to setup.py and its page data", async () => {
+  await write({
+    "src/comm/setup.py": "",
+    "src/comm/package.xml": "<package/>",
+    "src/comm/comm/node.py": "import jetanvil_viz",
+    "src/comm/jetanvil_viz/_wire.py": "",
+    "src/comm/comm/jetanvil_viz/_child.py": "",
+  });
+  const { visualization } = await projectNeeds(root, {}, { build: { system: "colcon" } });
+  assert.equal(visualization!.sites![0]!.root, "src/comm/jetanvil_viz");
+  assert.equal(visualization!.sites![0]!.setup, "src/comm/setup.py");
+  assert.ok(visualization!.missing.includes("src/comm/jetanvil_viz/index.html"));
+});
+
+test("literal SDK directories use local files or device selection according to the build host", async () => {
+  const cpp = fileURLToPath(new URL("../../../cpp/visualization/", import.meta.url));
+  await write({
+    "src/CMakeLists.txt": [
+      "# add_subdirectory(ignored/jetanvil_viz)",
+      "#[[\nadd_subdirectory(unused/jetanvil_viz)\n]]",
+      'add_subdirectory("../jetanvil_viz")',
+      'add_subdirectory("${SDK}/jetanvil_viz")',
+      'ADD_SUBDIRECTORY(\n  "${CMAKE_CURRENT_SOURCE_DIR}/vendor/jetanvil_viz" build EXCLUDE_FROM_ALL)',
+      "add_subdirectory(jetanvil_viz)",
+      "add_subdirectory(third_party/jetanvil_viz optional)",
+    ].join("\n"),
+  });
+  await cp(cpp, join(root, "src/vendor/jetanvil_viz"), { recursive: true });
+  const selection = { exclude: ["src/vendor/**"] };
+  const check = async (location: "local" | "target") =>
+    (await projectNeeds(root, selection, { build: { system: "cmake", location, source: "src" } }))
+      .visualization!.sites!;
+  const local = await check("local");
+  assert.deepEqual(
+    local.map((s) => s.root),
+    ["src/vendor/jetanvil_viz", "src/jetanvil_viz", "src/third_party/jetanvil_viz"],
+  );
+  assert.deepEqual(local[0]!.absent, []);
+  assert.equal(local[0]!.excluded.length, cppVisualizationFiles.length);
+  const standalone = await projectNeeds(root, selection);
+  assert.deepEqual(standalone.visualization!.sites![0]!.excluded, []);
+  assert.equal(local[1]!.absent.length, cppVisualizationFiles.length);
+  const target = await check("target");
+  assert.deepEqual(target[0]!.excluded, local[0]!.excluded);
+  assert.equal(target[0]!.excluded.length, cppVisualizationFiles.length);
+  assert.ok(target[0]!.excluded.includes("src/vendor/jetanvil_viz/src/invitations.cpp"));
+});
+
+test("checks the C++ source list against the distribution directory", async () => {
+  const sdk = fileURLToPath(new URL("../../../cpp/visualization/", import.meta.url));
+  const paths = (await readdir(sdk, { recursive: true, withFileTypes: true }))
+    .filter((e) => e.isFile() && !e.name.endsWith(".md"))
+    .map((e) => join(e.parentPath, e.name).slice(sdk.length));
+  assert.deepEqual(paths.sort(), [...cppVisualizationFiles].sort());
+});
+
+test("reports the actual deployment groups and other complete Python copies", async () => {
+  await write({ "scripts/run.py": "import jetanvil_viz", "src/app.py": "import jetanvil_viz" });
+  const sdk = fileURLToPath(new URL("../../../python/visualization/jetanvil_viz/", import.meta.url));
+  await cp(sdk, join(root, "jetanvil_viz"), { recursive: true });
+  const files: Parameters<typeof projectNeeds>[1] = {
+    groups: { source: { include: ["scripts/**", "src/**"] }, sdk: { include: ["jetanvil_viz/**"] } },
+  };
+  const direct = await projectNeeds(root, files, { runtime: { type: "python", entry: "scripts/run.py" } });
+  assert.equal(direct.visualization?.sites?.[0]?.otherCopy, "jetanvil_viz");
+  const outcome = await projectNeeds(root, files, {
+    deployment: { groups: ["source"] },
+    runtime: { type: "python", entry: "main.py" },
+  });
+  assert.deepEqual(outcome.visualization?.sites?.[0]?.absent, []);
+  assert.equal(outcome.visualization?.sites?.[0]?.excluded.length, visualizationFiles.length);
+});
+
+test("reviews ROS package data even with all files next to setup.py", async () => {
+  await write({
+    "src/comm/comm/node.py": "import jetanvil_viz",
+    "src/comm/setup.py": "setup(packages=['comm']) # jetanvil_viz package_data",
+    "src/comm/package.xml": "<package/>",
+  });
+  const sdk = fileURLToPath(new URL("../../../python/visualization/jetanvil_viz/", import.meta.url));
+  await cp(sdk, join(root, "src/comm/jetanvil_viz"), { recursive: true });
+  const site = async () => (await projectNeeds(root)).visualization?.sites?.[0];
+  assert.equal((await site())?.reviewSetup, true);
+  await write({
+    "src/comm/setup.py":
+      "setup(packages=['comm','jetanvil_viz'],package_data={'jetanvil_viz':['*.js','*.css','*.html']})",
+  });
+  assert.equal((await site())?.reviewSetup, undefined);
+});
+
+test("suggests CMake application folders inside a ROS workspace and in plain projects", async () => {
+  await write({
+    "src/vision/CMakeLists.txt": "project(vision)\nADD_EXECUTABLE ( camera main.cpp )",
+    "src/vision/package.xml": "<package/>",
+    "src/auto/CMakeLists.txt": "ament_auto_add_executable(app main.cpp)",
+    "src/plugin/CMakeLists.txt": "rclcpp_components_register_node(node PLUGIN Node EXECUTABLE demo)",
+    "src/other/CMakeLists.txt": 'rclcpp_components_register_nodes(lib "Node")',
+    "src/utility/CMakeLists.txt": "add_library(lib lib.cpp)\n#[[\nadd_executable(ignore x.cpp)\n]]",
+    "cpp/CMakeLists.txt": "add_executable(app app.cpp)",
+    "cpp/jetanvil_viz/CMakeLists.txt": "add_executable(tool test.cpp)",
+    "tests/CMakeLists.txt": "add_executable(unit test.cpp)",
+  });
+  const expected = ["cpp", "src/auto", "src/other", "src/plugin", "src/vision"].map(
+    (dir) => dir + "/CMakeLists.txt",
+  );
+  assert.deepEqual((await projectNeeds(root)).cmakeEntries, expected);
+  assert.deepEqual((await projectNeeds(root, {}, { build: { system: "colcon" } })).cmakeEntries, expected);
 });

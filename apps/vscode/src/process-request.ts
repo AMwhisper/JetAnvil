@@ -1,5 +1,6 @@
 import {
   validateProcessRequest,
+  type SSHConnection,
   type RemoteProcessRequest,
   type VerifiedRelease,
   type ProjectPlan,
@@ -112,6 +113,26 @@ export function deployedProcessRequest(
   const python =
     settings.runtime?.type === "python" && binding.kind === "locked" ? binding.pythonEnvironment : undefined;
   return buildRequest(delivery, release, release.releaseId, "run", python, { service, args });
+}
+
+/** No launch approval here. Service-only binaries can also be deployed for later use. */
+export function binaryFileRequest(delivery: ProjectDelivery) {
+  const release = delivery.release;
+  if (
+    !release?.current ||
+    !release.previous ||
+    !["binary", "ros2"].includes(delivery.settings.runtime?.type ?? "")
+  )
+    return;
+  return buildRequest(delivery, release, release.previous, "run", undefined, { service: true });
+}
+
+/** Use the approved runtime and release while the old PTY is still available. */
+export async function checkBinary(client: SSHConnection, request: RemoteProcessRequest, signal: AbortSignal) {
+  if (request.runtime?.type !== "binary") return;
+  const issue = await client.checkLibraries(request, "launch", signal);
+  signal.throwIfAborted();
+  if (issue) throw Error(issue);
 }
 
 function buildRequest(

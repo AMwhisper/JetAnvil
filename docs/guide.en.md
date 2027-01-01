@@ -41,10 +41,11 @@ Each section covers one task. If you are new here, follow the [illustrated guide
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in 0.2.57 |
+| Goal | Available in 0.2.58 |
 | --- | --- |
 | Access Web applications | Manage pages per project and environment, check port ownership, remember local ports and inspect headless devices |
-| Python dashboards | Show a live preview and charts over the same SSH connection. Use the [Python SDK](../python/visualization/README.md) for display settings confirmed by the application |
+| C++ dashboards | Show raw pixels or OpenCV images alongside charts in the application process with the [C++ SDK](../cpp/visualization/README.md) |
+| Dashboards | Show a live preview and charts over the same SSH connection. Use [Python](../python/visualization/README.md) or [C++](../cpp/visualization/README.md) for display settings confirmed by the application |
 | Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
 | Check a project for Jetson | Before the first deployment, compare the dependency list, the imports and the compiled files with the device. Find forgotten packages, SDKs to install by hand and different versions, and draft a `requirements.txt` |
 | Set up and run with one confirmation | Turn the checked result into exact package versions. After one confirmation, download, install and import them on the device, then deploy and start. An interrupted setup can be picked up again |
@@ -80,8 +81,8 @@ In the **Release packages installed** scenario in VS Code, the simulated device 
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. For the current source version, [build the VSIX](development.en.md#build-from-source) and open the `dist` directory. For published versions, download the VSIX and its `.sha256` file from [Releases](https://github.com/AMwhisper/JetAnvil/releases). After verification, install it with the command below or choose **Extensions → … → Install from VSIX…**.
 
 ```sh
-sha256sum -c jetanvil-0.2.57.vsix.sha256
-code --install-extension jetanvil-0.2.57.vsix
+sha256sum -c jetanvil-0.2.58.vsix.sha256
+code --install-extension jetanvil-0.2.58.vsix
 ```
 
 ## Everyday work
@@ -162,7 +163,18 @@ An existing HTTP service can use its current application code. The [clock exampl
 
 The automatic check can finish before a slow application starts listening. If the program is still running and you see `No service is listening on the device port.`, check the terminal for startup messages. Once the service is ready, choose **Check service** under **Session → Web applications** and open the page again. You can keep the program running.
 
-For a Python project without its own Web server, copy the [visualization SDK](../python/visualization/README.md) beside the entry script. **Check for Jetson** lists missing SDK files. **Add Web Application…** can suggest a literal device port from an unambiguous top-level import and a call such as `viz.start(port=5100)`, including inside a function or a with-block. For dynamic ports, enter the port manually. Keep the path at `/`. For writable display settings choose **Open in VS Code** or **Open in Browser** and verify the forwarded address starts with `http://127.0.0.1:`. Use a regular Run in local desktop VS Code. Only manually opening the verified HTTP home page can issue a single-use invitation. A new grant revokes the previous token. Choose **Release control** when done. Invitations can remain in browser history and expire unused after 30 seconds. The extension does not handle the write key.
+### Add a dashboard offline
+
+1. Save your files and select the active Project v2 in a trusted Linux workspace. Run **JetAnvil: Add Visualization SDK…** from the Command Palette. No SSH connection is needed. Choose **Python** or **C++**.
+2. C++ suggestions include folders where CMakeLists.txt calls `add_executable`, `ament_auto_add_executable` or a ROS 2 component registration macro directly. Pick a suggested destination or enter an existing parent directory relative to the project. Use `.` for the project root. JetAnvil adds `jetanvil_viz` under that directory. Review **Create** and **Keep** before confirming. Both SDKs can share one folder. Copying needs Linux `/proc` and a filesystem with hard links.
+3. A read-only example opens after the first copy. Run the command again and choose **Show Example** to revisit it. For ROS 2 Python packages, choose **Open setup.py** on the check page and merge the two entries in the example comments. Integrate the calls into your own code and review **File Selection** and deployment groups. The command does not edit YAML, CMake or ROS 2 packaging, install packages or deploy anything.
+4. **Check for Jetson** also offers **Add Visualization SDK…** for missing sources. If existing files are excluded, use **File Selection** and review ignore rules. Run **Check Again** after changing the files.
+
+Running the command again keeps identical files. If a listed file differs, the command names it and copies nothing. Back up or rename the existing folder before switching versions, including any other SDK it contains. If an operation is interrupted, inspect any new files listed in the error before retrying.
+
+For C++17 projects, [enable the preview](../cpp/visualization/README.md#show-an-image). In **Add Web Application…** enter the session’s device port manually and use `/` as the path. Give each project its own port. After starting the project, open the page from **Sessions**. Images and charts share one forward and the dashboard runs inside the C++ process. If you enable [display settings](../cpp/visualization/README.md#confirm-display-settings-from-the-application), use a regular **Run** on local desktop VS Code, then choose **Open in VS Code** or **Open in Browser** in **Sessions**. A verified HTTP home page gets a single-use invitation valid for 30 seconds. Each port has its own control session. You can also unlock manually on a trusted workstation. The application confirms changes at its next poll.
+
+For a Python project without its own Web server, copy the [visualization SDK](../python/visualization/README.md) beside the entry script. For ROS 2 Python packages, [include the SDK and page data in setup.py](../python/visualization/README.md). **Check for Jetson** lists missing SDK files. **Add Web Application…** can suggest a literal device port from an unambiguous top-level import and a call such as `viz.start(port=5100)`, including inside a function or a with-block. For dynamic ports, enter the port manually. Keep the path at `/`. For writable display settings choose **Open in VS Code** or **Open in Browser** and verify the forwarded address starts with `http://127.0.0.1:`. Use a regular Run in local desktop VS Code. Only manually opening the verified HTTP home page can issue a single-use invitation. A new grant revokes the previous token. Choose **Release control** when done. Invitations can remain in browser history and expire unused after 30 seconds. The extension does not handle the write key.
 
 In the [two-project example](../examples/visualization/README.md), the tabs show **Autoaim_2026** and **comm_node** with their device ports. Set `title` in `viz.start` to choose your own name. The first two charts open automatically. Choose **History** to show up to four. Hover over a measurement for its full value.
 
@@ -372,7 +384,14 @@ This example publishes files under `~/apps/dashboard-dev/current`. See the [mult
 2. Follow the build in **Output → JetAnvil** and expand a file under **Build artifacts** in **Release Review** to check its SHA-256. Python produces `wheels/*.whl`. Select [native](../examples/builds/native/jetanvil.yaml) and build with CMake to produce `artifacts/bin/status`. Switch to the `archive` profile and build `native` again to create `artifacts/sources.zip` with a custom script.
 3. Choose **Device → Connect via SSH**. For each member and environment you want to publish, choose **Projects → Preview Changes → Deploy Files**. Confirm the source and artifact list for the same release. Rebuild after changing selected inputs. Projects without a `build` section retain the direct preview and deployment workflow.
 
-The default `build.location: local` uses the Linux extension host. That is the workstation in a local window or the remote VS Code host in a Remote SSH window. Choose `target` to build on the ARM64 device connected to JetAnvil. JetAnvil blocks detected amd64/arm64 ELF mismatches with the SSH host. Check wheel contents, runtime libraries and ABI compatibility separately. See the [extension guide](../apps/vscode/README.md#build-a-project).
+The default `build.location: local` uses the Linux extension host. That is the workstation in a local window or the remote VS Code host in a Remote SSH window. Choose `target` to build on the ARM64 device connected to JetAnvil. JetAnvil blocks detected amd64/arm64 ELF mismatches with the SSH host. Precompiled binary entries also get an architecture check. See the [extension guide](../apps/vscode/README.md#build-a-project).
+
+**Device library checks for binary entries (development preview)**
+
+- **Before building** the [C++ dashboard](../cpp/visualization/README.md), make sure the build host has `libjsoncpp-dev`. CMake tests compilation and linking. The device needs the shared library version required by that particular executable.
+- **Deploy Files** checks the verified ELF entry’s direct requirements against the device cache, system directories, program search paths and ROS 2 environment. File deployment never runs the entry. Look for warnings in **Release Review** and **Output → JetAnvil**. The files stay deployed and an existing process keeps its previous release.
+- After you approve **Run**, **Restart**, native debugging, service installation, start, restart or workspace rollback, JetAnvil uses the device’s system loader to check indirect dependencies and symbol versions before stopping an existing session. Only approve trusted projects. Provide any confirmed missing libraries before retrying. JetAnvil suggests a JsonCpp package only when the device has a matching APT candidate. The check installs nothing. Verify the package name, add it to `dependencies.run` with `kind: apt`, then review and confirm installation under **Device → System Packages**. For a missing symbol version, try rebuilding on the device with `build.location: target`.
+- Checks cover dynamically linked Linux x86-64 and ARM64 entries using the standard glibc loader. Scripts, static binaries, custom loaders and inconclusive checks do not block launch. Test dynamically opened plugins, wheels and full ABI compatibility separately.
 
 ### Build two projects on Jetson
 

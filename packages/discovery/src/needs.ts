@@ -4,6 +4,12 @@ import { realpath } from "node:fs/promises";
 import { basename, dirname, extname, join, posix } from "node:path";
 import type { FileSelection } from "@jetanvil/contracts";
 import { parseRequirement, type PythonRequirement } from "@jetanvil/core";
+import {
+  cmakeApplications,
+  visualizationSelection,
+  type VisualizationCheck,
+  type VisualizationSettings,
+} from "./visualization.ts";
 import { previewFiles, scan } from "./files.ts";
 import { archiveFile } from "./index.ts";
 import { inspectMetadata, type ImportedModule, type ListedLine } from "./metadata.ts";
@@ -28,7 +34,8 @@ export type ModelFile = {
 export type ProjectNeeds = {
   list?: DependencyList;
   imports: ImportedModule[];
-  visualization?: { missing: string[] };
+  visualization?: VisualizationCheck;
+  cmakeEntries?: string[];
   native: NativeNeeds;
   models: ModelFile[];
   /** Python files that were too large or not UTF-8. */
@@ -98,7 +105,15 @@ export function dependencyList(
 
 const listFiles: FileSelection = {
   groups: {
-    list: { include: ["**/requirements*.txt", "**/pyproject.toml", "**/setup.py", "**/setup.cfg"] },
+    list: {
+      include: [
+        "**/requirements*.txt",
+        "**/pyproject.toml",
+        "**/setup.py",
+        "**/setup.cfg",
+        "**/CMakeLists.txt",
+      ],
+    },
   },
 };
 const portable = [".pt", ".pth", ".onnx"];
@@ -110,52 +125,19 @@ const models = new Map([
   [".plan", "tensorrt"],
 ]);
 
-export const visualizationFiles = [
-  "__init__.py",
-  "__main__.py",
-  "_access.py",
-  "_child.py",
-  "_controls.py",
-  "_preview.py",
-  "_session.py",
-  "_tickets.py",
-  "_wire.py",
-  "index.html",
-  "parameters.js",
-  "view.css",
-  "view.js",
-] as const;
+export {
+  visualizationFiles,
+  cppVisualizationFiles,
+  sdkSources,
+  type SdkSite,
+  type SdkLanguage,
+} from "./visualization.ts";
 
-function visualizationSelection(callers: string[], all: Set<string>, selected: Set<string>) {
-  const roots = new Set<string>();
-  for (const caller of callers) {
-    if (!selected.has(caller) || aside.test(caller)) continue;
-    const parent = posix.dirname(caller);
-    let directory = parent;
-    while (true) {
-      const folder = posix.join(directory, "jetanvil_viz");
-      if (all.has(folder + ".py")) break;
-      if (["_wire.py", "_child.py", "_session.py"].some((file) => all.has(folder + "/" + file))) {
-        roots.add(folder);
-        break;
-      }
-      // An unrelated package with the same name keeps normal import handling.
-      if (all.has(folder + "/__init__.py")) break;
-      if (directory === ".") {
-        roots.add(posix.join(parent, "jetanvil_viz"));
-        break;
-      }
-      directory = posix.dirname(directory);
-    }
-  }
-  if (!roots.size) return;
-  const missing = [...roots].flatMap((root) =>
-    visualizationFiles.map((file) => root + "/" + file).filter((path) => !selected.has(path)),
-  );
-  return { missing };
-}
-
-export async function projectNeeds(folder: string, selection: FileSelection = {}): Promise<ProjectNeeds> {
+export async function projectNeeds(
+  folder: string,
+  selection: FileSelection = {},
+  settings: VisualizationSettings = {},
+): Promise<ProjectNeeds> {
   const root = await realpath(folder);
   // The list counts even if it is never deployed. The code counts only as far as it is.
   const [all, lists, { files, documents }] = await Promise.all([
@@ -191,16 +173,31 @@ export async function projectNeeds(folder: string, selection: FileSelection = {}
         archives.map((path) => join(root, path)),
       )
     : empty;
+  const groups = settings.deployment?.groups;
   const known = new Set(paths);
+  const deployed = groups
+    ? new Set(files.selected.filter((f) => f.groups.some((g) => groups.includes(g))).map((f) => f.path))
+    : known;
+  const cmakeEntries = cmakeApplications(lists.documents, aside);
   const visualization = visualizationSelection(
     callers,
-    new Set(all.selected.map((file) => file.path)),
-    known,
+    new Set([
+      ...all.selected.map((file) => file.path),
+      ...all.excluded.filter((f) => f.reason === "Git ignore").map((f) => f.path),
+    ]),
+    deployed,
+    lists.documents,
+    settings,
+    aside,
   );
   const used = new Map<string, ImportedModule>();
   for (const item of imports) {
     if (!documents.has(item.path)) continue;
-    if (visualization && item.module.split(".")[0] === "jetanvil_viz" && callers.includes(item.path))
+    if (
+      visualization?.sites?.some((site) => site.language === "python") &&
+      item.module.split(".")[0] === "jetanvil_viz" &&
+      callers.includes(item.path)
+    )
       continue;
     const name = basename(item.path);
     if (aside.test(item.path) || /^(?:setup|conftest|noxfile|test_.*|.*_test)\.py$/.test(name)) continue;
@@ -212,6 +209,7 @@ export async function projectNeeds(folder: string, selection: FileSelection = {}
     ...(list && { list }),
     imports: [...used.values()],
     ...(visualization && { visualization }),
+    ...(cmakeEntries.length && { cmakeEntries }),
     native: await nativeNeeds(root, files.selected),
     skipped: files.issues.flatMap(({ path }) => (path.endsWith(".py") && !aside.test(path) ? [path] : [])),
     models: paths.flatMap((path): ModelFile[] => {

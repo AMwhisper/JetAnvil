@@ -1,5 +1,7 @@
 /** APT arguments are plain native package names. No actions, globs, archives or architecture suffixes. */
 export function isAptPackageName(value: unknown): value is string {
+  // The compiler package is literally g++. Keep arbitrary trailing APT actions disallowed.
+  if (value === "g++") return true;
   return typeof value === "string" && /^[a-z0-9][a-z0-9+.-]{0,126}[a-z0-9.]$/.test(value);
 }
 

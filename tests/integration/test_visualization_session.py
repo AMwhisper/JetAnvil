@@ -446,6 +446,20 @@ def test_watch_limits_and_retirement(capsys):
         assert not s.error and s._proc.returncode == 0
 
 
+def test_preview_cadence_accommodates_camera_jitter():
+    from jetanvil_viz._preview import _next_frame
+
+    planned = accepted = 0
+    for now in range(0, 10_000_000_000, 33_000_000):
+        if now >= planned:
+            planned = _next_frame(planned, now)
+            assert planned >= now + 50_000_000
+            accepted += 1
+    assert accepted == 100
+    later = planned + 3_000_000_000
+    assert _next_frame(planned, later) == later + 100_000_000
+
+
 def test_demand_changes_and_preview_loss_preserve_values():
     with viz.start(port=port(), preview=True) as s:
         with watch(s):
@@ -852,3 +866,13 @@ with viz.start(port=int(sys.argv[2]), parameters={"grid": viz.Parameter(True)}) 
     with viz.start(port=port(), parameters={"grid": viz.Parameter(False)}) as disabled:
         assert not disabled.active and disabled.write_key is None
         assert disabled._application.sock.fileno() < 0 and disabled._proc.returncode is not None
+
+
+def test_session_names_missing_web_files_before_launch(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(_session, "__file__", str(tmp_path / "_session.py"))
+    (tmp_path / "index.html").write_text("ok")
+    monkeypatch.setattr(_session.Session, "_open", lambda _: pytest.fail("Should not launch a child"))
+    with viz.start(port=port()) as session:
+        assert not session.active
+        assert session.error == "Missing dashboard files in jetanvil_viz: parameters.js, view.css, view.js"
+    assert "parameters.js" in capsys.readouterr().err

@@ -22,8 +22,10 @@
 ```sh
 npm ci
 npm run vsix
-code --install-extension ./dist/jetanvil-0.2.57.vsix
+code --install-extension ./dist/jetanvil-0.2.58.vsix
 ```
+
+构建前会核对[扩展内 SDK 的文件摘要](../apps/vscode/sdk/0.2.56.json)。修改 SDK、共享网页资源或[短示例](../examples/visualization/minimal/)后，先更新生成文件，再给 [visualization-sdk.mjs](../apps/vscode/visualization-sdk.mjs) 中的快照指定新文件名，执行 `node apps/vscode/visualization-sdk.mjs --snapshot`。保留旧快照，核对后提交新清单。
 
 安装包和它的 SHA-256 文件在 `dist/`，这个目录不进 Git。
 
@@ -169,7 +171,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 (cd data/baseline/registry-0.1 && sha256sum -c SHA256SUMS)
 ```
 
-Python 看板测试需要 `python3-numpy` 和 `python3-opencv`。图片测试需要 `python3-pil`，视频测试需要包含 `ffprobe` 的 `ffmpeg` 包。原生进程测试与 YOLOv8 后处理测试还需 `cc` 和支持 C++17 的 `g++`。
+C++ 看板测试还需要 CMake 和 `libjsoncpp-dev`。修改四份页面原件后，用 `npm run generate` 同步[内嵌资源](../cpp/visualization/src/assets.generated.hpp)。Python 看板和跨语言图像测试需要 `python3-numpy` 和 `python3-opencv`。图片测试需要 `python3-pil`，视频测试需要包含 `ffprobe` 的 `ffmpeg` 包。原生进程测试与 YOLOv8 后处理测试还需 `cc` 和支持 C++17 的 `g++`。
 
 `-n auto` 按处理器数量并行运行 Python 测试。没有 python3-apt 时可以单独运行 `.venv/bin/python -m pytest -q python/registry/tests tests/integration/test_mapping.py`。此时个别 Debian 单元测试会跳过。全量集成测试要求 Debian 解析器，缺少它会明确失败。运行 pytest 时请确认 PATH 中使用受支持的 Node，缺少 Node 24+ 时会跳过跨语言对照。
 

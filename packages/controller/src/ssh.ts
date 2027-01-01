@@ -88,6 +88,7 @@ import {
   debugMethods,
   processMethods,
   startRemoteProcess,
+  libraryIssue,
   validateProcessRequest,
   type ProcessMethod,
   type ProcessRequest,
@@ -189,6 +190,7 @@ type Method =
   | "device.runtime"
   | "web.probe"
   | "project.inspect"
+  | "project.libraries"
   | (typeof artifactMethods)[number]
   | JobMethod;
 const required = [
@@ -231,6 +233,7 @@ const rpcReasons: Record<number, string> = {
     "Python lock requires a different interpreter version or platform. Check the selected lock and SSH host.",
   [-32071]: "Not enough free space to prepare the Python environment.",
   [-32072]: "A Python import check failed or timed out. Review the environment before starting.",
+  [-32074]: "The service requires compatible native libraries on the device.",
   [-32073]: "This project has a background service. Review it and deploy separately.",
   [-32025]: "Remote release is missing, modified or ineligible for rollback. Refresh deployment history.",
   [-32026]: "The systemd user manager is unavailable. Check the SSH account and user bus.",
@@ -471,6 +474,7 @@ function handshake(value: unknown) {
     uninstall: uninstallMethods.every((method) => methods.includes(method)),
     releases: new Set([...releaseMethods, ...releaseActions].filter((method) => methods.includes(method))),
     inspection: methods.includes("project.inspect"),
+    libraries: methods.includes("project.libraries"),
     monitoring: methods.includes("device.sample"),
     web: methods.includes("web.probe") && methods.includes("device.headless"),
     runtime: methods.includes("device.runtime"),
@@ -625,6 +629,7 @@ export class SSHConnection {
     { request: ProjectUninstallRequest; snapshot: ProjectUninstallPlan }
   >();
   #inspection = false;
+  #libraries = false;
   #monitoring = false;
   #web = false;
   #runtime = false;
@@ -704,6 +709,7 @@ export class SSHConnection {
     this.#uninstall = capabilities.uninstall;
     this.#releases = capabilities.releases;
     this.#inspection = capabilities.inspection;
+    this.#libraries = capabilities.libraries;
     this.#monitoring = capabilities.monitoring;
     this.#web = capabilities.web;
     this.#runtime = capabilities.runtime;
@@ -896,6 +902,22 @@ export class SSHConnection {
       if (!object(value) || value.aborted !== true)
         throw new Error("SSH Runner did not confirm artifact cleanup.");
     });
+  }
+
+  async checkLibraries(input: RemoteProcessRequest, check: "files" | "launch", signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    if (!this.#libraries) return;
+    const request = validateProcessRequest(input);
+    if (request.mode !== "run" || request.runtime?.type !== "binary" || !["files", "launch"].includes(check))
+      throw Error("Select a deployed binary entry.");
+    const issue = await this.#request(
+      "project.libraries",
+      { request, check },
+      (data) => libraryIssue(data, check),
+      signal,
+    );
+    signal?.throwIfAborted();
+    return issue;
   }
 
   async inspectProject(input: ProjectTarget, signal?: AbortSignal): Promise<ProjectInspection> {
@@ -1746,6 +1768,7 @@ export class SSHConnection {
           // that was already sent. Keep the normal timeout and response checks.
           if (
             method === "project.inspect" ||
+            method === "project.libraries" ||
             method === "project.history" ||
             method === "service.status" ||
             method === "session.status" ||
@@ -1811,6 +1834,7 @@ export class SSHConnection {
               "artifact.commit",
               "project.status",
               "project.inspect",
+              "project.libraries",
               ...releaseMethods,
               ...releaseActions,
               "project.uninstallPreview",
@@ -1880,10 +1904,19 @@ export class SSHConnection {
         typeof error.message !== "string"
       )
         return this.#fail(new Error("Invalid SSH Runner error."));
-      const diagnostic =
-        active.method === "environment.prepare" && error.code === -32072
-          ? importFailure(JSON.parse(active.line).params.imports ?? [], error.data)
-          : undefined;
+      let diagnostic: string | undefined;
+      if (active.method === "environment.prepare" && error.code === -32072)
+        diagnostic = importFailure(JSON.parse(active.line).params.imports ?? [], error.data);
+      if (
+        error.code === -32074 &&
+        ["service.install", "service.control", "workspace.rollback"].includes(active.method)
+      ) {
+        try {
+          diagnostic = libraryIssue(error.data, "launch");
+        } catch {
+          // An invalid report must not expose a remote error or interrupt the request queue.
+        }
+      }
       const reason =
         diagnostic ??
         rpcReasons[error.code] ??

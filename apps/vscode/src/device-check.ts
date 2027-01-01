@@ -15,7 +15,7 @@ import {
 } from "@jetanvil/discovery/desktop";
 import { checkFit, isRosModule, type Fit } from "@jetanvil/discovery/fit";
 import { projectNeeds, type ProjectNeeds } from "@jetanvil/discovery/needs";
-import { checkView, deviceChanges, listDraft, pythonDetail, sdkPage } from "./check-view.ts";
+import { checkView, visualizationId, deviceChanges, listDraft, pythonDetail, sdkPage } from "./check-view.ts";
 import { prepareEdit, type ProjectEdit } from "./project-edit.ts";
 import type { CheckMessage, CheckState } from "./protocol.ts";
 
@@ -92,6 +92,12 @@ export class DeviceCheck {
     }
     this.target = target;
     this.finish();
+  }
+
+  sdkSite(host: string, id: string) {
+    const result = this.results.get(this.id(host));
+    if (!result || result.stale || this.running || this.draft || this.error) return;
+    return result.fit.visualization?.sites?.find((site) => id === visualizationId(site));
   }
 
   private id(host: string) {
@@ -200,13 +206,17 @@ export class DeviceCheck {
     const { target } = this;
     if (!target || this.parts.has(target.key)) return;
     const [needs, ros] = await Promise.all([
-      projectNeeds(target.root, target.settings.files),
+      projectNeeds(target.root, target.settings.files, target.settings),
       rosModules(this.places),
     ]);
     const { native } = needs;
     this.parts.set(
       target.key,
       !!needs.list?.packages.length ||
+        !!needs.visualization?.missing.length ||
+        !!needs.visualization?.sites?.some(
+          (s) => s.reviewSetup || (s.language === "python" && target.settings.deployment?.layout === "flat"),
+        ) ||
         needs.imports.some((item) => !item.optional && !isRosModule(item.module, ros)) ||
         native.libraries.some((library) => library.required) ||
         native.binaries.some((file) => file.machine !== "arm64") ||
@@ -220,7 +230,7 @@ export class DeviceCheck {
     if (!target || !path.startsWith(target.root + "/")) return;
     // A plain script can start to use packages.
     if (!this.parts.get(target.key)) this.parts.delete(target.key);
-    if (!listFile.test(basename(path))) return;
+    if (!listFile.test(basename(path)) && !path.includes("/jetanvil_viz/")) return;
     // Its parts stay known. Another look follows with the next connection or check.
     for (const [id, result] of this.results) if (id.endsWith("\n" + target.key)) result.stale = true;
     void this.choose({ settled: [] });
@@ -239,7 +249,7 @@ export class DeviceCheck {
   async choosePython(ask: boolean): Promise<DesktopPython | null | undefined> {
     const target = this.target!;
     const [needs, ros] = await Promise.all([
-      projectNeeds(target.root, target.settings.files),
+      projectNeeds(target.root, target.settings.files, target.settings),
       rosModules(this.places),
     ]);
     if (!this.python(needs)) return null;
@@ -334,6 +344,7 @@ export class DeviceCheck {
       const { dismissed } = this.choices(target.key);
       const work = checkFit({
         root: target.root,
+        settings: target.settings,
         files: target.settings.files,
         python: python ?? undefined,
         others: pythons.map((item, i) => ({ python: item, inventory: all[i]! as Inventory })),

@@ -219,6 +219,7 @@ export type RosView = {
 };
 
 export type ProjectDeliveryView = {
+  libraryWarning?: string;
   linkName?: string;
   ros?: RosView;
   build?: ProjectBuildView;
@@ -269,6 +270,9 @@ export const processActions = [
 export type ProcessAction = (typeof processActions)[number];
 /** Everything the page of the adaptation check can ask for. An item names what it is about. */
 export const checkActions = [
+  "openSetup",
+  "addVisualizationSdk",
+  "fileSelection",
   "run",
   "setup",
   "recoverSetup",
@@ -345,7 +349,7 @@ export type CheckState = {
   view?: CheckView;
   running?: true;
   error?: string;
-  /** A dependency list changed after the check. */
+  /** The dependency list or other project files changed after the check. */
   stale?: true;
   /** This project has parts that can differ on the connected device, and it was never deployed there. */
   suggested?: true;

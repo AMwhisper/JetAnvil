@@ -116,6 +116,7 @@ export function servicePrompt(
         label: status.revision ? "Update service" : "Install service",
         detail: [
           runtime.type + " · " + runtime.entry,
+          ...(runtime.type === "python" ? [] : ["Check libraries with the device loader"]),
           ...(delivery.ros?.summary ? [delivery.ros.summary] : []),
           intent.releaseId.slice(0, 12),
           (runtime.args?.length ?? 0) + " arguments",

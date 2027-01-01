@@ -4,6 +4,7 @@ import { basename, join, relative } from "node:path";
 import { checkDeploymentDirectory, type ProjectDocument } from "@jetanvil/core";
 import type { EnvironmentPatchV2 } from "@jetanvil/contracts";
 import { previewFiles, type FilePreview } from "./files.ts";
+export { binaryMachine } from "./native.ts";
 
 export function destination(project: ProjectDocument, environment: string, override?: string) {
   const entry = project.environments.get(environment);

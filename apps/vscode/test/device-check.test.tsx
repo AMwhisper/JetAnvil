@@ -116,9 +116,7 @@ it("asks for one thing at a time", () => {
   expect(page({ view: view(), error: "PyPI is gone." })).toContain(
     "The check could not finish PyPI is gone. Check Again",
   );
-  expect(page({ view: view(), stale: true })).toContain(
-    "The dependency list changed after this check Check Again",
-  );
+  expect(page({ view: view(), stale: true })).toContain("The project changed after this check Check Again");
 });
 
 it("keeps the result readable while the device is away or busy", () => {
@@ -197,7 +195,7 @@ it("comes before the first deployment only when something can differ", () => {
     next: "openCheck",
   });
   expect(step({ suggested: true, view: view({ saved: true }), stale: true })).toMatchObject({
-    status: "List changed",
+    status: "Project changed",
     next: "checkDevice",
   });
   // Deploying right away stays possible from the menu and from the button on the entry file.
@@ -362,7 +360,7 @@ it("asks for another check after a reconnect, before anything downloads the pack
   expect(page({ ...check, view: view({ saved: true, items: [item({ id: "sdk:camera" })] }) })).toContain(
     "Connected to orin-nano again",
   );
-  expect(page({ ...check, stale: true })).toContain("The dependency list changed after this check");
+  expect(page({ ...check, stale: true })).toContain("The project changed after this check");
 });
 
 it("keeps SDK instructions primary and lets a user explicitly review alternatives", () => {
@@ -411,3 +409,26 @@ it.each(["setup", "recoverSetup"])("accepts %s only as a current action without 
   for (const extra of [{ item: "sdk" }, { index: 0 }, { approved: true }, { host: "other" }, { plan: {} }])
     expect(parseMessage({ ...intent, ...extra }, 7)).toBeUndefined();
 });
+
+it.each(["addVisualizationSdk", "fileSelection", "openSetup"] as const)(
+  "limits %s to one current SDK item",
+  (action) => {
+    const id = "visualization:" + "ab".repeat(12);
+    const intent = { type: "check", action, item: id, revision: 12 };
+    expect(parseMessage(intent, 12)).toEqual({ type: "check", action, item: id });
+    expect(parseMessage(intent, 13)).toBeUndefined();
+    for (const patch of [
+      { item: "visualization:1" },
+      { item: "../project" },
+      { index: 0 },
+      { path: "/tmp" },
+      { language: "cpp" },
+    ])
+      expect(parseMessage({ ...intent, ...patch }, 12)).toBeUndefined();
+    const items = [item({ id, actions: [{ action, label: "SDK Action" }] })];
+    const show = (stale?: true) =>
+      renderToStaticMarkup(<DeviceCheck state={state({ view: view({ items }), stale })} send={() => {}} />);
+    expect(show()).not.toMatch(/<button[^>]*disabled[^>]*>SDK Action/);
+    expect(show(true)).toMatch(/<button[^>]*disabled[^>]*>SDK Action/);
+  },
+);

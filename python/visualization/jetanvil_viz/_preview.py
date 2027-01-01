@@ -16,6 +16,14 @@ def _jpeg(frame):
     return data.tobytes() if data.nbytes <= wire.MAX_FRAME else None
 
 
+def _next_frame(planned, now):
+    # Count from the scheduled time, even if the camera missed it by a few milliseconds.
+    # As in C++, catch up by at most half a period and reset after a pause.
+    if not planned or now - planned >= 100_000_000:
+        return now + 100_000_000
+    return max(planned + 100_000_000, now + 50_000_000)
+
+
 class Encoder:
     def __init__(self, link, created):
         self.lane = link.preview_lane()
@@ -66,7 +74,7 @@ class Encoder:
             with self.condition:
                 if not self.enabled:
                     return False
-                self.next_ns = now + 100_000_000
+                self.next_ns = _next_frame(self.next_ns, now)
                 self.dropped += self.pending is not None
                 self.pending = self.seq, (now - self.created) // 1000, copy
                 self.seq += 1

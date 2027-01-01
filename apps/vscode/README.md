@@ -2,7 +2,7 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-**0.2.57 · Linked workspaces**
+**0.2.58 · Linked workspaces and offline Python and C++ dashboards**
 
 Open a workspace or project through a symbolic link. Run and Debug use the saved contents of the same file you see in the editor. If two editors have different unsaved changes to one file, reconcile the edits first. If a link changes, copy any unsaved edits elsewhere and close the affected tabs. Run **Developer: Reload Window** from the Command Palette and verify the project before you start it.
 
@@ -48,7 +48,7 @@ Open **Device → Headless Environment** to check display and session informatio
 
 For automatic forwarding after an approved interactive launch, set `web.apps.<id>.forward` to `onRun` and declare the device `port`. The default is manual. Prefer a device service bound to `127.0.0.1`. Other local processes can access the forwarded port. Keep authentication enabled and use the external browser for pages that block embedding.
 
-If your Python program has no Web page, use the [visualization SDK](https://github.com/AMwhisper/JetAnvil/blob/main/python/visualization/README.md) to show a live image, values and charts. After a regular **Run**, select its verified HTTP home page in **Sessions** to adjust display settings. Pages that open automatically are read-only.
+For a program without a Web page, select a trusted Project v2 on Linux and run **JetAnvil: Add Visualization SDK…**. Choose Python or C++17, review the destination and copy missing files offline. The first copy opens a read-only example. Use **Show Example** to revisit it. Review File Selection and add the device port with **Add Web Application**. C++ builds require CMake and JsonCpp development files. The C++ dashboard runs in your process. After a regular **Run**, select its verified HTTP home page in **Sessions** to adjust display settings. Pages that open automatically are read-only.
 
 ### Name and protect a deployment
 
@@ -175,7 +175,7 @@ Set `target.rosDistribution` (default `humble`) and `runtime.ros2.domainId` (def
 3. Select `native` and build the C++ sample. The CMake adapter configures `build.source`, compiles and runs the project's install rules into a temporary prefix. The sample selects `artifacts/bin/status`. For the `archive` profile the custom adapter runs `python3 package_sources.py` and requires `sources.zip` under `JETANVIL_OUTPUT_DIR`. Custom commands use a literal argument array. Scripts can use `JETANVIL_BUILD_DIR` for intermediate files.
 4. Choose **Connect via SSH → Preview Changes → Deploy Files** for each member you want to publish. Review the destination before confirming. Changes to selected inputs require a new build. Changing members keeps the last build for each environment in the session. Reopening VS Code requires rebuilding.
 
-By default, `build.location: local` runs on the Linux extension host. In a Remote SSH window this is the remote VS Code host. To build directly on the connected Jetson, set `build.location: target` and connect before **Build**. Review the selected files and commands. Scripts run with the SSH account’s permissions in a temporary directory. JetAnvil returns artifacts to the extension host, checks SHA-256 and rejects detected amd64 ELF files. Verify libraries, wheel contents and the target ABI separately. **Preview Changes** and **Deploy Files** remain separate steps. Rebuild after reconnecting to publish again.
+By default, `build.location: local` runs on the Linux extension host. In a Remote SSH window this is the remote VS Code host. To build directly on the connected Jetson, set `build.location: target` and connect before **Build**. Review the selected files and commands. Scripts run with the SSH account’s permissions in a temporary directory. JetAnvil returns artifacts to the extension host, checks SHA-256 and rejects detected amd64 ELF files. For standard Linux x86-64 and ARM64 glibc binaries, deployment warns about missing direct libraries. Approved launches also check indirect libraries and symbol versions with the device loader before stopping the old process. Only approve trusted builds and programs. Check dynamically opened plugins, wheels and full ABI compatibility separately. **Preview Changes** and **Deploy Files** remain separate steps. Rebuild after reconnecting to publish again.
 
 The [build guide](https://github.com/AMwhisper/JetAnvil/blob/main/docs/vscode/builds.md) covers environment variables, output selection, limits and troubleshooting. Run `npm run vscode:builds` after packaging the VSIX for the Ubuntu loopback test.
 

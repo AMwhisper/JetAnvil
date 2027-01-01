@@ -13,7 +13,7 @@ import {
   type SSHConnection,
 } from "@jetanvil/controller";
 import { checkDeploymentDirectory, parseLock, checkLock, type ProjectDocument } from "@jetanvil/core";
-import { destination, projectInputs } from "@jetanvil/discovery/deployment";
+import { binaryMachine, destination, projectInputs } from "@jetanvil/discovery/deployment";
 import { readManifest } from "@jetanvil/discovery/import";
 import type { ProjectRos } from "./ros-workspace.ts";
 import { WorkspaceBuilds, type ProjectBuild } from "./project-build.ts";
@@ -293,6 +293,7 @@ export class ProjectDelivery {
     this.approved = undefined;
     delete this.view.progress;
     delete this.view.plan;
+    delete this.view.libraryWarning;
     this.view.error = error;
   }
 
@@ -359,6 +360,19 @@ export class ProjectDelivery {
       directory: this.view.directory,
     };
     const built = await this.build?.verified(sources, signal, architecture, client);
+    const runtime = this.settings.runtime;
+    if (!built && runtime?.type === "binary" && (architecture === "amd64" || architecture === "arm64")) {
+      const entry = sources.find((item) => item.path === runtime.entry);
+      const machine = entry && (await binaryMachine(join(this.root, entry.source), { noFollow: true }));
+      if (machine && (architecture === "amd64" ? machine.startsWith("arm") : machine.startsWith("x86")))
+        throw Error(
+          "The binary entry is " +
+            machine +
+            ", but this SSH host is " +
+            architecture +
+            ". Rebuild with a matching toolchain or set build.location to target.",
+        );
+    }
     return {
       target,
       sources: built?.sources ?? sources,

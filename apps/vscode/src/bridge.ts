@@ -76,6 +76,15 @@ export function parseMessage(raw: unknown, expectedRevision: number | undefined)
       const { item, index } = raw as Record<string, unknown>;
       const action = checkActions.find((key) => key === (raw as Record<string, unknown>).action);
       if (!action) return;
+      if (action === "addVisualizationSdk" || action === "fileSelection" || action === "openSetup") {
+        if (
+          Object.keys(raw).some((key) => !["type", "action", "revision", "item"].includes(key)) ||
+          typeof item !== "string" ||
+          !/^visualization:[0-9a-f]{24}$/.test(item)
+        )
+          return;
+        return { type, action, item };
+      }
       if (action === "setup" || action === "recoverSetup") {
         // The host supplies the target, plan and approval. Neither action accepts arguments.
         if (Object.keys(raw).some((key) => !["type", "action", "revision"].includes(key))) return;

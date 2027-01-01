@@ -2,12 +2,11 @@
 
 [简体中文](progress.md) · [Back to README](../README.md) · [User guide](guide.en.md) · [Development](development.en.md)
 
-Updated 2027-01-01. This branch builds **0.2.57**. **9 of 12** main roadmap milestones have shipped.
+Updated 2027-01-01. The current version is **0.2.58**. **9 of 12** main roadmap milestones have shipped.
 
 | Status | Scope |
 | --- | --- |
-| Shipped | P2.25–P2.33, from background services to Web application access, plus automated tests, packages and Python dashboards |
-| Next | C++ visualization |
+| Shipped | P2.25–P2.33, from background services to Web application access, plus automated tests, packages and offline Python and C++ dashboard SDKs |
 | Planned | P2.34 container deployment, P2.35 universal AI runtime, P2.36 stability and release preparation |
 | Not verified yet | Full applications, cameras, serial devices, control paths and remote power cycling |
 
@@ -19,18 +18,30 @@ From VS Code you can already deploy, run and debug Python and C++ projects on on
 
 | Order | Step | Result |
 | --- | --- | --- |
-| 1 | **C++ visualization** | The same interface publishes OpenCV images directly |
-| 2 | **P2.34 container deployment** | Docker and Compose isolate conflicting system dependencies, with GPU support on Jetson |
-| 3 | **P2.35 universal AI runtime** | More model formats and inference backends besides YOLOv8 and TensorRT. Dependency data starts with JetPack 7.2.2 |
-| 4 | **P2.36 stability and release preparation** | Long runs, automatic cleanup of old releases and a setup wizard |
+| 1 | **P2.34 container deployment** | Docker and Compose isolate conflicting system dependencies, with GPU support on Jetson |
+| 2 | **P2.35 universal AI runtime** | More model formats and inference backends besides YOLOv8 and TensorRT. Dependency data starts with JetPack 7.2.2 |
+| 3 | **P2.36 stability and release preparation** | Long runs, automatic cleanup of old releases and a setup wizard |
 
 An open trial (Alpha) will follow. The date is not set yet.
 
 ## Recent versions
 
+**0.2.58 · C++ dashboards on Jetson**
+
+- The extension includes both SDKs and the linked workspace fixes from 0.2.57. If an edit arrives through a workspace link during SDK confirmation, the extension stops before copying files.
+- Core and Runner recognize the literal Ubuntu package `g++` in target builds. Other action suffixes remain blocked. The [C++ example](../examples/visualization/README.md) also needs `cmake` and `libjsoncpp-dev`.
+- An isolated VS Code 1.151.1 installation built and deployed both examples on an Orin Nano Super running Ubuntu 24.04.5 ARM64. Both native processes served their own pages over SSH. A second comparison needed no uploads.
+- The integrated browser displayed the 480 × 270 synthetic image and chart. Applying gain 0.25 changed the decoded image. UDP frame numbers advanced, and the receiver stayed online when replay stopped. Both temporary deployments were removed and their ports released. This test used synthetic data, without the production applications or a camera.
+
 **0.2.57 · Linked workspaces**
 
 This independent build starts from 0.2.53. Opening a workspace through a symbolic link could run the previous deployment even after a save. File comparisons, Run and Debug now identify a source by its real local path and use the editor path for navigation. Two conflicting unsaved buffers block automatic saving.
+
+**0.2.56 · Development preview on the C++ branch**
+
+- The [C++17 dashboard](../cpp/visualization/README.md) serves numeric history, images and application-confirmed display controls inside the process. JsonCpp is a private dependency. Build checks and launch checks report missing libraries.
+- [Add Visualization SDK](guide.en.md#add-a-dashboard-offline) copies the C++ or Python sources from the extension. Check for Jetson distinguishes local gaps from excluded inputs.
+- Ubuntu tests used an isolated VS Code installation, loopback SSH and the [synthetic two-project example](../examples/visualization/README.md). Jetson testing followed in 0.2.58.
 
 **0.2.53 · Python dashboards over SSH**
 

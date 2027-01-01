@@ -94,8 +94,24 @@ def test_apt_real_ssh_bootstrap_inspection_is_read_only(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
+def test_compiler_is_queried_by_architecture_and_installed_by_exact_version(device):
+    requirements = {"requirements": [BASIC, {**CAMERA, "name": "g++"}]}
+    device.policy = CANDIDATES.replace("camera-driver", "g++")
+    device.summary = SIMULATION.replace("camera-driver", "g++")
+    device.changes = INSTALL_ROWS.replace("camera-driver", "g++")
+    plan = device.call(INSPECT, requirements)
+    assert plan["status"] == "missing" and not device.writes
+    assert any("g++:arm64" in args for args in device.calls)
+    assert all("g++=1:2.0" in args for args in device.calls if "--simulate" in args)
+    result = device.call(INSTALL, {**requirements, "digest": plan["digest"]})
+    assert result["status"] == "ready"
+    command, = device.writes
+    assert command[-3:] == ["install", "extra=1.0", "g++=1:2.0"]
+
+
 def test_rejects_ambiguous_parameters_before_any_query(device):
-    for name in ["-y", "a", "name+", "name-", "name:arm64", "foo*", "/tmp/p.deb", "n\ne", "x"*129]:
+    for name in ["-y", "a", "name+", "name-", "name++", "g+", "g+++", "g++-", "name:arm64",
+                 "foo*", "/tmp/p.deb", "n\ne", "x"*129]:
         device.call(INSPECT, {"requirements": [{**BASIC, "name": name}]}, -32602)
     for constraints in [
         ["=1", "=1"], ["=2-"], ["==2"], [">= 1"], ["<<1\n"], [">>1-2:1"], ["=2147483648:1"],

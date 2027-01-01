@@ -352,3 +352,28 @@ it("stores only confirmed link names per project and environment, rejecting stal
   ).toBe(true);
   expect(open().view.linkName).toBe("comm_node");
 });
+
+it("rejects a precompiled entry from another CPU family before contacting the target", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ja-arch-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const text = JSON.stringify({
+    ...JSON.parse(yaml),
+    files: { groups: { code: { include: ["src/check"] } } },
+    deployment: { layout: "flat" },
+    runtime: { type: "binary", entry: "check" },
+  });
+  const file = join(root, "jetanvil.yaml");
+  await writeFile(file, text);
+  await mkdir(join(root, "src"));
+  const program = Buffer.alloc(64);
+  program.write("\x7fELF\x02\x01\x01");
+  program.writeUInt16LE(62, 18);
+  await writeFile(join(root, "src/check"), program, { mode: 0o700 });
+  const delivery = new ProjectDelivery(file, text, parseProjectV2(text), "dev", undefined, "Not created");
+  const call = vi.fn();
+  const client = { transferProject: call } as unknown as SSHConnection;
+  await expect(
+    delivery.transfer(client, false, new AbortController().signal, vi.fn(), "arm64"),
+  ).rejects.toThrow(/x86-64.*arm64.*target/);
+  expect(call).not.toHaveBeenCalled();
+});

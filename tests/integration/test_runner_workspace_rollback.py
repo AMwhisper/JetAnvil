@@ -268,3 +268,21 @@ def test_workspace_pin_current_split_hangup_protection_and_order(workspace):
     assert [signal.getsignal(sig) for sig in (signal.SIGHUP, signal.SIGTERM)] == handlers
     assert workspace.select() == original
     assert workspace.actions == [("stop", UNITS[1]), ("stop", UNITS[0]), ("start", UNITS[0]), ("start", UNITS[1])]
+
+
+def test_library_preflight_precedes_all_workspace_stops_but_never_runs_on_preview(workspace, monkeypatch):
+    checkpoint = runner.workspace_request(VERIFY, workspace.select())
+    workspace.deploy(2)
+    current = workspace.current()
+    original = runner.service_plan
+
+    def check(stack, request, *, preflight=False):
+        if preflight and request["releaseId"] == checkpoint["members"][1]["releaseId"]:
+            raise runner.NativeLibraryError({"missing": ["libtest.so"], "versions": [], "packages": []})
+        return original(stack, request)
+
+    monkeypatch.setattr(runner, "service_plan", check)
+    assert runner.workspace_request(VERIFY, workspace.select(checkpoint)) == checkpoint
+    with pytest.raises(runner.NativeLibraryError):
+        runner.workspace_request(ROLLBACK, workspace.select(checkpoint))
+    assert not workspace.actions and workspace.current() == current

@@ -1,5 +1,6 @@
 """Real desktop socket checks and a deterministic clock for dashboard grants."""
 from concurrent.futures import ThreadPoolExecutor
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,19 @@ import pytest
 
 from test_visualization_session import get, port, viz, wait, write
 from jetanvil_viz import __main__ as desktop, _access, _controls, _tickets
+
+
+def test_busy_desktop_only_scans_complete_listeners(monkeypatch):
+    header = b"  sl  local_address rem_address st\n"
+    listener = b"  0: 0100007F:13EC 00000000:0000 0A 0 0 0 0 0 42\n"
+    closed = listener.replace(b" 0A ", b" 06 ")
+    table = header + listener + closed * 60000
+    assert len(table) > 2**21
+    monkeypatch.setattr(desktop, "open", lambda *_: io.BytesIO(table), raising=False)
+    assert list(desktop._rows("tcp")) == [listener.split()]
+    for table in (b"", header + b"  1: xx yy zz\n", header + listener[:-1], header + b"x" * 1024):
+        with pytest.raises(ValueError):
+            list(desktop._rows("tcp"))
 
 
 @pytest.fixture

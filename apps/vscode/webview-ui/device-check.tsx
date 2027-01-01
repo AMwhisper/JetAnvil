@@ -70,7 +70,7 @@ function nextStep(state: ViewState, act: Act): Step | undefined {
   if (stale)
     return {
       tone: "warning",
-      title: "The dependency list changed after this check",
+      title: "The project changed after this check",
       main: ["Check Again", act("run")],
     };
   if (recheck && view.saved)
@@ -372,7 +372,15 @@ export function DeviceCheck({ state, send }: { state: ViewState; send: Send }) {
               <h2>{open ? "Needs you" : "Checked"}</h2>
               <ul className="check-items">
                 {view.items.map((item) => (
-                  <Item key={item.id} item={item} disabled={disabled} act={act} />
+                  <Item
+                    key={item.id}
+                    item={item}
+                    disabled={
+                      disabled ||
+                      (item.id.startsWith("visualization") && !!(check?.stale || view.draft || check?.error))
+                    }
+                    act={act}
+                  />
                 ))}
               </ul>
             </section>

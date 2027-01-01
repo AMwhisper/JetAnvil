@@ -39,6 +39,9 @@ import {
   taskNames,
   type TaskName,
 } from "@jetanvil/core";
+import { chooseSdk, sdkAdded, sdkExample } from "./visualization-picker.ts";
+import { sdkRoot, applySdk } from "./visualization-sdk.ts";
+import type { SdkSite } from "@jetanvil/discovery/needs";
 import { DebugpySetup, debugpySources } from "./debugpy.ts";
 import { DeviceMonitoring } from "./device-monitor.ts";
 import { readManifest } from "@jetanvil/discovery/import";
@@ -90,7 +93,13 @@ import { example, findProjects, markIssue, pickProject, pickSource, same, textFi
 import { executionHint, initialView, Inputs } from "./model.ts";
 import { ProjectSessions, settled, type Ending } from "./processes.ts";
 import { destination } from "@jetanvil/discovery/deployment";
-import { deployedProcessRequest, processRequest, waitingProblem } from "./process-request.ts";
+import {
+  binaryFileRequest,
+  checkBinary,
+  deployedProcessRequest,
+  processRequest,
+  waitingProblem,
+} from "./process-request.ts";
 import { WorkspacePanel } from "./panel.ts";
 import { WebApplications } from "./web-apps.ts";
 import { ArgumentHistory, formatArguments, keepArguments, type LaunchArguments } from "./arguments.ts";
@@ -370,7 +379,15 @@ class Workspace {
         },
       },
       workspace.registerTextDocumentContentProvider(example.scheme, {
-        provideTextDocumentContent: (uri) => (same(example, uri) ? this.exampleText() : undefined),
+        provideTextDocumentContent: (uri) => {
+          if (same(example, uri)) return this.exampleText();
+          for (const language of ["python", "cpp"] as const)
+            if (same(sdkExample(language), uri))
+              return textFile(
+                vscode.Uri.joinPath(this.context.extensionUri, "dist/sdk/examples", basename(uri.path)),
+                configLimit,
+              );
+        },
       }),
       workspace.onDidOpenTextDocument((d) => {
         if (workspace.isTrusted && d.uri.scheme === "file") {
@@ -423,6 +440,7 @@ class Workspace {
           if (
             this.probe &&
             ![
+              "addVisualizationSdk",
               "cancelProbe",
               "processList",
               "showSession",
@@ -533,6 +551,7 @@ class Workspace {
     scoped("remoteFiles", () => this.explorerAction({ type: "explorer", action: "open" }, "files"));
     scoped("portForwarding", () => this.explorerAction({ type: "explorer", action: "open" }, "ports"));
     const webTarget = () => this.webReady() && this.delivery?.key;
+    scoped("addVisualizationSdk", () => this.addVisualizationSdk());
     scoped("openWebApp", () => {
       const key = webTarget();
       if (key) return this.web.open(key);
@@ -3163,6 +3182,7 @@ class Workspace {
           const request = deployedProcessRequest(delivery, result);
           await this.checkMember(delivery, selection);
           await this.prepareTarget(key, "run", signal);
+          await checkBinary(client, request, signal);
           await delivery.checkSaved();
           guard();
           if (session !== this.sessions.get(key, "app")) throw Error("The active session changed.");
@@ -4386,6 +4406,7 @@ class Workspace {
           this.explorer.activated(key, undefined, release);
           const request = deployedProcessRequest(delivery, release, false, launch?.args);
           await this.prepareTarget(key, "run", signal);
+          await checkBinary(client, request, signal);
           guard();
           this.step("Starting " + version);
           const label = ["JetAnvil", this.targetName, environment, "run", host].join(" · ");
@@ -4514,6 +4535,14 @@ class Workspace {
         signal.throwIfAborted();
         const request = known ?? processRequest(delivery, mode, undefined, launch?.args);
         if (native && !sources) throw Error("Verify the debug sources again.");
+        try {
+          await checkBinary(client, request, signal);
+          if (request.runtime?.type === "binary") delete delivery.view.libraryWarning;
+        } catch (error) {
+          if (!signal.aborted && old?.session.view.status === "running")
+            throw Error(message(error) + " " + old.version + " is still running.");
+          throw error;
+        }
         // A newly prepared venv can differ from the interpreter observed at preview.
         // Detect missing tools before stopping a live debug session on restart.
         if (native && request.runtime?.type === "python") {
@@ -5033,6 +5062,66 @@ class Workspace {
     }
   }
 
+  private async addVisualizationSdk(site?: SdkSite) {
+    const { current: state, delivery, selection, revision } = this;
+    if (!workspace.isTrusted) throw Error("Trust this workspace before adding SDK files.");
+    if (!state?.foundation || !delivery)
+      throw Error("Select a Project v2 environment to add the visualization SDK.");
+    const ready = () =>
+      !this.stopped &&
+      workspace.isTrusted &&
+      !this.probe &&
+      !this.starting &&
+      !this.controller.activeId &&
+      this.delivery === delivery &&
+      this.selection === selection &&
+      !this.current?.loading &&
+      this.revision === revision &&
+      this.current?.revision === revision;
+    if (this.confirming || !ready())
+      throw Error("Wait for the current operation to finish before adding SDK files.");
+    let root = delivery.root;
+    const guard = () => {
+      if (!ready() || this.current?.dirty) return false;
+      checkFolders(this.folders);
+      return !pendingSaves(workspace.textDocuments, delivery.root, selection?.path).size;
+    };
+    const check = async () => {
+      await this.checkMember(delivery, selection);
+      await delivery.savedProject();
+      if (root !== (await sdkRoot(delivery.root)) || !guard())
+        throw Error("Project or selection changed. Save files and try again.");
+    };
+    this.confirming = true;
+    let touched: string | undefined;
+    try {
+      root = await sdkRoot(delivery.root);
+      await check();
+      const chosen = await chooseSdk(
+        this.context.extensionPath,
+        state.project,
+        root,
+        delivery.settings,
+        guard,
+        site,
+      );
+      if (!chosen) return;
+      await check();
+      const { plan, setup, count, first } = chosen;
+      if (count) touched = join(delivery.root, plan.parent, "jetanvil_viz", plan.files[0]!.path);
+      const created = await applySdk(plan, guard);
+      if (guard()) await sdkAdded(plan, created.length, first, setup);
+    } finally {
+      this.confirming = false;
+      // Writes made with fs, including an interrupted copy, need a fresh file preview.
+      if (touched && !this.stopped && this.delivery === delivery) {
+        this.adaptation.touched(touched);
+        await delivery.build?.resetTarget();
+        if (this.delivery === delivery) await this.refresh();
+      }
+    }
+  }
+
   private async checkAction(intent: CheckMessage) {
     const { action } = intent;
     if (action === "run" || action === "python") return this.checkDevice(action === "python");
@@ -5050,6 +5139,30 @@ class Workspace {
       state.revision !== this.revision
     )
       return;
+    if (action === "addVisualizationSdk" || action === "fileSelection" || action === "openSetup") {
+      const item = state.foundation.check?.view?.items.find((x) => x.id === intent.item);
+      if (!host || !item?.actions?.some((a) => a.action === action)) return;
+      const site = this.adaptation.sdkSite(host, item.id);
+      if (!site) return;
+      if (action === "openSetup") {
+        if (!site.setup) return;
+        const root = await sdkRoot(delivery.root);
+        const path = join(root, site.setup);
+        if (
+          !path.startsWith(root + "/") ||
+          (await sdkRoot(path)) !== path ||
+          delivery !== this.delivery ||
+          !workspace.isTrusted
+        )
+          throw Error("The package changed. Check again before opening setup.py.");
+        await window.showTextDocument(this.editorUri(vscode.Uri.file(path)), {
+          viewColumn: vscode.ViewColumn.Beside,
+          preview: true,
+        });
+        return;
+      }
+      return action === "fileSelection" ? this.show("configuration") : this.addVisualizationSdk(site);
+    }
     if (action === "recoverSetup") return this.setupAndRun(delivery, true);
     if (!host) return;
     if (action === "setup") return this.setupAndRun(delivery, false);
@@ -5295,7 +5408,7 @@ class Workspace {
     const selection = this.selection;
     this.debugpy.clear();
     const reply = await this.deviceOperation("project", (signal) =>
-      this.moveFiles(delivery, client, host, { write, linkOnly }, selection, signal),
+      this.moveFiles(delivery, client, host, { write, linkOnly, fileCheck: true }, selection, signal),
     );
     if (write && !reply && this.planCheck()) this.redraw();
     if (reply?.revision === this.revision) {
@@ -5309,7 +5422,7 @@ class Workspace {
     delivery: ProjectDelivery,
     client: SSHConnection,
     host: string,
-    { write, linkOnly }: { write: boolean; linkOnly: boolean },
+    { write, linkOnly, fileCheck }: { write: boolean; linkOnly: boolean; fileCheck?: boolean },
     selection: Selection | undefined,
     signal: AbortSignal,
   ) {
@@ -5383,6 +5496,32 @@ class Workspace {
           : [(result.uploaded ?? result.needed).length + " uploads"]),
       ].join(" · "),
     );
+    if (fileCheck && result.current && !linkOnly && delivery.release === result) {
+      // A static advisory must not turn a successful file operation into a failed deployment.
+      try {
+        const request = binaryFileRequest(delivery);
+        const warning = request && (await client.checkLibraries(request, "files", signal));
+        if (
+          warning &&
+          !signal.aborted &&
+          delivery.release === result &&
+          client === this.remote.client &&
+          delivery === this.delivery
+        ) {
+          delivery.view.libraryWarning = warning;
+          this.output.appendLine(tag + " · " + warning);
+          if (write)
+            void window
+              .showWarningMessage("JetAnvil · " + this.targetName + " · " + warning, "Show Output")
+              .then((choice) => {
+                if (choice && !this.stopped) this.output.show(true);
+              });
+        }
+      } catch {
+        signal.throwIfAborted();
+        this.output.appendLine(tag + " · Native library check unavailable.");
+      }
+    }
     return result;
   }
 
