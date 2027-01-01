@@ -81,8 +81,23 @@ it.each(["../external app", "linked"])(
     await expect(inspectWorkspace(file, { confirmExternal, readEditor })).rejects.toThrow("confirmation");
     expect(confirmExternal).toHaveBeenCalledWith(external, "app");
     expect(readEditor.mock.calls).toEqual([[file], [file]]);
-    const { plan } = await inspectWorkspace(file, { confirmExternal: async () => true });
+    const onRoot = vi.fn();
+    const { plan } = await inspectWorkspace(file, { confirmExternal: async () => true, onRoot });
+    expect(onRoot.mock.calls).toEqual([
+      [directory, directory],
+      [join(directory, path), external],
+    ]);
     expect(plan).toMatchObject({ ok: true, members: [{ alias: "app", project: { id: appId } }] });
+    const elsewhere = join(root, "elsewhere");
+    await mkdir(elsewhere);
+    const alias = join(elsewhere, "alias");
+    await symlink(directory, alias);
+    onRoot.mockClear();
+    await inspectWorkspace(join(alias, manifest), { confirmExternal: async () => true, onRoot });
+    expect(onRoot.mock.calls).toEqual([
+      [alias, directory],
+      [path === "linked" ? join(alias, path) : external, external],
+    ]);
   },
 );
 

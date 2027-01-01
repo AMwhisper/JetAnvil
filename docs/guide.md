@@ -41,7 +41,7 @@
 
 新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
-| 目标 | 0.2.53 已支持 |
+| 目标 | 0.2.57 已支持 |
 | --- | --- |
 | 访问 Web 应用 | 按工程和环境管理页面，验证端口归属，记住本机端口，检查无显示器环境 |
 | Python 看板 | 通过已有 SSH 连接查看实时画面和曲线，用 [Python SDK](../python/visualization/README.zh-CN.md) 让应用确认显示参数的修改 |
@@ -80,8 +80,8 @@
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。要体验当前源码版本，请先[从源码打包](development.md#从源码打包)，再进入 `dist` 目录。已公开的版本可从 [Releases](https://github.com/AMwhisper/JetAnvil/releases) 下载安装包和同名的 `.sha256` 文件。核对后运行下面的安装命令，也可以用 **Extensions → … → Install from VSIX…** 选择安装包。
 
 ```sh
-sha256sum -c jetanvil-0.2.53.vsix.sha256
-code --install-extension jetanvil-0.2.53.vsix
+sha256sum -c jetanvil-0.2.57.vsix.sha256
+code --install-extension jetanvil-0.2.57.vsix
 ```
 
 ## 日常操作
@@ -103,6 +103,8 @@ code --install-extension jetanvil-0.2.53.vsix
 打开活动工程的 Python 入口文件时，编辑器右上角会出现运行图标，程序在设备上运行。它随状态变化：没有程序在运行时是带三角的显示器，运行中则是重启。旁边的小箭头打开更多方式，包括换参数运行和断点调试。空心 ▷ 来自 Python 扩展或 Code Runner，只在工作站本地运行当前文件。其他工程的文件和二进制工程不显示这些图标，后台服务运行期间也会隐藏。若还没有连接或构建，点击后会提示下一步。
 
 启动前，工程里还没保存的文件会先自动保存，与 VS Code 启动调试时一样，并遵守设置 `debug.saveBeforeStart`。文件若在 VS Code 之外被改动，启动时也会重新比较。
+
+通过软链接打开工作区或成员工程时，**Open Local Entry** 和断点会优先使用已打开的源码标签页。链接和真实路径下的两个标签页若都改了同一个文件，先合并并保存改动，再运行。如果链接改了指向，请把未保存的改动另存到其他位置，关闭受影响的标签页，再从命令面板执行 **Developer: Reload Window**。启动前，先核对工程目录。外部工程仍需授权，部署所选文件仍遵守 `files.followSymlinks`。
 
 想启动设备上已部署的版本，又不上传本地改动，可右键活动工程，选择 **More Run Options → Run Deployed Release**。扩展会先打开 **Releases** 显示版本，再请求确认。
 

@@ -1,6 +1,6 @@
 // Observe the installed VSIX through VS Code's own debug API and DAP tracker.
 const assert = require("node:assert/strict");
-const { existsSync } = require("node:fs");
+const { existsSync, realpathSync } = require("node:fs");
 const { join } = require("node:path");
 const vscode = require("vscode");
 
@@ -128,6 +128,16 @@ module.exports = async function ({
         const editor = vscode.window.activeTextEditor;
         return editor?.document.uri.fsPath === source(alias) && editor.selection.active.line === 2;
       }, "the Python breakpoint to reveal local line 3");
+      const tabs = vscode.window.tabGroups.all
+        .flatMap((group) => group.tabs)
+        .filter(
+          (tab) =>
+            tab.input instanceof vscode.TabInputText &&
+            tab.input.uri.scheme === "file" &&
+            existsSync(tab.input.uri.fsPath) &&
+            realpathSync(tab.input.uri.fsPath) === realpathSync(source(alias)),
+        );
+      assert.equal(tabs.length, 1, "A stop must not open a second copy of the Python source");
       checks.push("The debugger navigated from the open C++ file to the local Python breakpoint");
     }
     const app = await waitFor(() => row(alias).app?.paused && row(alias).app, alias + " paused in Explorer");

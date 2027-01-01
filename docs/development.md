@@ -22,7 +22,7 @@
 ```sh
 npm ci
 npm run vsix
-code --install-extension ./dist/jetanvil-0.2.53.vsix
+code --install-extension ./dist/jetanvil-0.2.57.vsix
 ```
 
 安装包和它的 SHA-256 文件在 `dist/`，这个目录不进 Git。
@@ -180,6 +180,8 @@ Python 看板测试需要 `python3-numpy` 和 `python3-opencv`。图片测试需
 在 Ubuntu 上准备桌面版 VS Code、OpenSSH 客户端和系统 Python 的 `python3-paramiko`。从仓库根目录执行 `npm run vsix`，再按需要选一项测试。进程和服务验收还需系统 Python 的 `venv` 模块和 `python3-pip`。每项测试都会在独立的临时 VS Code 配置中安装 VSIX，无需开启系统 sshd 或连接 Jetson。
 
 `npm run vscode:suites` 依次运行下表的全部测试，不显示窗口，也不需要图形桌面。加 `-- --jobs 2` 同时运行两个，加 `-- editor` 只运行一组，`-- --help` 列出各组。
+
+用 `LINKED=1 npm run --silent vscode:suites -- run debug web check` 通过软链接打开临时工作区，验证保存、启动、断点和文件通知。省略 `LINKED=1` 即可对照真实路径的结果。
 
 单独运行下表中的一条命令时，会在桌面上打开一个 VS Code 窗口。并行运行时建议不超过三个，Linux 常见的 128 个 inotify 实例上限会让更多窗口收不到文件变更事件。调试套件需要 LLDB，可用 `JETANVIL_TEST_LLDB` 指定未安装到系统的版本，见[调试指南](vscode/debug.md)。
 

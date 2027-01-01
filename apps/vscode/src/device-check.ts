@@ -2,6 +2,7 @@ import { open, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import * as vscode from "vscode";
+import { editorFor, localPath } from "./local-paths.ts";
 import type { EnvironmentPatchV2 } from "@jetanvil/contracts";
 import { PyPI, type SSHConnection } from "@jetanvil/controller";
 import { normalizeName, type ProjectDocument, type PythonIndex } from "@jetanvil/core";
@@ -543,8 +544,15 @@ async function saveText({ path, before, text }: Extract<Draft, { kind: "list" }>
     await file.writeFile(text).finally(() => file.close());
     return;
   }
-  const doc = await workspace.openTextDocument(vscode.Uri.file(path));
-  if (doc.isDirty || doc.getText() !== before || (await readFile(path, "utf8")) !== before)
+  const file = localPath(path);
+  const doc =
+    editorFor(workspace.textDocuments, file) ?? (await workspace.openTextDocument(vscode.Uri.file(path)));
+  if (
+    doc.isDirty ||
+    doc.getText() !== before ||
+    (await readFile(path, "utf8")) !== before ||
+    localPath(doc.uri.fsPath) !== file
+  )
     throw Error(basename(path) + " changed. Check again before saving.");
   const edit = new vscode.WorkspaceEdit();
   edit.replace(doc.uri, new vscode.Range(doc.positionAt(0), doc.positionAt(before.length)), text);

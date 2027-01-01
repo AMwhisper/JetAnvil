@@ -18,6 +18,7 @@ import {
   type FolderPreview,
 } from "@jetanvil/discovery/import";
 import { inspectWorkspace } from "@jetanvil/discovery/workspace";
+import { editorFor, localPath, type Folders } from "./local-paths.ts";
 import { dependencyViews } from "./environments.ts";
 import type { FoundationView } from "./protocol.ts";
 
@@ -31,8 +32,11 @@ const filePath = (uri: vscode.Uri) => {
   if (uri.scheme !== "file") throw Error("Choose a folder on the local or Remote SSH extension host.");
   return uri.fsPath;
 };
-const openText = (path: string) =>
-  workspace.textDocuments.find((d) => d.uri.scheme === "file" && d.uri.fsPath === path)?.getText();
+const openText = (path: string) => {
+  const doc = editorFor(workspace.textDocuments, path);
+  // A clean editor under another spelling can lag a disk notification.
+  return doc?.isDirty ? doc.getText() : undefined;
+};
 
 export type Selection = {
   path: string;
@@ -71,13 +75,15 @@ export async function pickWorkspace() {
   return filePath(file);
 }
 
-export type Catalog = Awaited<ReturnType<typeof inspectWorkspace>>;
+export type Catalog = Awaited<ReturnType<typeof inspectWorkspace>> & { folders?: Folders };
 export async function loadCatalog(selection: Selection, approved: Set<string>, savedOnly = false) {
   trusted();
   const localText = await readManifest(join(homedir(), ".jetanvil", "settings.json")).catch((error) => {
     if (error.code !== "ENOENT") throw error;
   });
+  const folders = new Map<string, string>();
   const catalog = await inspectWorkspace(selection.path, {
+    onRoot: (opened, root) => folders.set(opened, root),
     profile: selection.profile,
     environments: selection.environments,
     readEditor: savedOnly ? undefined : openText,
@@ -85,7 +91,7 @@ export async function loadCatalog(selection: Selection, approved: Set<string>, s
     confirmExternal: async (root, alias) => {
       if (
         approved.has(root) ||
-        workspace.workspaceFolders?.some((f) => f.uri.scheme === "file" && f.uri.fsPath === root)
+        workspace.workspaceFolders?.some((f) => f.uri.scheme === "file" && localPath(f.uri.fsPath) === root)
       )
         return true;
       const allow = await window.showWarningMessage(
@@ -100,7 +106,7 @@ export async function loadCatalog(selection: Selection, approved: Set<string>, s
   });
   if (!catalog.plan.members.length)
     throw Error(catalog.plan.issues.map((x) => x.message).join("\n") || "No active members");
-  return catalog;
+  return { ...catalog, folders };
 }
 
 export async function foundationView(

@@ -21,11 +21,14 @@ type OpenOptions = {
   environments?: ReadonlyMap<string, string>;
   local?: LocalSettingsV1;
   confirmExternal?: (root: string, alias: string) => Promise<boolean>;
+  // Preserve the spelling used by the editor without changing deployment identities.
+  onRoot?: (opened: string, root: string) => void;
   readEditor?: (file: string) => string | undefined;
 };
 
 export async function inspectWorkspace(file: string, options: OpenOptions = {}) {
   const base = await realpath(dirname(file));
+  options.onRoot?.(dirname(file), base);
   const config = parseWorkspace(options.readEditor?.(file) ?? (await readManifest(file)));
   const selected = selectWorkspaceProfile(config, options.profile);
   const local = options.local?.workspaces?.[config.workspace.id];
@@ -37,13 +40,19 @@ export async function inspectWorkspace(file: string, options: OpenOptions = {}) 
     const uri = local?.projects?.[member.projectId];
     if (uri && !uri.startsWith("file:///")) throw Error("Use a file URI on the workspace host for " + alias);
     if (!uri && !member.path) continue;
-    const root = await realpath(uri ? fileURLToPath(uri) : resolve(base, member.path!));
+    const configured = uri ? fileURLToPath(uri) : resolve(base, member.path!);
+    const root = await realpath(configured);
     const path = relative(base, root);
     if (
       (path === ".." || path.startsWith("../") || isAbsolute(path)) &&
       !(await options.confirmExternal?.(root, alias))
     )
       throw Error("External project directory needs explicit confirmation: " + alias + " (" + root + ")");
+    // "../sibling" belongs to the real workspace's parent. Resolving it
+    // lexically above an editor link could pick a completely different folder.
+    const part = relative(base, configured);
+    const outside = part === ".." || part.startsWith("../") || isAbsolute(part);
+    options.onRoot?.(uri || outside ? configured : resolve(dirname(file), part), root);
     const yaml = join(root, "jetanvil.yaml");
     // A delayed watcher event must compare against the exact text we parsed,
     // including an unsaved editor revision. Never reopen a member to snapshot it.

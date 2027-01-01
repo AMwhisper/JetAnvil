@@ -1,4 +1,16 @@
 import * as vscode from "vscode";
+import {
+  checkFolders,
+  dirtyFiles,
+  editorFor,
+  localPath,
+  matchingEditors,
+  moved,
+  openedPaths,
+  pendingSaves,
+  visiblePaths,
+  type Folders,
+} from "./local-paths.ts";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -202,6 +214,7 @@ class Workspace {
   private delivery?: ProjectDelivery;
   /** Local source of the active Python entry. Other runtimes have no reliable source file. */
   private entry?: string;
+  private folders: Folders = new Map();
   private readonly debugpy = new DebugpySetup();
   private readonly check = new BackgroundCheck((signal) => this.compareQuietly(signal));
   /** What another computer needs before it can run the active project. */
@@ -359,11 +372,24 @@ class Workspace {
       workspace.registerTextDocumentContentProvider(example.scheme, {
         provideTextDocumentContent: (uri) => (same(example, uri) ? this.exampleText() : undefined),
       }),
+      workspace.onDidOpenTextDocument((d) => {
+        if (workspace.isTrusted && d.uri.scheme === "file") {
+          openedPaths.set(d, localPath(d.uri.fsPath));
+          if (openedPaths.get(d) === this.entry) this.entryPaths();
+        }
+      }),
       workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
         const name = document.uri.toString();
         if (document.isDirty) this.unsaved.add(name);
         else this.unsaved.delete(name);
-        if (contentChanges.length) this.changed(document.uri);
+        const path = openedPaths.get(document) ?? document.uri.fsPath;
+        if (
+          contentChanges.length &&
+          (document.uri.scheme !== "file" ||
+            /\/jetanvil(?:\.workspace)?\.(?:yaml|lock)$/.test(path) ||
+            path === this.uri?.fsPath)
+        )
+          this.changed(document.uri);
       }),
       workspace.onDidSaveTextDocument((d) => {
         this.unsaved.delete(d.uri.toString());
@@ -425,7 +451,7 @@ class Workspace {
           }
           // The editor toolbar passes its file. Never start another project after the target changes.
           if (arg instanceof vscode.Uri && (Object.hasOwn(launches, id) || id === "plan")) {
-            if (arg.scheme !== "file" || arg.fsPath !== this.entry) return;
+            if (arg.scheme !== "file" || localPath(arg.fsPath) !== this.entry) return;
             return this.safe(() => handler());
           }
           return this.safe(() => handler(arg, stamp));
@@ -676,7 +702,7 @@ class Workspace {
       return;
     }
     if (id === "openWorkspaceYaml" && node.kind === "workspace" && this.selection && workspace.isTrusted) {
-      const doc = await workspace.openTextDocument(vscode.Uri.file(this.selection.path));
+      const doc = await workspace.openTextDocument(this.editorUri(vscode.Uri.file(this.selection.path)));
       if (this.views.resolve(node, this.revision) && workspace.isTrusted)
         await window.showTextDocument(doc, { preview: false });
       return;
@@ -704,7 +730,7 @@ class Workspace {
       )
         return;
       const file = vscode.Uri.file(join(catalog.roots.get(member.alias)!, "jetanvil.yaml"));
-      const doc = await workspace.openTextDocument(file);
+      const doc = await workspace.openTextDocument(this.editorUri(file));
       if (this.views.resolve(node, this.revision) && workspace.isTrusted)
         await window.showTextDocument(doc, { preview: false });
       return;
@@ -894,6 +920,7 @@ class Workspace {
     if (this.probe || this.controller.activeId || !workspace.isTrusted || this.confirming) return;
     const generation = this.generation;
     const before = this.current?.foundation;
+    if (selection.path === this.selection?.path) checkFolders(this.folders);
     const catalog = await loadCatalog(selection, this.approvedRoots);
     if (generation !== this.generation || this.stopped) return;
     let alias = selection.alias;
@@ -976,8 +1003,9 @@ class Workspace {
     const files = await findProjects();
     if (stamp !== this.revision) return;
     const last = this.context.workspaceState.get<string>("project");
+    const previous = last ? vscode.Uri.parse(last) : undefined;
     const file =
-      files.find((uri) => same(this.uri, uri)) ?? files.find((uri) => uri.toString() === last) ?? files[0];
+      files.find((uri) => same(this.uri, uri)) ?? files.find((uri) => same(previous, uri)) ?? files[0];
     if (file && same(this.uri, file)) return;
     if (file) return this.load(file);
     // Losing a standalone manifest must not silently terminate a live SSH session.
@@ -1030,6 +1058,20 @@ class Workspace {
     this.remote.resetWorkspace();
     this.engines.reset();
     this.diagnostics.clear();
+    const folders = new Map(catalog?.folders);
+    if (workspace.isTrusted && file.scheme === "file") {
+      const root = dirname(file.fsPath);
+      const real = localPath(root);
+      folders.set(root, real);
+      // Only translate the folder chosen by the user. The transport still
+      // checks every component below it, including the final file.
+      if (real !== root) file = vscode.Uri.file(join(real, basename(file.fsPath)));
+      for (const doc of workspace.textDocuments) {
+        if (doc.uri.scheme === "file" && !openedPaths.has(doc))
+          openedPaths.set(doc, localPath(doc.uri.fsPath));
+      }
+    }
+    this.folders = folders;
     this.uri = file;
     this.selection = selection;
     this.workspaceCatalog = catalog;
@@ -1663,12 +1705,8 @@ class Workspace {
   }
 
   private async checkMember(delivery: ProjectDelivery, selection?: Selection) {
-    const unsaved = workspace.textDocuments.some(
-      (d) =>
-        d.isDirty &&
-        d.uri.scheme === "file" &&
-        (d.uri.fsPath.startsWith(delivery.root + "/") || d.uri.fsPath === selection?.path),
-    );
+    checkFolders(this.folders);
+    const unsaved = pendingSaves(workspace.textDocuments, delivery.root, selection?.path).size;
     if (unsaved) throw Error("Save project files and workspace settings before continuing.");
     // Recheck the selected member even when its manifest is outside a watched VS Code root.
     if (selection) {
@@ -1818,9 +1856,7 @@ class Workspace {
     const catalog = selection && (await loadCatalog(selection, this.approvedRoots, true));
     const manifests = new Set([file, selection?.path, entry.versions?.path]);
     for (const root of catalog?.roots.values() ?? []) manifests.add(join(root, "jetanvil.yaml"));
-    if (
-      workspace.textDocuments.some((d) => d.isDirty && d.uri.scheme === "file" && manifests.has(d.uri.fsPath))
-    )
+    if (dirtyFiles(workspace.textDocuments, manifests))
       throw Error("Save project and workspace manifests before managing dependencies.");
     const saved = new ProjectEnvironments();
     const active = parseProjectV2(await readManifest(file));
@@ -1839,8 +1875,7 @@ class Workspace {
       if (project.environments.get(deployment.environment)?.settings.lock?.mode === "frozen") {
         const root = member ? catalog!.roots.get(member.alias)! : dirname(file);
         const path = join(root, "jetanvil.lock");
-        if (workspace.textDocuments.some((d) => d.isDirty && d.uri.fsPath === path))
-          throw Error("Save jetanvil.lock first.");
+        if (dirtyFiles(workspace.textDocuments, [path])) throw Error("Save jetanvil.lock first.");
         const lock = parseLock(await readManifest(path, 8 * 1024 * 1024));
         checkLock(lock, project, deployment.environment);
         if (lockDigest !== entry.versions?.current?.digest)
@@ -1931,9 +1966,7 @@ class Workspace {
         this.environments.get(key) !== entry ||
         this.current?.foundation?.explorer?.selected !== key ||
         this.current.tab !== "device" ||
-        workspace.textDocuments.some(
-          (d) => d.isDirty && d.uri.scheme === "file" && d.uri.fsPath === versions.path,
-        )
+        dirtyFiles(workspace.textDocuments, [versions.path])
       )
         throw Error("Project or SSH session changed. Review the lock again.");
     };
@@ -2000,7 +2033,7 @@ class Workspace {
     const project = parseProjectV2(await readManifest(file));
     const paths = new Set([file, selection?.path]);
     for (const root of catalog?.roots.values() ?? []) paths.add(join(root, "jetanvil.yaml"));
-    if (workspace.textDocuments.some((d) => d.isDirty && d.uri.scheme === "file" && paths.has(d.uri.fsPath)))
+    if (dirtyFiles(workspace.textDocuments, paths))
       throw Error("Save all project and workspace manifests before checking dependencies.");
     signal.throwIfAborted();
     if (
@@ -2453,11 +2486,7 @@ class Workspace {
         selection.path,
         ...[...catalog.roots.values()].map((p) => join(p, "jetanvil.yaml")),
       ]);
-      if (
-        workspace.textDocuments.some(
-          (d) => d.isDirty && d.uri.scheme === "file" && manifests.has(d.uri.fsPath),
-        )
-      )
+      if (dirtyFiles(workspace.textDocuments, manifests))
         throw Error("Save the workspace and project manifests before changing service orchestration.");
       if (group?.matches(saved)) return;
     }
@@ -3921,22 +3950,29 @@ class Workspace {
   /** VS Code saves open files before it starts a program. The device receives the saved files, so do the
    * same here and follow the same setting. */
   private async saveSources(delivery: ProjectDelivery) {
-    const unsaved = workspace.textDocuments.filter(
-      (d) => d.isDirty && d.uri.scheme === "file" && d.uri.fsPath.startsWith(delivery.root + "/"),
-    );
-    if (!unsaved.length) return true;
+    const folders = this.folders;
+    const check = () => {
+      if (delivery !== this.delivery || !workspace.isTrusted) throw Error(moved);
+      checkFolders(folders);
+      return pendingSaves(workspace.textDocuments, delivery.root);
+    };
+    const unsaved = check();
+    if (!unsaved.size) return true;
     if (workspace.getConfiguration("debug").get<string>("saveBeforeStart") === "none") {
       void window.showWarningMessage(
-        "JetAnvil · Save " + unsaved.map((d) => basename(d.uri.fsPath)).join(", ") + " first.",
+        "JetAnvil · Save " + [...unsaved.keys()].map((path) => basename(path)).join(", ") + " first.",
       );
       return false;
     }
-    for (const document of unsaved) {
+    for (const [file, document] of unsaved) {
+      check();
+      if (document.isClosed || localPath(document.uri.fsPath) !== file) throw Error(moved);
       if (await document.save()) continue;
       // False also means that an earlier save is still on its way, perhaps with a formatter.
       for (let i = 0; document.isDirty && i < 50; i++) await wait(100);
       if (document.isDirty) throw Error("Could not save " + basename(document.uri.fsPath) + ".");
     }
+    if (check().size) throw Error("The source changed while saving. Review your changes and try again.");
     return true;
   }
 
@@ -4265,7 +4301,7 @@ class Workspace {
     if (!choice || this.stopped || session !== this.sessions.get(key, "app")) return;
     if (choice === show) {
       if (!source) return session.focus();
-      const document = await workspace.openTextDocument(vscode.Uri.file(source.file));
+      const document = await workspace.openTextDocument(this.editorUri(vscode.Uri.file(source.file)));
       const position = new vscode.Position(Math.min(source.line, document.lineCount) - 1, 0);
       const selection = new vscode.Range(position, position);
       await window.showTextDocument(document, { preview: false, selection });
@@ -4530,6 +4566,7 @@ class Workspace {
           native && sources
             ? {
                 ...sources,
+                editorPath: this.debugPath(this.folders),
                 compiledSourceRoot:
                   delivery.settings.debug?.sourceMap?.buildRoot ?? sources.compiledSourceRoot,
               }
@@ -4695,12 +4732,7 @@ class Workspace {
               client !== this.remote.client ||
               this.environments.get(delivery.key) !== python ||
               !isDeepStrictEqual(delivery.setupTarget, target) ||
-              workspace.textDocuments.some(
-                (d) =>
-                  d.isDirty &&
-                  d.uri.scheme === "file" &&
-                  (d.uri.fsPath.startsWith(delivery.root + "/") || d.uri.fsPath === selection?.path),
-              )
+              pendingSaves(workspace.textDocuments, delivery.root, selection?.path).size
             )
               throw Error("The project or SSH connection changed. Save your work and review setup again.");
           };
@@ -5422,7 +5454,10 @@ class Workspace {
       )) ?? [];
     if (!selected || !workspace.isTrusted || this.probe) return;
     if (selected.scheme !== "file") throw new Error("Choose a file on the workspace host.");
-    this.artifacts.set(state.environment, pickedSource(dirname(file.fsPath), selected.fsPath, role));
+    checkFolders(this.folders);
+    const root = dirname(file.fsPath);
+    const opened = visiblePaths(root, this.folders).find((dir) => selected.fsPath.startsWith(dir + "/"));
+    this.artifacts.set(state.environment, pickedSource(opened ?? root, selected.fsPath, role));
     this.engines.clear(state.environment);
     this.publish({ ...this.current!, revision: ++this.revision });
   }
@@ -5460,6 +5495,7 @@ class Workspace {
       this.publish(state);
       return;
     }
+    checkFolders(this.folders);
     const root = sample ? this.context.asAbsolutePath("dist/demo") : dirname(file.fsPath);
     const transport = new FileTransport(client, root);
     this.remote.error = undefined;
@@ -5514,6 +5550,7 @@ class Workspace {
     const ssh = this.remote.view(state, true);
     ssh.artifacts = this.artifacts.view(state, ssh, demo);
     ssh.engine = this.engines.view(state, ssh);
+    checkFolders(this.folders);
     const root = demo ? this.context.asAbsolutePath("dist/demo") : dirname(file.fsPath);
     return { state, file, client, root, ssh };
   }
@@ -5851,10 +5888,11 @@ class Workspace {
   private async diskChanged(uri: vscode.Uri) {
     // The watcher can echo a save well after a new check has started. Only
     // suppress disk notifications, never editor changes, saves or discards.
+    const path = uri.scheme === "file" ? localPath(uri.fsPath) : uri.fsPath;
     const known = () =>
       same(this.uri, uri)
         ? this.yaml !== undefined && manifestDigest(this.yaml)
-        : this.workspaceCatalog?.manifestDigests.get(uri.fsPath);
+        : this.workspaceCatalog?.manifestDigests.get(path);
     if (uri.scheme === "file" && known()) {
       const saved = await readManifest(uri.fsPath, configLimit).catch(() => undefined);
       if (this.stopped) return;
@@ -5864,18 +5902,19 @@ class Workspace {
     }
     // Some workspaces deliver create followed by a delayed change for the same
     // manifest. Do not invalidate a member switch that already read that file.
-    if (this.selection?.path === uri.fsPath && this.workspaceCatalog) {
+    if (this.selection && localPath(this.selection.path) === path && this.workspaceCatalog) {
       const saved = await readManifest(uri.fsPath)
         .then(parseWorkspace)
         .catch(() => undefined);
-      if (this.stopped || this.selection?.path !== uri.fsPath) return;
+      if (this.stopped || !this.selection || localPath(this.selection.path) !== path) return;
       if (saved && isDeepStrictEqual(saved, this.workspaceCatalog?.config)) return;
     }
     this.changed(uri);
   }
 
   private saved(uri: vscode.Uri) {
-    if (uri.scheme === "file") this.adaptation.touched(uri.fsPath);
+    const path = uri.scheme === "file" ? localPath(uri.fsPath) : uri.fsPath;
+    if (uri.scheme === "file") this.adaptation.touched(path);
     this.changed(uri);
     const delivery = this.delivery;
     const state = this.current;
@@ -5884,9 +5923,9 @@ class Workspace {
       !state?.foundation ||
       state.loading ||
       uri.scheme !== "file" ||
-      !uri.fsPath.startsWith(delivery.root + "/") ||
-      uri.fsPath === join(delivery.root, "jetanvil.lock") ||
-      delivery.covers(uri.fsPath)
+      !path.startsWith(delivery.root + "/") ||
+      path === join(delivery.root, "jetanvil.lock") ||
+      delivery.covers(path)
     )
       return;
     if (this.probe) {
@@ -5998,25 +6037,24 @@ class Workspace {
   }
 
   private changed(uri: vscode.Uri) {
-    const lock = this.environments.lockFor(uri.fsPath);
+    const path = uri.scheme === "file" ? localPath(uri.fsPath) : uri.fsPath;
+    const lock = this.environments.lockFor(path);
     if (lock && this.current?.foundation) {
       if (lock.writing) return;
       // Atomic replacements can produce a create and a change event after commit.
       // Ignore an identical snapshot without invalidating an approved release.
       const check = async () => {
         if (await lock.unchanged().catch(() => false)) return;
-        if (this.environments.lockFor(uri.fsPath) === lock && !lock.writing) this.manifestChanged();
+        if (this.environments.lockFor(lock.path) === lock && !lock.writing) this.manifestChanged();
       };
       void this.safe(check);
       return;
     }
     if (!same(this.uri, uri)) {
       const groupChange =
-        this.selection && (this.selection.path === uri.fsPath || uri.path.endsWith("/jetanvil.yaml"));
+        this.selection && (localPath(this.selection.path) === path || path.endsWith("/jetanvil.yaml"));
       const lockChange =
-        this.current?.foundation &&
-        this.uri &&
-        uri.fsPath === join(dirname(this.uri.fsPath), "jetanvil.lock");
+        this.current?.foundation && this.uri && path === join(dirname(this.uri.fsPath), "jetanvil.lock");
       if (!groupChange && !lockChange) return;
     }
     this.manifestChanged();
@@ -6043,13 +6081,18 @@ class Workspace {
     const file = this.uri;
     if (!file) return this.discoverIfNeeded();
     const revision = this.invalidate();
-    const document = workspace.textDocuments.find((d) => same(file, d.uri));
-    const dirty = !!document?.isDirty;
+    let dirty = false;
     let state: ViewState | undefined;
     try {
-      const yaml =
-        document?.getText() ??
-        (await (same(file, example) ? this.exampleText() : textFile(file, configLimit)));
+      checkFolders(this.folders);
+      const document =
+        file.scheme === "file" && workspace.isTrusted
+          ? editorFor(workspace.textDocuments, file.fsPath)
+          : workspace.textDocuments.find((d) => same(file, d.uri));
+      dirty = !!document?.isDirty;
+      const yaml = document?.isDirty
+        ? document.getText()
+        : await (same(file, example) ? this.exampleText() : textFile(file, configLimit));
       if (revision !== this.revision) return;
       if (this.yaml !== yaml) {
         this.engines.reset();
@@ -6125,7 +6168,7 @@ class Workspace {
           if (this.delivery.python?.versions?.view.state === "locked")
             foundation.lock = this.delivery.lockStatus();
         }
-        this.diagnostics.delete(file);
+        this.diagnostics.clear();
         if (!dirty) this.planCheck();
         this.publish({
           revision,
@@ -6151,7 +6194,7 @@ class Workspace {
       const selected =
         name || (!same(file, example) ? this.context.workspaceState.get<string>(envKey(file)) : undefined);
       state = initialView(project, selected, this.inputs, tasks, revision, dirty, tab);
-      this.diagnostics.delete(file);
+      this.diagnostics.clear();
       this.publish(state);
       const preview = await this.client.request({
         id: revision,
@@ -6187,7 +6230,10 @@ class Workspace {
         error instanceof ProjectConfigError
           ? error.issues
           : [{ code: "read", path: "", message: message(error) }];
-      this.diagnostics.set(file, issues.map(markIssue));
+      this.diagnostics.set(
+        error instanceof ProjectConfigError ? this.editorUri(file) : file,
+        issues.map(markIssue),
+      );
       this.publish({
         revision,
         dirty,
@@ -6323,8 +6369,31 @@ class Workspace {
     const delivery = this.delivery;
     const path = await delivery?.localEntry().catch(() => undefined);
     if (!path || delivery !== this.delivery || this.stopped) return;
+    if (localPath(path) !== path) return;
     this.entry = path;
-    this.views.setEntry(path);
+    this.entryPaths();
+  }
+
+  private entryPaths() {
+    if (!this.entry) return;
+    const paths = new Set(visiblePaths(this.entry, this.folders));
+    for (const doc of matchingEditors(workspace.textDocuments, this.entry)) paths.add(doc.uri.fsPath);
+    this.views.setEntry([...paths]);
+  }
+
+  private editorUri(uri: vscode.Uri) {
+    if (uri.scheme !== "file" || !workspace.isTrusted) return uri;
+    checkFolders(this.folders);
+    return (
+      editorFor(workspace.textDocuments, uri.fsPath)?.uri ??
+      vscode.Uri.file(visiblePaths(localPath(uri.fsPath), this.folders)[0]!)
+    );
+  }
+
+  private debugPath(folders: Folders) {
+    // A debugger can outlive the active project selection.
+    return (file: string) =>
+      matchingEditors(workspace.textDocuments, file)[0]?.uri.fsPath ?? visiblePaths(file, folders)[0]!;
   }
 
   private async openEntry() {
@@ -6333,7 +6402,8 @@ class Workspace {
     if (!workspace.isTrusted || !delivery || this.current?.loading) return;
     const path = await delivery.localEntry();
     if (this.revision !== revision || this.delivery !== delivery) return;
-    const document = await workspace.openTextDocument(vscode.Uri.file(path));
+    if (localPath(path) !== path) throw Error(moved);
+    const document = await workspace.openTextDocument(this.editorUri(vscode.Uri.file(path)));
     if (this.revision === revision && this.delivery === delivery && workspace.isTrusted)
       await window.showTextDocument(document, { preview: false });
   }
@@ -6344,7 +6414,7 @@ class Workspace {
     const revision = this.revision;
     const field = this.current?.preview?.fields.find((f) => f.path === path);
     if (path && !field?.line) return;
-    const doc = await workspace.openTextDocument(file);
+    const doc = await workspace.openTextDocument(this.editorUri(file));
     if (revision !== this.revision) return;
     const position = field?.line ? new vscode.Position(field.line - 1, (field.column ?? 1) - 1) : undefined;
     await window.showTextDocument(doc, {

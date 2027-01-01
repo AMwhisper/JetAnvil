@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
+import { dirtyFiles, editorFor, localPath } from "./local-paths.ts";
 import {
   Document,
   isCollection,
@@ -135,7 +136,8 @@ export async function prepareEdit(
   changes: readonly (readonly [path: readonly string[], value: unknown])[],
   { current, unsaved }: Options,
 ): Promise<ProjectEdit | undefined> {
-  const uri = vscode.Uri.file(target.file);
+  const file = localPath(target.file);
+  const uri = editorFor(vscode.workspace.textDocuments, file)?.uri ?? vscode.Uri.file(target.file);
   const doc = await vscode.workspace.openTextDocument(uri);
   const original = await readManifest(target.file);
   if (!current() || !vscode.workspace.isTrusted) return;
@@ -161,13 +163,14 @@ export async function prepareEdit(
   parseProjectV2(updated);
   const save = async () => {
     if (!current() || !vscode.workspace.isTrusted) return false;
-    if (doc.isDirty) throw Error(unsaved);
+    if (doc.isDirty || dirtyFiles(vscode.workspace.textDocuments, [file])) throw Error(unsaved);
     // Another program can write the file while the user looks at the change.
     if ((await readManifest(target.file)) !== original || doc.getText() !== original)
       throw Error(projectChanged);
     const edit = new vscode.WorkspaceEdit();
     edit.replace(uri, new vscode.Range(doc.positionAt(0), doc.positionAt(original.length)), updated);
     const saved = (text: string) => text.replaceAll("\r\n", "\n");
+    if (localPath(uri.fsPath) !== file || localPath(target.file) !== file) throw Error(projectChanged);
     if (!(await vscode.workspace.applyEdit(edit)) || saved(doc.getText()) !== saved(updated))
       throw Error("The edit was interrupted. Review jetanvil.yaml before saving.");
     if (!(await doc.save())) throw Error("Could not save jetanvil.yaml. Review the editor for changes.");

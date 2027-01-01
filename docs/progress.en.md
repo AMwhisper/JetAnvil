@@ -2,7 +2,7 @@
 
 [简体中文](progress.md) · [Back to README](../README.md) · [User guide](guide.en.md) · [Development](development.en.md)
 
-Updated 2026-12-31. The current version is **0.2.53**. **9 of 12** main roadmap milestones have shipped.
+Updated 2027-01-01. This branch builds **0.2.57**. **9 of 12** main roadmap milestones have shipped.
 
 | Status | Scope |
 | --- | --- |
@@ -27,6 +27,10 @@ From VS Code you can already deploy, run and debug Python and C++ projects on on
 An open trial (Alpha) will follow. The date is not set yet.
 
 ## Recent versions
+
+**0.2.57 · Linked workspaces**
+
+This independent build starts from 0.2.53. Opening a workspace through a symbolic link could run the previous deployment even after a save. File comparisons, Run and Debug now identify a source by its real local path and use the editor path for navigation. Two conflicting unsaved buffers block automatic saving.
 
 **0.2.53 · Python dashboards over SSH**
 

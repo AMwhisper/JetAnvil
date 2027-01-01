@@ -465,7 +465,7 @@ export class NativeViews {
   #legacy = false;
   #lastTarget?: string;
   #action?: vscode.Command;
-  #entry?: string;
+  #entry?: string | string[];
   #launch?: string;
   readonly #contexts = new Map<string, string>();
   private setContext(name: string, value: boolean | string | string[]) {
@@ -476,9 +476,9 @@ export class NativeViews {
   }
 
   /** Offer editor actions on one source file only. VS Code compares the path for each editor group. */
-  setEntry(path?: string) {
+  setEntry(path?: string | string[]) {
     this.#entry = path;
-    this.setContext("runEntry", path && this.#launch ? [path] : []);
+    this.setContext("runEntry", path && this.#launch ? [path].flat() : []);
     this.setContext("runMode", this.#launch ?? "");
   }
 

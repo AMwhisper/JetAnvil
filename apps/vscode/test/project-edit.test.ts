@@ -5,7 +5,7 @@ import { editProject, prepareEdit } from "../src/project-edit.ts";
 const host = vi.hoisted(() => ({ read: vi.fn(), open: vi.fn(), apply: vi.fn(), trusted: true }));
 vi.mock("@jetanvil/discovery/import", () => ({ readManifest: host.read }));
 vi.mock("vscode", () => ({
-  Uri: { file: (file: string) => file },
+  Uri: { file: (fsPath: string) => ({ scheme: "file", fsPath }) },
   Range: class {},
   WorkspaceEdit: class {
     text = "";
@@ -17,6 +17,7 @@ vi.mock("vscode", () => ({
     get isTrusted() {
       return host.trusted;
     },
+    textDocuments: [],
     openTextDocument: host.open,
     applyEdit: host.apply,
   },

@@ -175,3 +175,8 @@ jobs:
           echo "JETANVIL_TEST_DEBUGPY_WHEEL=$PWD/dist/debugpy-1.8.20-py2.py3-none-any.whl" >> "$GITHUB_ENV"
       - name: Test
         run: npm run --silent vscode:suites -- ${{ matrix.group }}
+      - name: Open the workspace through a symbolic link
+        if: (matrix.group == 'editor' && !matrix.vscode) || matrix.group == 'programs'
+        env:
+          LINKED: "1"
+        run: npm run --silent vscode:suites -- ${{ matrix.group == 'programs' && 'debug' || 'run web check' }}

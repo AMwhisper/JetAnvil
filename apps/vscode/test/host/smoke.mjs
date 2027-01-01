@@ -10,6 +10,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -64,7 +65,10 @@ const jetson = process.env.JETANVIL_JETSON_TEST === "1";
 const sshConfig = process.env.JETANVIL_SSH_TEST_CONFIG;
 const dir = (name) => join(temp, name);
 async function prepareSmoke() {
-  mkdirSync(dir("workspace"));
+  if (process.env.LINKED === "1") {
+    mkdirSync(dir("workspace-real"));
+    symlinkSync(dir("workspace-real"), dir("workspace"));
+  } else mkdirSync(dir("workspace"));
   let counts;
   const services = process.env.JETANVIL_SERVICE_TEST;
   const apt = process.env.JETANVIL_APT_TEST;

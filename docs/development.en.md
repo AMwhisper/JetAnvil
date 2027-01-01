@@ -22,7 +22,7 @@ Use Node.js 24 or 26 in the repository root:
 ```sh
 npm ci
 npm run vsix
-code --install-extension ./dist/jetanvil-0.2.53.vsix
+code --install-extension ./dist/jetanvil-0.2.57.vsix
 ```
 
 The package and its SHA-256 file are in `dist/`, which is not part of Git.
@@ -188,6 +188,8 @@ Python dashboard tests need `python3-numpy` and `python3-opencv`. Image tests re
 Prepare desktop VS Code, the OpenSSH client and `python3-paramiko` for the system Python on Ubuntu. Run `npm run vsix` from the repository root, then choose a test below. The process and service tests also need the system Python `venv` module and `python3-pip`. Each test installs the VSIX in a temporary VS Code profile. No system sshd or Jetson is required.
 
 `npm run vscode:suites` runs every test below one after another. It shows no window and needs no desktop. Add `-- --jobs 2` to run two at once or `-- editor` for a single group. `-- --help` lists the groups.
+
+Use `LINKED=1 npm run --silent vscode:suites -- run debug web check` to open the temporary workspace through a symbolic link and check saves, launches, breakpoints and file notifications. Omit `LINKED=1` to compare with the direct path.
 
 A single command from the table opens a VS Code window on the desktop. Run at most three at once. Linux often limits a user to 128 inotify instances, and further windows then miss file changes. The debug suite needs LLDB. Set `JETANVIL_TEST_LLDB` to use a copy outside the system folders, as described in the [debugging guide](vscode/debug.md).
 

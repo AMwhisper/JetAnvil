@@ -1,10 +1,12 @@
-import { join, posix } from "node:path";
+import { localPath } from "./local-paths.ts";
+import { isAbsolute, join, posix } from "node:path";
 import type { ProjectSource, RemoteDebug, RemoteProcessRequest } from "@jetanvil/controller";
 
 export type DebugSources = {
   root: string;
   files: ProjectSource[];
   compiledSourceRoot?: string;
+  editorPath?: (file: string) => string;
 };
 type Message = Record<string, unknown>;
 type Target = Pick<RemoteDebug, "adapter" | "root" | "python">;
@@ -76,12 +78,13 @@ export class DebugProtocol {
   constructor(
     private readonly target: Target,
     private readonly run: NonNullable<RemoteProcessRequest["runtime"]>,
-    sources: DebugSources,
+    private readonly sources: DebugSources,
     private readonly send: (value: Message) => void,
     private readonly emit: (value: Message) => void,
   ) {
+    const root = localPath(sources.root);
     for (const { source, path } of sources.files) {
-      const local = join(sources.root, source);
+      const local = join(root, source);
       const deployed = posix.join(target.root, path);
       const compiled = sources.compiledSourceRoot ? posix.join(sources.compiledSourceRoot, source) : local;
       const remote = target.adapter === "debugpy" ? deployed : compiled;
@@ -116,7 +119,10 @@ export class DebugProtocol {
       return reply(false, { message: "Use Debug in VS Code to launch a verified release." });
     if (record(args.source) || command === "setBreakpoints" || command === "breakpointLocations") {
       const source = record(args.source) ? args.source : {};
-      const path = typeof source.path === "string" && this.toTarget.get(source.path);
+      const path =
+        typeof source.path === "string" &&
+        isAbsolute(source.path) &&
+        this.toTarget.get(localPath(source.path));
       if (!path) {
         const points = Array.isArray(args.breakpoints) ? args.breakpoints : [];
         return reply(true, {
@@ -164,7 +170,7 @@ export class DebugProtocol {
       const map = (source: unknown) => {
         if (!record(source)) return;
         const local = typeof source.path === "string" && this.toLocal.get(source.path);
-        if (local) source.path = local;
+        if (local && localPath(local) === local) source.path = this.sources.editorPath?.(local) ?? local;
         else delete source.path;
         delete source.sourceReference;
         delete source.adapterData;

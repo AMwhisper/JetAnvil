@@ -16,7 +16,7 @@ vi.mock("@jetanvil/discovery", () => ({ detectWebApps: host.detect }));
 vi.mock("@jetanvil/discovery/import", () => ({ readManifest: host.read }));
 vi.mock("vscode", () => ({
   window: { showQuickPick: host.pick, showInputBox: host.input },
-  Uri: { file: (file: string) => file },
+  Uri: { file: (fsPath: string) => ({ scheme: "file", fsPath }) },
   Range: class {},
   WorkspaceEdit: class {
     text = "";
@@ -28,6 +28,7 @@ vi.mock("vscode", () => ({
     get isTrusted() {
       return host.trusted;
     },
+    textDocuments: [],
     openTextDocument: host.open,
     applyEdit: host.apply,
   },

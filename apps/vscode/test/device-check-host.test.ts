@@ -55,6 +55,7 @@ vi.mock("vscode", () => {
       tabGroups: { all: [], close: vi.fn(async () => true) },
     },
     workspace: {
+      textDocuments: [],
       isTrusted: true,
       getConfiguration: () => ({ get: () => undefined }),
       registerTextDocumentContentProvider: (_: string, provider: never) => (host.provider = provider),

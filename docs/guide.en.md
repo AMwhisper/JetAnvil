@@ -41,7 +41,7 @@ Each section covers one task. If you are new here, follow the [illustrated guide
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in 0.2.53 |
+| Goal | Available in 0.2.57 |
 | --- | --- |
 | Access Web applications | Manage pages per project and environment, check port ownership, remember local ports and inspect headless devices |
 | Python dashboards | Show a live preview and charts over the same SSH connection. Use the [Python SDK](../python/visualization/README.md) for display settings confirmed by the application |
@@ -80,8 +80,8 @@ In the **Release packages installed** scenario in VS Code, the simulated device 
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. For the current source version, [build the VSIX](development.en.md#build-from-source) and open the `dist` directory. For published versions, download the VSIX and its `.sha256` file from [Releases](https://github.com/AMwhisper/JetAnvil/releases). After verification, install it with the command below or choose **Extensions → … → Install from VSIX…**.
 
 ```sh
-sha256sum -c jetanvil-0.2.53.vsix.sha256
-code --install-extension jetanvil-0.2.53.vsix
+sha256sum -c jetanvil-0.2.57.vsix.sha256
+code --install-extension jetanvil-0.2.57.vsix
 ```
 
 ## Everyday work
@@ -103,6 +103,8 @@ Each project row shows its state, deployed release and next step. The number at 
 Open the active project's Python entry file to see the run icon in the editor toolbar. The program runs on the device. The icon follows the state. It is a display with a small triangle while nothing runs, and a restart arrow while the program runs. The small arrow beside it opens more ways to run, such as other arguments and breakpoints. The plain ▷ comes from the Python extension or Code Runner and runs the file on your workstation. Files from other projects and binary projects show no icons, and they stay hidden while a background service is running. Without a connection or build, a click names the next step.
 
 Unsaved files of the project are saved before a start, as VS Code does before debugging. The setting `debug.saveBeforeStart` applies here too. Files that changed outside VS Code are found as well, because a start compares again.
+
+When you open a workspace or member through a symbolic link, **Open Local Entry** and breakpoints reuse an open source tab. If two tabs have unsaved edits to the same file, reconcile and save those changes before running. If a link changes, copy any unsaved edits elsewhere and close the affected tabs. Run **Developer: Reload Window** from the Command Palette and verify the project before you start it. External projects still require approval. The deployment selection still follows `files.followSymlinks`.
 
 To start the release already on the device without uploading local changes, right-click the active project and choose **More Run Options → Run Deployed Release**. JetAnvil opens **Releases** to show the version, then asks for confirmation.
 

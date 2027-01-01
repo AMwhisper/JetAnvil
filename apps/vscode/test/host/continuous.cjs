@@ -173,7 +173,20 @@ module.exports = async function continuous({
   // Unsaved files are saved first, as VS Code does before it starts a program.
   const unsaved = await save((text) => text.replace(/COLOR = "\w+"/, 'COLOR = "gold"'));
   assert(unsaved.isDirty);
+  const sibling = await save((text) => text + "\n# unsaved in the other project\n", "second");
+  const debug = vscode.workspace.getConfiguration("debug");
+  await debug.update("saveBeforeStart", "none", vscode.ConfigurationTarget.Global);
+  try {
+    await command("processRestart");
+    assert(unsaved.isDirty && sibling.isDirty && !api.isReviewOpen());
+    assert.equal(app().pid, once.pid);
+  } finally {
+    await debug.update("saveBeforeStart", undefined, vscode.ConfigurationTarget.Global);
+  }
   const six = await confirm("processRestart");
+  assert(sibling.isDirty, "Restart must not save a sibling project");
+  await vscode.window.showTextDocument(sibling);
+  await workbench("files.revert");
   assert(!unsaved.isDirty);
   assert.equal((await started(six.pid)).color, "gold");
   checks.push("An unsaved source file was saved, deployed and run");

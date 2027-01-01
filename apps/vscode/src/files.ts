@@ -1,9 +1,12 @@
 import * as vscode from "vscode";
+import { localPath } from "./local-paths.ts";
 import { parseDevice, parseLifecycleInputs, type ProjectIssue } from "@jetanvil/core";
 import { scenarioLabels, type Binding, type Scenario } from "./protocol.ts";
 
 export const example = vscode.Uri.parse("jetanvil-example:/yolov8-onnx/jetanvil.yaml");
-export const same = (a: vscode.Uri | undefined, b: vscode.Uri) => a?.toString() === b.toString();
+export const same = (a: vscode.Uri | undefined, b: vscode.Uri) =>
+  a?.toString() === b.toString() ||
+  (a?.scheme === "file" && b.scheme === "file" && localPath(a.fsPath) === localPath(b.fsPath));
 
 export async function textFile(uri: vscode.Uri, limit: number) {
   if ((await vscode.workspace.fs.stat(uri)).size > limit)

@@ -6,7 +6,7 @@
 
 ![左侧是工程和会话，中间是正在编辑的源码和程序输出，右侧是设备上的程序提供的网页](docs/images/page.png)
 
-当前版本 **0.2.53** · [功能](#功能) · [安装](#安装) · [图解操作](#图解操作) · [接入自己的工程](#接入自己的工程) · [操作手册](docs/guide.md) · [进度报告](docs/progress.md)
+分支构建 **0.2.57** · [功能](#功能) · [安装](#安装) · [图解操作](#图解操作) · [接入自己的工程](#接入自己的工程) · [操作手册](docs/guide.md) · [进度报告](docs/progress.md)
 
 ## 功能
 
@@ -38,7 +38,7 @@
 体验当前源码版本，请先[从源码打包](docs/development.md#从源码打包)，再到 `dist` 目录安装。
 
 ```sh
-code --install-extension jetanvil-0.2.53.vsix
+code --install-extension jetanvil-0.2.57.vsix
 ```
 
 也可以在 VS Code 选择 **Extensions → … → Install from VSIX…**。设备上不用预先安装 JetAnvil。已公开的版本可在 [Releases](https://github.com/AMwhisper/JetAnvil/releases) 查看。
