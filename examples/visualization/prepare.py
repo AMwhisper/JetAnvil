@@ -62,25 +62,33 @@ def save(folder, name, document):
     (folder / name).write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
 
 
-def cpp_receiver_project(root, project_id, port):
-    for source, dest, files in ((HERE / "cpp", root / "src", ("CMakeLists.txt", "receiver.cpp")),
+def cpp_project(root, project_id, name, port, args, local_build):
+    for source, dest, files in ((HERE / "cpp", root / "src", ("CMakeLists.txt", name + ".cpp")),
                                 (CPP, root / "src/jetanvil_viz", CPP_FILES)):
         for file in files:
             path = source / file
             if not path.is_file() or path.is_symlink() or path.resolve() != path:
                 raise ValueError("C++ example or SDK is incomplete.")
             (dest / file).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, dest / file)
+            if source == HERE / "cpp" and file == "CMakeLists.txt":
+                template = path.read_text(encoding="utf-8")
+                (dest / file).write_text(template.replace("receiver", name), encoding="utf-8")
+            else:
+                shutil.copyfile(path, dest / file)
     save(root, "jetanvil.yaml", dict(
-        version=2, project=dict(id=project_id, name="receiver"), adapters=dict(cmake={}),
+        version=2, project=dict(id=project_id, name=name), adapters=dict(cmake={}),
         files=dict(groups=dict(source=dict(include=["src/**"], required=True))),
         dependencies=dict(build=[dict(kind="apt", name=name) for name in ("cmake", "g++", "libjsoncpp-dev")]),
-        build=dict(system="cmake", source="src", profile="Release", outputs=["bin/receiver"]),
-        runtime=dict(type="binary", entry="artifacts/bin/receiver", args=["--port", str(port)], restart="never"),
-        web=dict(apps=dict(dashboard=dict(name="Receiver", port=port, readiness="http", forward="onRun")))))
+        build=dict(system="cmake", location="local" if local_build else "target", source="src",
+                   profile="Release", outputs=["bin/" + name]),
+        runtime=dict(type="binary", entry="artifacts/bin/" + name, args=args, restart="never"),
+        web=dict(apps=dict(dashboard=dict(name=name.title(), port=port, readiness="http", forward="onRun")))))
 
 
-def prepare(folder, video=None, controls=False, ports=(5100, 5101), sample=False, cpp_receiver=False):
+def prepare(folder, video=None, controls=False, ports=(5100, 5101), sample=False, cpp_receiver=False,
+            cpp_pattern=False, local_build=False):
+    if sum((video is not None, sample, cpp_pattern)) > 1:
+        raise ValueError("Choose just one source for replay.")
     if len(set(ports)) != 2 or not all(type(p) is int and 1024 <= p <= 65535 for p in ports):
         raise ValueError("Choose two distinct device ports from 1024 to 65535.")
     folder.mkdir(mode=0o700)
@@ -90,8 +98,13 @@ def prepare(folder, video=None, controls=False, ports=(5100, 5101), sample=False
             root = folder / name
             project_id = str(uuid.uuid4())
             projects[name] = dict(path=name, projectId=project_id)
-            if i and cpp_receiver:
-                cpp_receiver_project(root, project_id, ports[i])
+            args = ["--port", str(ports[i])]
+            if not i:
+                args.extend(["--receiver", str(ports[1])])
+                if controls:
+                    args.append("--controls")
+            if (i and cpp_receiver) or (not i and cpp_pattern):
+                cpp_project(root, project_id, name, ports[i], args, local_build)
                 continue
             directory = root / "jetanvil_viz"
             directory.mkdir(parents=True)
@@ -101,19 +114,14 @@ def prepare(folder, video=None, controls=False, ports=(5100, 5101), sample=False
                     raise ValueError("Source SDK is incomplete.")
                 shutil.copyfile(source, directory / file)
             shutil.copyfile(HERE / (name + ".py"), root / "main.py")
-            args = ["--port", str(ports[i])]
             include = ["main.py", "jetanvil_viz/**"]
-            if not i:
-                args.extend(["--receiver", str(ports[1])])
-                if video is not None or sample:
-                    if sample:
-                        make_video(root / "replay.avi")
-                    else:
-                        copy_video(video, root / "replay.avi")
-                    include.append("replay.avi")
-                    args.append("--video")
-                if controls:
-                    args.append("--controls")
+            if not i and (video is not None or sample):
+                if sample:
+                    make_video(root / "replay.avi")
+                else:
+                    copy_video(video, root / "replay.avi")
+                include.append("replay.avi")
+                args.append("--video")
             save(root, "jetanvil.yaml", dict(
                 version=2, project=dict(id=project_id, name=name),
                 adapters=dict(python={}), files=dict(groups=dict(source=dict(include=include, required=True))),
@@ -136,5 +144,12 @@ if __name__ == "__main__":
     parser.add_argument("--controls", action="store_true", help="Enable explicit display adjustments.")
     parser.add_argument("--ports", type=int, nargs=2, default=(5100, 5101), metavar=("REPLAY", "RECEIVER"))
     parser.add_argument("--cpp-receiver", action="store_true", help="Use the C++17 dashboard for the receiver.")
+    source.add_argument("--cpp", action="store_true", help="Use two C++17 projects and a moving test pattern.")
+    parser.add_argument("--local-build", action="store_true", help="Build C++ locally instead of on ARM64.")
     options = parser.parse_args()
-    prepare(options.directory, options.video, options.controls, options.ports, options.sample, options.cpp_receiver)
+    if options.cpp and options.cpp_receiver:
+        parser.error("--cpp already includes the C++ receiver.")
+    if options.local_build and not (options.cpp or options.cpp_receiver):
+        parser.error("--local-build requires --cpp or --cpp-receiver.")
+    prepare(options.directory, options.video, options.controls, options.ports, options.sample,
+            cpp_receiver=options.cpp or options.cpp_receiver, cpp_pattern=options.cpp, local_build=options.local_build)

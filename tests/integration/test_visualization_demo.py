@@ -94,6 +94,40 @@ def wait(port, name):
     pytest.fail("No demo samples")
 
 
+def build_native(root):
+    assert not list(root.rglob("*.py"))
+    build = root.parent / ("build-" + root.name)
+    subprocess.run(["cmake", "-S", root / "src", "-B", build, "-DCMAKE_BUILD_TYPE=Release"], check=True)
+    subprocess.run(["cmake", "--build", build, "-j2"], check=True)
+    subprocess.run(["cmake", "--install", build, "--prefix", root / "artifacts"], check=True)
+
+
+def command(root):
+    config = json.loads((root / "jetanvil.yaml").read_text())["runtime"]
+    return [config["entry"], *config["args"]]
+
+
+def test_native_generator_arguments_and_build_hosts(tmp_path):
+    def run(*args):
+        return subprocess.run([sys.executable, "-IB", EXAMPLE / "prepare.py", tmp_path / "demo", *args],
+                              cwd=tmp_path, capture_output=True, timeout=5)
+
+    for args in (["--cpp", "--sample"], ["--cpp", "--video", "a.avi"],
+                 ["--cpp", "--cpp-receiver"], ["--local-build"]):
+        assert run(*args).returncode == 2
+        assert not (tmp_path / "demo").exists()
+    assert run("--cpp").returncode == 0
+    demo.prepare(tmp_path / "mixed", cpp_pattern=True, local_build=True)
+    for member in ["receiver", "replay"]:
+        root = tmp_path / "demo" / member
+        assert json.loads((root / "jetanvil.yaml").read_text())["build"]["location"] == "target"
+        assert "--controls" not in command(root)
+        assert set((root / "src").glob("*.cpp")) == {root / "src" / (member + ".cpp")}
+    local = tmp_path / "mixed/replay/jetanvil.yaml"
+    assert json.loads(local.read_text())["build"]["location"] == "local"
+    assert (tmp_path / "mixed/receiver/main.py").is_file()
+
+
 @pytest.mark.parametrize("cpp", [False, True])
 def test_synthetic_two_project_video(tmp_path, cpp):
     cv2 = pytest.importorskip("cv2")
@@ -105,16 +139,8 @@ def test_synthetic_two_project_video(tmp_path, cpp):
     replay = workspace / "replay"
     receiver = workspace / "receiver"
 
-    def command(root):
-        config = json.loads((root / "jetanvil.yaml").read_text())["runtime"]
-        return [config["entry"], *config["args"]]
-
     if cpp:
-        assert not list(receiver.rglob("*.py"))
-        build = tmp_path / "build"
-        subprocess.run(["cmake", "-S", receiver / "src", "-B", build, "-DCMAKE_BUILD_TYPE=Release"], check=True)
-        subprocess.run(["cmake", "--build", build, "-j2"], check=True)
-        subprocess.run(["cmake", "--install", build, "--prefix", receiver / "artifacts"], check=True)
+        build_native(receiver)
     with process(command(receiver), receiver, native=cpp) as task:
         if cpp:
             wait_for_receiver(second)
@@ -167,7 +193,39 @@ def test_show_key_is_no_longer_an_option(tmp_path):
         assert b"Temporary display key" not in task.stdout + task.stderr
 
 
-def test_standalone_gain_confirmation_changes_video_without_logging_key(tmp_path):
+@contextmanager
+def controlled_replay(tmp_path, first, second, cpp):
+    if not cpp:
+        video = tmp_path / "synthetic.avi"
+        demo.make_video(video)
+        args = [str(EXAMPLE / "local.py"), "--controls", "--video", str(video),
+                "--port", str(first), "--receiver", str(second)]
+        with process(args, tmp_path) as task:
+            yield task
+        return
+
+    workspace = tmp_path / "pair"
+    subprocess.run([sys.executable, "-IB", EXAMPLE / "prepare.py", workspace, "--cpp", "--controls",
+                    "--local-build", "--ports", str(first), str(second)], check=True)
+    sender, receiver = workspace / "replay", workspace / "receiver"
+    for root in sender, receiver:
+        build_native(root)
+    options = dict(native=True, env={"PATH": "/nonexistent"})
+    with process(command(receiver), receiver, **options) as server:
+        wait_for_receiver(second)
+        with process(command(sender), sender, **options) as task:
+            before = wait(second, "received")
+            assert "parameters" not in before
+            for app in server, task:
+                assert not Path(f"/proc/{app.pid}/task/{app.pid}/children").read_text().strip()
+            yield task
+            latest = {item["stream"]: item["value"] for item in get(second)["samples"]}
+            assert 0 < latest["received"] <= latest["last"]
+        assert get(second)["session"] == before["session"]
+
+
+@pytest.mark.parametrize("cpp", [False, True])
+def test_standalone_gain_confirmation_changes_video_without_logging_key(tmp_path, cpp):
     sys.path.insert(0, str(demo.SDK.parent))
     try:
         from jetanvil_viz import __main__ as desktop
@@ -176,8 +234,6 @@ def test_standalone_gain_confirmation_changes_video_without_logging_key(tmp_path
 
     cv2 = pytest.importorskip("cv2")
     np = pytest.importorskip("numpy")
-    video = tmp_path / "synthetic.avi"
-    demo.make_video(video)
     first, second = ports()
 
     def post(action, body):
@@ -190,9 +246,7 @@ def test_standalone_gain_confirmation_changes_video_without_logging_key(tmp_path
         finally:
             conn.close()
 
-    args = [str(EXAMPLE / "local.py"), "--controls", "--video", str(video),
-            "--port", str(first), "--receiver", str(second)]
-    with process(args, tmp_path) as task:
+    with controlled_replay(tmp_path, first, second, cpp) as task:
         session = wait(first, "sequence")["session"]
         invitation = desktop._request(desktop._listener(first), first)
         assert invitation["session"] == session
@@ -203,6 +257,8 @@ def test_standalone_gain_confirmation_changes_video_without_logging_key(tmp_path
         deadline = time.monotonic() + 3
         after = -1
         while time.monotonic() < deadline:
+            if cpp:
+                earliest = next(s["value"] for s in get(first)["samples"] if s["stream"] == "sequence")
             conn = http.client.HTTPConnection("127.0.0.1", first, timeout=3)
             try:
                 conn.request("GET", f"/frame.jpg?session={session}&after={after}")
@@ -216,11 +272,23 @@ def test_standalone_gain_confirmation_changes_video_without_logging_key(tmp_path
                     frame = cv2.imdecode(np.frombuffer(res.read(), np.uint8), cv2.IMREAD_COLOR)
                     # The unclipped background's blue channel was 64 before the change.
                     if 10 < frame[:30, :30, 0].mean() < 23:
+                        if cpp:
+                            assert frame.shape == (270, 480, 3)
+                            rows = {item["stream"]: item["value"] for item in get(first)["samples"]}
+                            assert rows["gain"] == .25
+                            # HTTP and the encoder run independently. Allow a newer sample in the snapshot.
+                            centers = np.where(frame[132, :, 1] > 34)[0]
+                            assert centers.size > 36
+                            assert any(abs(centers.mean() - (36 + 7 * ((n - 1) % 60))) < 3
+                                       for n in range(max(1, earliest - 1), rows["sequence"] + 2))
                         break
             finally:
                 conn.close()
         else:
             pytest.fail("The preview did not show the confirmed gain")
+        stale = post("change", dict(session=session, token=token, name="gain", value=1.0,
+                                    revision=0, operation="b" * 32))
+        assert stale["status"] == "stale"
     output = task.stdout.read() + task.stderr.read()
     if invitation["ticket"].encode() in output or token.encode() in output:
         pytest.fail("An invitation or token reached the application logs.")
