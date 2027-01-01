@@ -133,7 +133,8 @@ const char* Dashboard::publish(std::string_view name, std::optional<std::string_
         if (!validText(name, 128)) return badName;
         if ((label && !validText(*label, 128)) || (unit && !unit->empty() && !validText(*unit, 32))) return badText;
         if (streams.size() >= 64) return full;
-        auto id = streamId(name);
+        if (preview.enabled && streams.size() >= 63) return fullPreview;
+        auto id = preview.enabled && name == "video" ? hashedId(name) : streamId(name);
         if (id.empty() || std::any_of(streams.begin(), streams.end(),
                 [&](const Stream& s) { return s.id == id; })) return "Choose another name.";
         streams.push_back({id, std::string(name), std::string(unit.value_or("")),
@@ -158,13 +159,22 @@ struct Session::Impl {
     bool diagnostics = true;
     std::mutex warningMutex;
     std::vector<std::string> warned;
+    std::atomic<bool> imageReported{false};
+
+    void rejectImage(const char* reason) noexcept {
+        if (!diagnostics || !*reason || imageReported.exchange(true)) return;
+        char line[256];
+        std::snprintf(line, sizeof line, "JetAnvil dashboard on port %d ignored an image. %s\n",
+                      dashboard.port, reason);
+        detail::report(line);
+    }
 
     bool reject(std::string_view name, const char* reason) noexcept {
         if (!diagnostics) return false;
         try {
             if (!detail::validText(name, 128)) name = {};
             // A name per frame would fill the terminal, so mention a full page once.
-            const std::string_view key = reason == detail::full ? "\n" : name;
+            const std::string_view key = (reason == detail::full || reason == detail::fullPreview) ? "\n" : name;
             {
                 std::lock_guard guard(warningMutex);
                 if (warned.size() >= 65 || std::find(warned.begin(), warned.end(), key) != warned.end())
@@ -209,6 +219,7 @@ Session::Session(const Options& options) noexcept {
         auto& data = state->dashboard;
         state->diagnostics = options.diagnostics;
         data.port = options.port;
+        data.preview.enabled = options.preview;
         data.session = detail::hex(bytes, sizeof bytes);
         data.title = options.title.empty() ? detail::executableName() : std::string(options.title);
         data.streams.reserve(64);
@@ -242,6 +253,23 @@ std::string_view Session::error() const noexcept {
 
 void Session::close() noexcept {
     if (impl_ && impl_->server.owner()) impl_->server.stop();
+}
+
+bool Session::image(ImageView frame) noexcept {
+    if (!active()) return false;
+    auto& preview = impl_->dashboard.preview;
+    if (preview.offer(frame)) return true;
+    impl_->rejectImage(preview.error.load());
+    return false;
+}
+
+std::string_view Session::image_error() const noexcept {
+    if (!impl_ || !impl_->server.owner()) return error();
+    return impl_->dashboard.preview.error.load();
+}
+
+std::uint64_t Session::images_dropped() const noexcept {
+    return impl_ && impl_->server.owner() ? impl_->dashboard.preview.dropped.load() : 0;
 }
 
 bool Session::rejectInteger(std::string_view name) noexcept {

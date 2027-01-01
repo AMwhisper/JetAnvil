@@ -11,6 +11,7 @@
 #include <limits>
 #include <poll.h>
 #include <sys/resource.h>
+#include <sys/eventfd.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <random>
@@ -50,8 +51,53 @@ void history() {
     }
 }
 
+void previewLifecycle() {
+    using namespace std::chrono_literals;
+    detail::Clock::time_point next{};
+    int accepted = 0;
+    for (auto t = 0ms; t < 10s; t += 33ms) {
+        auto now = detail::Clock::time_point{} + t;
+        if (now < next) continue;
+        next = detail::Preview::nextFrame(next, now);
+        assert(next >= now + 50ms);
+        ++accepted;
+    }
+    assert(accepted == 100);
+    const auto later = next + 3s;
+    assert(detail::Preview::nextFrame(next, later) == later + 100ms);
+
+    detail::Preview channel;
+    channel.enabled = true;
+    int wake = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    assert(wake >= 0);
+    channel.start(wake);
+    std::weak_ptr<const detail::Frame> old;
+    {
+        detail::Pull waiting(channel, 1, false);
+        {
+            detail::Pull first(channel, -1, true);
+            detail::Pull third(channel, -1, false);
+            assert(first.admitted && waiting.admitted && third.admitted);
+            assert(!detail::Pull(channel, 1, false).admitted);
+            unsigned char gray = 123;
+            assert(channel.offer({&gray, 1, 1, 1, 1, jetanvil::viz::PixelFormat::Gray8}));
+            pollfd fd{wake, POLLIN, 0};
+            assert(poll(&fd, 1, 2000) == 1);
+            assert(first.ready(false) && first.frame && third.ready(false) && third.frame == first.frame);
+            old = first.frame;
+        }
+        // Cancel the last waiter during the previous request's 250 ms follow-up window.
+        std::this_thread::sleep_for(50ms);
+        assert(!waiting.ready(false));
+    }
+    for (int i = 0; i < 200 && !old.expired(); ++i) std::this_thread::sleep_for(10ms);
+    assert(old.expired());
+    channel.stop();
+    close(wake);
+}
+
 void forkAndRebind(int port) {
-    Session view({port});
+    Session view({port, "fork test", true, true});
     assert(view.active());
     Session conflict({port});
     assert(!conflict.active() && conflict.error().find("already") != std::string_view::npos);
@@ -76,7 +122,7 @@ void forkAndRebind(int port) {
         close(duplicate);
         close(gate[1]);
         char byte;
-        if (read(gate[0], &byte, 1) != 1 || view.active() || view.value("x", 1)) _exit(2);
+        if (read(gate[0], &byte, 1) != 1 || view.active() || view.value("x", 1) || view.image({})) _exit(2);
         view.~Session();
         _exit(0);
     }
@@ -126,6 +172,7 @@ int main(int argc, char** argv) {
     assert(argc == 2);
     int port = std::stoi(argv[1]);
     history();
+    previewLifecycle();
     forkAndRebind(port);
 
     sigset_t before, after;

@@ -44,6 +44,7 @@ For a new project, define the files, destination and entry point in `jetanvil.ya
 | Goal | Available in 0.2.53 |
 | --- | --- |
 | Access Web applications | Manage pages per project and environment, check port ownership, remember local ports and inspect headless devices |
+| C++ dashboards | Show raw pixels or OpenCV images alongside charts in the application process with the [C++ SDK](../cpp/visualization/README.md) |
 | Python dashboards | Show a live preview and charts over the same SSH connection. Use the [Python SDK](../python/visualization/README.md) for display settings confirmed by the application |
 | Import existing projects | Inspect source and manifests statically, review a v2 draft and confirm before creating new files. Existing v1 files stay unchanged |
 | Check a project for Jetson | Before the first deployment, compare the dependency list, the imports and the compiled files with the device. Find forgotten packages, SDKs to install by hand and different versions, and draft a `requirements.txt` |
@@ -159,6 +160,8 @@ An existing HTTP service can use its current application code. The [clock exampl
 3. A program paused at a breakpoint cannot answer. Its page row then shows **Waits at the breakpoint** until you continue. Set a preferred local port with **Change port…**. **Stop forwarding** leaves the program running. Switching projects keeps other running members accessible. To forward on launch, set `forward: onRun` for the app and review the ports in the launch confirmation.
 
 The automatic check can finish before a slow application starts listening. If the program is still running and you see `No service is listening on the device port.`, check the terminal for startup messages. Once the service is ready, choose **Check service** under **Session → Web applications** and open the page again. You can keep the program running.
+
+For C++17 projects, [enable the preview](../cpp/visualization/README.md#show-an-image). In **Add Web Application…** enter the session’s device port manually and use `/` as the path. Give each project its own port. After starting the project, open the page from **Sessions**. Images and charts share one forward and the dashboard runs inside the C++ process.
 
 For a Python project without its own Web server, copy the [visualization SDK](../python/visualization/README.md) beside the entry script. **Check for Jetson** lists missing SDK files. **Add Web Application…** can suggest a literal device port from an unambiguous top-level import and a call such as `viz.start(port=5100)`, including inside a function or a with-block. For dynamic ports, enter the port manually. Keep the path at `/`. For writable display settings choose **Open in VS Code** or **Open in Browser** and verify the forwarded address starts with `http://127.0.0.1:`. Use a regular Run in local desktop VS Code. Only manually opening the verified HTTP home page can issue a single-use invitation. A new grant revokes the previous token. Choose **Release control** when done. Invitations can remain in browser history and expire unused after 30 seconds. The extension does not handle the write key.
 

@@ -1,12 +1,12 @@
-# C++17 实时数值看板
+# C++17 实时数值与图像看板
 
 [English](README.md) · [双工程示例](../../examples/visualization/README.zh-CN.md) · [Python SDK](../../python/visualization/README.zh-CN.md)
 
-在 Linux 应用里直接发布数值和曲线缺口。这个预览版的只读看板运行在应用进程内，无需 Python、子进程、显示器或额外的页面文件。JetAnvil 的远端部署工具仍沿用原有 Runner。图像和调参接口目前仅在 Python SDK 中提供。
+在 Linux 应用里直接发布数值、曲线缺口和可选的预览图像。这个预览版的只读看板运行在应用进程内，无需 Python、子进程、显示器或额外的页面文件。JetAnvil 的远端部署工具仍沿用原有 Runner。需要双向调整参数时可用 Python SDK。
 
 ## 接入 SDK
 
-把本目录复制到工程里，命名为 `jetanvil_viz`。Ubuntu 构建环境需要 CMake 3.16 及以上、支持 C++17 的编译器和 `libjsoncpp-dev`。在应用的 CMake 文件中创建目标后，添加下面两行。
+把本目录复制到工程里，命名为 `jetanvil_viz`。Ubuntu 构建环境需要 CMake 3.16 及以上、支持 C++17 和 GNU 向量扩展的编译器（已测 GCC 11）和 `libjsoncpp-dev`。在应用的 CMake 文件中创建目标后，添加下面两行。
 
 ```cmake
 add_subdirectory(jetanvil_viz)
@@ -36,6 +36,28 @@ else view.value("电机温度", nullptr, "°C");
 - 可传入范围为 −(2⁵³−1) 到 2⁵³−1 的整数或浮点数。布尔值无法编译。非有限值或 `nullptr` 表示缺口。可从多个线程发布，采样不等待网络。在销毁对象前结束所有调用。`close()` 会停止工作线程，可以重复调用。派生进程继承的会话不可用。
 - C++ 内嵌了与 Python 共用的四个页面文件。改动 Python 目录中的原件后，在仓库根目录执行 `npm run generate`，更新已复制的目录并重新构建。
 
+## 显示图像
+
+创建会话时开启一路预览。已经使用 OpenCV 的工程按原方式链接 OpenCV，传入 CPU 内存中的 `cv::Mat` 即可。适配头支持 8 位灰度、BGR 和 BGRA，也支持行间不连续的图像区域。
+
+```cpp
+#include <jetanvil_viz/opencv.hpp>
+
+jetanvil::viz::Options options{5100, "Autoaim_2026"};
+options.preview = true;
+jetanvil::viz::Session dashboard(options);
+
+// Inside the application loop, while the CPU matrix is still valid:
+dashboard.image(jetanvil::viz::opencv(frame));
+dashboard.value("fps", fps, "Hz");
+```
+
+不用 OpenCV 时，只包含 `<jetanvil_viz/viz.hpp>`，调用 `dashboard.image({data, bytes, width, height, stride, jetanvil::viz::PixelFormat::BGR8})`。`bytes` 是从 `data` 起可读的字节数，宽高按像素计，行跨度按字节计。调用返回前保持数据可读且不变。格式可选 `Gray8`、`BGR8`、`RGB8`、`BGRA8` 或 `RGBA8`，忽略透明通道。SDK 内置 JPEG 编码器，无须另装图像库。
+
+- 预览默认关闭。开启时保留 `video` 这一流 ID，还可使用 63 个数值名称。名为 `video` 的数值会使用散列 ID。
+- `image()` 返回 true 表示已复制一帧。没有读者且 250 毫秒的续订时间已过时，直接返回 false，不复制。并发忙碌或达到平均每秒 10 帧的限制时也会跳过。后台编码时最多再保留一份待处理副本，新帧可替换这份副本。
+- 每边 1 到 4096 像素，总计不超过 8,294,400 像素。JPEG 质量固定为 75。`images_dropped()` 统计被替换的副本和超过 4 MiB 的 JPEG。订阅期间输入无效或编码出错时查看 `image_error()`，默认还会在调用时向标准错误报告一次图像问题，可用 `diagnostics = false` 关闭。编码成功会清空提示。预览失败时仍可查看数值。
+
 ## 共用只读 HTTP 行为
 
 [同一份测试](../../tests/integration/test_visualization_http.py)分别验证两种 SDK。C++ 不使用 Python 的父子进程通信协议。服务不会根据请求路径读取磁盘文件。
@@ -43,9 +65,10 @@ else view.value("电机温度", nullptr, "°C");
 | 请求 | 结果 |
 | --- | --- |
 | GET 或 HEAD 访问 `/`、`/view.css`、`/view.js`、`/parameters.js` | 固定 UTF-8 资源。HEAD 保留实际长度，省略正文。 |
+| GET `/frame.jpg?session=<id>&after=-1` | 开启预览后，快照带有 `preview`。后续用上次的 `X-Seq` 代替 `-1`，连续观看时加 `&soon=1`。一秒内没有新图返回 204。最多三个并发请求共享帧，第四个返回 503。C++ 只提供单帧拉取。 |
 | GET `/api/snapshot` | 每次启动生成新的 32 位小写十六进制会话 ID，返回标题、设备端口、按注册顺序排列的最新采样和空历史对象。 |
 | GET `/api/snapshot?session=<id>&history=a,b` | 最多四个不同的流 ID。格式错误返回 400，会话已替换返回 409，未知流返回 404。 |
 
-采样包含 `v=1`、`type=sample`、`payload_length=0`、`session`、`stream`、`label`、`unit`、`value`、从零开始的 `seq`、启动后微秒数 `t_us` 和采样距今毫秒数 `age_ms`。符合 `[a-z][a-z0-9_-]{0,63}` 的名称直接用作 ID，其余用 `s-` 拼接 UTF-8 名称的 SHA-256 前 24 位十六进制字符。冲突时拒绝采样。历史按时间从早到晚排列，每项为 `[age_ms, value, gap]`。每 200 毫秒保留最后一个值和期间是否出现缺口。每条曲线最多 300 点，满 60 秒的点过期，最新采样继续显示。
+采样包含 `v=1`、`type=sample`、`payload_length=0`、`session`、`stream`、`label`、`unit`、`value`、从零开始的 `seq`、启动后微秒数 `t_us` 和采样距今毫秒数 `age_ms`。除保留名称外，符合 `[a-z][a-z0-9_-]{0,63}` 的名称直接用作 ID，其余用 `s-` 拼接 UTF-8 名称的 SHA-256 前 24 位十六进制字符。冲突时拒绝采样。历史按时间从早到晚排列，每项为 `[age_ms, value, gap]`。每 200 毫秒保留最后一个值和期间是否出现缺口。每条曲线最多 300 点，满 60 秒的点过期，最新采样继续显示。
 
 只监听 IPv4 回环。Host 必须为 localhost 或 127.0.0.1，可带转发端口。跨站读取快照返回 403，写入返回 405。最多同时接收 16 个连接，请求头上限 8 KiB，限时两秒，快照上限 128 KiB。HTTP/1.1 的 GET 快照成功后可复用连接，空闲 1.5 秒后释放。慢客户端不会持有采样锁。

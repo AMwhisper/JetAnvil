@@ -446,6 +446,20 @@ def test_watch_limits_and_retirement(capsys):
         assert not s.error and s._proc.returncode == 0
 
 
+def test_preview_cadence_accommodates_camera_jitter():
+    from jetanvil_viz._preview import _next_frame
+
+    planned = accepted = 0
+    for now in range(0, 10_000_000_000, 33_000_000):
+        if now >= planned:
+            planned = _next_frame(planned, now)
+            assert planned >= now + 50_000_000
+            accepted += 1
+    assert accepted == 100
+    later = planned + 3_000_000_000
+    assert _next_frame(planned, later) == later + 100_000_000
+
+
 def test_demand_changes_and_preview_loss_preserve_values():
     with viz.start(port=port(), preview=True) as s:
         with watch(s):

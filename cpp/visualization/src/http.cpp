@@ -2,6 +2,7 @@
 #include "assets.generated.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <json/json.h>
 
 namespace jetanvil::viz::detail {
@@ -48,6 +49,7 @@ std::optional<std::string> snapshot(Dashboard& data, const std::vector<View>& se
     root["session"] = data.session;
     root["title"] = data.title;
     root["port"] = data.port;
+    if (data.preview.enabled) root["preview"] = data.preview.ended ? "ended" : "ready";
     auto& samples = root["samples"] = Json::arrayValue;
     auto& history = root["history"] = Json::objectValue;
     for (const auto& row : rows) {
@@ -146,7 +148,53 @@ Response values(Dashboard& data, View path, bool head, bool keep) {
     return reply("200 OK", "application/json", *body, head, keep);
 }
 
+Response preview(Dashboard& data, View path, bool keep) {
+    constexpr View prefix = "/frame.jpg?session=", middle = "&after=", suffix = "&soon=1";
+    if (path.substr(0, prefix.size()) != prefix) return reply(missing);
+    path.remove_prefix(prefix.size());
+    auto id = path.substr(0, 32);
+    if (id.size() != 32 || id.find_first_not_of("0123456789abcdef") != View::npos
+        || path.substr(32, middle.size()) != middle) return reply(missing);
+    path.remove_prefix(32 + middle.size());
+    const bool soon = path.size() >= suffix.size() && path.substr(path.size() - suffix.size()) == suffix;
+    if (soon) path.remove_suffix(suffix.size());
+    std::int64_t cursor = -1;
+    if (path != "-1") {
+        if (path.empty() || path.size() > 16 || path.front() == '-' || (path.front() == '0' && path.size() > 1))
+            return reply(missing);
+        const auto* end = path.data() + path.size();
+        auto result = std::from_chars(path.data(), end, cursor);
+        if (result.ec != std::errc{} || result.ptr != end || cursor > 9007199254740991LL)
+            return reply(missing);
+    }
+    if (id != data.session) return reply("409 Conflict");
+    if (data.preview.ended) return reply("410 Gone");
+    auto pull = std::make_unique<Pull>(data.preview, cursor, soon);
+    if (!pull->admitted) return reply("503 Service Unavailable");
+    return {"", keep, std::move(pull)};
+}
+
 }  // namespace
+
+void finishPull(Response& response) {
+    const auto& frame = response.pull->frame;
+    if (!frame && response.pull->ended()) {
+        response = reply("410 Gone");
+        return;
+    }
+    auto& out = response.data;
+    if (frame) {
+        out = "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: ";
+        out += std::to_string(frame->jpeg.size());
+        out += "\r\nX-Seq: ";
+        out += std::to_string(frame->sequence);
+    } else {
+        out = "HTTP/1.1 204 No Content";
+    }
+    out += response.keep ? "\r\nConnection: keep-alive" : "\r\nConnection: close";
+    out += "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+           "Cross-Origin-Resource-Policy: same-origin\r\n\r\n";
+}
 
 Response respond(Dashboard& data, View request) {
     // A single complete bounded header. Never interpret a read body as a second request.
@@ -205,6 +253,12 @@ Response respond(Dashboard& data, View request) {
     if (!host) return reply(forbidden);
     if (path.substr(0, path.find('?')) == "/api/snapshot")
         return cross ? reply(forbidden) : values(data, path, head, keep);
+    constexpr View framePath = "/frame.jpg?";
+    if (data.preview.enabled && path.substr(0, framePath.size()) == framePath) {
+        if (cross) return reply(forbidden);
+        if (head) return reply("405 Method Not Allowed");
+        return preview(data, path, keep);
+    }
     for (const auto& asset : assets)
         if (path == asset.path) return reply("200 OK", asset.mime, asset.body, head);
     return reply(missing);

@@ -34,11 +34,18 @@ struct Client {
 
     bool step(int fd, Dashboard& data) {
         if (!output.data.empty()) {
-            auto n = send(fd, output.data.data() + sent, output.data.size() - sent, MSG_NOSIGNAL);
+            // Send headers and shared JPEG separately. A slow reader retains one frame, never a queue.
+            const auto* frame = output.pull ? output.pull->frame.get() : nullptr;
+            std::string_view bytes = output.data;
+            if (sent >= output.data.size() && frame)
+                bytes = std::string_view(frame->jpeg).substr(sent - output.data.size());
+            else
+                bytes.remove_prefix(sent);
+            auto n = send(fd, bytes.data(), bytes.size(), MSG_NOSIGNAL);
             if (n < 0) return errno == EINTR || errno == EAGAIN;
             if (!n) return false;
             sent += static_cast<size_t>(n);
-            if (sent < output.data.size()) return true;
+            if (sent < output.data.size() + (frame ? frame->jpeg.size() : 0)) return true;
             if (!output.keep) return false;
             *this = Client{};
             idle = true;
@@ -46,6 +53,7 @@ struct Client {
             return true;
         }
 
+        if (output.pull) return false;  // Disconnected or pipelined while waiting for a frame.
         char buf[8192];
         auto n = recv(fd, buf, sizeof buf - input.size(), 0);
         if (n < 0) return errno == EINTR || errno == EAGAIN;
@@ -127,11 +135,13 @@ const char* Server::start() {
     try {
         worker = std::thread([this] {
             try {
+                dashboard.preview.start(wake);
                 run();
             } catch (...) {
                 failed = true;
             }
             running = false;
+            dashboard.preview.stop();
             std::lock_guard guard(descriptors);
             // A just-forked child may not have run its cleanup yet. Stop listening
             // in the owner before closing, even if the descriptor is still shared.
@@ -184,8 +194,18 @@ void Server::run() {
         for (size_t i = 0; i < slots; ++i) {
             auto& client = state[i];
             if (clients[i] >= 0) {
+                auto& output = client.output;
+                if (output.pull && output.data.empty() && output.pull->ready(now >= client.deadline)) {
+                    try {
+                        finishPull(output);
+                        client.deadline = now + (output.pull && output.pull->frame ? 12s : 1s);
+                    } catch (...) {
+                        client.deadline = now;
+                    }
+                }
                 auto left = std::chrono::ceil<std::chrono::milliseconds>(client.deadline - now).count();
                 if (left <= 0) {
+                    client = Client{};
                     std::lock_guard lock(descriptors);
                     dispose(clients[i]);
                 } else if (timeout < 0 || left < timeout) {
@@ -200,7 +220,11 @@ void Server::run() {
             failed = true;
             break;
         }
-        if (!running || fds[0].revents) break;
+        if (!running) break;
+        if (fds[0].revents) {
+            std::uint64_t count;
+            while (read(wake, &count, sizeof count) < 0 && errno == EINTR) {}
+        }
         for (size_t i = 0; i < slots && running; ++i) {
             auto& fd = fds[i + 2];
             if (!fd.revents) continue;
@@ -210,6 +234,7 @@ void Server::run() {
             } catch (...) {
                 // Reject only this client on serialization or input errors.
             }
+            state[i] = Client{};
             std::lock_guard lock(descriptors);
             dispose(clients[i]);
         }

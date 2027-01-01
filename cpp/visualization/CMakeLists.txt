@@ -34,7 +34,9 @@ if(NOT JETANVIL_VIZ_LINKS)
   message(FATAL_ERROR "Cannot link JsonCpp. Check the target's libjsoncpp-dev.")
 endif()
 
-add_library(jetanvil_viz STATIC src/session.cpp src/http.cpp src/server.cpp)
+add_library(jetanvil_viz STATIC src/session.cpp src/http.cpp src/server.cpp src/preview.cpp src/jpeg.cpp)
+# Keep the preview encoder usable in debug builds without changing application flags.
+set_source_files_properties(src/jpeg.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 add_library(JetAnvil::viz ALIAS jetanvil_viz)
 target_compile_features(jetanvil_viz PUBLIC cxx_std_17)
 target_include_directories(jetanvil_viz PUBLIC include)

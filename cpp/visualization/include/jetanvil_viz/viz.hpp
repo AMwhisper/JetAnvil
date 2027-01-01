@@ -13,6 +13,18 @@ struct Options {
     int port = 0;
     std::string title = {};
     bool diagnostics = true;
+    bool preview = false;
+};
+
+enum class PixelFormat { Gray8, BGR8, RGB8, BGRA8, RGBA8 };
+
+// Borrowed for the duration of image(). Stride and accessible size are in bytes.
+struct ImageView {
+    const unsigned char* data = nullptr;
+    std::size_t bytes = 0;
+    int width = 0, height = 0;
+    std::size_t stride = 0;
+    PixelFormat format = PixelFormat::BGR8;
 };
 
 // A loopback dashboard. All input text is UTF-8 and copied before the call returns.
@@ -38,6 +50,11 @@ public:
     bool active() const noexcept;
     std::string_view error() const noexcept;
     void close() noexcept;
+
+    // True means a private copy was queued. An idle viewer costs no copies or encodes.
+    bool image(ImageView frame) noexcept;
+    std::string_view image_error() const noexcept;
+    std::uint64_t images_dropped() const noexcept;
 
     // Omitted fields keep the first accepted metadata. nullptr and nonfinite numbers
     // mark a gap. A rejected sample never replaces the last accepted value.

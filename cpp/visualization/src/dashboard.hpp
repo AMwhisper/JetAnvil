@@ -1,4 +1,5 @@
 #pragma once
+#include "preview.hpp"
 
 #include <array>
 #include <atomic>
@@ -33,6 +34,7 @@ struct Stream {
     void update(Point point, std::int64_t elapsed);
 };
 
+inline constexpr char fullPreview[] = "All 63 value names are taken. Preview reserves the last stream.";
 inline constexpr char full[] = "All 64 names are taken. Reuse a fixed set of names.";
 
 struct Dashboard {
@@ -41,6 +43,7 @@ struct Dashboard {
     Clock::time_point started = Clock::now();
     std::mutex mutex;
     std::vector<Stream> streams;
+    Preview preview;
 
     // Return nullptr for a stored sample, otherwise the reason for refusing it.
     const char* publish(std::string_view name, std::optional<std::string_view> unit,
@@ -49,10 +52,12 @@ struct Dashboard {
 
 struct Response {
     std::string data;
-    bool keep;
+    bool keep = false;
+    std::unique_ptr<Pull> pull{};
 };
 
 Response respond(Dashboard& dashboard, std::string_view request);
+void finishPull(Response& response);
 
 // Only the service thread uses client sockets. The registry serializes descriptor
 // creation and disposal with fork, without taking the publisher's mutex.

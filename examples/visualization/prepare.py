@@ -13,6 +13,7 @@ FILES = ("__init__.py", "_access.py", "_child.py", "_controls.py", "_preview.py"
          "_session.py", "_tickets.py", "__main__.py", "_wire.py", "index.html", "parameters.js", "view.css", "view.js")
 CPP = HERE.parents[1] / "cpp/visualization"
 CPP_FILES = ("CMakeLists.txt", "include/jetanvil_viz/viz.hpp", "src/assets.generated.hpp",
+             "include/jetanvil_viz/opencv.hpp", "src/preview.hpp", "src/preview.cpp", "src/jpeg.cpp",
              "src/dashboard.hpp", "src/http.cpp", "src/server.cpp", "src/session.cpp", "src/stream_id.hpp")
 MAX_BYTES = 64 * 1024 * 1024
 

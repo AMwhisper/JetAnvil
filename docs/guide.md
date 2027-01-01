@@ -44,6 +44,7 @@
 | 目标 | 0.2.53 已支持 |
 | --- | --- |
 | 访问 Web 应用 | 按工程和环境管理页面，验证端口归属，记住本机端口，检查无显示器环境 |
+| C++ 看板 | 用 [C++ SDK](../cpp/visualization/README.zh-CN.md) 在应用内提供图像预览和数值曲线，支持原始像素和 OpenCV 图像 |
 | Python 看板 | 通过已有 SSH 连接查看实时画面和曲线，用 [Python SDK](../python/visualization/README.zh-CN.md) 让应用确认显示参数的修改 |
 | 导入已有工程 | 静态检查源码和清单，预览 v2 配置，确认后创建新文件。已有 v1 文件保持原样 |
 | 检查能否在 Jetson 上运行 | 首次部署前只读对照依赖清单、代码里的导入和编译好的文件，指出漏写的包、要手动安装的 SDK 和版本差别，生成 `requirements.txt` 草稿 |
@@ -159,6 +160,8 @@ code --install-extension jetanvil-0.2.53.vsix
 3. 程序停在断点时无法响应，网页行会显示 **Waits at the breakpoint**，继续运行后恢复。**Change port…** 可指定本机端口。**Stop forwarding** 只关闭访问通道。切换到另一工程时，已运行工程的页面仍可使用。需要随启动转发时，在应用声明中设置 `forward: onRun`，并在启动确认框核对端口。
 
 程序启动较慢时，自动检查可能先结束。若程序仍在运行但提示 `No service is listening on the device port.`，请查看终端输出。等服务开始监听后，在 **Session → Web applications** 中选择 **Check service**，再打开页面，无需重启程序。
+
+C++17 工程可[启用图像预览](../cpp/visualization/README.zh-CN.md#显示图像)，在 **Add Web Application…** 手动填写与会话一致的设备端口，路径用 `/`。每个工程使用独立端口。启动后从 **Sessions** 打开页面，图像和曲线共用一个转发。看板在 C++ 进程内运行。
 
 对于没有自建 Web 服务的 Python 工程，将[可视化 SDK](../python/visualization/README.zh-CN.md) 完整复制到入口脚本旁。**Check for Jetson** 会列出部署时漏选的 SDK 文件。顶层明确导入 SDK 且用 `viz.start(port=5100)` 等常量端口调用时，**Add Web Application…** 可建议设备端口，也能识别函数和 with 块中的调用。端口动态计算时请手动填写，路径保留 `/`。调整显示参数请选 **Open in VS Code** 或 **Open in Browser**，核对转发地址以 `http://127.0.0.1:` 开头。在本地桌面使用普通 Run，只有手动打开已核验的 HTTP 主页才会带上一次性票据。新页兑换后旧页失去修改权限。用完请点 **Release control**。票据可能留在浏览器历史中，未用时 30 秒过期。扩展不接触写入密钥。
 

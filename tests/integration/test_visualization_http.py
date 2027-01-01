@@ -232,3 +232,151 @@ def test_native_requires_linkable_jsoncpp(tmp_path):
         result = subprocess.run(["cmake", "-S", sdk, "-B", dest, *args],
                                 text=True, capture_output=True, timeout=40)
         assert result.returncode != 0 and "libjsoncpp-dev" in result.stderr.lower()
+
+
+@pytest.fixture
+def camera(native, request):
+    from types import SimpleNamespace
+
+    port = free_port()
+    args = [native.with_name("preview"), str(port)]
+    if getattr(request, "param", False):
+        args.append("diagnostics")
+    with subprocess.Popen(args, env={"PATH": "/nonexistent"}, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+        def send(command):
+            proc.stdin.write(command + "\n")
+            proc.stdin.flush()
+            result = proc.stdout.readline().strip()
+            assert result, proc.poll()
+            return result
+
+        try:
+            assert proc.stdout.readline().strip() == "started"
+            data = snapshot(port)
+            assert data["preview"] == "ready" and len(data["samples"]) == 63
+            assert data["samples"][0]["stream"] == "s-" + hashlib.sha256(b"video").hexdigest()[:24]
+            yield SimpleNamespace(port=port, session_id=data["session"], send=send)
+        finally:
+            proc.stdin.close()
+            try:
+                assert proc.wait(timeout=3) == 0
+                errors = proc.stderr.read()
+                if len(args) == 3:
+                    assert errors.count("ignored an image") == 1 and "stride" in errors
+                else:
+                    assert not errors
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                raise
+
+
+@pytest.mark.parametrize("kind", ["python", "cpp"])
+def test_preview_protocol(kind, request):
+    from contextlib import nullcontext
+    from test_visualization_pull import pending, receive, url
+    from test_visualization_session import wait
+
+    np = pytest.importorskip("numpy")
+    cv = pytest.importorskip("cv2")
+    with (viz.start(port=free_port(), preview=True) if kind == "python"
+          else nullcontext(request.getfixturevalue("camera"))) as s:
+        def send():
+            if kind == "cpp":
+                return s.send("bgr") == "yes"
+            return s.image(np.full((13, 17, 3), (8, 50, 241), np.uint8))
+
+        assert not send()
+        for bad in ("-2", "-0", "00", "+1", "", LIMIT + 1, "0&soon=0", "0&soon=1&soon=1"):
+            read(s.port, url(s, bad), 404)
+        read(s.port, url(s).replace(s.session_id, "f" * 32), 409)
+        read(s.port, url(s), 403, headers={"Sec-Fetch-Site": "cross-site"})
+        read(s.port, url(s), 405, method="HEAD")
+        read(s.port, "/frame.jpg", 404, method="HEAD")
+        with pending(s) as a, pending(s) as b, pending(s) as c:
+            with pending(s) as denied:
+                receive(denied, 503)
+            assert snapshot(s.port)["preview"] == "ready"
+            wait(send)
+            first = receive(a)
+            assert receive(b) == receive(c) == first
+            frame = cv.imdecode(np.frombuffer(first[1], np.uint8), cv.IMREAD_COLOR)
+            assert frame.shape == (13, 17, 3) and abs(frame.astype(int) - (8, 50, 241)).max() <= 4
+            # No "soon" request was made. A fresh subscriber must not see the last frame.
+            old = a.sock
+            a.request("GET", url(s))
+            receive(a, 204)
+            assert a.sock is old
+
+
+@pytest.mark.parametrize("camera", [False, True], indirect=True)
+def test_native_images_and_late_reader(camera):
+    from test_visualization_pull import pending, receive
+    from test_visualization_session import wait
+
+    np = pytest.importorskip("numpy")
+    cv = pytest.importorskip("cv2")
+    s = camera
+    with pending(s) as client:
+        wait(lambda: s.send("short") == "no" and "stride" in s.send("status"))
+        for bad in ("huge", "zero", "invalid", "wide", "area", "null"):
+            assert s.send(bad) == "no"
+        assert s.send("rgb") == "yes"
+        first, _ = receive(client)
+        assert first == 0 and s.send("status") == "0"
+    for seq, fmt in enumerate(["gray", "bgr", "bgra", "rgb", "rgba"], 1):
+        with pending(s, seq - 1) as client:
+            wait(lambda: s.send(fmt) == "yes")
+            number, data = receive(client)
+            frame = cv.imdecode(np.frombuffer(data, np.uint8), cv.IMREAD_COLOR)
+            expected = 123 if fmt == "gray" else (8, 50, 241)
+            assert frame.shape == (13, 17, 3) and number == seq
+            assert abs(frame.astype(int) - expected).max() <= 4
+    with pending(s, LIMIT) as client:
+        wait(lambda: s.send("rgb") == "yes")
+        assert s.send("gray") == "no"
+    time.sleep(.15)
+    assert s.send("gray") == "no"
+    with pending(s) as client:
+        receive(client, 204)
+
+
+def test_native_soon_and_expiry(camera):
+    from test_visualization_pull import pending, receive
+    from test_visualization_session import wait
+
+    s = camera
+    with pending(s, "-1&soon=1") as client:
+        wait(lambda: s.send("bgr") == "yes")
+        assert receive(client)[0] == 0
+    wait(lambda: s.send("gray") == "yes", timeout=.5)
+    with pending(s, "0&soon=1") as client:
+        assert receive(client)[0] == 1
+    time.sleep(.3)
+    assert s.send("gray") == "no"
+    with pending(s) as client:
+        receive(client, 204)
+
+
+def test_native_oversize_and_slow_reader(camera):
+    from test_visualization_pull import pending, receive
+    from test_visualization_session import wait
+
+    s = camera
+    assert s.send("noise") == "prepared"
+    with pending(s) as client:
+        wait(lambda: s.send("send") == "yes", timeout=.5)
+        wait(lambda: "4 MiB" in s.send("status"))
+        assert s.send("status").startswith("1 ")
+        receive(client, 204)
+    assert s.send("large") == "prepared"
+    with pending(s) as client:
+        wait(lambda: s.send("send") == "yes", timeout=.5)
+        wait(lambda: s.send("status") == "1")
+        # Leave the JPEG unread past the normal snapshot timeout.
+        time.sleep(1.1)
+        assert s.send("tick") == "1"
+        assert snapshot(s.port)["samples"][0]["value"] == 1
+        seq, body = receive(client)
+        assert seq == 1 and 2 * 1024**2 < len(body) <= 4 * 1024**2
+        assert body.startswith(b"\xff\xd8") and body.endswith(b"\xff\xd9")
