@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sdkSources, type SdkLanguage } from "@jetanvil/discovery/needs";
-import { previewSdk, applySdk, sdkConflict } from "../src/visualization-sdk.ts";
+import { sdkRoot, previewSdk, applySdk, sdkConflict } from "../src/visualization-sdk.ts";
 
 let tmp: string, root: string, folder: string;
 const yes = () => true;
@@ -139,4 +139,18 @@ test.skipIf(process.getuid?.() === 0)("a read-only parent prevents writing", asy
     await chmod(join(root, "src"), 0o755);
   }
   expect(await readdir(join(root, "src"))).toEqual([]);
+});
+
+test("accepts an explicitly opened project root alias but refuses linked children", async () => {
+  const alias = join(tmp, "worktree");
+  await symlink(root, alias);
+  const here = await sdkRoot(alias);
+  expect(here).toBe(root);
+  const reviewed = await previewSdk(here, "src", "cpp", join(tmp, "cpp"));
+  await applySdk(reviewed, yes);
+  expect(await readFile(join(alias, "src/jetanvil_viz/CMakeLists.txt"))).toEqual(
+    await readFile(join(tmp, "cpp/CMakeLists.txt")),
+  );
+  await symlink(join(root, "src"), join(root, "linked"));
+  await expect(previewSdk(here, "linked", "cpp", join(tmp, "cpp"))).rejects.toThrow("links");
 });

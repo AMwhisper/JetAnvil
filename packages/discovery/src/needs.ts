@@ -5,6 +5,7 @@ import { basename, dirname, extname, join, posix } from "node:path";
 import type { FileSelection } from "@jetanvil/contracts";
 import { parseRequirement, type PythonRequirement } from "@jetanvil/core";
 import {
+  cmakeApplications,
   visualizationSelection,
   type VisualizationCheck,
   type VisualizationSettings,
@@ -34,6 +35,7 @@ export type ProjectNeeds = {
   list?: DependencyList;
   imports: ImportedModule[];
   visualization?: VisualizationCheck;
+  cmakeEntries?: string[];
   native: NativeNeeds;
   models: ModelFile[];
   /** Python files that were too large or not UTF-8. */
@@ -176,6 +178,7 @@ export async function projectNeeds(
   const deployed = groups
     ? new Set(files.selected.filter((f) => f.groups.some((g) => groups.includes(g))).map((f) => f.path))
     : known;
+  const cmakeEntries = cmakeApplications(lists.documents, aside);
   const visualization = visualizationSelection(
     callers,
     new Set([
@@ -206,6 +209,7 @@ export async function projectNeeds(
     ...(list && { list }),
     imports: [...used.values()],
     ...(visualization && { visualization }),
+    ...(cmakeEntries.length && { cmakeEntries }),
     native: await nativeNeeds(root, files.selected),
     skipped: files.issues.flatMap(({ path }) => (path.endsWith(".py") && !aside.test(path) ? [path] : [])),
     models: paths.flatMap((path): ModelFile[] => {

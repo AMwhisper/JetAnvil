@@ -22,8 +22,10 @@
 ```sh
 npm ci
 npm run vsix
-code --install-extension ./dist/jetanvil-0.2.53.vsix
+code --install-extension ./dist/jetanvil-0.2.56.vsix
 ```
+
+构建前会核对[扩展内 SDK 的文件摘要](../apps/vscode/sdk/0.2.56.json)。修改 SDK、共享网页资源或[短示例](../examples/visualization/minimal/)后，先更新生成文件，再给 [visualization-sdk.mjs](../apps/vscode/visualization-sdk.mjs) 中的快照指定新文件名，执行 `node apps/vscode/visualization-sdk.mjs --snapshot`。保留旧快照，核对后提交新清单。
 
 安装包和它的 SHA-256 文件在 `dist/`，这个目录不进 Git。
 

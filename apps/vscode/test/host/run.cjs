@@ -145,6 +145,9 @@ async function rehearse(api, environment, target, skipped = []) {
 }
 
 async function inspectDevices(api) {
+  assert.equal(await command("addVisualizationSdk"), undefined);
+  assert(!existsSync(join(dirname(__dirname), "workspace", "jetanvil_viz")));
+  checks.push("Visualization SDK files cannot be added to v1 or untrusted projects");
   await command("device");
   assert.equal(api.getState().tab, "device");
   assert.equal(await command("inspect", "not-an-endpoint"), undefined);
@@ -1215,6 +1218,85 @@ async function inspectSSH(api) {
   checks.push("SSH reconnect · both workspaces verified without re-upload");
 }
 
+async function offlineSdk(extension, root) {
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  async function copy(language, preview) {
+    const result = command("addVisualizationSdk");
+    const accept = () => vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+    await pause(400);
+    if (language === "cpp") await vscode.commands.executeCommand("workbench.action.quickOpenSelectNext");
+    await accept();
+    await pause(500);
+    await accept();
+    await pause(450);
+    if (preview === "cancel") {
+      // A detail row must leave the list open and never approve a copy.
+      await vscode.commands.executeCommand("workbench.action.quickOpenSelectNext");
+      await vscode.commands.executeCommand("workbench.action.quickOpenSelectNext");
+      await accept();
+      await pause(150);
+      assert.equal(await Promise.race([result.then(() => true), pause(100).then(() => false)]), false);
+      await vscode.commands.executeCommand("workbench.action.closeQuickOpen");
+    }
+    if (preview === "create") await accept();
+    await Promise.race([
+      result,
+      pause(4000).then(() => {
+        throw Error("Missing SDK picker result: " + language + " " + preview);
+      }),
+    ]);
+  }
+  const sdk = join(root, "dashboard", "jetanvil_viz");
+  const bundle = join(extension.extensionPath, "dist", "sdk");
+  const manifest = JSON.parse(readFileSync(join(bundle, "manifest.json"), "utf8"));
+  const hash = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
+  for (const [file, digest] of Object.entries(manifest)) assert.equal(hash(join(bundle, file)), digest, file);
+  await copy("python", "cancel");
+  assert(!existsSync(sdk));
+  for (const language of ["python", "cpp"]) {
+    const files = Object.keys(manifest)
+      .filter((path) => path.startsWith(language + "/"))
+      .map((path) => path.slice(language.length + 1));
+    assert(files.length > 10);
+    await copy(language, "create");
+    assert.equal(
+      vscode.window.activeTextEditor?.document.uri.toString(),
+      "jetanvil-example:/visualization/dashboard." + (language === "cpp" ? "cpp" : "py"),
+    );
+    const times = new Map();
+    for (const name of files) {
+      const path = join(sdk, name);
+      assert.equal(hash(path), manifest[language + "/" + name], name);
+      times.set(path, statSync(path).mtimeMs);
+    }
+    await copy(language, "noop");
+    for (const [path, t] of times) assert.equal(statSync(path).mtimeMs, t);
+    const repair = join(sdk, files[0]);
+    unlinkSync(repair);
+    await copy(language, "create");
+    assert.equal(hash(repair), manifest[language + "/" + files[0]]);
+    for (const [path, t] of times) if (path !== repair) assert.equal(statSync(path).mtimeMs, t);
+    const example = vscode.Uri.parse(
+      "jetanvil-example:/visualization/dashboard." + (language === "cpp" ? "cpp" : "py"),
+    );
+    const doc = await vscode.workspace.openTextDocument(example);
+    assert.equal(
+      doc.getText(),
+      readFileSync(join(bundle, "examples", example.path.split("/").pop()), "utf8"),
+    );
+  }
+  const missing = join(sdk, "view.js");
+  unlinkSync(missing);
+  writeFileSync(join(sdk, "parameters.js"), "user change");
+  await copy("python", "conflict");
+  assert(!existsSync(missing));
+  assert.equal(readFileSync(join(sdk, "parameters.js"), "utf8"), "user change");
+  assert(!existsSync(join(root, "metrics", "jetanvil_viz")));
+  checks.push(
+    "Offline visualization SDK · installed files, cancel, both languages, no-op, repair, examples and conflict",
+  );
+}
+
 async function test() {
   // VS Code can load the test module directly even if it rejected the driver manifest.
   const driver = vscode.extensions.getExtension("jetanvil-test.offline-driver");
@@ -1445,6 +1527,7 @@ async function test() {
     assert.equal(api.getState().environment, release);
     assert.ok(api.getState().foundation.pending.some((x) => x.includes("Frozen")));
     checks.push("member removal and recovery, unprofiled environment selection across projects");
+    if (!expected.ssh) await offlineSdk(extension, root);
   }
 }
 

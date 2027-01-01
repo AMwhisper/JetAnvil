@@ -3,7 +3,7 @@
   "license": "MIT",
   "displayName": "JetAnvil",
   "description": "Edit local sources, build, deploy and debug Python and C++ on Jetson over SSH. Manage services, health and rollback in Compare Projects.",
-  "version": "0.2.55",
+  "version": "0.2.56",
   "private": true,
   "publisher": "jetanvil",
   "engines": {
@@ -469,6 +469,13 @@
         "title": "Open Web Application",
         "icon": "$(globe)",
         "enablement": "!jetanvil.busy && isWorkspaceTrusted && jetanvil.projectV2 && jetanvil.sshConnected"
+      },
+      {
+        "category": "JetAnvil",
+        "command": "jetanvil.addVisualizationSdk",
+        "title": "Add Visualization SDK…",
+        "icon": "$(add)",
+        "enablement": "!jetanvil.busy && isWorkspaceTrusted && jetanvil.projectV2"
       },
       {
         "category": "JetAnvil",
@@ -1667,6 +1674,7 @@
         { "command": "jetanvil.projectBuild", "when": "jetanvil.projectV2" },
         { "command": "jetanvil.deviceExplorer", "when": "jetanvil.projectV2" },
         { "command": "jetanvil.remoteFiles", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
+        { "command": "jetanvil.addVisualizationSdk", "when": "jetanvil.projectV2" },
         { "command": "jetanvil.addWebApp", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
         { "command": "jetanvil.openWebApp", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },
         { "command": "jetanvil.checkHeadless", "when": "jetanvil.projectV2 && jetanvil.sshConnected" },

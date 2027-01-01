@@ -73,7 +73,7 @@ function nextStep(
       title: view.check?.error
         ? "The check for " + host + " could not finish"
         : view.check?.stale
-          ? "The dependency list changed"
+          ? "The project changed"
           : view.check?.recheck
             ? "Connected to " + host + " again"
             : "Not checked for " + host + " yet",

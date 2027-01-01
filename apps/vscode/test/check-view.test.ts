@@ -603,10 +603,12 @@ it("explains setup.py package data, local gaps and deployment exclusions separat
   }).items;
   const python = items.find((x) => x.title.startsWith("Python visualization"));
   expect(python?.title).toContain("1 file not selected");
+  expect(python?.actions).toContainEqual({ action: "fileSelection", label: "File Selection" });
   expect(python?.text).toContain("package_data");
   expect(python?.text).toContain("File Selection");
   expect(python?.rows?.[0]?.note).toBe("Not selected");
   const cpp = items.find((x) => x.title.startsWith("C++ visualization"));
+  expect(cpp?.actions).toContainEqual({ action: "addVisualizationSdk", label: "Add Visualization SDK…" });
   expect(cpp?.text).toContain("Local builds");
   expect(cpp?.text).not.toContain("File Selection");
   expect(cpp?.rows?.[0]?.note).toBe("Missing locally");
@@ -637,5 +639,10 @@ it("keeps a manual path exception on the same SDK after the scan order changes",
   ).items;
   expect(other?.title).toContain("setup.py");
   expect(other?.tone).toBe("warning");
+  expect(other?.actions).toContainEqual({ action: "openSetup", label: "Open setup.py" });
+  const complete = show({ visualization: { sites: [{ ...ros, reviewSetup: false }], missing: [] } }).items[0];
+  expect(complete?.tone).toBe("ok");
+  expect(complete?.text).toContain("Found SDK and package_data declarations");
+
   expect(hidden?.actions?.[0]?.action).toBe("restore");
 });

@@ -2,12 +2,12 @@
 
 [简体中文](progress.md) · [Back to README](../README.md) · [User guide](guide.en.md) · [Development](development.en.md)
 
-Updated 2026-12-31. The current version is **0.2.53**. **9 of 12** main roadmap milestones have shipped.
+Updated 2027-01-01. The main branch version is **0.2.53**. **9 of 12** main roadmap milestones have shipped.
 
 | Status | Scope |
 | --- | --- |
 | Shipped | P2.25–P2.33, from background services to Web application access, plus automated tests, packages and Python dashboards |
-| Next | C++ visualization |
+| In testing | C++ visualization and offline SDK setup (0.2.56 preview) |
 | Planned | P2.34 container deployment, P2.35 universal AI runtime, P2.36 stability and release preparation |
 | Not verified yet | Full applications, cameras, serial devices, control paths and remote power cycling |
 
@@ -19,7 +19,7 @@ From VS Code you can already deploy, run and debug Python and C++ projects on on
 
 | Order | Step | Result |
 | --- | --- | --- |
-| 1 | **C++ visualization** | The same interface publishes OpenCV images directly |
+| 1 | **C++ visualization** | Verify both C++ projects on Jetson, including image previews and display controls |
 | 2 | **P2.34 container deployment** | Docker and Compose isolate conflicting system dependencies, with GPU support on Jetson |
 | 3 | **P2.35 universal AI runtime** | More model formats and inference backends besides YOLOv8 and TensorRT. Dependency data starts with JetPack 7.2.2 |
 | 4 | **P2.36 stability and release preparation** | Long runs, automatic cleanup of old releases and a setup wizard |
@@ -27,6 +27,12 @@ From VS Code you can already deploy, run and debug Python and C++ projects on on
 An open trial (Alpha) will follow. The date is not set yet.
 
 ## Recent versions
+
+**0.2.56 · Development preview on the C++ branch**
+
+- The [C++17 dashboard](../cpp/visualization/README.md) serves numeric history, images and application-confirmed display controls inside the process. JsonCpp is a private dependency. Build checks and launch checks report missing libraries.
+- [Add Visualization SDK](guide.en.md#add-a-dashboard-offline-0256-preview) copies the C++ or Python sources from the extension. Check for Jetson distinguishes local gaps from excluded inputs.
+- Ubuntu tests used an isolated VS Code installation, loopback SSH and the [synthetic two-project example](../examples/visualization/README.md). Jetson validation for this preview is pending.
 
 **0.2.53 · Python dashboards over SSH**
 

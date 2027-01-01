@@ -14,7 +14,7 @@ import {
 } from "@jetanvil/discovery/desktop";
 import { checkFit, isRosModule, type Fit } from "@jetanvil/discovery/fit";
 import { projectNeeds, type ProjectNeeds } from "@jetanvil/discovery/needs";
-import { checkView, deviceChanges, listDraft, pythonDetail, sdkPage } from "./check-view.ts";
+import { checkView, visualizationId, deviceChanges, listDraft, pythonDetail, sdkPage } from "./check-view.ts";
 import { prepareEdit, type ProjectEdit } from "./project-edit.ts";
 import type { CheckMessage, CheckState } from "./protocol.ts";
 
@@ -91,6 +91,12 @@ export class DeviceCheck {
     }
     this.target = target;
     this.finish();
+  }
+
+  sdkSite(host: string, id: string) {
+    const result = this.results.get(this.id(host));
+    if (!result || result.stale || this.running || this.draft || this.error) return;
+    return result.fit.visualization?.sites?.find((site) => id === visualizationId(site));
   }
 
   private id(host: string) {

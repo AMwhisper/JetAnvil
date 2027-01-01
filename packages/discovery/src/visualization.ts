@@ -52,11 +52,35 @@ export type VisualizationCheck = { missing: string[]; sites?: SdkSite[] };
 export type VisualizationSettings = Pick<EnvironmentPatchV2, "runtime" | "build" | "deployment">;
 
 // Recognize only literal, project-relative source directories. Ignore comments and strings in other commands.
-export function cmakeDashboards(path: string, text: string) {
-  const roots = new Set<string>();
-  const source = text.replace(/#?\[(=*)\[[\s\S]*?(?:\]\1\]|$)|#[^\n]*|"(?:[^"\\]|\\.)*"/g, (part) =>
+function cmakeSource(text: string) {
+  return text.replace(/#?\[(=*)\[[\s\S]*?(?:\]\1\]|$)|#[^\n]*|"(?:[^"\\]|\\.)*"/g, (part) =>
     part.startsWith('"') ? part.replace(/\n/g, " ") : " ",
   );
+}
+
+// A ROS 2 workspace can have several independent CMake projects under src/.
+export function cmakeApplications(documents: ReadonlyMap<string, string>, aside: RegExp) {
+  const paths: string[] = [];
+  for (const [path, text] of documents) {
+    if (
+      posix.basename(path) !== "CMakeLists.txt" ||
+      aside.test(path) ||
+      path.split("/").includes("jetanvil_viz")
+    )
+      continue;
+    if (
+      /^[ \t]*(?:add_executable|ament_auto_add_executable|rclcpp_components_register_nodes?)\s*\(/im.test(
+        cmakeSource(text),
+      )
+    )
+      paths.push(path);
+  }
+  return paths;
+}
+
+export function cmakeDashboards(path: string, text: string) {
+  const roots = new Set<string>();
+  const source = cmakeSource(text);
   for (const match of source.matchAll(
     /^[ \t]*add_subdirectory\s*\(\s*(?:"([^"]+)"|([^\s()"]+))(?=[\s)])/gim,
   )) {

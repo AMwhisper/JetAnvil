@@ -5,11 +5,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build as bundle } from "esbuild";
 import { build as viteBuild } from "vite";
+import { bundleSdk } from "./visualization-sdk.mjs";
 import { fixture } from "../../examples/yolov8-tensorrt/fixtures.ts";
 
 process.chdir(fileURLToPath(new URL(".", import.meta.url)));
 const output = path.resolve("dist");
 await rm(output, { recursive: true, force: true });
+await bundleSdk(output);
 await mkdir("dist/data", { recursive: true });
 await mkdir("dist/runner", { recursive: true });
 await mkdir("../../dist", { recursive: true });

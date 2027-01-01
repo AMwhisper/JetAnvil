@@ -1,7 +1,17 @@
 /** Plan a local SDK copy without touching project files. Only the extension can supply the source tree. */
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { link, lstat, mkdir, unlink, open, readFile, readlink, type FileHandle } from "node:fs/promises";
+import {
+  realpath,
+  link,
+  lstat,
+  mkdir,
+  unlink,
+  open,
+  readFile,
+  readlink,
+  type FileHandle,
+} from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { sdkSources, type SdkLanguage } from "@jetanvil/discovery/needs";
@@ -30,6 +40,9 @@ function writeFailure(error: unknown, place: string) {
 }
 const fd = (handle: FileHandle) => "/proc/self/fd/" + handle.fd;
 const hash = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+
+// Canonicalize only the project the user opened. Descendants must be real directories.
+export const sdkRoot = (project: string) => realpath(project);
 
 export function sdkParent(root: string, folder: string) {
   if (

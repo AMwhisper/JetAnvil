@@ -107,7 +107,7 @@ export function checkStep(
       check.error ?? "Find out what " + host + " needs before the first deployment. This only reads.",
     ];
   if (check.stale)
-    return ["List changed", "checkDevice", "The dependency list changed after the last check."];
+    return ["Project changed", "checkDevice", "The project changed after the last check."];
   const { length } = openItems(check);
   if (length)
     return [

@@ -3,6 +3,7 @@ import type { ReviewAct, ReviewRow } from "./review-prompts.ts";
 
 type Row = vscode.QuickPickItem & { act?: ReviewAct | "cancel" };
 const icons: Record<ReviewAct, string> = {
+  copy: "copy",
   start: "vm-running",
   arguments: "symbol-variable",
   compare: "diff",

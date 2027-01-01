@@ -22,8 +22,10 @@ Use Node.js 24 or 26 in the repository root:
 ```sh
 npm ci
 npm run vsix
-code --install-extension ./dist/jetanvil-0.2.53.vsix
+code --install-extension ./dist/jetanvil-0.2.56.vsix
 ```
+
+The build checks the [SDK file hashes](../apps/vscode/sdk/0.2.56.json). After editing SDKs, shared assets or [short examples](../examples/visualization/minimal/), regenerate affected files, set a new snapshot filename in [visualization-sdk.mjs](../apps/vscode/visualization-sdk.mjs) and run `node apps/vscode/visualization-sdk.mjs --snapshot`. Review and commit the new list alongside older snapshots.
 
 The package and its SHA-256 file are in `dist/`, which is not part of Git.
 

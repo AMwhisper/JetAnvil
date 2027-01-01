@@ -1,7 +1,7 @@
 import type { ProjectPlan, RemoteProcessRequest } from "@jetanvil/controller";
 import { displayArguments, formatArguments, type LaunchArguments } from "./arguments.ts";
 
-export type ReviewAct = "start" | "arguments" | "compare" | "changes" | "deployOnly";
+export type ReviewAct = "copy" | "start" | "arguments" | "compare" | "changes" | "deployOnly";
 /** Rows with an act do something. The others only inform, so choosing one never approves anything. */
 export type ReviewRow = { label: string; description?: string; detail?: string; act?: ReviewAct };
 type Page = { name: string; port: number; open?: string };

@@ -27,6 +27,9 @@ import {
   taskNames,
   type TaskName,
 } from "@jetanvil/core";
+import { chooseSdk, sdkAdded, sdkExample } from "./visualization-picker.ts";
+import { sdkRoot, applySdk } from "./visualization-sdk.ts";
+import type { SdkSite } from "@jetanvil/discovery/needs";
 import { DebugpySetup, debugpySources } from "./debugpy.ts";
 import { DeviceMonitoring } from "./device-monitor.ts";
 import { readManifest } from "@jetanvil/discovery/import";
@@ -363,7 +366,15 @@ class Workspace {
         },
       },
       workspace.registerTextDocumentContentProvider(example.scheme, {
-        provideTextDocumentContent: (uri) => (same(example, uri) ? this.exampleText() : undefined),
+        provideTextDocumentContent: (uri) => {
+          if (same(example, uri)) return this.exampleText();
+          for (const language of ["python", "cpp"] as const)
+            if (same(sdkExample(language), uri))
+              return textFile(
+                vscode.Uri.joinPath(this.context.extensionUri, "dist/sdk/examples", basename(uri.path)),
+                configLimit,
+              );
+        },
       }),
       workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
         const name = document.uri.toString();
@@ -403,6 +414,7 @@ class Workspace {
           if (
             this.probe &&
             ![
+              "addVisualizationSdk",
               "cancelProbe",
               "processList",
               "showSession",
@@ -513,6 +525,7 @@ class Workspace {
     scoped("remoteFiles", () => this.explorerAction({ type: "explorer", action: "open" }, "files"));
     scoped("portForwarding", () => this.explorerAction({ type: "explorer", action: "open" }, "ports"));
     const webTarget = () => this.webReady() && this.delivery?.key;
+    scoped("addVisualizationSdk", () => this.addVisualizationSdk());
     scoped("openWebApp", () => {
       const key = webTarget();
       if (key) return this.web.open(key);
@@ -5017,6 +5030,79 @@ class Workspace {
     }
   }
 
+  private async addVisualizationSdk(site?: SdkSite) {
+    const { current: state, delivery, selection, revision } = this;
+    if (!workspace.isTrusted) throw Error("Trust this workspace before adding SDK files.");
+    if (!state?.foundation || !delivery)
+      throw Error("Select a Project v2 environment to add the visualization SDK.");
+    const ready = () =>
+      !this.stopped &&
+      workspace.isTrusted &&
+      !this.probe &&
+      !this.starting &&
+      !this.controller.activeId &&
+      this.delivery === delivery &&
+      this.selection === selection &&
+      !this.current?.loading &&
+      this.revision === revision &&
+      this.current?.revision === revision;
+    if (this.confirming || !ready())
+      throw Error("Wait for the current operation to finish before adding SDK files.");
+    let root = delivery.root;
+    const guard = () =>
+      ready() &&
+      !this.current?.dirty &&
+      !workspace.textDocuments.some(
+        (d) =>
+          d.isDirty &&
+          d.uri.scheme === "file" &&
+          (d.uri.fsPath.startsWith(root + "/") ||
+            d.uri.fsPath.startsWith(delivery.root + "/") ||
+            d.uri.fsPath === selection?.path),
+      );
+    const check = async () => {
+      await this.checkMember(delivery, selection);
+      await delivery.savedProject();
+      // A workspace opened through a symlink can give the editor a different path to the same files.
+      for (const d of workspace.textDocuments) {
+        if (!d.isDirty || d.uri.scheme !== "file") continue;
+        const actual = await sdkRoot(d.uri.fsPath).catch(() => undefined);
+        if (actual?.startsWith(root + "/") || (actual && actual === selection?.path))
+          throw Error("Save project files and workspace settings before continuing.");
+      }
+      if (root !== (await sdkRoot(delivery.root)) || !guard())
+        throw Error("Project or selection changed. Save files and try again.");
+    };
+    this.confirming = true;
+    let touched: string | undefined;
+    try {
+      root = await sdkRoot(delivery.root);
+      await check();
+      const chosen = await chooseSdk(
+        this.context.extensionPath,
+        state.project,
+        root,
+        delivery.settings,
+        guard,
+        site,
+      );
+      if (!chosen) return;
+      await check();
+      const { plan, setup, count, first } = chosen;
+      if (count) touched = join(delivery.root, plan.parent, "jetanvil_viz", plan.files[0]!.path);
+      const created = await applySdk(plan, guard);
+      if (guard()) await sdkAdded(plan, created.length, first, setup);
+    } finally {
+      this.confirming = false;
+      // Writes made with fs, including an interrupted copy, need a fresh file preview.
+      if (touched && !this.stopped && this.delivery === delivery) {
+        this.adaptation.touched(touched);
+        await delivery.build?.resetTarget();
+        if (this.delivery === delivery) await this.refresh();
+      }
+    }
+  }
+
   private async checkAction(intent: CheckMessage) {
     const { action } = intent;
     if (action === "run" || action === "python") return this.checkDevice(action === "python");
@@ -5034,6 +5120,30 @@ class Workspace {
       state.revision !== this.revision
     )
       return;
+    if (action === "addVisualizationSdk" || action === "fileSelection" || action === "openSetup") {
+      const item = state.foundation.check?.view?.items.find((x) => x.id === intent.item);
+      if (!host || !item?.actions?.some((a) => a.action === action)) return;
+      const site = this.adaptation.sdkSite(host, item.id);
+      if (!site) return;
+      if (action === "openSetup") {
+        if (!site.setup) return;
+        const root = await sdkRoot(delivery.root);
+        const path = join(root, site.setup);
+        if (
+          !path.startsWith(root + "/") ||
+          (await sdkRoot(path)) !== path ||
+          delivery !== this.delivery ||
+          !workspace.isTrusted
+        )
+          throw Error("The package changed. Check again before opening setup.py.");
+        await window.showTextDocument(vscode.Uri.file(path), {
+          viewColumn: vscode.ViewColumn.Beside,
+          preview: true,
+        });
+        return;
+      }
+      return action === "fileSelection" ? this.show("configuration") : this.addVisualizationSdk(site);
+    }
     if (action === "recoverSetup") return this.setupAndRun(delivery, true);
     if (!host) return;
     if (action === "setup") return this.setupAndRun(delivery, false);

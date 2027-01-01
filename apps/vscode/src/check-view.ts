@@ -257,13 +257,15 @@ function items(fit: Fit, context: CheckContext): CheckItemView[] {
               ? "Local builds outside JetAnvil use the SDK on this computer."
               : "Both local and device builds need the SDK in File Selection.") +
             " The build host needs libjsoncpp-dev."
-          : setup
-            ? "In " +
-              setup +
-              ", include jetanvil_viz in packages and its HTML, CSS and JS files in package_data. Rebuild with colcon."
-            : !count
-              ? "Image previews require NumPy and OpenCV with JPEG support. Values and charts work without them."
-              : "";
+          : setup && !needsReview
+            ? "Found SDK and package_data declarations in " + setup + "."
+            : setup
+              ? "In " +
+                setup +
+                ", include jetanvil_viz in packages and its HTML, CSS and JS files in package_data. Rebuild with colcon."
+              : !count
+                ? "Image previews require NumPy and OpenCV with JPEG support. Values and charts work without them."
+                : "";
       const summary = [
         absent.length && plural(absent.length, "missing file"),
         excluded.length && plural(excluded.length, "file") + " not selected",
@@ -291,7 +293,15 @@ function items(fit: Fit, context: CheckContext): CheckItemView[] {
         ]
           .filter(Boolean)
           .join(" "),
-        ...(identified && needsReview && { actions: [button("leaveOut", "Not Needed")] }),
+        ...(identified &&
+          needsReview && {
+            actions: [
+              ...(absent.length ? [button("addVisualizationSdk", "Add Visualization SDK…")] : []),
+              ...(excluded.length ? [button("fileSelection", "File Selection")] : []),
+              ...(setup && site.reviewSetup ? [button("openSetup", "Open setup.py")] : []),
+              button("leaveOut", "Not Needed"),
+            ],
+          }),
         ...(count && {
           rows: [
             ...absent.map((name) => ({ name, ...(fit.visualization?.sites && { note: "Missing locally" }) })),

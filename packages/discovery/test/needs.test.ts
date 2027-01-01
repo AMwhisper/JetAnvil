@@ -368,3 +368,22 @@ test("reviews ROS package data even with all files next to setup.py", async () =
   });
   assert.equal((await site())?.reviewSetup, undefined);
 });
+
+test("suggests CMake application folders inside a ROS workspace and in plain projects", async () => {
+  await write({
+    "src/vision/CMakeLists.txt": "project(vision)\nADD_EXECUTABLE ( camera main.cpp )",
+    "src/vision/package.xml": "<package/>",
+    "src/auto/CMakeLists.txt": "ament_auto_add_executable(app main.cpp)",
+    "src/plugin/CMakeLists.txt": "rclcpp_components_register_node(node PLUGIN Node EXECUTABLE demo)",
+    "src/other/CMakeLists.txt": 'rclcpp_components_register_nodes(lib "Node")',
+    "src/utility/CMakeLists.txt": "add_library(lib lib.cpp)\n#[[\nadd_executable(ignore x.cpp)\n]]",
+    "cpp/CMakeLists.txt": "add_executable(app app.cpp)",
+    "cpp/jetanvil_viz/CMakeLists.txt": "add_executable(tool test.cpp)",
+    "tests/CMakeLists.txt": "add_executable(unit test.cpp)",
+  });
+  const expected = ["cpp", "src/auto", "src/other", "src/plugin", "src/vision"].map(
+    (dir) => dir + "/CMakeLists.txt",
+  );
+  assert.deepEqual((await projectNeeds(root)).cmakeEntries, expected);
+  assert.deepEqual((await projectNeeds(root, {}, { build: { system: "colcon" } })).cmakeEntries, expected);
+});

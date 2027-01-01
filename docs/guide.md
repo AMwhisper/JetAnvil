@@ -41,11 +41,11 @@
 
 新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
-| 目标 | 0.2.53 已支持 |
+| 目标 | 0.2.56 预览版 |
 | --- | --- |
 | 访问 Web 应用 | 按工程和环境管理页面，验证端口归属，记住本机端口，检查无显示器环境 |
 | C++ 看板 | 用 [C++ SDK](../cpp/visualization/README.zh-CN.md) 在应用内提供图像预览和数值曲线，支持原始像素和 OpenCV 图像 |
-| Python 看板 | 通过已有 SSH 连接查看实时画面和曲线，用 [Python SDK](../python/visualization/README.zh-CN.md) 让应用确认显示参数的修改 |
+| 看板 | 通过已有 SSH 连接查看实时画面和曲线，用 [Python](../python/visualization/README.zh-CN.md) 或 [C++](../cpp/visualization/README.zh-CN.md) 让应用确认显示参数的修改 |
 | 导入已有工程 | 静态检查源码和清单，预览 v2 配置，确认后创建新文件。已有 v1 文件保持原样 |
 | 检查能否在 Jetson 上运行 | 首次部署前只读对照依赖清单、代码里的导入和编译好的文件，指出漏写的包、要手动安装的 SDK 和版本差别，生成 `requirements.txt` 草稿 |
 | 一次确认装好并启动 | 按检查结果算出每个包的准确版本，确认一次后在设备上下载、安装、试导入，再部署并启动。中途断开可以接着处理 |
@@ -81,8 +81,8 @@
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。要体验当前源码版本，请先[从源码打包](development.md#从源码打包)，再进入 `dist` 目录。已公开的版本可从 [Releases](https://github.com/AMwhisper/JetAnvil/releases) 下载安装包和同名的 `.sha256` 文件。核对后运行下面的安装命令，也可以用 **Extensions → … → Install from VSIX…** 选择安装包。
 
 ```sh
-sha256sum -c jetanvil-0.2.53.vsix.sha256
-code --install-extension jetanvil-0.2.53.vsix
+sha256sum -c jetanvil-0.2.56.vsix.sha256
+code --install-extension jetanvil-0.2.56.vsix
 ```
 
 ## 日常操作
@@ -160,6 +160,15 @@ code --install-extension jetanvil-0.2.53.vsix
 3. 程序停在断点时无法响应，网页行会显示 **Waits at the breakpoint**，继续运行后恢复。**Change port…** 可指定本机端口。**Stop forwarding** 只关闭访问通道。切换到另一工程时，已运行工程的页面仍可使用。需要随启动转发时，在应用声明中设置 `forward: onRun`，并在启动确认框核对端口。
 
 程序启动较慢时，自动检查可能先结束。若程序仍在运行但提示 `No service is listening on the device port.`，请查看终端输出。等服务开始监听后，在 **Session → Web applications** 中选择 **Check service**，再打开页面，无需重启程序。
+
+### 离线添加看板（0.2.56 预览版）
+
+1. 保存文件，在受信任的 Linux 工作区选中要修改的 Project v2 工程。从命令面板运行 **JetAnvil: Add Visualization SDK…**，选择 **Python** 或 **C++**，无需连接 SSH。
+2. C++ 工程会列出 CMakeLists.txt 中直接调用 `add_executable`、`ament_auto_add_executable` 或注册 ROS 2 组件的目录。选择建议位置，或填写工程内已有的父目录。用 `.` 表示工程根目录。扩展会在这个目录下添加 `jetanvil_viz`。确认前核对 **Create** 和 **Keep** 列表，两种 SDK 可共用一个文件夹。复制需要 Linux 的 `/proc` 和支持硬链接的文件系统。
+3. 首次添加会打开只读示例。以后可再运行命令，点 **Show Example** 查看。ROS 2 Python 包可在检查页点 **Open setup.py**，合并示例注释里的两项配置。将调用加入自己的代码，再检查 **File Selection** 和部署分组。命令不会改动 YAML、CMake 和 ROS 2 打包配置，也不会安装依赖或部署。
+4. **Check for Jetson** 发现本机缺少源码时，也会提供 **Add Visualization SDK…**。如果文件已存在但未选中，打开 **File Selection** 并检查忽略规则。修改后点 **Check Again**。
+
+重复执行会保留相同的文件。发现清单中有文件内容不一致时，扩展会指出冲突并停止复制。换版本前先备份或改名，注意同目录里可能还有另一种 SDK。中途出错时先核对提示中列出的新文件，再重试。
 
 C++17 工程可[启用图像预览](../cpp/visualization/README.zh-CN.md#显示图像)，在 **Add Web Application…** 手动填写与会话一致的设备端口，路径用 `/`。每个工程使用独立端口。启动后从 **Sessions** 打开页面，图像和曲线共用一个转发。看板在 C++ 进程内运行。开启[显示参数](../cpp/visualization/README.zh-CN.md#由应用确认显示参数)后，在本地桌面 VS Code 用普通 **Run** 启动，从 **Sessions** 选择 **Open in VS Code** 或 **Open in Browser**。已核验的 HTTP 主页会收到 30 秒有效的一次性邀请，各端口独立授权。也可在可信工作站手动解锁，修改由应用在下一次轮询时确认。
 
