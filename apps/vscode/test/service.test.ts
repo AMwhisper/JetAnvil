@@ -143,6 +143,22 @@ it("distinguishes per-service autostart from the account-wide linger setting", (
   expect(JSON.stringify(servicePrompt(install, status, delivery))).not.toContain("secret-value");
 });
 
+it("says for the deployed release, not for the local build, what the service starts with", () => {
+  const program = "ros/lib/reader/read";
+  const ros = { program, summary: "ROS 2 humble · Domain 0" };
+  const node = {
+    ...delivery,
+    ros,
+    settings: { runtime: { type: "ros2", entry: "reader/read" } },
+  } as unknown as ProjectDelivery;
+  const detail = (nodes?: string[], project = node) =>
+    servicePrompt(install, status, project, undefined, nodes)!.detail;
+  expect(detail([program])).toContain("Python packages of this release");
+  for (const nodes of [undefined, [], ["ros/lib/reader/other"]])
+    expect(detail(nodes)).toContain("Check libraries with the device loader");
+  expect(detail(undefined, delivery)).not.toMatch(/libraries|packages/);
+});
+
 it("revalidates saved settings around release verification and forwards only the pinned entry", async () => {
   const service = new BackgroundService(target);
   service.view.status = { ...status, state: "absent", revision: null, releaseId: null };

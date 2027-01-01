@@ -10,10 +10,10 @@ import type {
 import { inspectMetadata } from "./metadata.ts";
 import { webSuggestions, type WebAppSuggestion } from "./web.ts";
 import { scan, type FilePreview } from "./files.ts";
-import { resolveRosWorkspace, RosWorkspaceError, type RosWorkspace } from "./ros.ts";
+import { packageTemplate, resolveRosWorkspace, RosWorkspaceError, type RosWorkspace } from "./ros.ts";
 
 export { previewFiles, type FilePreview, type DiscoveryIssue } from "./files.ts";
-export { inspectRosWorkspace, type RosWorkspace } from "./ros.ts";
+export { inspectRosWorkspace, pythonEntry, type RosWorkspace } from "./ros.ts";
 export { detectWebApps, type WebAppSuggestion } from "./web.ts";
 
 export interface DependencyEvidence extends PackageRequirement {
@@ -220,10 +220,12 @@ export function draftProject(report: DiscoveryReport, id: string, start?: string
   if (start !== undefined) project.runtime = { type: "python", entry: start };
   const dependencies: Dependencies = {};
   const localPackages = new Set(report.packages.map((p) => p.name));
+  const manifests = new Set(report.packages.map((p) => p.path));
   const seen = new Set<string>();
-  for (const { phase, kind, name, version, confidence } of report.dependencies) {
+  for (const { phase, kind, name, version, confidence, source } of report.dependencies) {
     const key = JSON.stringify([phase, kind, name, version]);
     if (confidence !== "declared" || (kind === "ros2" && localPackages.has(name)) || seen.has(key)) continue;
+    if (kind === "python" && packageTemplate(source, name + (version ?? ""), manifests)) continue;
     seen.add(key);
     const values = (dependencies[phase] ??= []);
     values.push({ kind, name, ...(version ? { version } : {}) });

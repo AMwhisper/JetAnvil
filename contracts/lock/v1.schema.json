@@ -95,7 +95,10 @@
       "additionalProperties": false,
       "required": ["mode", "source", "requirements", "lock", "digest"],
       "properties": {
-        "mode": { "enum": ["isolated", "system-site"] },
+        "mode": {
+          "description": "ros2 marks an environment for Python nodes of ROS 2. They also see the packages of the system.",
+          "enum": ["isolated", "system-site", "ros2"]
+        },
         "source": { "enum": ["wheelhouse", "pypi"] },
         "requirements": {
           "type": "array",

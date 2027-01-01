@@ -401,6 +401,7 @@ export const processPhases = {
 
 export type PythonVersionView = {
   digest: string;
+  mode: "isolated" | "system-site" | "ros2";
   platform: string;
   pythonVersion: string;
   source: "wheelhouse" | "pypi";
@@ -424,7 +425,7 @@ export type VersionsView = {
 export type EnvironmentView = {
   versions?: VersionsView;
   requirements: string[];
-  mode: "isolated" | "system-site" | "system";
+  mode: "isolated" | "system-site" | "ros2" | "system";
   source: "wheelhouse" | "pypi";
   status:
     "empty" | "unchecked" | "checking" | "installing" | "missing" | "ready" | "changed" | "blocked" | "error";
@@ -658,6 +659,8 @@ export type ExplorerRow = {
   integrity?: "verified" | "changed" | "missing";
   files?: number;
   bytes?: number;
+  /** Python programs that start with the environment of this release. Missing when it has none for nodes. */
+  nodes?: readonly string[];
   checkedAt?: string;
   busy?: boolean;
   error?: string;

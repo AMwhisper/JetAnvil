@@ -42,6 +42,121 @@ def test_offline_install_reuse_and_inventory(tmp_path):
         assert call(INSTALL, {**REQUEST, "requirements": SPEC["requirements"] * 2}) == {**ready, "reused": True}
 
 
+NODE = {**REQUEST, "mode": "ros2"}
+
+
+def with_numpy(tmp_path, version):
+    """The Runner of a device whose system Python has this NumPy, whatever this computer has."""
+    site = tmp_path / "system-packages"
+    if version:
+        info = site / f"numpy-{version}.dist-info"
+        info.mkdir(parents=True)
+        (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: numpy\nVersion: {version}\n")
+    source = BUNDLE["runner"]
+    line = next(text for text in source.splitlines() if text.startswith("SYSTEM_PACKAGES = "))
+    return {**BUNDLE, "runner": source.replace(line, f"SYSTEM_PACKAGES = [{str(site)!r}]")}
+
+
+def versions(result):
+    return {item["name"]: item["version"] for item in result["packages"]}
+
+
+@pytest.mark.parametrize("system, expected", [("1.26.4", "1.99"), ("2.1.0", "2.5"), (None, "3.0"), ("broken", "3.0")])
+def test_an_environment_for_nodes_keeps_the_numpy_major_of_the_system(tmp_path, system, expected):
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    for version in ("1.99", "2.5", "3.0"):
+        wheel(home, "numpy", version)
+    wheel(home, requires="numpy>=1.5")
+    node = {**NODE, "requirements": ["demo-pkg"]}
+    with session(home, with_numpy(tmp_path, system)) as call:
+        lock = call(RESOLVE, node)["lock"]
+        assert versions(lock)["numpy"] == expected
+        ready = call(INSTALL, node)
+        assert ready["status"] == "ready" and versions(ready)["numpy"] == expected
+        # The limit leaves nothing behind that a later check could take for a change.
+        assert call(INSPECT, node) == ready
+        assert "include-system-site-packages = true" in (Path(ready["directory"]) / "pyvenv.cfg").read_text()
+        # The other environments choose as before.
+        for mode in ("isolated", "system-site"):
+            assert versions(call(RESOLVE, {**node, "mode": mode})["lock"])["numpy"] == "3.0"
+
+
+def test_only_a_stated_need_for_a_newer_numpy_lifts_the_limit(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    for version in ("1.99", "2.5"):
+        wheel(home, "numpy", version)
+    wheel(home, "newer_pkg", requires="numpy>=2,<3")
+    wheel(home, "flexible_pkg", "1.0", "numpy>=1.5")
+    wheel(home, "flexible_pkg", "2.0", "numpy>=2")
+    wheel(home, "outer_pkg", "1.0", "missing-pkg")
+    wheel(home, "outer_pkg", "2.0", "newer-pkg")
+    with session(home, with_numpy(tmp_path, "1.26.4")) as call:
+        for requirements, expected in [
+            (["numpy>=2"], "2.5"),  # named by the project
+            (["numpy==1.99"], "1.99"),
+            (["newer-pkg"], "2.5"),  # needed by one of its packages
+            (["flexible-pkg"], "1.99"),  # an older release of that package gets along with the system
+            (["flexible-pkg==2.0"], "2.5"),
+            # pip gives up at release 1.0 and only reports what that one lacks.
+            (["outer-pkg"], "2.5"),
+        ]:
+            node = {**NODE, "requirements": requirements}
+            assert versions(call(RESOLVE, node)["lock"])["numpy"] == expected, requirements
+            assert versions(call(INSTALL, node))["numpy"] == expected, requirements
+
+
+def test_the_limit_stays_if_no_chosen_package_needs_a_newer_numpy(tmp_path):
+    """Release 2.0 asks for NumPy 2 and drops out for another reason, so nothing that is left needs it."""
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    wheel(home, "numpy", "2.5")
+    wheel(home, "flexible_pkg", "1.0", "numpy>=1.5")
+    wheel(home, "flexible_pkg", "2.0", "numpy>=2\nmissing-pkg")
+    with session(home, with_numpy(tmp_path, "1.26.4")) as call:
+        for requirements in (["flexible-pkg"], ["numpy"]):
+            node = {**NODE, "requirements": requirements}
+            # pip 22 looks at the two dependencies of release 2.0 in random order.
+            for method in (RESOLVE, RESOLVE, RESOLVE, INSTALL, INSTALL):
+                call(method, node, -32021)
+            assert call(INSPECT, node)["status"] == "missing"
+        assert not list(home.glob(".jetanvil/environments/*/*/*")) and not list(home.glob(".jetanvil-resolve-*"))
+        # The project can decide otherwise.
+        named = {**NODE, "requirements": ["flexible-pkg", "numpy>=2"]}
+        assert versions(call(INSTALL, named)) == {"flexible-pkg": "1.0", "numpy": "2.5"}
+
+
+@pytest.mark.parametrize("damage", ["cut", "renamed", "missing"])
+def test_a_broken_or_missing_wheel_never_lifts_the_limit(tmp_path, damage):
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    suitable = wheel(home, "numpy", "1.99")
+    wheel(home, "numpy", "2.5")
+    wheel(home, "flexible_pkg", "2.0", "numpy>=2")
+    other = wheel(home, "flexible_pkg", "1.0", "numpy>=1.5")
+    for path, name in ((suitable, ["numpy"]), (other, ["flexible-pkg"])):
+        whole = path.read_bytes()
+        if damage == "cut":
+            path.write_bytes(whole[: len(whole) // 2])
+        elif damage == "renamed":
+            # A healthy archive, but its own metadata names another version.
+            path.write_bytes(wheel(tmp_path, name[0].replace("-", "_"), "9.0").read_bytes())
+        else:
+            name = [*name, "absent-pkg"]
+        node = {**NODE, "requirements": sorted(name)}
+        before = set(home.glob(".jetanvil/environments/*/*/*"))
+        with session(home, with_numpy(tmp_path / name[0], "1.26.4")) as call:
+            call(RESOLVE, node, -32021)
+            call(INSTALL, node, -32021)
+            # Nothing of the failed attempt stays, and a repaired wheel is enough to go on.
+            assert call(INSPECT, node)["status"] == "missing"
+            assert set(home.glob(".jetanvil/environments/*/*/*")) == before
+        path.write_bytes(whole)
+        with session(home, with_numpy(tmp_path / (name[0] + "-again"), "1.26.4")) as call:
+            assert versions(call(INSTALL, {**node, "requirements": name[:1]}))["numpy"] == "1.99"
+
+
 def test_multi_project_isolation_failure_and_launch(tmp_path):
     script = b"""import os, sys, demo_pkg
 print("APP", demo_pkg.version, sys.prefix == os.environ["VIRTUAL_ENV"], sys.executable)

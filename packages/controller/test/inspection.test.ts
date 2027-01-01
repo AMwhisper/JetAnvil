@@ -55,8 +55,19 @@ it("accepts empty files, metadata on changed releases and a busy project in a di
     { ...verified, bytes: 0 },
     { ...verified, integrity: "changed" },
     { ...missing, busy: true },
+    { ...verified, nodes: [] },
+    { ...verified, nodes: ["ros/lib/pkg/node"] },
   ])
     expect(inspection(target, value)).toEqual(value);
+  const paths = Array.from({ length: verified.files + 1 }, (_, i) => "node" + i);
+  for (const value of [
+    { ...verified, nodes: paths },
+    { ...verified, nodes: ["/usr/bin/python3"] },
+    // Nothing is known about the programs of files that changed.
+    { ...verified, integrity: "changed", nodes: ["node"] },
+    { ...missing, nodes: ["node"] },
+  ])
+    expect(() => inspection(target, value)).toThrow();
 });
 
 it.each([

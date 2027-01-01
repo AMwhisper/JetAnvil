@@ -45,7 +45,7 @@ import type { SdkSite } from "@jetanvil/discovery/needs";
 import { DebugpySetup, debugpySources } from "./debugpy.ts";
 import { DeviceMonitoring } from "./device-monitor.ts";
 import { readManifest } from "@jetanvil/discovery/import";
-import { manifestDigest } from "@jetanvil/discovery/workspace";
+import { manifestDigest, startsNode } from "@jetanvil/discovery/workspace";
 import { WorkspaceApt } from "./apt.ts";
 import { WorkspaceJetPack } from "./jetpack.ts";
 import { ProjectEnvironments, type ProjectEnvironment } from "./environments.ts";
@@ -98,6 +98,8 @@ import {
   checkBinary,
   deployedProcessRequest,
   processRequest,
+  programPython,
+  unseenPackages,
   waitingProblem,
 } from "./process-request.ts";
 import { WorkspacePanel } from "./panel.ts";
@@ -1879,7 +1881,9 @@ class Workspace {
       throw Error("Save project and workspace manifests before managing dependencies.");
     const saved = new ProjectEnvironments();
     const active = parseProjectV2(await readManifest(file));
-    saved.configure(active, environment, file, catalog);
+    const settings = active.environments.get(environment)?.settings;
+    const node = !catalog && !!settings && (await startsNode(dirname(file), settings));
+    saved.configure(active, environment, file, catalog, undefined, node);
     if (deployment) {
       const member = catalog?.plan.members.find((m) => m.alias === deployment.alias);
       const project = catalog ? member?.project : active;
@@ -1919,10 +1923,10 @@ class Workspace {
     label: string,
   ) {
     const versions = entry.versions;
-    const spec = entry.spec;
+    const input = entry.lockInput;
     const state = this.current!;
     const client = this.remote.client;
-    if (!client || !versions?.mutable || !spec) return;
+    if (!client || !versions?.mutable || !input) return;
     if (versions.view.proposal && (intent.action === "resolve" || intent.action === "rollback")) return;
     const { action, key } = intent;
     if (action === "discard" || action === "rollback") {
@@ -1932,7 +1936,7 @@ class Workspace {
       return true;
     }
 
-    const proposal = versions.view.proposal;
+    const { current, proposal } = versions.view;
     const applying = intent.action === "apply";
     if (applying && (!proposal || proposal.target.digest !== intent.digest)) return;
     const rollback = applying && proposal?.kind === "rollback";
@@ -1950,6 +1954,7 @@ class Workspace {
             target.platform,
             "Python " + target.pythonVersion,
             "Lock " + target.digest.slice(0, 12),
+            ...(current && current.mode !== target.mode ? [current.mode + " → " + target.mode] : []),
             target.packages.length + " wheels",
             ...proposal!.changes.map(
               (c) =>
@@ -1961,7 +1966,7 @@ class Workspace {
                 (c.repacked ? " (new SHA-256)" : ""),
             ),
           ].join(" · ")
-        : entry.summary,
+        : entry.describe(input.mode),
     };
     this.confirming = true;
     try {
@@ -2017,7 +2022,7 @@ class Workspace {
           }
           await validate();
           guard();
-          await versions.resolve(client, spec, signal);
+          await versions.resolve(client, input, signal);
           await validate();
           guard();
           return versions.view.proposal ?? true;
@@ -2804,7 +2809,7 @@ class Workspace {
     )
       return;
     if (action !== "refresh" && observed) {
-      const prompt = servicePrompt(intent, observed, delivery, row.service)!;
+      const prompt = servicePrompt(intent, observed, delivery, row.service, row.nodes)!;
       const option = {
         label: prompt.label,
         description: host + " · " + observed.unit,
@@ -3127,6 +3132,13 @@ class Workspace {
         {
           label: "Python",
           description: release.lockDigest ? "Lock " + release.lockDigest.slice(0, 12) : "Source only",
+          ...(launch &&
+            release.lockDigest &&
+            delivery.ros?.program && {
+              detail: row.nodes?.includes(delivery.ros.program)
+                ? "This release starts its node with these packages."
+                : "This release starts the program without these packages.",
+            }),
         },
         ...(launch && delivery.ros?.summary ? [{ label: "ROS 2", description: delivery.ros.summary }] : []),
       ];
@@ -4081,8 +4093,9 @@ class Workspace {
     // A restart, and a start after one that failed at once, go on with the same arguments.
     const used = running || session?.view.failed ? session?.launch : undefined;
     let launch = keepArguments(settings.runtime, used);
+    let without = false;
     const request = () => {
-      if (!waiting) return processRequest(delivery, mode, undefined, launch.args);
+      if (!waiting) return processRequest(delivery, mode, undefined, launch.args, without);
       const problem = waitingProblem(delivery, mode, launch.args);
       if (problem) throw Error(problem);
       const { entry, env = {} } = settings.runtime!;
@@ -4091,8 +4104,13 @@ class Workspace {
     };
     // Find out what cannot run before anything is installed.
     const { releaseId } = request();
-    const python = settings.runtime?.type === "python" ? delivery.python : undefined;
-    if (python && !(await this.preparePython(delivery, client, host, !!running))) return;
+    let python = programPython(delivery);
+    // A locked release can only be deployed together with its environment.
+    const optional = settings.runtime?.type === "ros2" && waiting?.binding?.kind !== "locked";
+    const prepared = python && (await this.preparePython(delivery, client, host, !!running, optional));
+    if (python && !prepared) return;
+    without = prepared === "without";
+    if (without) python = undefined;
     if (mode === "native" && settings.runtime?.type === "python" && !waiting) {
       const tool = this.debugpy.view(client, processRequest(delivery, "native"));
       if (tool?.status === "missing" || tool?.status === "damaged") return this.debugpyAction(true);
@@ -4149,6 +4167,7 @@ class Workspace {
           pages: apps,
           ros: delivery.ros?.summary,
           python: python?.spec && python.summary,
+          unseen: without ? "You chose the system Python for this start." : unseenPackages(delivery),
           waiting,
           launch,
           running: active,
@@ -4187,7 +4206,8 @@ class Workspace {
       client,
       host,
       mode,
-      request: waiting ? undefined : processRequest(delivery, mode, undefined, launch.args),
+      request: waiting ? undefined : processRequest(delivery, mode, undefined, launch.args, without),
+      without,
       launch,
       running,
       waiting,
@@ -4240,6 +4260,7 @@ class Workspace {
     client: SSHConnection,
     host: string,
     running = false,
+    optional = false,
   ) {
     const python = delivery.python;
     if (!python?.spec || python.view.status === "ready") return true;
@@ -4268,17 +4289,19 @@ class Workspace {
       packages: python.view.requirements,
       source: python.view.source === "pypi" ? "PyPI" : "~/.jetanvil/wheels on the device",
       running,
+      optional,
     });
     const act = await this.ask({
       ...review,
       icon: "package",
       placeholder: "Package code can run as the SSH user. Only install packages you trust.",
     });
-    if (act !== "start") return false;
+    if (act !== "start" && act !== "without") return false;
     if (delivery !== this.delivery || client !== this.remote.client || this.probe || !workspace.isTrusted) {
       this.dropped();
       return false;
     }
+    if (act === "without") return act;
     const installed = await update(true);
     if (installed?.result.status === "ready") return true;
     if (python.view.error) throw Error(python.view.error);
@@ -4452,6 +4475,7 @@ class Workspace {
     host,
     mode,
     request: known,
+    without,
     launch,
     running,
     waiting,
@@ -4464,6 +4488,8 @@ class Workspace {
     mode: "run" | "debug" | "native" | "shell";
     /** Missing while files wait, because their release does not exist yet. */
     request?: ReturnType<typeof processRequest>;
+    /** A ROS 2 node that the user starts with the system Python. */
+    without?: boolean;
     launch?: LaunchArguments;
     running?: ReturnType<ProjectSessions["get"]>;
     waiting?: ProjectPlan;
@@ -4475,7 +4501,8 @@ class Workspace {
     const native = mode === "native";
     const shell = mode === "shell";
     const kind = delivery.settings.runtime?.type;
-    const python = (shell || kind === "python") && delivery.python?.spec ? delivery.python : undefined;
+    const environment = shell ? delivery.python : without ? undefined : programPython(delivery);
+    const python = environment?.spec ? environment : undefined;
     const version = this.versionLabel(delivery.key);
     const label = [
       "JetAnvil",
@@ -4533,7 +4560,7 @@ class Workspace {
           }
         }
         signal.throwIfAborted();
-        const request = known ?? processRequest(delivery, mode, undefined, launch?.args);
+        const request = known ?? processRequest(delivery, mode, undefined, launch?.args, without);
         if (native && !sources) throw Error("Verify the debug sources again.");
         try {
           await checkBinary(client, request, signal);
@@ -4993,7 +5020,12 @@ class Workspace {
           this.debugpy.clear();
           delivery.clear();
           if (!plan.current) delivery.clearDetails();
-          this.explorer.record(result, !plan.current ? true : plan.linkPending ? "link" : false);
+          this.explorer.record(
+            result,
+            !plan.current ? true : plan.linkPending ? "link" : false,
+            false,
+            delivery.nodes,
+          );
           if (this.current?.foundation) this.current.foundation.lock = delivery.lockStatus();
           guard();
           await this.moveFiles(delivery, client, host, { write: false, linkOnly: false }, selection, signal);
@@ -5469,7 +5501,7 @@ class Workspace {
       if (client !== this.remote.client || delivery !== this.delivery)
         throw Error("SSH session changed. Preview changes again.");
     }
-    this.explorer.record(result, write && linkOnly ? "link" : write);
+    this.explorer.record(result, write && linkOnly ? "link" : write, false, delivery.nodes);
     if (write && !linkOnly) await this.explorer.label(client, delivery.key, signal);
     else await this.nameRelease(client, delivery.key, result, signal);
     if (!write && (!result.current || result.linkPending)) {
@@ -6141,7 +6173,7 @@ class Workspace {
       };
       const plan = await read(4);
       if (!live()) return;
-      this.explorer.record(plan, false, true);
+      this.explorer.record(plan, false, true, delivery.nodes);
       await this.nameRelease(client, delivery.key, plan, signal);
     } catch (error) {
       if (!live()) return;
@@ -6263,11 +6295,13 @@ class Workspace {
           (last && project.environments.has(last) ? last : project.defaultEnvironment);
         if (selection && catalog && selection.profile !== catalog.plan.profile)
           this.selection = { ...selection, profile: catalog.plan.profile };
-        const foundation = await foundationView(file, project, env, catalog);
+        const local = workspace.isTrusted && file.scheme === "file";
+        const ros = local
+          ? await inspectProjectRos(dirname(file.fsPath), project, env, catalog, this.directories)
+          : undefined;
+        const foundation = await foundationView(file, project, env, catalog, ros?.pythonNode);
         if (revision !== this.revision) return;
-        if (workspace.isTrusted && file.scheme === "file") {
-          const ros = await inspectProjectRos(dirname(file.fsPath), project, env, catalog, this.directories);
-          if (revision !== this.revision) return;
+        if (local) {
           this.delivery = new ProjectDelivery(
             file.fsPath,
             yaml,
@@ -6289,6 +6323,7 @@ class Workspace {
             project,
             env,
             settings: this.delivery.settings,
+            ...(ros?.pythonNode && { node: true as const }),
           });
           this.web.configure(project, env, file.fsPath, catalog);
           const scope = this.remote.checkpointScope;
@@ -6298,6 +6333,7 @@ class Workspace {
             file.fsPath,
             catalog,
             scope ? { scope, storage: this.context.workspaceState } : undefined,
+            ros?.pythonNode,
           );
           await this.environments.loadLocks(this.context.workspaceState);
           if (revision !== this.revision) return;

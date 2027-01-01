@@ -101,6 +101,55 @@ it.each(["../external app", "linked"])(
   },
 );
 
+it("knows which members start a Python node with packages of its own", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "ja-nodes-")));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const members = {
+    node: ["ament_python", "pyserial", "==3.5"],
+    closed: ["ament_python", "pyserial", "==3.4", "isolated"],
+    native: ["ament_cmake", "pyserial", "==3.3"],
+    template: ["ament_python", "setuptools"],
+    unreadable: [undefined, "pyserial", "==3.2"],
+  } as const;
+  const projects: Record<string, object> = {};
+  for (const [index, [name, [build, pkg, version, mode]]] of Object.entries(members).entries()) {
+    const projectId = `1200000${index}-0000-4000-8000-000000000000`;
+    projects[name] = { projectId, path: name };
+    await mkdir(join(root, name, "src/pkg"), { recursive: true });
+    await writeFile(
+      join(root, name, "jetanvil.yaml"),
+      JSON.stringify({
+        version: 2,
+        project: { id: projectId, name },
+        build: { system: "colcon" },
+        runtime: { type: "ros2", entry: "pkg/program" },
+        dependencies: { run: [{ kind: "python", name: pkg, ...(version && { version }) }] },
+        ...(mode && { isolation: { python: { mode } } }),
+      }),
+    );
+    if (build)
+      await writeFile(
+        join(root, name, "src/pkg/package.xml"),
+        `<package format="3"><name>pkg</name><export><build_type>${build}</build_type></export></package>`,
+      );
+  }
+  await writeFile(
+    join(root, manifest),
+    JSON.stringify({ version: 1, workspace: { id: wsId, name: "nodes" }, projects }),
+  );
+  const { nodes, dependencies } = await inspectWorkspace(join(root, manifest));
+  expect([...nodes]).toEqual(["node"]);
+  // Its environment shows the system, as it would with system-site in jetanvil.yaml.
+  const serial = dependencies.find((row) => row.key === "python:pyserial")!;
+  expect(serial.status).toBe("Needs review");
+  expect(serial.requirements.map((item) => item.scope)).toEqual([
+    "environment",
+    "environment",
+    "system-site",
+    "environment",
+  ]);
+});
+
 it("resolves machine-local locations by both UUIDs and rejects the wrong clone", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "ja-bindings-")));
   onTestFinished(() => rm(root, { recursive: true, force: true }));

@@ -187,6 +187,32 @@ it.each([
   expect(existsSync(lines.find((s) => s.startsWith("stage:"))!.slice(6))).toBe(false);
 });
 
+it("names the published programs that are Python scripts by their own first line", async () => {
+  const script = "#!/usr/bin/python3\\nimport sys\\n";
+  const files = {
+    node: [script, 0o755],
+    "node.v2": [script, 0o700],
+    wrapper: ["#!/bin/sh\\nexec ./program\\n", 0o755],
+    // The option follows right after the part that is read.
+    long: ["#!/" + "x".repeat(117) + "/python3 -I\\n", 0o755],
+    program: ["\\x7fELF" + "x".repeat(200), 0o755],
+    empty: ["", 0o755],
+    "module.py": [script, 0o644],
+  };
+  const dir = project({
+    "pkg/make.cjs":
+      prelude +
+      Object.entries(files)
+        .map(
+          ([name, [text, mode]]) => `fs.writeFileSync(join(output,"${name}"), "${text}", { mode: ${mode} });`,
+        )
+        .join("\n"),
+  });
+  const result = await build(dir, custom(Object.keys(files)));
+  expect(result.scripts.sort()).toEqual(["artifacts/node", "artifacts/node.v2"]);
+  expect(result.architectures).toEqual([]);
+});
+
 it("rejects adapter substitution and extra commands before running anything", async () => {
   const dir = project({ "pkg/make.cjs": prelude + generated });
   const pythonPlan = projectBuildPlan({ build: { system: "python" } })!;

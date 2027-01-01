@@ -235,8 +235,10 @@ export type FitRequest = {
   /** The program also sees the packages of the device. Without any list this is always the case, because the
    * system Python runs it then. */
   shared?: boolean;
-  /** colcon builds the project, so its programs always start with the system Python. */
+  /** colcon builds the project, so its programs see what the system of the device has. */
   workspace?: boolean;
+  /** The one that runtime.entry names is a Python node. It also gets the environment of the project. */
+  node?: boolean;
   /** Names that the user left out. */
   without?: ReadonlySet<string>;
   step?: (text: string) => void;
@@ -455,7 +457,7 @@ export async function checkFit(request: FitRequest): Promise<Fit> {
   for (const { name, module } of forRos) {
     if (answers.some((answer) => answer.name === module && answer.status === "ready")) continue;
     const { path, line } = node!;
-    if (request.workspace) {
+    if (request.workspace && !request.node) {
       systemLacks.push({ name: module, path, line });
       continue;
     }

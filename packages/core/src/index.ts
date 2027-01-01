@@ -37,6 +37,9 @@ export {
 export {
   analyzeDependencies,
   isolationPlan,
+  needsPackages,
+  pythonMode,
+  lockModes,
   environmentFingerprint,
   planRevision,
   type EnvironmentRequest,
@@ -66,7 +69,12 @@ export {
   type WorkspaceSelection,
 } from "./workspace.ts";
 export { checkDeploymentDirectory } from "./deployment-path.ts";
-export { planPythonEnvironment, type PythonEnvironmentPlan } from "./python-environment.ts";
+export {
+  namesPython,
+  planPythonEnvironment,
+  programHead,
+  type PythonEnvironmentPlan,
+} from "./python-environment.ts";
 export {
   isAptPackageName,
   isDebianVersion,

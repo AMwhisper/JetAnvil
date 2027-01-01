@@ -22,7 +22,7 @@
 ```sh
 npm ci
 npm run vsix
-code --install-extension ./dist/jetanvil-0.2.58.vsix
+code --install-extension ./dist/jetanvil-0.2.59.vsix
 ```
 
 构建前会核对[扩展内 SDK 的文件摘要](../apps/vscode/sdk/0.2.56.json)。修改 SDK、共享网页资源或[短示例](../examples/visualization/minimal/)后，先更新生成文件，再给 [visualization-sdk.mjs](../apps/vscode/visualization-sdk.mjs) 中的快照指定新文件名，执行 `node apps/vscode/visualization-sdk.mjs --snapshot`。保留旧快照，核对后提交新清单。
@@ -179,7 +179,7 @@ C++ 看板测试还需要 CMake 和 `libjsoncpp-dev`。修改四份页面原件�
 
 ## 验收安装版扩展
 
-在 Ubuntu 上准备桌面版 VS Code、OpenSSH 客户端和系统 Python 的 `python3-paramiko`。从仓库根目录执行 `npm run vsix`，再按需要选一项测试。进程和服务验收还需系统 Python 的 `venv` 模块和 `python3-pip`。每项测试都会在独立的临时 VS Code 配置中安装 VSIX，无需开启系统 sshd 或连接 Jetson。
+在 Ubuntu 上准备桌面版 VS Code、OpenSSH 客户端和系统 Python 的 `python3-paramiko`。从仓库根目录执行 `npm run vsix`，再按需要选一项测试。进程、服务和 ROS 2 验收还需系统 Python 的 `venv` 模块和 `python3-pip`。每项测试都会在独立的临时 VS Code 配置中安装 VSIX，无需开启系统 sshd 或连接 Jetson。
 
 `npm run vscode:suites` 依次运行下表的全部测试，不显示窗口，也不需要图形桌面。加 `-- --jobs 2` 同时运行两个，加 `-- editor` 只运行一组，`-- --help` 列出各组。
 
@@ -196,7 +196,7 @@ C++ 看板测试还需要 CMake 和 `libjsoncpp-dev`。修改四份页面原件�
 | `npm run vscode:registry` | 核对 Ubuntu 架构、模拟 6.0 GA 和 6.2.1，验证冲突、证据缺失、预览后换版和双工程部署 |
 | `npm run vscode:apt` | 在[临时 APT 根目录](vscode/apt.md#工作站验收)检查共享约束、只读保护、过期计划、间接包安装和部署前自动准备。需普通用户和 `dpkg-dev` |
 | `npm run vscode:apt-check` | 只读核对工作站已安装的 Python 3、ROS 2 Humble 的 rclpy 和 geometry_msgs，验证两个工程独立发布 |
-| `npm run vscode:ros2` | [ROS 2 Humble 验收](vscode/ros2.md#工作站验收)，验证多包排序、colcon、两个工程的部署、并发消息编解码、终端路径与接口变更保护 |
+| `npm run vscode:ros2` | [ROS 2 Humble 验收](vscode/ros2.md#工作站验收)，验证多包排序、colcon、两个工程的部署、并发消息编解码、终端路径与接口变更保护，以及 Python 节点用工程环境启动 |
 | `npm run vscode:builds` | 在 Ubuntu 构建 wheel、原生 ELF 和自定义 ZIP，验证分工程部署、摘要、切换环境、重复预览与过期构建拦截 |
 | `npm run vscode:remote-files` | 验证侧栏文件与端口入口、两个工程的远程浏览、分块传输、同名保护、OpenSSH 回环转发、端口占用、通道拒绝与断线清理 |
 | `npm run vscode:check` | 用模拟的 Jetson 和内存中的包索引走完适配检查。检查生成并保存 `requirements.txt`、SDK 从缺失到装好、写入 `jetanvil.yaml`、清单变化后的提示和取消，这些步骤都不写设备。随后部署再卸载，确认会重新推荐检查。最后用两个测试包走完一次确认：取消、下载时断线、换预设、安装启动、沿用环境，以及中途出现后台服务 |

@@ -10,7 +10,12 @@ import {
   type PythonLockEntry,
 } from "@jetanvil/contracts";
 import { freeze } from "./immutable.ts";
-import { conflictsWithPythonVersion, isolationPlan, type EnvironmentRequest } from "./isolation.ts";
+import {
+  conflictsWithPythonVersion,
+  isolationPlan,
+  lockModes,
+  type EnvironmentRequest,
+} from "./isolation.ts";
 import { planPythonEnvironment } from "./python-environment.ts";
 import { order } from "./packages.ts";
 import type { ProjectDocument } from "./project-document.ts";
@@ -125,7 +130,10 @@ export function checkPythonLock(lock: LockV1, request: EnvironmentRequest): Pyth
   const entry = lock.python[environment]!;
   const plan = planPythonEnvironment(request);
   if (plan.blocked) throw new Error(plan.blocked);
-  if (entry.mode !== plan.mode || canonical(entry.requirements) !== canonical(plan.requirements))
+  if (
+    !lockModes(request).includes(entry.mode) ||
+    canonical(entry.requirements) !== canonical(plan.requirements)
+  )
     throw new Error("Python lock requirements changed for " + environment);
   return entry;
 }

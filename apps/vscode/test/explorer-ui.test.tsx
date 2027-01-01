@@ -553,6 +553,7 @@ it("keeps monitor lifecycle controls independent of release actions and marks st
 
 const current = {
   digest: "d".repeat(64),
+  mode: "isolated",
   pythonVersion: "3.10.12",
   platform: "linux-aarch64",
   source: "pypi",
@@ -625,6 +626,19 @@ it.each([
     expect(html).toContain(label);
   expect(html).toContain('disabled="">Install dependencies');
   expect(html).not.toMatch(/Check for updates|Preview rollback/);
+});
+
+it("names the change when an updated lock is made for the nodes of ROS 2", () => {
+  const same = { ...proposal, target: { ...proposal.target, packages: current.packages }, changes: [] };
+  const open = { ...same, target: { ...same.target, mode: "ros2" as const } };
+  const html = environment({ versions: { ...versions, proposal: open } });
+  expect(html).toContain("Isolated venv → Venv for ROS 2 nodes");
+  expect(html).toContain("Package versions and wheel hashes are unchanged.");
+  for (const other of [
+    { ...versions, proposal: same },
+    { state: "unlocked" as const, frozen: false, history: [], proposal: open },
+  ])
+    expect(environment({ versions: other })).not.toContain("→");
 });
 
 it("blocks installation for mismatched locks but still allows an explicit update outside frozen mode", () => {

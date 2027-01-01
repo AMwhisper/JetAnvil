@@ -51,12 +51,31 @@ npm run --silent inspect -- --discover examples/ros2/workspace
 | `build.system`、`build.location` | `colcon` 默认在扩展宿主机执行。`target` 在当前 Linux ARM64 SSH 设备执行，扩展宿主机无需安装 ROS 2 |
 | `build.source` | 源码目录依次取 `build.source`、`adapters.ros2.sourceDirectory`、`src`。包直接位于根目录时用 `.` |
 | `build.directory`、`build.options` | 合并安装树在发布目录下的相对前缀，默认 `artifacts`，示例用 `ros`。选项传给 CMake。保留整个安装树，请勿设置 `build.outputs` 过滤文件 |
-| `runtime.type`、`runtime.entry` | `ros2` 使用本工程已发布的 `包名/可执行文件`，核对 ament 索引和执行位。`python` 和 `binary` 仍使用发布目录内的相对路径，可同时启用 ROS 2 |
+| `runtime.type`、`runtime.entry` | `ros2` 使用本工程已发布的 `包名/可执行文件`，核对 ament 索引和执行位，[Python 节点](#python-节点要用的包)会用上工程的包。`python` 和 `binary` 仍使用发布目录内的相对路径，可同时启用 ROS 2 |
 | `runtime.ros2.domainId` | 整数 0–232，默认 0。示例使用 42。需要通过 DDS 通信时，请同时检查各端的 Domain ID、网络和中间件配置 |
 | `runtime.ros2.provider` | 选填，同一活动 Profile 中另一个工程的别名。只引入一份已发布的 colcon 安装树，可来自本地或设备构建，不递归加载对方的提供方或 Python 虚拟环境 |
 | `isolation.ros2.mode` | `overlay` 使用发布目录。`system` 仅使用系统发行版，不能设置提供方，也不能用工程 overlay 的节点入口 |
 
 声明 `build.system: colcon`、`runtime.type: ros2` 或 `runtime.ros2` 都可启用 ROS 环境。客户端只需使用系统 ROS 时可填写 `runtime.ros2: {}`。原有仅传输源码的工程如需继续跳过构建，请省略 `build` 或设置 `build.system: none`。
+
+## Python 节点要用的包
+
+从 0.2.59 开始，`runtime.type: ros2` 的 Python 节点用工程自己的环境启动，可以导入 `dependencies` 里声明的 Python 包。这份环境专给节点用，也能看到系统里的 ROS 2 和用 apt 安装的 Python 包，页面上写作 **Venv for ROS 2 nodes**。C++ 节点，以及没有声明 Python 包的工程，启动方式不变。
+
+| `isolation.python.mode` | 节点怎样启动 |
+| --- | --- |
+| 不填、`auto` 或 `system-site` | 用工程的环境。缺包时先请你确认安装，也可以选 **Start Without Them**，这次只用系统里的包 |
+| `isolated` | 只用系统里的包。隔离环境看不到 ROS 2，所以节点不用它，**Open Project Shell** 仍会用 |
+| `system` | 只用系统里的包，由你自己安装 |
+
+- **怎样算 Python 节点**。看构建出来的程序，第一行写着 `python3` 就是，包括 colcon 生成的入口和原样安装的脚本。Shell 脚本、C++ 程序，以及首行还带其他选项的脚本，照旧启动。准备环境时还没有构建结果，先按源码判断。由 CMake 生成、源码里看不出来的 Python 脚本，把模式设为 `system-site`。
+- **每个版本各自判断**。回滚、**Start deployed** 和后台服务都由设备检查那个版本里的程序，不看现在的源码。同一个名字以前是 C++ 程序，现在是 Python 节点，也不会弄错。确认框会写明用不用得上那个版本的包。
+- **同名的包**。工程的包和 apt 的包同名时，用工程的。`/opt/ros` 里的包排在最前面。
+- **NumPy 的版本**。系统里有 NumPy 时，这份环境默认不超过它的大版本，因为用 apt 安装的 OpenCV 和 cv_bridge 是按它编译的，遇到更新的大版本会导入失败。在这个范围内选不出来，并且工程自己或者最后选中的某个包写明要更新的大版本，才会换成新的。下载失败、文件损坏，或者只是离线目录里没有合适的 NumPy，都直接报错。其他编译过的包是否兼容，要实际运行才知道。
+- **以前的工程**。0.2.58 及更早版本装好的环境、锁和部署版本都还能用，节点照旧只用系统里的包。启动确认框会写 `Starts without the packages of this project`。要用上这些包，打开 **Compare Projects → Environment**，选择 **Check for updates → Apply update**，再部署一次。没有锁的工程，在启动时确认安装即可。已经安装的后台服务要更新一次才会改变。
+- **模板里的 setuptools**。`ros2 pkg create` 生成的 `setup.py` 都有 `install_requires=['setuptools']`。它只在构建时用到，导入工程和适配检查都不会把它当成要安装的包。写了版本号时仍会记进清单。
+
+0.2.58 及更早版本的扩展读不了这种新锁，也不能管理用它部署的工程。要退回旧版扩展，先在新版里把工程回滚到以前的版本或者卸载，再恢复原来的 `jetanvil.lock`。回滚以后旧版能照常启动，但新的环境和发布记录还留在设备上，旧版卸载整个工程时会提示 `Python environment changed or cannot be verified`。要清理它们，换回 0.2.59 或更新的版本。
 
 ## 运行版本与故障排查
 
@@ -79,4 +98,4 @@ npm run vscode:ros2
 
 默认使用公开示例。可改用 `npm run vscode:ros2 -- /path/to/python-client /path/to/ros-workspace`。第一个目录需能生成 wheel，第二个目录需有至少两个存在依赖关系的包并提供可生成原生类型支持的 `.msg`。**请仅使用可信工程，测试会执行副本中的 Python 打包代码、CMake 和 colcon 构建脚本。**
 
-验收检查两个发布目录中的文件和摘要，在副本中使用临时诊断入口并发导入、序列化和反序列化同一消息，通过 VS Code 终端核对提供方路径。测试还会在临时发布目录引入额外文件，确认提供方验证失效时阻止新启动，恢复后重新核对。诊断入口不运行原应用、不安装业务依赖。此流程仅验证本机回环、构建和运行环境，未覆盖 Jetson、DDS 跨机通信和外设。
+验收检查两个发布目录中的文件和摘要，在副本中使用临时诊断入口并发导入、序列化和反序列化同一消息，通过 VS Code 终端核对提供方路径。测试还会在临时发布目录引入额外文件，确认提供方验证失效时阻止新启动，恢复后重新核对。最后启动一个测试用的 `ament_python` 节点，确认它用工程环境里的测试包启动，锁定版本前后各一次。诊断入口不运行原应用、不安装业务依赖。此流程仅验证本机回环、构建和运行环境，未覆盖 Jetson、DDS 跨机通信和外设。

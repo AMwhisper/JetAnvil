@@ -59,6 +59,12 @@ it("states variables and interpreters only when a launch has them", () => {
       { label: "ROS 2", description: "jazzy · Domain 42" },
     ]),
   );
+  const unseen = "Choose Check for updates in Compare Projects.";
+  expect(launchReview({ ...base, mode: "run", pages: [], unseen }).details.at(-1)).toEqual({
+    label: "Python",
+    description: "Starts without the packages of this project",
+    detail: unseen,
+  });
   // Values may be credentials. A prompt shows the names only.
   expect(JSON.stringify(full)).not.toContain("secret-value");
 });
@@ -210,6 +216,16 @@ it("asks for package installations on their own", () => {
     detail: "Prepares a separate environment from PyPI. The running program keeps the one it uses.",
   });
   expect(install.details).toHaveLength(4);
+  // Only a ROS 2 node also starts without its packages, for example where there is no network.
+  expect(install.actions).toEqual([]);
+  const node = {
+    name: "comm_node",
+    host: "orin-nano",
+    packages: ["pyserial"],
+    source: "PyPI",
+    optional: true,
+  };
+  expect(installReview(node).actions).toMatchObject([{ act: "without", label: "Start Without Them" }]);
 });
 
 it("says everything that Enter does when arguments are chosen first", () => {

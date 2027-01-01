@@ -8,6 +8,7 @@ import {
   maxComparisonBytes,
   maxManifestBytes,
   maxProjectFiles,
+  releaseNodes,
   validateReleaseMetadata,
   type ProjectFile,
   type ProjectTarget,
@@ -59,6 +60,8 @@ export type ReleaseFileComparison = ReleaseIdentity & {
 export type VerifiedRelease = ReleaseIdentity & {
   files: ProjectFile[];
   binding: Exclude<DeploymentBinding, { kind: "unlocked" }>;
+  /** Python programs that start with the environment of this release. Missing unless it has one for ROS 2. */
+  nodes?: string[];
   /** Manifest changes from current to selected. Omitted if the baseline is unavailable. */
   diff?: ReleaseDiff[];
 };
@@ -290,7 +293,7 @@ export function verifiedRelease(
   const { expectedCurrent, releaseId, ...target } = request;
   const current = method === "project.rollback" ? releaseId : expectedCurrent;
   if (
-    !fields(value, [...targetKeys, "current", "releaseId", "files", "binding", "diff"]) ||
+    !fields(value, [...targetKeys, "current", "releaseId", "files", "binding", "nodes", "diff"]) ||
     !sameTarget(target, value) ||
     value.releaseId !== releaseId ||
     value.current !== current ||
@@ -320,9 +323,12 @@ export function verifiedRelease(
   }
   checkFilePaths(files.map((file) => file.path));
   if (Buffer.byteLength(JSON.stringify({ ...target, files, binding })) > maxManifestBytes) throw invalid();
+  const executables = new Set(files.filter((file) => file.executable).map((file) => file.path));
+  const nodes = releaseNodes(value, executables.size, executables);
+  const verified = { ...target, current, releaseId, files, binding, ...(nodes && { nodes }) };
   if ("diff" in value) {
     if (method !== "project.verify" || current === releaseId) throw invalid();
-    return { ...target, current, releaseId, files, binding, diff: releaseDiff(files, value.diff) };
+    return { ...verified, diff: releaseDiff(files, value.diff) };
   }
-  return { ...target, current, releaseId, files, binding };
+  return verified;
 }

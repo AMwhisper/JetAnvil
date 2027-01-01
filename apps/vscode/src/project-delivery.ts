@@ -287,6 +287,12 @@ export class ProjectDelivery {
     }
   }
 
+  /** Python programs of the current files that start with the environment of the project, as a verified release
+   * reports its own. */
+  get nodes() {
+    return this.python?.view.mode === "ros2" ? this.build?.scripts : undefined;
+  }
+
   clear(error?: string) {
     this.processError = undefined;
     this.verified = undefined;

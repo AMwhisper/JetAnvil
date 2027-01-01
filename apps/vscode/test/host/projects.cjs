@@ -205,6 +205,7 @@ module.exports = async function testProjects({ api, command, checks, waitFor, ex
   if (registryTest) await registryTest.check(preview);
   if (expected.builds)
     return require("./builds.cjs")({
+      api,
       waitFor,
       command,
       checks,

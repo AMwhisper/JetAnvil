@@ -360,15 +360,17 @@ def test_installed_binary_launch_keeps_exit_status_and_rotates_previous_logs(not
     assert (manager.path / "output.log.1").stat().st_size > 1024 * 1024
 
 
-def test_installed_launcher_pins_verified_code_and_venv_and_owns_process_lock(notified, monkeypatch):
+@pytest.mark.parametrize("mode", ["isolated", "ros2"])
+def test_installed_launcher_pins_verified_code_and_venv_and_owns_process_lock(notified, monkeypatch, mode):
     manager = notified
-    old = b"""import os, demo_pkg, sys, time
+    old = b"""#!/usr/bin/python3
+import os, demo_pkg, sys, time
 print('old', demo_pkg.version, os.getpid(), sys.argv[1], os.environ['SETTING'])
 time.sleep(20)
 """
     wheel(manager.home)
     with session(manager.home) as call:
-        spec = {**SPEC, "lock": call(RESOLVE, REQUEST)["lock"]}
+        spec = {**SPEC, "mode": mode, "lock": call(RESOLVE, {**REQUEST, "mode": mode})["lock"]}
         prefix = call(INSTALL, {**REQUEST, **spec})["directory"]
         release = publish(call, {"app.py": old}, locked(spec))
     with open(os.devnull) as stdin:

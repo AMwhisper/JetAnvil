@@ -34,7 +34,7 @@ dependencies:
 2. **Offline wheels** 是默认选项。使用 SSH 账号在**目标主机**准备 `~/.jetanvil/wheels/`。首次创建可用 `(umask 077 && mkdir -p ~/.jetanvil/wheels)`。请核实 `~/.jetanvil` 及其环境目录归该账号所有、权限为 `0700`。wheel 目录中仅放该账号信任的普通 `.whl` 文件及全部传递依赖，不能混放索引页面、子目录或符号链接。示例需要一份满足 23.x 的 `packaging` wheel 和一份满足 24 或更高版本的 wheel。原生扩展需要匹配目标机的 Python ABI 和架构。
 3. 若允许目标机联网，可在当前工程行选择 **PyPI**。确认时会显示来源。Runner 只从 PyPI 的 HTTPS 索引及其文件主机下载 wheel。缺少离线文件时不会自动切换来源。安装的包可以用 SSH 账号的权限执行代码，确认前请检查来源及名称。
 4. 在受信任的窗口连接主机。选择工程，点击 **Check environment**。**Missing** 时选择 **Install dependencies**，在 VS Code 原生确认框核对主机、成员、环境与版本。该操作可在发布文件之前执行。**Deploy Files** 只发布文件。选择另一行可以准备该工程，无需切换当前编辑的成员。
-5. **Ready** 表示本次校验通过。展开 **Environment details** 查看解释器、指纹和已安装版本。新启动的 Python 应用、`pdb` 和 Bash 都绑定相应解释器，可在终端运行 `python -c "print(__import__('sys').prefix)"` 对照目录。二进制入口保持原来的启动方式。
+5. **Ready** 表示本次校验通过。展开 **Environment details** 查看解释器、指纹和已安装版本。新启动的 Python 应用、`pdb` 和 Bash 都绑定相应解释器，可在终端运行 `python -c "print(__import__('sys').prefix)"` 对照目录。二进制入口保持原来的启动方式，[ROS 2 的 Python 节点](ros2.md#python-节点要用的包)从 0.2.59 起也使用这个环境。
 
 ## 重连时的来源选择
 
@@ -44,7 +44,7 @@ dependencies:
 
 ## 复用、更新与失败处理
 
-默认 `auto` 与 `isolated` 使用私有虚拟环境。`system-site` 允许运行时访问系统包，声明的 Python 依赖仍需安装进私有目录。`system` 表示手动管理，JetAnvil 不向系统解释器安装软件。没有 Python 依赖时保持原有启动方式。容器和其他解释器路径暂不支持。从 P2.23 起，`frozen` 模式要求存在匹配的 [Python 依赖锁](python-lock.md)，不能在该模式下改写锁。
+默认 `auto` 与 `isolated` 使用私有虚拟环境。`system-site` 允许运行时访问系统包，声明的 Python 依赖仍需安装进私有目录。ROS 2 的 Python 节点从 0.2.59 起使用[专门的环境](ros2.md#python-节点要用的包)，也能看到系统包。`system` 表示手动管理，JetAnvil 不向系统解释器安装软件。没有 Python 依赖时保持原有启动方式。容器和其他解释器路径暂不支持。从 P2.23 起，`frozen` 模式要求存在匹配的 [Python 依赖锁](python-lock.md)，不能在该模式下改写锁。
 
 安装位置为 `~/.jetanvil/environments/<project UUID>/<environment>/<fingerprint>/`，与文件发布目录无关。指纹包括工程、环境、Python 版本、隔离模式、来源和规范化的直接依赖。相同指纹复用已校验内容。完整校验一次后会记下每个文件的大小和时间，之后没有变化就不再重新读取内容。不同要求会使用另一个目录，正在运行的应用和终端保留原环境。换回旧约束和来源可复用仍然完好的旧目录。旧环境不会自动清理。使用锁时，指纹还包括解析平台、精确版本及每个 wheel 的摘要。未使用锁时，指纹不锁定上游所有可用版本，在另一台主机新建环境时，范围约束可能得到不同的具体版本。
 

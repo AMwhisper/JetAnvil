@@ -23,6 +23,12 @@ const pending = {
 const actions = { lock: "Apply lock", update: "Apply update", rollback: "Roll back" };
 const previews = { lock: "Lock preview", update: "Update preview", rollback: "Rollback preview" };
 
+export const managedModes = {
+  isolated: "Isolated venv",
+  "system-site": "Venv with system packages",
+  ros2: "Venv for ROS 2 nodes",
+};
+
 function WheelDetails({ version, title }: { version: PythonVersionView; title: string }) {
   const { digest, pythonVersion, platform, source, packages } = version;
   return (
@@ -55,9 +61,15 @@ function WheelDetails({ version, title }: { version: PythonVersionView; title: s
 
 function Preview({ versions, disabled, row, send }: VersionProps) {
   const { kind, target, changes } = versions.proposal!;
+  const mode = versions.current?.mode ?? target.mode;
   return (
     <section className="lock-preview" aria-label={previews[kind]}>
       <strong>{previews[kind]}</strong>
+      {mode !== target.mode && (
+        <div>
+          {managedModes[mode]} → {managedModes[target.mode]}
+        </div>
+      )}
       {changes.length ? (
         <ul className="wheel-changes" aria-label="Package changes">
           {changes.map(({ name, from, to, repacked }) => (

@@ -7,6 +7,7 @@ const { join } = require("node:path");
 const { execFileSync } = require("node:child_process");
 
 module.exports = async function testBuilds({
+  api,
   waitFor,
   command,
   checks,
@@ -103,6 +104,7 @@ module.exports = async function testBuilds({
   await select("second");
   if (expected.ros2) {
     return require("./ros2.cjs")({
+      api,
       command,
       checks,
       expected,
@@ -115,6 +117,7 @@ module.exports = async function testBuilds({
       publish,
       waitFor,
       home,
+      workspace,
     });
   }
   await publish("second", "cmake");

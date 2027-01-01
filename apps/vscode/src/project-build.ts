@@ -88,6 +88,11 @@ export class ProjectBuild {
     }
   }
 
+  /** Published programs of the last build whose first line names Python. */
+  get scripts(): readonly string[] {
+    return this.result?.scripts ?? [];
+  }
+
   async resetTarget() {
     this.view.status = "ready";
     this.view.log = [];

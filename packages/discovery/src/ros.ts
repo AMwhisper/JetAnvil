@@ -1,5 +1,6 @@
-import { lstat, realpath } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { lstat, open, realpath } from "node:fs/promises";
+import { basename, dirname, join, posix, resolve } from "node:path";
+import { namesPython, programHead } from "@jetanvil/core";
 import { readDocument, rosIgnoreMarkers, rosManifests, type DiscoveryIssue } from "./files.ts";
 import { inspectMetadata } from "./metadata.ts";
 
@@ -16,6 +17,41 @@ export type RosWorkspace = {
 };
 type RosPackage = RosWorkspace["packages"][number];
 type Evidence = Awaited<ReturnType<typeof inspectMetadata>>;
+
+/** ros2 pkg create writes install_requires=["setuptools"] into every Python package. It builds the package and
+ * says nothing about what the node needs. A version is the decision of a person. */
+export const packageTemplate = (path: string, requirement: string, manifests: ReadonlySet<string>) =>
+  basename(path) === "setup.py" &&
+  /^\s*setuptools\s*$/i.test(requirement) &&
+  manifests.has(posix.join(dirname(path), "package.xml"));
+
+/** Whether runtime.entry starts a Python program, as far as the sources tell. setuptools writes the program of an
+ * entry point, so there is no source with its name. Any package can also install a script as it is. */
+export async function pythonEntry(
+  root: string,
+  sources: readonly { source: string }[],
+  { packages }: RosWorkspace,
+  entry = "",
+) {
+  const [name, program] = entry.split("/");
+  const found = packages.find((item) => item.name === name);
+  if (!found || !program) return false;
+  const inside = found.path === "." ? "" : found.path + "/";
+  for (const { source } of sources) {
+    if (!source.startsWith(inside) || posix.basename(source) !== program) continue;
+    const file = await open(join(root, source)).catch(() => undefined);
+    if (!file) continue;
+    try {
+      const { buffer, bytesRead } = await file.read(Buffer.alloc(programHead), 0, programHead, 0);
+      const head = buffer.toString("latin1", 0, bytesRead);
+      // The empty marker of the ament index has the name of the package, which is often that of its program.
+      if (head.startsWith("#!")) return namesPython(head);
+    } finally {
+      await file.close();
+    }
+  }
+  return found.buildType === "ament_python";
+}
 
 export class RosWorkspaceError extends Error {
   readonly issue: DiscoveryIssue;

@@ -1,4 +1,4 @@
-import { projectBuildPlan, type ProjectBuildPlan } from "@jetanvil/core";
+import { namesPython, programHead, projectBuildPlan, type ProjectBuildPlan } from "@jetanvil/core";
 import { createHash } from "node:crypto";
 import { constants as fs } from "node:fs";
 import { access, mkdir, mkdtemp, open, opendir, readdir, rm, stat } from "node:fs/promises";
@@ -24,6 +24,8 @@ export type BuiltProject = {
   compiledSourceRoot: string;
   sources: ProjectSource[];
   artifacts: ProjectFile[];
+  /** Published executables whose first line names Python. */
+  scripts: string[];
   architectures: string[];
   fingerprint: string;
   verify(currentSources: ProjectSource[], signal: AbortSignal): Promise<void>;
@@ -81,12 +83,13 @@ async function copy(
   signal: AbortSignal,
   architectures?: Set<string>,
   privatePath?: Buffer,
+  scripts?: Set<string>,
 ) {
   signal.throwIfAborted();
   await mkdir(dirname(target), { recursive: true, mode: 0o700 });
   const destination = await open(target, "wx", 0o600);
   try {
-    const header = Buffer.alloc(20);
+    const header = Buffer.alloc(programHead);
     let offset = 0;
     let tail = Buffer.alloc(0);
     const input = await stream(
@@ -109,7 +112,9 @@ async function copy(
         offset += chunk.length;
       },
     );
-    if (architectures && offset >= header.length && header.readUInt32BE() === 0x7f454c46) {
+    if (scripts && input.stat.mode & 0o111n && namesPython(header.toString("latin1", 0, offset)))
+      scripts.add(path);
+    if (architectures && offset >= 20 && header.readUInt32BE() === 0x7f454c46) {
       const machine = header[5] === 2 ? header.readUInt16BE(18) : header.readUInt16LE(18);
       if (machine === 62) architectures.add("amd64");
       if (machine === 183) architectures.add("arm64");
@@ -388,10 +393,19 @@ export async function buildProject(
       const generated = [];
       const artifacts: ProjectFile[] = [];
       const architectures = new Set<string>();
+      const scripts = new Set<string>();
       const privatePath = plan.workspace ? Buffer.from(buildRoot) : undefined;
       for (const path of outputs) {
         const target = plan.directory + "/" + path;
-        const input = await copy(output, path, join(release, target), active, architectures, privatePath);
+        const input = await copy(
+          output,
+          path,
+          join(release, target),
+          active,
+          architectures,
+          privatePath,
+          scripts,
+        );
         generated.push(input);
         artifacts.push(manifest(input, target));
       }
@@ -427,6 +441,7 @@ export async function buildProject(
         compiledSourceRoot: join(buildRoot, "source"),
         sources: destinations.map((path) => ({ source: path, path })),
         artifacts: structuredClone(artifacts),
+        scripts: [...scripts].map((path) => plan.directory + "/" + path),
         architectures: [...architectures].sort(),
         fingerprint,
         async verify(current, check) {

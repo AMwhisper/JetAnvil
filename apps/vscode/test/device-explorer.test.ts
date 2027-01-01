@@ -234,6 +234,10 @@ it("keeps the running release and terminal separate from a new deployment and di
   expect(view().events.at(-1)).toMatch(/Deployment preview · 1 uploads? · 1 removals?/);
   explorer.record(plan, false);
   expect(view().events.at(-1)).toContain("Verified aaaaaaaaaaaa");
+  // The programs belong to the release that was verified last.
+  expect(row().nodes).toBeUndefined();
+  explorer.record(plan, false, false, ["ros/lib/reader/read"]);
+  expect(row().nodes).toEqual(["ros/lib/reader/read"]);
   explorer.invalidate(key);
   expect(row().releaseId).toBeUndefined();
   expect(row().app?.pid).toBe(19);
@@ -334,6 +338,12 @@ it("isolates member failures, clears stale releases and reports changes without 
   expect(row().error).toBeUndefined();
   expect(row().integrity).toBe("missing");
   expect(view().events.at(-1)).toContain("No active release");
+  peer.inspectProject.mockImplementationOnce(async (target) => ({
+    ...verified(target),
+    nodes: ["bin/node"],
+  }));
+  await inspect();
+  expect([row().nodes, row(other).nodes]).toEqual([["bin/node"], undefined]);
 });
 
 it("flags external application locks without turning an exited local process into a foreign owner", async () => {

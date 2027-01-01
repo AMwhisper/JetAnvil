@@ -9,7 +9,8 @@ export type PythonPackageLock = {
 };
 export type PythonEnvironmentResolution = { projectId: string; environment: string; lock: PythonPackageLock };
 export type PythonEnvironmentSpec = {
-  mode: "isolated" | "system-site";
+  /** ros2 is for the Python nodes of a ROS 2 project. Nothing else starts with it. */
+  mode: "isolated" | "system-site" | "ros2";
   source: "wheelhouse" | "pypi";
   requirements: string[];
   lock?: PythonPackageLock;
@@ -36,7 +37,8 @@ const requirement =
 export function validatePythonEnvironmentSpec(input: unknown): PythonEnvironmentSpec {
   if (!fields(input, specFields)) throw new Error("Invalid Python environment settings.");
   const { mode, source, requirements } = input;
-  if (mode !== "isolated" && mode !== "system-site") throw new Error("Invalid Python environment mode.");
+  if (mode !== "isolated" && mode !== "system-site" && mode !== "ros2")
+    throw new Error("Invalid Python environment mode.");
   if (source !== "wheelhouse" && source !== "pypi") throw new Error("Invalid Python package source.");
   if (!Array.isArray(requirements) || !requirements.length || requirements.length > 128)
     throw new Error("Expected 1–128 Python requirements.");

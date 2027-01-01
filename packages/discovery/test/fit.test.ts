@@ -265,7 +265,7 @@ test("compares ROS 2 and finds the source of packages that are not part of it", 
     [own.packages.map((item) => item.name), own.ros!.python],
     [["numpy", "pyyaml"], ["pyyaml"]],
   );
-  // The programs of a colcon workspace start with the system Python, so its own environment does not help.
+  // A native program of a colcon workspace never uses the environment, so the device needs the modules itself.
   await write({ "robot/node.py": "import rclpy\nimport serial\n" });
   const serial = { ...system, serial: { status: "ready" as const, version: "3.5" } };
   const workspace = { index: index(published), workspace: true };
@@ -276,6 +276,15 @@ test("compares ROS 2 and finds the source of packages that are not part of it", 
     (await check({ ...workspace, inspect: device(partial, { ros: jazzy }).inspect })).ros!.lacks,
     { jazzy: [{ name: "yaml", path: "node.py", line: 1 }] },
   );
+  // A Python node starts with the environment of the project, so what the system lacks can go there.
+  const node = { ...workspace, node: true };
+  const inside = await check({ ...node, inspect: device(partial, { ros: jazzy }).inspect });
+  assert.deepEqual(
+    [inside.omitted.map((item) => item.name), inside.ros!.python, inside.ros!.lacks],
+    [["pyyaml"], ["pyyaml"], { jazzy: [] }],
+  );
+  const supplied = await check({ ...node, inspect: device(serial, { ros: jazzy }).inspect });
+  assert.deepEqual([supplied.omitted, supplied.ros!.python], [[], []]);
   await rm(join(project, "requirements.txt"));
   // A program that also works without ROS 2 does not need it.
   await write({ "robot/node.py": "try:\n    import rclpy\nexcept ImportError:\n    rclpy = None\n" });

@@ -4,7 +4,8 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { projectInputs } from "../src/deployment.ts";
 import { inspectFolder } from "../src/import.ts";
-import { discoverProject, draftProject, inspectRosWorkspace } from "../src/index.ts";
+import { discoverProject, draftProject, inspectRosWorkspace, pythonEntry } from "../src/index.ts";
+import { projectNeeds } from "../src/needs.ts";
 
 const id = "c82b5e77-34f2-45aa-8180-16e73505d22a";
 let root: string;
@@ -72,6 +73,61 @@ it("uses selected package.xml edges for stable dependency order and keeps legacy
   expect(draft.build).toEqual({ system: "colcon", source: "src" });
   expect(draft.dependencies?.run).toEqual([{ name: "rclpy", kind: "ros2" }]);
   await expect(access(join(root, "forbidden"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("judges from the sources whether the entry of a workspace is a Python program", async () => {
+  const script = "#!/usr/bin/env python3\nimport rclpy\n";
+  await file("src/reader/package.xml", manifest("reader", "", "ament_python"));
+  // The ament index wants an empty file with the name of the package. It is not the program of that name.
+  await file("src/reader/resource/reader");
+  await file("src/reader/reader/main.py", "import rclpy\n");
+  await file("src/reader/scripts/start", "#!/bin/bash\nexec ros2 run reader reader\n");
+  await file("src/reader/scripts/probe.v2", script);
+  // The option follows right after the part that is read.
+  await file("src/reader/scripts/long", "#!/" + "x".repeat(117) + "/python3 -I\n");
+  await file("src/driver/package.xml", manifest("driver"));
+  await file("src/driver/src/driver.cpp", "int main() {}\n");
+  await file("src/driver/scripts/calibrate", script);
+  await file("src/driver/scripts/replay.py", script);
+  await file("src/driver/scripts/plain.py", "import rclpy\n");
+  const inputs = await projectInputs(root, {});
+  const workspace = await inspectRosWorkspace(root, inputs, "src");
+  const python = (entry?: string) => pythonEntry(root, inputs, workspace, entry);
+  for (const entry of ["reader/reader", "reader/probe.v2", "driver/calibrate", "driver/replay.py"])
+    expect(await python(entry), entry).toBe(true);
+  for (const entry of [
+    "reader/start",
+    "reader/long",
+    "driver/driver",
+    "driver/plain.py",
+    "absent/reader",
+    "driver/reader",
+    "reader",
+    "",
+    undefined,
+  ])
+    expect(await python(entry), entry).toBe(false);
+});
+
+it("does not take the setuptools of the package template for a package that the node needs", async () => {
+  const setup = (...names: string[]) =>
+    "from setuptools import setup\nsetup(install_requires=" + JSON.stringify(names) + ")\n";
+  await file("src/node/package.xml", manifest("node", "", "ament_python"));
+  await file("src/node/setup.py", setup("setuptools", "pyserial"));
+  await file("src/node/node/main.py", "import serial\n");
+  const python = async () =>
+    (draftProject(await discoverProject(root), id).dependencies?.run ?? [])
+      .filter((item) => item.kind === "python")
+      .map((item) => item.name);
+  expect(await python()).toEqual(["pyserial"]);
+  const listed = async () => (await projectNeeds(root)).list?.packages.map((item) => item.name);
+  expect(await listed()).toEqual(["pyserial"]);
+  // A version is a decision of the author, and so is the same line in a plain package.
+  await file("src/node/setup.py", setup("setuptools<80"));
+  expect([await python(), await listed()]).toEqual([["setuptools"], ["setuptools"]]);
+  await rm(join(root, "src"), { recursive: true });
+  await file("setup.py", setup("setuptools"));
+  expect([await python(), await listed()]).toEqual([["setuptools"], ["setuptools"]]);
 });
 
 it("never crawls unselected, generated, ignored or unrelated trees", async () => {

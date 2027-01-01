@@ -108,15 +108,22 @@ export function servicePrompt(
   status: ServiceStatus,
   delivery: ProjectDelivery,
   view?: ServiceView,
+  nodes?: readonly string[],
 ) {
   switch (intent.action) {
     case "install": {
       const runtime = delivery.settings.runtime!;
+      // The service runs the deployed release, so its programs count and not those of the local build.
+      const node = !!delivery.ros?.program && !!nodes?.includes(delivery.ros.program);
       return {
         label: status.revision ? "Update service" : "Install service",
         detail: [
           runtime.type + " · " + runtime.entry,
-          ...(runtime.type === "python" ? [] : ["Check libraries with the device loader"]),
+          ...(node
+            ? ["Python packages of this release"]
+            : runtime.type === "python"
+              ? []
+              : ["Check libraries with the device loader"]),
           ...(delivery.ros?.summary ? [delivery.ros.summary] : []),
           intent.releaseId.slice(0, 12),
           (runtime.args?.length ?? 0) + " arguments",

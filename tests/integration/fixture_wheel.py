@@ -10,8 +10,7 @@ def wheel(home, name="demo_pkg", version="1.0", requires=""):
     info = f"{name}-{version}.dist-info/"
     path = store / f"{name}-{version}-py3-none-any.whl"
     metadata = f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
-    if requires:
-        metadata += f"Requires-Dist: {requires}\n"
+    metadata += "".join(f"Requires-Dist: {line}\n" for line in requires.splitlines())
     files = {
         name + "/__init__.py": f"version = {version!r}\n",
         info + "METADATA": metadata,

@@ -41,7 +41,7 @@
 
 新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
-| 目标 | 0.2.58 已支持 |
+| 目标 | 0.2.59 已支持 |
 | --- | --- |
 | 访问 Web 应用 | 按工程和环境管理页面，验证端口归属，记住本机端口，检查无显示器环境 |
 | C++ 看板 | 用 [C++ SDK](../cpp/visualization/README.zh-CN.md) 在应用内提供图像预览和数值曲线，支持原始像素和 OpenCV 图像 |
@@ -81,8 +81,8 @@
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。要体验当前源码版本，请先[从源码打包](development.md#从源码打包)，再进入 `dist` 目录。已公开的版本可从 [Releases](https://github.com/AMwhisper/JetAnvil/releases) 下载安装包和同名的 `.sha256` 文件。核对后运行下面的安装命令，也可以用 **Extensions → … → Install from VSIX…** 选择安装包。
 
 ```sh
-sha256sum -c jetanvil-0.2.58.vsix.sha256
-code --install-extension jetanvil-0.2.58.vsix
+sha256sum -c jetanvil-0.2.59.vsix.sha256
+code --install-extension jetanvil-0.2.59.vsix
 ```
 
 ## 日常操作
@@ -302,7 +302,7 @@ dependencies:
 
 - 带显卡支持的 PyTorch 需要 JetPack 7。JetPack 6 要用 NVIDIA 单独发布的包，检查会注明只能用 CPU 运行。
 - 只发布了源码的 Python 包不能在设备上编译，会改选有现成包的版本。
-- 手动安装的 SDK 在系统 Python 里，默认的隔离环境看不到它。需要用到时，把 `isolation.python.mode` 设为 `system-site`。
+- 手动安装的 SDK 在系统 Python 里，默认的隔离环境看不到它。需要用到时，把 `isolation.python.mode` 设为 `system-site`。ROS 2 的 Python 节点默认就能看到。
 - C++ 工程缺少的系统包要自己写进 `dependencies.build`，再到 **Device → System Packages** 安装。
 - ROS 2 只核对发行版和 Python 模块，不检查 C++ 用到的包。
 - `environment.yml`、`poetry.lock`、`uv.lock` 和 `conanfile` 暂不读取。
@@ -352,7 +352,7 @@ runtime:
 ```
 
 - `args` 是默认参数，`presets` 是可在 **Run with Arguments…** 中选择的几组参数，两者都可省略。每个列表元素是一个参数，含空格也不用另加引号。多环境配置会按名称合并 `defaults` 和各环境的预设。
-- **Run Project** 使用发布后的相对路径启动应用。预编译程序使用 `type: binary`，文件需具备执行权限。Python 入口可按声明准备虚拟环境。请提前安装原生库和 ROS 2 外部依赖。ROS 2 节点可使用 `type: ros2` 和 `package/executable` 入口。
+- **Run Project** 使用发布后的相对路径启动应用。预编译程序使用 `type: binary`，文件需具备执行权限。Python 入口可按声明准备虚拟环境。请提前安装原生库和 ROS 2 外部依赖。ROS 2 节点可使用 `type: ros2` 和 `package/executable` 入口，Python 节点也会用上[工程自己的包](vscode/ros2.md#python-节点要用的包)。
 - **Projects → Open Project Shell** 在已核验的发布目录打开独立 Bash，无需配置 `runtime.entry`。每个工程和环境可同时拥有一个 Shell 和一个运行或调试中的应用。
 - **Restart…** 保持原运行或调试模式和正在使用的参数。有改动时会先部署，确认框写明要上传的文件。单独部署新文件不会重启旧进程。
 - **Sessions** 和 **JetAnvil: Manage Remote Sessions** 均可跨工程查看 PID 和发布版本。在对应行选择 **Show**、**Stop** 或 **Close Shell**。切换成员会保留会话，关闭终端会结束对应会话。**Disconnect SSH** 会结束该连接管理的交互会话，后台服务由 systemd 管理。

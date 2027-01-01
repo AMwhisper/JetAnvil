@@ -1,7 +1,7 @@
 import type { ProjectPlan, RemoteProcessRequest } from "@jetanvil/controller";
 import { displayArguments, formatArguments, type LaunchArguments } from "./arguments.ts";
 
-export type ReviewAct = "copy" | "start" | "arguments" | "compare" | "changes" | "deployOnly";
+export type ReviewAct = "copy" | "start" | "arguments" | "compare" | "changes" | "deployOnly" | "without";
 /** Rows with an act do something. The others only inform, so choosing one never approves anything. */
 export type ReviewRow = { label: string; description?: string; detail?: string; act?: ReviewAct };
 type Page = { name: string; port: number; open?: string };
@@ -32,6 +32,7 @@ export function launchReview({
   pages,
   ros,
   python,
+  unseen,
   waiting,
   launch,
   running,
@@ -48,6 +49,8 @@ export function launchReview({
   pages: Page[];
   ros?: string;
   python?: string;
+  /** What lets a ROS 2 node see the packages of its project. */
+  unseen?: string;
   /** Files to deploy before the start. The request names the release they replace. */
   waiting?: Pick<ProjectPlan, "files" | "needed" | "removed" | "binding">;
   launch?: LaunchArguments;
@@ -152,6 +155,9 @@ export function launchReview({
         description: page.name + " · Device port " + page.port + (opens[page.open ?? ""] ?? ""),
       })),
       ...(python ? [{ label: "Python", description: python }] : []),
+      ...(unseen
+        ? [{ label: "Python", description: "Starts without the packages of this project", detail: unseen }]
+        : []),
       ...(ros ? [{ label: "ROS 2", description: ros }] : []),
     ] satisfies ReviewRow[] as ReviewRow[],
   };
@@ -197,6 +203,7 @@ export function installReview({
   packages,
   source,
   running,
+  optional,
 }: {
   name: string;
   host: string;
@@ -204,6 +211,8 @@ export function installReview({
   source: string;
   /** A program that keeps its own environment while the new one is prepared. */
   running?: boolean;
+  /** A ROS 2 node also starts with the Python of the system, perhaps without a network at hand. */
+  optional?: boolean;
 }) {
   const shown = packages.slice(0, 3).join(", ") + (packages.length > 3 ? " and more" : "");
   return {
@@ -218,6 +227,16 @@ export function installReview({
         "." +
         (running ? " The running program keeps the one it uses." : ""),
     } as ReviewRow,
+    actions: (optional
+      ? [
+          {
+            act: "without",
+            label: "Start Without Them",
+            description: "System Python",
+            detail: "Starts this node with what the device already has. Installs nothing.",
+          },
+        ]
+      : []) as ReviewRow[],
     details: packages.map((item) => ({ label: "Package", description: item })) as ReviewRow[],
   };
 }

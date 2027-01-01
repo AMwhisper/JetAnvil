@@ -16,6 +16,7 @@ import { WorkspaceHeader } from "./workspace-header.tsx";
 import { GitStatus } from "./release-history.tsx";
 import { active, ProjectProcesses } from "./project-process.tsx";
 import { buildBlocker, ProjectBuild } from "./project-build.tsx";
+import { managedModes } from "./python-versions.tsx";
 import { Chevron, Field, fileSize } from "./ui.tsx";
 
 type Files = NonNullable<FoundationView["files"]>;
@@ -491,11 +492,7 @@ function ReviewSummary({ state, view, row, disabled, send }: SectionProps) {
           <Field label="Python">
             <div className="controls">
               <span>
-                {row.dependencies.mode === "system"
-                  ? "System Python"
-                  : row.dependencies.mode === "system-site"
-                    ? "Venv with system packages"
-                    : "Isolated venv"}
+                {row.dependencies.mode === "system" ? "System Python" : managedModes[row.dependencies.mode]}
                 {row.dependencies.mode !== "system" &&
                   (row.dependencies.source === "pypi" ? " · PyPI" : " · Offline wheels")}
               </span>

@@ -17,7 +17,7 @@ import type { ExplorerRow, ExplorerView } from "./protocol.ts";
 
 type Observation = Pick<
   ExplorerRow,
-  "releaseId" | "integrity" | "files" | "bytes" | "checkedAt" | "busy" | "error"
+  "releaseId" | "integrity" | "files" | "bytes" | "nodes" | "checkedAt" | "busy" | "error"
 >;
 type Project = Pick<
   ExplorerRow,
@@ -180,6 +180,7 @@ export class DeviceExplorer {
           files: result.files,
           bytes: result.bytes,
           integrity: result.integrity,
+          nodes: result.nodes,
           checkedAt: now(),
           // An observed lock held by our own process must not become an external
           // owner when that terminal later exits.
@@ -292,6 +293,7 @@ export class DeviceExplorer {
       integrity: "verified",
       files: result.files.length,
       bytes: result.files.reduce((sum, file) => sum + file.size, 0),
+      nodes: result.nodes,
       checkedAt: now(),
       busy: project.observed?.busy,
     };
@@ -300,7 +302,7 @@ export class DeviceExplorer {
 
   /** A quiet comparison ran in the background. It leaves no line in the activity log and must not blank an
    * open page, so what is known about a release that is still current stays. */
-  record(plan: ProjectPlan, write: boolean | "link", quiet = false) {
+  record(plan: ProjectPlan, write: boolean | "link", quiet = false, nodes?: readonly string[]) {
     const key = plan.projectId + "/" + plan.environment;
     const project = this.projects.get(key);
     if (!project || project.directory !== plan.directory) return;
@@ -311,6 +313,7 @@ export class DeviceExplorer {
         files: plan.files.length,
         bytes: plan.files.reduce((sum, f) => sum + f.size, 0),
         integrity: "verified",
+        nodes,
         checkedAt: now(),
         busy: project.observed?.busy,
       };

@@ -66,6 +66,8 @@ export type ProjectInspection = ProjectTarget & {
   bytes: number;
   integrity: "verified" | "changed" | "missing";
   busy: boolean;
+  /** Python programs that start with the environment of this release. Missing unless it has one for ROS 2. */
+  nodes?: string[];
 };
 /** Only the destination path is sent to the Runner. */
 export type ProjectSource = { source: string; path: string };
@@ -209,6 +211,7 @@ export function inspection(target: ProjectTarget, value: unknown): ProjectInspec
       "bytes",
       "integrity",
       "busy",
+      "nodes",
     ])
   )
     throw invalid();
@@ -231,7 +234,22 @@ export function inspection(target: ProjectTarget, value: unknown): ProjectInspec
     (integrity === "missing" ? releaseId !== null || files !== 0 : releaseId === null || files === 0)
   )
     throw invalid();
-  return { ...target, releaseId, files, bytes, integrity, busy };
+  const nodes = releaseNodes(value, integrity === "verified" ? files : 0);
+  return { ...target, releaseId, files, bytes, integrity, busy, ...(nodes && { nodes }) };
+}
+
+/** The device reads them from the verified files of the release, never from the project as it is now. */
+export function releaseNodes(value: Record<string, unknown>, limit: number, known?: ReadonlySet<string>) {
+  if (!("nodes" in value)) return;
+  const { nodes } = value;
+  if (
+    !Array.isArray(nodes) ||
+    nodes.length > limit ||
+    new Set(nodes).size !== nodes.length ||
+    nodes.some((path) => typeof path !== "string" || filePath(path) !== path || (known && !known.has(path)))
+  )
+    throw new Error("Unexpected SSH Runner list of ROS 2 nodes.");
+  return [...nodes] as string[];
 }
 
 export function selectProjectSources(sources: ProjectSource[]): LocalSource<string>[] {

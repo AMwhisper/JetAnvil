@@ -3,6 +3,7 @@ import type { Fit } from "@jetanvil/discovery/fit";
 import type { Memento } from "vscode";
 import {
   analyzeDependencies,
+  lockModes,
   planPythonEnvironment,
   type DependencyAssessment,
   type EnvironmentRequest,
@@ -42,6 +43,8 @@ export class ProjectEnvironment {
   readonly spec?: PythonEnvironmentSpec;
   readonly versions?: PythonVersions;
   private readonly planError?: string;
+  /** What the project asks for. An existing lock keeps the mode that it was made for. */
+  private readonly mode?: PythonEnvironmentSpec["mode"];
   get blocked() {
     return this.planError ?? this.versions?.view.blocked;
   }
@@ -66,7 +69,10 @@ export class ProjectEnvironment {
       (mode === "system" && requirements.length
         ? "System Python is managed manually. JetAnvil will not install packages into it."
         : undefined);
-    if (!error && requirements.length && mode !== "system") this.spec = { mode, source, requirements };
+    if (!error && requirements.length && mode !== "system") {
+      this.mode = mode;
+      this.spec = { mode, source, requirements };
+    }
     if (this.spec) this.versions = new PythonVersions(request, file);
     this.view = {
       mode,
@@ -81,6 +87,8 @@ export class ProjectEnvironment {
       project.name,
       this.key,
       this.view,
+      // The same plan can accept another lock.
+      lockModes(request),
       request.settings.lock?.mode,
       catalog?.config.workspace.id,
       catalog?.plan.profile,
@@ -89,29 +97,42 @@ export class ProjectEnvironment {
 
   bindLock(result?: PythonEnvironmentResult) {
     if (!this.spec || !this.versions) return;
-    const { current, state } = this.versions.view;
-    if (state === "locked" && current) {
-      this.spec.lock = this.versions.current!.lock;
+    const { current, view } = this.versions;
+    if (view.state === "locked" && current) {
+      this.spec.lock = current.lock;
+      this.spec.mode = current.mode;
       // Reading a lock never opts a host into PyPI. A confirmed update or
       // rollback selects the source of the environment just verified.
       if (result) this.spec.source = current.source;
-    } else delete this.spec.lock;
+    } else {
+      delete this.spec.lock;
+      this.spec.mode = this.mode!;
+    }
     this.clearObservation();
     if (result) this.observe(result);
   }
 
   clearObservation() {
-    const { mode, requirements, assessments } = this.view;
-    this.view = { mode, requirements, assessments, source: this.spec!.source, status: "unchecked" };
+    const { requirements, assessments } = this.view;
+    const { mode, source } = this.spec!;
+    this.view = { mode, requirements, assessments, source, status: "unchecked" };
   }
   private observe(result: PythonEnvironmentResult) {
     const { status, directory, pythonVersion, fingerprint, packages, reused } = result;
     this.view = { ...this.view, status, directory, pythonVersion, fingerprint, packages, reused };
   }
 
+  /** The input of a new lock. */
+  get lockInput(): PythonEnvironmentSpec | undefined {
+    return this.spec && { ...this.spec, mode: this.mode! };
+  }
+
   get summary() {
+    return this.describe(this.view.mode);
+  }
+  describe(mode: EnvironmentView["mode"]) {
     return [
-      this.view.mode,
+      mode,
       this.view.source === "pypi" ? "PyPI (network)" : "~/.jetanvil/wheels (offline)",
       ...(this.versions?.current ? ["Lock " + this.versions.current.digest.slice(0, 12)] : []),
       ...this.view.requirements,
@@ -175,7 +196,7 @@ export class ProjectEnvironments {
   apt?: WorkspaceApt;
   private entries = new Map<string, ProjectEnvironment>();
   private preferences?: SourcePreferences;
-  private definitions?: [ProjectDocument, string, string, Catalog | undefined];
+  private definitions?: Parameters<ProjectEnvironments["configure"]>;
 
   configure(
     active: ProjectDocument,
@@ -183,11 +204,12 @@ export class ProjectEnvironments {
     file: string,
     catalog?: Catalog,
     preferences?: SourcePreferences,
+    node?: boolean,
   ) {
     if (preferences?.scope !== this.preferences?.scope || preferences?.storage !== this.preferences?.storage)
       this.entries.clear();
     this.preferences = preferences;
-    this.definitions = [active, name, file, catalog];
+    this.definitions = [active, name, file, catalog, undefined, node];
     this.registry = new WorkspaceJetPack(active, name, catalog);
     this.apt = new WorkspaceApt(active, name, file, catalog);
     const entries = new Map<string, ProjectEnvironment>();
@@ -196,12 +218,13 @@ export class ProjectEnvironments {
       environment: string,
       path: string,
       settings?: EnvironmentRequest["settings"],
+      starts = node,
     ) => {
       if (project.version !== 2 || !project.id) return;
       settings ??= project.environments.get(environment)?.settings;
       if (!settings) return;
       const next = new ProjectEnvironment(
-        { projectId: project.id, environment, settings },
+        { projectId: project.id, environment, settings, node: starts },
         project,
         path,
         catalog,
@@ -230,6 +253,7 @@ export class ProjectEnvironments {
           m.environment.name,
           join(catalog.roots.get(m.alias)!, "jetanvil.yaml"),
           m.environment.settings,
+          catalog.nodes.has(m.alias),
         );
     } else add(active, name, file);
     this.entries = entries;

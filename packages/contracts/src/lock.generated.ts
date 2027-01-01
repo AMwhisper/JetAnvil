@@ -146,7 +146,10 @@ export interface LockEdge {
   group?: number;
 }
 export interface PythonLockEntry {
-  mode: "isolated" | "system-site";
+  /**
+   * ros2 marks an environment for Python nodes of ROS 2. They also see the packages of the system.
+   */
+  mode: "isolated" | "system-site" | "ros2";
   source: "wheelhouse" | "pypi";
   /**
    * @minItems 1

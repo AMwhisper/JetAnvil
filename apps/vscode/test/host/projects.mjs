@@ -91,6 +91,8 @@ export async function prepareProjects(
         const message = report.interfaces.find((i) => i.role === "provides" && i.name.includes(".msg."));
         if (!message) throw Error("The second project must provide a message.");
         counts.message = message.name.replaceAll(".", "/");
+        const source = config.build.source ?? config.adapters?.ros2?.sourceDirectory ?? "src";
+        counts[key] += addRosNode(join(dir, source, "ja_node"));
       } else config.build = { system: "python", directory: "wheels", env: { PATH: "/usr/bin:/bin" } };
       // The probe imports only the generated message and the installed ROS libraries.
       // Do not resolve business dependencies, run nodes or access hardware.
@@ -214,6 +216,33 @@ export async function prepareProjects(
     }),
   );
   return counts;
+}
+
+// A package as ros2 pkg create makes it. colcon writes its launcher, which names the system Python.
+function addRosNode(dir) {
+  const files = {
+    "package.xml":
+      '<package format="3"><name>ja_node</name><version>1.0.0</version><description>Probe</description>' +
+      '<maintainer email="test@example.invalid">Test</maintainer><license>MIT</license>' +
+      "<exec_depend>rclpy</exec_depend><export><build_type>ament_python</build_type></export></package>",
+    "setup.cfg": "[develop]\nscript_dir=$base/lib/ja_node\n[install]\ninstall_scripts=$base/lib/ja_node\n",
+    "setup.py": [
+      "from setuptools import setup",
+      'setup(name="ja_node", version="1.0.0", packages=["ja_node"], install_requires=["setuptools"],',
+      '      data_files=[("share/ament_index/resource_index/packages", ["resource/ja_node"]),',
+      '                  ("share/ja_node", ["package.xml"])],',
+      '      entry_points={"console_scripts": ["probe=ja_node.probe:main"]})',
+      "",
+    ].join("\n"),
+    "resource/ja_node": "",
+    "ja_node/__init__.py": "",
+    "ja_node/probe.py": readFileSync(new URL("./ros-probe.py", import.meta.url), "utf8"),
+  };
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
+  return Object.keys(files).length;
 }
 
 // Only the two fixed probes run. Keep the compiler, interpreter and working directory

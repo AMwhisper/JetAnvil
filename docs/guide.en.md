@@ -41,7 +41,7 @@ Each section covers one task. If you are new here, follow the [illustrated guide
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in 0.2.58 |
+| Goal | Available in 0.2.59 |
 | --- | --- |
 | Access Web applications | Manage pages per project and environment, check port ownership, remember local ports and inspect headless devices |
 | C++ dashboards | Show raw pixels or OpenCV images alongside charts in the application process with the [C++ SDK](../cpp/visualization/README.md) |
@@ -81,8 +81,8 @@ In the **Release packages installed** scenario in VS Code, the simulated device 
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. For the current source version, [build the VSIX](development.en.md#build-from-source) and open the `dist` directory. For published versions, download the VSIX and its `.sha256` file from [Releases](https://github.com/AMwhisper/JetAnvil/releases). After verification, install it with the command below or choose **Extensions → … → Install from VSIX…**.
 
 ```sh
-sha256sum -c jetanvil-0.2.58.vsix.sha256
-code --install-extension jetanvil-0.2.58.vsix
+sha256sum -c jetanvil-0.2.59.vsix.sha256
+code --install-extension jetanvil-0.2.59.vsix
 ```
 
 ## Everyday work
@@ -302,7 +302,7 @@ Known limits:
 
 - PyTorch with GPU support needs JetPack 7. JetPack 6 needs builds that only NVIDIA publishes. The check then says that the package runs on the CPU.
 - Python packages that are published only as source are not built on the device. Another version with a ready-made package is chosen.
-- An SDK installed by hand belongs to the system Python, which the default isolated environment does not see. Set `isolation.python.mode` to `system-site` when the program needs it.
+- An SDK installed by hand belongs to the system Python, which the default isolated environment does not see. Set `isolation.python.mode` to `system-site` when the program needs it. Python nodes of ROS 2 see it by default.
 - Add missing system packages of a C++ project to `dependencies.build` yourself, then install them in **Device → System Packages**.
 - For ROS 2, the distribution and its Python modules are compared, but not the packages that C++ code uses.
 - `environment.yml`, `poetry.lock`, `uv.lock` and `conanfile` are not read yet.
@@ -352,7 +352,7 @@ runtime:
 ```
 
 - `args` holds the default arguments. `presets` names other lists to choose in **Run with Arguments…**. Both are optional. Each list element is one argument, so spaces need no extra quotes. In configurations with several environments, the presets in `defaults` and in the environment are merged by name.
-- **Run Project** uses the entry path relative to the published files. For prebuilt programs, use `type: binary` and a file with execute permission. Python entries can use managed virtual environments. Install native libraries and external ROS 2 dependencies beforehand. For ROS 2 nodes, use `type: ros2` with a `package/executable` entry.
+- **Run Project** uses the entry path relative to the published files. For prebuilt programs, use `type: binary` and a file with execute permission. Python entries can use managed virtual environments. Install native libraries and external ROS 2 dependencies beforehand. For ROS 2 nodes, use `type: ros2` with a `package/executable` entry. A Python node starts with an environment of its project that also shows the ROS 2 and the apt packages of the system. Without a network, **Start Without Them** uses only what the device has. With `isolation.python.mode: isolated` a node always starts that way, because a closed environment has no ROS 2. C++ nodes do not use the environment. JetAnvil looks at the built program to tell them apart, and for a deployed release at the program of that release.
 - **Projects → Open Project Shell** starts Bash in the verified release directory even without `runtime.entry`. Each project and environment can have one shell alongside one running or debugging application.
 - **Restart…** keeps the run or debug mode and the arguments in use. If files changed, it deploys them first and the review lists them. Deploying files on their own leaves existing processes running.
 - **Sessions** and **JetAnvil: Manage Remote Sessions** list PIDs and release IDs across projects. Choose **Show**, **Stop** or **Close Shell** on a session row. Switching members preserves sessions. Closing a terminal ends that session. **Disconnect SSH** ends the interactive sessions. Systemd manages background services independently.

@@ -1169,6 +1169,31 @@ def project_content(root, item, output=None):
         return identity
 
 
+# Options in that line are a reason to leave the program to the system. So is a line that goes on after these bytes.
+PROGRAM_HEAD = 128
+PYTHON_LINE = re.compile(rb"#![ \t]*(?:/usr/bin/env[ \t]+|/\S*/)python3?(?:\.\d+)?[ \t]*\r?\n")
+
+
+def python_script(source, path):
+    """Whether the first line of a verified file names Python. Only the file itself can say it. The sources of the
+    project may have changed since then."""
+    with ExitStack() as stack:
+        parent, name = project_parent(stack, source, path)
+        fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_NOCTTY, dir_fd=parent)
+        stack.callback(os.close, fd)
+        head = os.read(fd, PROGRAM_HEAD)
+        return bool(PYTHON_LINE.match(head if len(head) == PROGRAM_HEAD else head + b"\n"))
+
+
+def release_nodes(source, saved):
+    """The Python programs that start with the environment of a verified release. Older environments were never
+    meant for nodes, so their releases start as they always did."""
+    if saved.get("binding", {}).get("pythonEnvironment", {}).get("mode") != "ros2":
+        return {}
+    return {"nodes": [item["path"] for item in saved["files"]
+                      if item["executable"] and python_script(source, item["path"])]}
+
+
 LOADABLE_OUTPUT = re.compile(r"\.(?:py|pyc|so(?:\.[0-9]+)*)\Z", re.IGNORECASE)
 
 
@@ -1610,6 +1635,8 @@ def project_versions(method, params):
             if management:
                 action = manage_release(stack, method, params, root, versions, current, saved, target, identities)
                 return {**identity, **action}
+            # Read this before the switch. A failure afterwards would hide that it took place.
+            nodes = release_nodes(target, saved)
         except (ProjectDestinationError, ReleaseUnavailable, OSError, ValueError, RecursionError) as exc:
             if management:
                 raise ReleaseProtected from exc
@@ -1623,7 +1650,7 @@ def project_versions(method, params):
             with suppress(ProjectDestinationError, OSError, ValueError, RecursionError):
                 active, _ = project_release(stack, versions, current, params)
                 identity["diff"] = release_diff(active["files"], files)
-        return {**identity, "files": files, "binding": saved["binding"]}
+        return {**identity, "files": files, "binding": saved["binding"], **nodes}
 
 
 FILE_TARGET = PROJECT_TARGET | {"root", "releaseId", "path"}
@@ -4016,6 +4043,7 @@ PY_REQUIREMENT = re.compile(rf"({PY_NAME})(?:{PY_CONSTRAINT}(?:,{PY_CONSTRAINT})
 PY_VERSION = ".".join(map(str, sys.version_info[:3]))
 PY_LIB = f"python{sys.version_info.major}.{sys.version_info.minor}"
 PY_PLATFORM = sysconfig.get_platform()
+SYSTEM_PACKAGES = [f"/usr/local/lib/{PY_LIB}/dist-packages", "/usr/lib/python3/dist-packages"]
 
 
 class PythonEnvironmentError(Exception):
@@ -4063,7 +4091,7 @@ def validate_python_lock(lock, requirements, *, check_platform=True):
 
 def environment_spec(spec, *, check_platform=True):
     if (not isinstance(spec, dict) or spec.keys() - {"lock"} != {"mode", "source", "requirements"}
-            or spec["mode"] not in ("isolated", "system-site") or spec["source"] not in ("wheelhouse", "pypi")
+            or spec["mode"] not in ("isolated", "system-site", "ros2") or spec["source"] not in ("wheelhouse", "pypi")
             or not isinstance(spec["requirements"], list) or not 1 <= len(spec["requirements"]) <= 128
             or any(not isinstance(r, str) or len(r) > 256 or not PY_REQUIREMENT.fullmatch(r)
                    for r in spec["requirements"])):
@@ -4133,6 +4161,45 @@ else:
             raise ValueError("Package source is not allowed.")
         return send(self, request, **kwargs)
     PipSession.send = approved_download
+
+# An environment for ROS 2 nodes limits NumPy by a constraint. That gives way only if nothing fits below it and a
+# chosen package, or the project, names a newer version. What pip reports about a failure cannot tell, because it
+# concerns the last attempt and can leave out the package in need.
+try:
+    from pip._internal.resolution.resolvelib.resolver import Resolver
+    from pip._vendor.resolvelib import ResolutionImpossible
+    resolve = Resolver.resolve
+except (ImportError, AttributeError):
+    pass
+else:
+    def names_newer(result, limit):
+        chosen = list(result.mapping.values())
+        for criterion in result.criteria.values():
+            for requirement, parent in criterion.information:
+                asked = requirement.get_candidate_lookup()[1]
+                if requirement.project_name != "numpy" or not asked or not (parent is None or parent in chosen):
+                    continue
+                for bound in asked.specifier:
+                    major = bound.version.split(".")[0]
+                    if bound.operator in ("==", "===", "~=", ">=", ">") and major.isdigit() and int(major) >= limit:
+                        return True
+        return False
+
+    def resolve_below(self, requirements, *args, **kwargs):
+        try:
+            return resolve(self, requirements, *args, **kwargs)
+        except Exception as exc:
+            limits = [int(bound.version) for item in requirements if item.constraint for bound in item.specifier]
+            # A broken file or a lost connection is no reason to look further. Neither is a wheel that was set aside
+            # as inconsistent. It can be the very one that fits.
+            if (not limits or not isinstance(exc.__cause__, ResolutionImpossible)
+                    or getattr(self.factory, "_build_failures", True)):
+                raise
+            chosen = resolve(self, [item for item in requirements if not item.constraint], *args, **kwargs)
+            if not names_newer(self._result, min(limits)):
+                raise
+            return chosen
+    Resolver.resolve = resolve_below
 sys.exit(main(sys.argv[1:]))
 """
 
@@ -4208,6 +4275,36 @@ def run_pip(root, check, source, *args):
     environment_command([str(root / "bin/python"), "-I", "-B", "-S", "-c", PIP_BOOTSTRAP, str(root), source,
                          "--isolated", "--disable-pip-version-check", "--no-input", "--no-cache-dir",
                          "--retries=1", *args], root, check, -32021)
+
+
+def numpy_limit(spec):
+    """OpenCV, cv_bridge and others from apt fail to import with a newer major version of NumPy than they were built
+    for. An environment for ROS 2 nodes stands in front of them, so it stays below that, unless the project itself
+    names a newer one."""
+    from importlib import metadata
+
+    if spec["mode"] != "ros2":
+        return None
+    found = next(iter(metadata.distributions(name="numpy", path=SYSTEM_PACKAGES)), None)
+    major = re.match(r"\d{1,3}(?=\.)", found.version or "") if found else None
+    if not major:
+        return None
+    limit = int(major[0]) + 1
+    named = [item for item in spec["requirements"] if PY_REQUIREMENT.fullmatch(item)[1] == "numpy"]
+    if any(int(bound) >= limit for item in named for bound in re.findall(r"(?:==|>=|>)(\d+)", item)):
+        return None
+    return limit
+
+
+def run_resolver(root, check, spec, *args):
+    """Choose versions. pip installs nothing before all of them are known."""
+    limit = numpy_limit(spec)
+    if limit is None:
+        return run_pip(root, check, spec["source"], *args)
+    with tempfile.NamedTemporaryFile("w", dir=root, prefix=".bounds-") as bounds:
+        bounds.write(f"numpy<{limit}\n")
+        bounds.flush()
+        run_pip(root, check, spec["source"], *args, "--constraint", bounds.name)
 
 
 def wheel_info(stream, check, expected=None):
@@ -4650,8 +4747,8 @@ def resolve_python_environment(project, spec, *, preview=False):
             wheels = root / "wheels"
             if preview and "lock" in spec:
                 index = locked_wheelhouse(root, spec["lock"], check)
-            run_pip(root, check, spec["source"], "download", "--only-binary=:all:", "--dest", str(wheels),
-                    *index, *spec["requirements"])
+            run_resolver(root, check, spec, "download", "--only-binary=:all:", "--dest", str(wheels),
+                         *index, *spec["requirements"])
             details = [] if preview else None
             lock = wheel_lock(wheels, spec["requirements"], check, details)
             if preview:
@@ -4692,8 +4789,12 @@ def install_packages(root, folder, identity, check, prepared=None):
                 raise PythonEnvironmentError(-32021)
             source = "wheelhouse"
             index = ["--no-index", "--find-links=" + str(wheels)]
-        run_pip(root, check, source, "install", "--ignore-installed", "--only-binary=:all:", "--no-compile",
-                *index, *identity["requirements"])
+        install = ("install", "--ignore-installed", "--only-binary=:all:", "--no-compile", *index,
+                   *identity["requirements"])
+        if prepared or "lock" in identity:
+            run_pip(root, check, source, *install)
+        else:
+            run_resolver(root, check, identity, *install)
     verify_interpreter(root, folder)
     run_pip(root, check, "prepared" if prepared else source, "check")
     if prepared:
@@ -4704,7 +4805,7 @@ def install_packages(root, folder, identity, check, prepared=None):
                             root, check, -32021)
     # System packages are optional at runtime; declared wheels and their
     # dependencies must always resolve inside this project's private prefix.
-    if identity["mode"] == "system-site":
+    if identity["mode"] != "isolated":
         config = root / "pyvenv.cfg"
         data = config.read_text()
         if "include-system-site-packages = false" not in data:
@@ -5086,8 +5187,9 @@ def inspect_project(params):
             _, active = project_release(stack, versions, release_id, params)
             if not os.path.sameopenfile(active, source):
                 raise ProjectBusy
+        nodes = release_nodes(source, saved) if integrity == "verified" else {}
         return {**params, "releaseId": release_id, "integrity": integrity, "files": len(files),
-                "bytes": sum(item["size"] for item in files), "busy": process_busy(stack, params)}
+                "bytes": sum(item["size"] for item in files), "busy": process_busy(stack, params), **nodes}
 
 
 def ros_distribution(name):
@@ -5235,6 +5337,10 @@ def execution_files(stack, params, *, pinned=False, service=False, lifetime=None
             if entry not in files:
                 raise ProjectDestinationError
             parent, _ = project_parent(stack, source, entry)
+            # A caller can be wrong about an older release. Its compiled program must never reach Python.
+            if (params.get("pythonEnvironment", {}).get("mode") == "ros2" and files[entry]["executable"]
+                    and not python_script(source, entry)):
+                raise ProjectDestinationError
         ros = (ros_environment(stack, params, source, files, pinned=pinned, service=service, lifetime=lifetime)
                if "ros2" in params else {})
         if (not project_tree(source, files.values(), identities, outputs=True)
@@ -8639,7 +8745,7 @@ class Session:
             if params["protocolVersion"] != 1:
                 return self.error(rid, code=-32002, message="Unsupported protocol version.")
             self.initialized = True
-            result = {"protocolVersion": 1, "runnerVersion": "0.2.58", "capabilities": METHODS}
+            result = {"protocolVersion": 1, "runnerVersion": "0.2.59", "capabilities": METHODS}
             if BUNDLE is not None:
                 # Bind separate SSH workers to this boot, root filesystem and login.
                 # Older or restricted targets can still use the main connection.

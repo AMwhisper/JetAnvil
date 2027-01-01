@@ -28,6 +28,8 @@ type Target = {
   project: ProjectDocument;
   env: string;
   settings: EnvironmentPatchV2;
+  /** The entry is a Python node of ROS 2, which also gets an environment unless the project closes it. */
+  node?: true;
 };
 type Result = {
   connection?: WeakRef<Pick<SSHConnection, "inspectRuntime">>;
@@ -353,6 +355,8 @@ export class DeviceCheck {
         declared: this.declared(),
         shared: ["system-site", "system"].includes(target.settings.isolation?.python?.mode ?? ""),
         workspace: target.settings.build?.system === "colcon" || target.settings.runtime?.type === "ros2",
+        ...(target.node &&
+          !["isolated", "system"].includes(target.settings.isolation?.python?.mode ?? "") && { node: true }),
         manual: sdks.map((item) => ({ name: normalizeName(item.name), module: item.import! })),
         seen: this.results.get(id)?.fit.sdks ?? [],
         without: new Set(dismissed.flatMap((item) => (item.startsWith("package:") ? item.slice(8) : []))),

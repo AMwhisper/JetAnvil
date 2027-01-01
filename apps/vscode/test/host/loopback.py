@@ -722,7 +722,7 @@ Host ja-loopback ja-untrusted
             env["JETANVIL_DIAGNOSTIC_TEST"] = "1"
         if args.workspace_rollback:
             env["JETANVIL_WORKSPACE_ROLLBACK_TEST"] = "1"
-        if args.processes or args.services or args.jetson:
+        if args.processes or args.services or args.jetson or args.ros2:
             sys.path.insert(0, str(ROOT / "tests/integration"))
             from fixture_wheel import wheel
 

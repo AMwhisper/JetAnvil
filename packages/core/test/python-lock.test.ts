@@ -73,6 +73,38 @@ it("requires the right project, environment, effective requirements and isolatio
   const incompatible = project({ isolation: { python: { interpreter: "/usr/local/bin/other" } } });
   expect(() => checkLock(initial, incompatible, "dev")).toThrow(/interpreter/);
 });
+it("keeps the locks of ROS 2 projects from before nodes had an environment of their own", () => {
+  const node = { runtime: { type: "ros2", entry: "reader/read" } };
+  const locks = Object.fromEntries(
+    (["isolated", "system-site", "ros2"] as const).map((mode) => [
+      mode,
+      withPythonLock(undefined, id, "dev", { ...input, mode }),
+    ]),
+  );
+  const fits = (patch: object, starts?: boolean) =>
+    Object.keys(locks).filter((mode) => {
+      const { settings } = project(patch).environments.get("dev")!;
+      try {
+        return checkPythonLock(locks[mode]!, { ...request, settings, node: starts }).mode === mode;
+      } catch {
+        return false;
+      }
+    });
+  const mode = (value: string) => ({ isolation: { python: { mode: value } } });
+  // The command line does not read the sources, so it cannot know whether the entry is a node.
+  for (const starts of [true, false, undefined]) {
+    expect(fits(node, starts)).toEqual(["isolated", "ros2"]);
+    expect(fits({ ...node, ...mode("auto") }, starts)).toEqual(["isolated", "ros2"]);
+    expect(fits({ ...node, ...mode("system-site") }, starts)).toEqual(["system-site", "ros2"]);
+    expect(fits({ ...node, ...mode("isolated") }, starts)).toEqual(["isolated"]);
+  }
+  // Nothing changes for other programs.
+  expect([fits({}), fits(mode("auto")), fits(mode("system-site"))]).toEqual([
+    ["isolated"],
+    ["isolated"],
+    ["system-site"],
+  ]);
+});
 it.each([
   { dependencies: { run: [...run, { kind: "apt", name: "curl" }] } },
   { dependencies: { run: [...run, { kind: "ros2", name: "rclpy" }] } },

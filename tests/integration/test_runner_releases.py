@@ -12,6 +12,7 @@ from test_runner_artifacts import session
 from test_runner_environment import INSPECT, INSTALL, REQUEST, RESOLVE, SPEC
 from test_runner_process import START, read
 from test_runner_project import ABORT, BEGIN, COMMIT, SECOND, STATUS, plan, upload
+from test_runner_workspace import BUNDLE
 
 HISTORY = "project.history"
 VERIFY = "project.verify"
@@ -97,6 +98,69 @@ def test_legacy_and_unlocked_releases_are_visible_but_cannot_be_activated(tmp_pa
             call(VERIFY, selection(source, unusable), -32025)
             call(ROLLBACK, selection(source, unusable), -32025)
         assert call(HISTORY, TARGET) == history
+
+
+def test_each_release_says_which_of_its_programs_start_with_its_environment(tmp_path):
+    """One name can be a compiled program in a release and a Python node in the next one."""
+    script = b"#!/usr/bin/python3\nimport demo_pkg, sys\nprint('node', demo_pkg.version, sys.prefix)\n"
+    compiled = b"\x7fELF" + bytes(200)
+    programs = {"bin/compiled": compiled, "bin/empty": b"", "bin/env": b"#!/usr/bin/env python3\n",
+                # The option follows right after the part that is read.
+                "bin/long": b"#!/" + b"x" * 117 + b"/python3 -I\n", "bin/node": script, "bin/node.v2": script,
+                "bin/options": b"#!/usr/bin/python3 -I\n", "bin/text": b"print(1)\n",
+                "bin/wrapper": b"#!/bin/sh\necho native \"$VIRTUAL_ENV\"\n", "share/example.py": script}
+    inspect = {key: TARGET[key] for key in ("projectId", "environment", "directory")}
+    wheel(tmp_path)
+    with session(tmp_path) as call:
+        specs, prefixes = {}, {}
+        for mode in ("system-site", "ros2"):
+            specs[mode] = {**SPEC, "mode": mode, "lock": call(RESOLVE, {**REQUEST, "mode": mode})["lock"]}
+            prefixes[mode] = call(INSTALL, {**REQUEST, **specs[mode]})["directory"]
+        assert prefixes["ros2"] != prefixes["system-site"]
+        # JetAnvil 0.2.58 deployed this. Its node never saw the environment, so the release does not ask for it.
+        earlier = publish(call, programs, locked(specs["system-site"]))
+        assert "nodes" not in call(VERIFY, selection(earlier, earlier)) and "nodes" not in call("project.inspect", inspect)
+        first = publish(call, {**programs, "bin/node": compiled}, locked(specs["ros2"]), [4])
+        assert call(VERIFY, selection(first, first))["nodes"] == ["bin/env", "bin/node.v2"]
+        second = publish(call, programs, locked(specs["ros2"]), [4])
+        nodes = ["bin/env", "bin/node", "bin/node.v2"]
+        assert call(VERIFY, selection(second, second))["nodes"] == call("project.inspect", inspect)["nodes"] == nodes
+        assert call(VERIFY, selection(second, first))["nodes"] == ["bin/env", "bin/node.v2"]
+
+    def start(call, release, entry, kind="python", mode="ros2", error=None):
+        runtime = {"type": kind, "entry": entry, "args": [], "env": {}}
+        environment = {"pythonEnvironment": specs[mode]} if kind == "python" else {}
+        request = {**inspect, "releaseId": release, "mode": "run", "cols": 80, "rows": 24, "runtime": runtime, **environment}
+        begun = call(START, request, error)
+        return None if error else read(call, begun)[1].split()
+
+    with session(tmp_path) as call:
+        assert start(call, second, "bin/node") == [b"node", b"1.0", prefixes["ros2"].encode()]
+    with session(tmp_path) as call:
+        # A plain source file is no program of a build, so only Python can be meant.
+        assert start(call, second, "share/example.py")[:2] == [b"node", b"1.0"]
+    with session(tmp_path) as call:
+        assert start(call, second, "bin/wrapper", "binary") == [b"native"]
+    with session(tmp_path) as call:
+        # Nothing but a Python script gets there, even if a caller is wrong about it.
+        for entry in ("bin/compiled", "bin/wrapper", "bin/options", "bin/long", "bin/text", "bin/empty"):
+            start(call, second, entry, error=-32016)
+        assert call(ROLLBACK, selection(second, first))["nodes"] == ["bin/env", "bin/node.v2"]
+        start(call, first, "bin/node", error=-32016)
+
+
+def test_a_rollback_reads_everything_before_it_switches(tmp_path):
+    line = "def release_nodes(source, saved):\n"
+    assert BUNDLE["runner"].count(line) == 1
+    unreadable = {**BUNDLE, "runner": BUNDLE["runner"].replace(line, line + "    raise OSError\n")}
+    with session(tmp_path) as call:
+        first = publish(call)
+        second = publish(call, {"app.py": b"print(2)\n"})
+    with session(tmp_path, unreadable) as call:
+        call(ROLLBACK, selection(second, first), -32025)
+        assert call(HISTORY, TARGET)["current"] == second
+    with session(tmp_path) as call:
+        assert call(ROLLBACK, selection(second, first))["current"] == first
 
 
 def test_history_is_bounded_sorted_and_keeps_an_old_active_release(tmp_path):

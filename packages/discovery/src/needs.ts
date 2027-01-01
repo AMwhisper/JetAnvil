@@ -12,6 +12,7 @@ import {
 } from "./visualization.ts";
 import { previewFiles, scan } from "./files.ts";
 import { archiveFile } from "./index.ts";
+import { packageTemplate } from "./ros.ts";
 import { inspectMetadata, type ImportedModule, type ListedLine } from "./metadata.ts";
 import { nativeNeeds, type NativeNeeds } from "./native.ts";
 
@@ -204,7 +205,11 @@ export async function projectNeeds(
     const known = used.get(item.module);
     if (!known || (known.optional && !item.optional)) used.set(item.module, item);
   }
-  const list = dependencyList(listed, lists.documents);
+  const manifests = new Set(all.selected.map((file) => file.path));
+  const list = dependencyList(
+    listed.filter((item) => !packageTemplate(item.path, item.text, manifests)),
+    lists.documents,
+  );
   return {
     ...(list && { list }),
     imports: [...used.values()],

@@ -3,18 +3,35 @@ import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { LocalSettingsV1 } from "@jetanvil/contracts";
+import type { EnvironmentPatchV2, LocalSettingsV1 } from "@jetanvil/contracts";
 import {
   analyzeDependencies,
   parseProjectDocument,
   parseWorkspace,
+  pythonMode,
   resolveWorkspace,
   selectWorkspaceProfile,
   type ProjectDocument,
 } from "@jetanvil/core";
+import { projectInputs } from "./deployment.ts";
 import { readManifest } from "./import.ts";
+import { inspectRosWorkspace, pythonEntry } from "./ros.ts";
 
 export const manifestDigest = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** Whether the project starts a Python node of ROS 2. Its sources are only read when its environment depends on it. */
+export async function startsNode(root: string, settings: EnvironmentPatchV2) {
+  const { runtime, build } = settings;
+  if (pythonMode({ settings, node: true }) !== "ros2") return false;
+  try {
+    const sources = await projectInputs(root, settings);
+    const workspace = await inspectRosWorkspace(root, sources, build?.source ?? "src");
+    return await pythonEntry(root, sources, workspace, runtime?.entry);
+  } catch {
+    // The ROS 2 view of that project names the problem. Until then its environment stays closed.
+    return false;
+  }
+}
 
 type OpenOptions = {
   profile?: string;
@@ -67,12 +84,16 @@ export async function inspectWorkspace(file: string, options: OpenOptions = {}) 
     environments: options.environments,
     local: options.local,
   });
+  const nodes = new Set<string>();
+  for (const { alias, environment } of plan.members)
+    if (await startsNode(roots.get(alias)!, environment.settings)) nodes.add(alias);
   const dependencies = analyzeDependencies(
-    plan.members.map(({ project, environment }) => ({
+    plan.members.map(({ alias, project, environment }) => ({
       projectId: project.id!,
       environment: environment.name,
       settings: environment.settings,
+      node: nodes.has(alias),
     })),
   );
-  return { config, plan, roots, dependencies, manifestDigests };
+  return { config, plan, roots, nodes, dependencies, manifestDigests };
 }

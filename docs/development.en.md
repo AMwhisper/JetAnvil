@@ -22,7 +22,7 @@ Use Node.js 24 or 26 in the repository root:
 ```sh
 npm ci
 npm run vsix
-code --install-extension ./dist/jetanvil-0.2.58.vsix
+code --install-extension ./dist/jetanvil-0.2.59.vsix
 ```
 
 The build checks the [SDK file hashes](../apps/vscode/sdk/0.2.56.json). After editing SDKs, shared assets or [short examples](../examples/visualization/minimal/), regenerate affected files, set a new snapshot filename in [visualization-sdk.mjs](../apps/vscode/visualization-sdk.mjs) and run `node apps/vscode/visualization-sdk.mjs --snapshot`. Review and commit the new list alongside older snapshots.
@@ -187,7 +187,7 @@ The native dashboard tests require CMake and `libjsoncpp-dev`. After changing an
 
 ## Test the packaged extension
 
-Prepare desktop VS Code, the OpenSSH client and `python3-paramiko` for the system Python on Ubuntu. Run `npm run vsix` from the repository root, then choose a test below. The process and service tests also need the system Python `venv` module and `python3-pip`. Each test installs the VSIX in a temporary VS Code profile. No system sshd or Jetson is required.
+Prepare desktop VS Code, the OpenSSH client and `python3-paramiko` for the system Python on Ubuntu. Run `npm run vsix` from the repository root, then choose a test below. The process, service and ROS 2 tests also need the system Python `venv` module and `python3-pip`. Each test installs the VSIX in a temporary VS Code profile. No system sshd or Jetson is required.
 
 `npm run vscode:suites` runs every test below one after another. It shows no window and needs no desktop. Add `-- --jobs 2` to run two at once or `-- editor` for a single group. `-- --help` lists the groups.
 
@@ -204,7 +204,7 @@ Run `npm run vscode:smoke` without SSH to check both v1 and v2 sidebar layouts a
 | `npm run vscode:registry` | Check Ubuntu host rejection, simulated 6.0 GA and 6.2.1, conflicting or missing dependencies, a target change after preview and two deployments |
 | `npm run vscode:apt` | Use a [private APT root](vscode/apt.md#工作站验收) to check shared constraints, read-only policy, stale approvals, indirect packages and automatic preparation before deployment. Requires `dpkg-dev` and an unprivileged account |
 | `npm run vscode:apt-check` | Read the installed Python 3, ROS 2 Humble rclpy and geometry_msgs packages and verify independent deployments |
-| `npm run vscode:ros2` | [ROS 2 Humble smoke test](vscode/ros2.md#工作站验收) covering package order, colcon, two deployments, concurrent message serialization, terminal paths and provider drift |
+| `npm run vscode:ros2` | [ROS 2 Humble smoke test](vscode/ros2.md#工作站验收) covering package order, colcon, two deployments, concurrent message serialization, terminal paths, provider drift and a Python node that starts with the environment of its project |
 | `npm run vscode:builds` | Build a wheel, a native ELF and a custom ZIP on Ubuntu. Check independent deployments, file hashes, profile switching, unchanged previews and stale input rejection |
 | `npm run vscode:remote-files` | Test sidebar shortcuts for files and ports, file browsing on two deployments, chunked uploads and downloads, overwrite protection, OpenSSH loopback forwarding, occupied ports, refused channels and cleanup on disconnect |
 | `npm run vscode:check` | Walk through the adaptation check with a simulated Jetson and a package index in memory. Check that `requirements.txt` is drafted and saved, an SDK goes from missing to installed, `jetanvil.yaml` gets the result, a changed list is noticed and cancel works, all without writing to the device. The project is then deployed and uninstalled, and the check is suggested again. At the end, two test packages go through the combined setup, with a cancel, a connection lost during the download, another preset, the installation and start, a reused environment and a background service that appears halfway |

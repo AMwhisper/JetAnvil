@@ -2,7 +2,9 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-**0.2.58 · Linked workspaces and offline Python and C++ dashboards**
+**0.2.59 · Python nodes of ROS 2 see their own packages**
+
+A Python node with `runtime.type: ros2` now starts with the packages that JetAnvil installed for its project, next to the ROS 2 of the device. Projects and releases from before start as they did. To use the packages there, open **Compare Projects → Environment**, choose **Check for updates** and **Apply update**, then deploy again. Extension 0.2.58 and earlier cannot read the new lock.
 
 Open a workspace or project through a symbolic link. Run and Debug use the saved contents of the same file you see in the editor. If two editors have different unsaved changes to one file, reconcile the edits first. If a link changes, copy any unsaved edits elsewhere and close the affected tabs. Run **Developer: Reload Window** from the Command Palette and verify the project before you start it.
 
@@ -206,7 +208,7 @@ Use a trusted Project v2 workspace and a Linux SSH host with `/usr/bin/python3`,
 3. Choose **Install dependencies** and confirm the host, member, source and versions. First launch, debug, restart and Bash sessions can also prompt to install. Packages can execute code with your SSH account's permissions.
 4. Use **Check environment** and expand **Environment details** to inspect the interpreter, fingerprint and actual versions. A **Changed** environment is preserved and blocked. Review the files and select a new environment name or restore the verified contents before retrying.
 
-Managed interpreters live under `~/.jetanvil/environments/`. Changing a requirement selects a separate directory. Existing processes keep their interpreter until restarted. With no Python requirements or explicit `system` mode, the host interpreter stays in use. The `system-site` mode allows runtime access to system packages. Installation supports wheels only. Container targets require a separate runtime.
+Managed interpreters live under `~/.jetanvil/environments/`. Changing a requirement selects a separate directory. Existing processes keep their interpreter until restarted. With no Python requirements or explicit `system` mode, the host interpreter stays in use. The `system-site` mode allows runtime access to system packages. Python nodes of ROS 2 get an environment of their own that also shows the system and stays on its major version of NumPy. Installation supports wheels only. Container targets require a separate runtime.
 
 ## Lock, update and roll back Python environments
 

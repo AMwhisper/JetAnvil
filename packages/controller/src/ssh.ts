@@ -1453,6 +1453,14 @@ export class SSHConnection {
       // Both resolution and installation own a pip subprocess.
       channel.#graceful = method !== "environment.inspect";
       return await channel.#request(method, request, decode, lifetime);
+    } catch (error) {
+      // pip knows this limit only as one more bound, so its failure would not mention it.
+      const failed = error instanceof Error && error.message === rpcReasons[-32021];
+      if (!failed || request.mode !== "ros2" || request.lock) throw error;
+      throw new Error(
+        error.message +
+          " A ROS 2 environment does not go beyond the NumPy major version of the system. Give numpy a version in jetanvil.yaml to use a newer one.",
+      );
     } finally {
       await dispose();
     }

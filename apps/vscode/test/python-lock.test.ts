@@ -31,6 +31,26 @@ const setup = (version = "1.0") => ({
   requirements: ["demo>=1"],
   lock: wheel(version),
 });
+const program = (mode = "auto", type = "ros2") =>
+  parseProjectV2(
+    JSON.stringify({
+      version: 2,
+      project: { id: projectId, name: "node" },
+      environment,
+      runtime: { type, entry: type === "ros2" ? "node/run" : "run.py" },
+      isolation: { python: { mode } },
+      dependencies: request.settings.dependencies,
+    }),
+  );
+const locked = (mode: "isolated" | "system-site" | "ros2") =>
+  JSON.stringify(
+    withPythonLock(undefined, projectId, environment, {
+      ...spec,
+      mode,
+      requirements: ["demo>=1"],
+      lock: wheel("1.0"),
+    }),
+  );
 afterEach(async () => {
   for (const dir of roots.splice(0)) await rm(dir, { recursive: true, force: true });
 });
@@ -111,6 +131,110 @@ it("previews before writing and only changes the chosen Python partition", async
   expect(client.inspectEnvironment).toHaveBeenCalledTimes(1);
   expect(client.installEnvironment).toHaveBeenCalledTimes(2);
   expect(reopened.view.history.map((h) => h.digest)).toEqual([second]);
+});
+it("keeps the closed environment of an earlier ROS 2 lock until an update makes one for the node", async () => {
+  const { path, client, storage, signal } = await fixture();
+  await writeFile(path, locked("isolated"));
+  const environments = new ProjectEnvironments();
+  const file = join(path, "..", "jetanvil.yaml");
+  environments.configure(program(), environment, file, undefined, undefined, true);
+  await environments.loadLocks(storage);
+  const entry = environments.get(projectId + "/" + environment)!;
+  const versions = entry.versions!;
+  expect([versions.view.state, entry.view.mode, entry.spec?.mode]).toEqual([
+    "locked",
+    "isolated",
+    "isolated",
+  ]);
+  await entry.update(client, false, signal);
+  expect(client.inspectEnvironment.mock.calls[0]![0].mode).toBe("isolated");
+  // Only the update asks for the mode of the project as it is now.
+  expect([entry.summary, entry.describe(entry.lockInput!.mode)].map((text) => text.split(" · ")[0])).toEqual([
+    "isolated",
+    "ros2",
+  ]);
+  await versions.resolve(client, entry.lockInput!, signal);
+  expect(client.resolveEnvironment.mock.calls[0]![0].mode).toBe("ros2");
+  expect(versions.view.proposal).toMatchObject({
+    kind: "update",
+    target: { mode: "ros2" },
+    changes: [],
+  });
+  const digest = versions.view.proposal!.target.digest;
+  entry.bindLock(
+    await versions.apply(
+      client,
+      digest,
+      signal,
+      async () => {},
+      () => {},
+    ),
+  );
+  expect([entry.view.mode, entry.view.status, entry.spec?.mode]).toEqual(["ros2", "ready", "ros2"]);
+  expect(versions.view.history).toHaveLength(1);
+  await rm(path);
+  await environments.loadLocks(storage);
+  expect([versions.view.state, entry.spec?.mode]).toEqual(["unlocked", "ros2"]);
+});
+it("judges an unchanged lock by the current declaration, as a reopened project does", async () => {
+  const { path, storage } = await fixture();
+  const file = join(path, "..", "jetanvil.yaml");
+  const declared = ["auto", "system-site", "isolated"].flatMap((mode) =>
+    (["node", "native", "script"] as const).map((kind) => ({ mode, kind })),
+  );
+  const open = async (window: ProjectEnvironments, { mode, kind }: (typeof declared)[number]) => {
+    const project = program(mode, kind === "script" ? "python" : "ros2");
+    window.configure(project, environment, file, undefined, undefined, kind === "node");
+    await window.loadLocks(storage);
+    const entry = window.get(projectId + "/" + environment)!;
+    return [entry.versions!.view.state, entry.blocked ?? "", entry.view.mode, entry.spec!.mode];
+  };
+  for (const mode of ["isolated", "system-site", "ros2"] as const) {
+    await writeFile(path, locked(mode));
+    for (const before of declared)
+      for (const after of declared) {
+        const window = new ProjectEnvironments();
+        await open(window, before);
+        const label = [mode, before.mode, before.kind, after.mode, after.kind].join(" ");
+        expect(await open(window, after), label).toEqual(await open(new ProjectEnvironments(), after));
+      }
+  }
+});
+it("never deploys with a lock that the edited jetanvil.yaml no longer accepts", async () => {
+  const { path, storage, signal } = await fixture();
+  const file = join(path, "..", "jetanvil.yaml");
+  await writeFile(join(path, "..", "run.py"), "print(1)");
+  const transferProject = vi.fn(async ({ binding }) => ({
+    current: true,
+    binding,
+    files: [],
+    previous: "a".repeat(64),
+  }));
+  const remote = { transferProject } as unknown as import("@jetanvil/controller").SSHConnection;
+  for (const [mode, fits, edited] of [
+    ["isolated", "auto", "system-site"],
+    ["system-site", "system-site", "auto"],
+  ] as const) {
+    await writeFile(path, locked(mode));
+    const window = new ProjectEnvironments();
+    const preview = async (declared: string) => {
+      const project = program(declared);
+      const yaml = JSON.stringify(project.source);
+      await writeFile(file, yaml);
+      window.configure(project, environment, file, undefined, undefined, true);
+      await window.loadLocks(storage);
+      const delivery = new ProjectDelivery(file, yaml, project, environment, undefined, "Requirements match");
+      delivery.python = window.get(delivery.key);
+      await delivery.transfer(remote, false, signal, vi.fn());
+      return delivery.view.plan?.version?.kind;
+    };
+    transferProject.mockClear();
+    expect(await preview(fits)).toBe("locked");
+    await expect(preview(edited)).rejects.toThrow(/no longer matches/);
+    expect(transferProject).toHaveBeenCalledTimes(1);
+    // The file of the lock never changed, so taking the edit back is enough.
+    expect(await preview(fits)).toBe("locked");
+  }
 });
 it("keeps the current lock if the target is damaged or an installation fails", async () => {
   const { versions, path, preview, apply, client } = await fixture();

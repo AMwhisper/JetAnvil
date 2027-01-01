@@ -1,5 +1,5 @@
 import type { EnvironmentView, ExplorerRow, ViewMessage, ViewState } from "../src/protocol.ts";
-import { PythonVersions } from "./python-versions.tsx";
+import { managedModes, PythonVersions } from "./python-versions.tsx";
 import { Chevron } from "./ui.tsx";
 
 type Assessments = EnvironmentView["assessments"];
@@ -75,11 +75,7 @@ const states = {
   blocked: ["Blocked", "blocked"],
   error: ["Failed", "failed"],
 };
-const modes = {
-  isolated: "Isolated venv",
-  "system-site": "Venv with system packages",
-  system: "System Python · review only",
-};
+const modes = { ...managedModes, system: "System Python · review only" };
 
 export function PythonEnvironment({
   row,

@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ProjectTarget, RosRuntime } from "@jetanvil/controller";
 import { resolveRosProvider, type ExpandedEnvironment, type ProjectDocument } from "@jetanvil/core";
-import { inspectRosWorkspace } from "@jetanvil/discovery";
+import { inspectRosWorkspace, pythonEntry } from "@jetanvil/discovery";
 import { destination, projectInputs } from "@jetanvil/discovery/deployment";
 import type { Catalog } from "./foundation.ts";
 import type { ExplorerRow, RosView } from "./protocol.ts";
@@ -51,15 +51,19 @@ export async function inspectProjectRos(
     overlay: colcon && settings.isolation?.ros2?.mode !== "system" ? prefix(settings) : undefined,
     provider: settings.runtime?.ros2?.provider,
   };
+  let node = false;
   if (colcon || (adapter && adapter.mode === "workspace")) {
     try {
       const source = (colcon && settings.build?.source) || (adapter && adapter.sourceDirectory) || "src";
-      view.workspace = await inspectRosWorkspace(root, await projectInputs(root, settings), source);
+      const sources = await projectInputs(root, settings);
+      view.workspace = await inspectRosWorkspace(root, sources, source);
+      if (settings.runtime?.type === "ros2")
+        node = await pythonEntry(root, sources, view.workspace, settings.runtime.entry);
     } catch (error) {
       view.issue = message(error);
     }
   }
-  return new ProjectRos(project.id!, settings, view, catalog, overrides);
+  return new ProjectRos(project.id!, settings, view, catalog, overrides, node);
 }
 
 /** A system distribution only changes the launch environment. Overlays and providers
@@ -86,6 +90,9 @@ export class ProjectRos {
     readonly view: RosView,
     catalog: Catalog | undefined,
     overrides: ReadonlyMap<string, string>,
+    /** runtime.entry starts a Python program, judged by the sources. Plans and checks need to know it before there
+     * is a build. A start asks the program itself. */
+    readonly pythonNode = false,
   ) {
     try {
       this.provider = resolveProvider(settings, projectId, catalog, overrides);
@@ -119,6 +126,14 @@ export class ProjectRos {
     }
     this.observed = { ...provider, releaseId: row.releaseId };
     this.view.releaseId = row.releaseId;
+  }
+
+  /** The file in a release that runtime.entry names. */
+  get program() {
+    const { runtime } = this.settings;
+    return runtime?.type === "ros2" && this.view.overlay
+      ? this.view.overlay + "/lib/" + runtime.entry
+      : undefined;
   }
 
   recheck(catalog: Catalog, overrides: ReadonlyMap<string, string>) {

@@ -136,7 +136,7 @@ jobs:
             packages: ffmpeg python3-numpy python3-opencv python3-pip python3-venv
           - group: ros
             os: ubuntu-22.04 # ROS 2 Humble has packages for this release only.
-            packages: apt-utils dpkg-dev python3-colcon-common-extensions ros-humble-ros-base
+            packages: apt-utils dpkg-dev python3-colcon-common-extensions python3-pip python3-venv ros-humble-ros-base
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

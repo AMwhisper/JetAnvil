@@ -51,11 +51,11 @@ it("copies the bounded requirement list without losing constraints on the same p
   expect(copy.requirements).not.toBe(spec.requirements);
   expect(
     validatePythonEnvironmentSpec({
-      mode: "system-site",
+      mode: "ros2",
       source: "pypi",
       requirements: ["abc==1.0", "abc-123>0,<=2", "abc<1", "a".repeat(256)],
     }),
-  ).toMatchObject({ mode: "system-site" });
+  ).toMatchObject({ mode: "ros2" });
   expect(
     validatePythonEnvironmentSpec({ ...spec, requirements: Array(128).fill("foo") }).requirements,
   ).toHaveLength(128);
@@ -265,6 +265,20 @@ it.each([
   expect(String(failure)).toMatch(expected);
   expect(String(failure)).not.toContain("private");
   expect(connection.connected).toBe(true);
+});
+
+it("explains the limit for NumPy where pip would only fail", async () => {
+  const fail = `    print(json.dumps({"jsonrpc":"2.0","id":2,"error":{"code":-32021,"message":"private path"}}))`;
+  const any = (peer + fail).replace(JSON.stringify(input), '{**req["params"]}');
+  for (const [mode, expected] of [
+    ["ros2", /NumPy major version of the system\. Give numpy a version in jetanvil\.yaml/],
+    ["system-site", /and storage\.$/],
+  ] as const) {
+    const { connection } = setup(any);
+    await connection.connect();
+    await expect(connection.installEnvironment({ ...input, mode })).rejects.toThrow(expected);
+    await connection.close();
+  }
 });
 
 const blocked =

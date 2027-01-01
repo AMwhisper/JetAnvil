@@ -1,15 +1,25 @@
 import {
   analyzeDependencies,
   isolationPlan,
+  pythonMode,
   type DependencyAssessment,
   type EnvironmentRequest,
 } from "./isolation.ts";
 
 export type PythonEnvironmentPlan = {
-  mode: "isolated" | "system-site" | "system";
+  mode: "isolated" | "system-site" | "system" | "ros2";
   requirements: string[];
   blocked?: string;
 };
+
+/** As many bytes of a program as namesPython looks at. */
+export const programHead = 128;
+/** Whether the first line of a program names a plain Python 3, as colcon and setuptools write it. A line with
+ * options of its own is left to the system, and so is one that goes on after these bytes. */
+export const namesPython = (head: string) =>
+  /^#![ \t]*(?:\/usr\/bin\/env[ \t]+|\/[^\s]*\/)python3?(?:\.\d+)?[ \t]*\r?\n/.test(
+    head.length < programHead ? head + "\n" : head,
+  );
 
 /** Project v2 has one interpreter per environment, shared by all phases.
  * Keep unreviewed discovery hints and non-Python packages out of pip. */
@@ -20,7 +30,7 @@ export function planPythonEnvironment(
   const { settings } = request;
   const owner = request.projectId + "/" + request.environment;
   const policy = isolationPlan(settings);
-  const mode = policy.python;
+  const mode = pythonMode(request);
   const constraints = new Map<string, Set<string>>();
   for (const phase of ["build", "deploy", "run", "verify"] as const) {
     for (const item of settings.dependencies?.[phase] ?? []) {

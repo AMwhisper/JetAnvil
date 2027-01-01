@@ -9,6 +9,8 @@ export type EnvironmentRequest = {
   projectId: string;
   environment: string;
   settings: EnvironmentPatchV2;
+  /** runtime.entry starts a Python node of ROS 2, judged by the sources of the project. */
+  node?: boolean;
   /** Includes active installations from other workspaces on this device. */
   protected?: boolean;
 };
@@ -41,17 +43,42 @@ export function isolationPlan(settings: EnvironmentPatchV2) {
   };
 }
 
+const pythonName = (name: string) => name.toLowerCase().replace(/[-_.]+/g, "-");
+/** setup.py of every ROS 2 package asks for them. They build the package, and a program imports none of them. */
+const buildTools = new Set(["setuptools", "wheel", "pip"]);
+export const needsPackages = (requirements: readonly string[]) =>
+  requirements.some((item) => !buildTools.has(pythonName(item.split(/[<>=]/, 1)[0]!)));
+
+/** The environment that a project asks for. ros2 is meant for a Python node, which needs the packages of its
+ * project together with the ROS 2 of the system. Only such an environment changes how a node starts, so one that
+ * was made for anything else, or by JetAnvil 0.2.58 and earlier, leaves it as it was. Registry locks record the
+ * general policy above instead. */
+export function pythonMode({ settings, node }: Pick<EnvironmentRequest, "settings" | "node">) {
+  const mode = settings.isolation?.python?.mode ?? "auto";
+  if (mode === "isolated" || mode === "system") return mode;
+  const packages = (Object.values(settings.dependencies ?? {}) as PackageRequirement[][]).flat();
+  const needed = needsPackages(packages.flatMap((item) => (item.kind === "python" ? item.name : [])));
+  if (settings.runtime?.type === "ros2" && needed && (node || mode === "system-site")) return "ros2" as const;
+  return mode === "auto" ? ("isolated" as const) : mode;
+}
+
+/** The modes of a Python lock that the project accepts. A ROS 2 project keeps a lock from before nodes had an
+ * environment of their own, until somebody updates it. */
+export function lockModes(request: Pick<EnvironmentRequest, "settings" | "node">) {
+  const { isolation, runtime } = request.settings;
+  const mode = isolation?.python?.mode ?? "auto";
+  if (runtime?.type !== "ros2" || mode === "isolated" || mode === "system") return [pythonMode(request)];
+  return ["ros2" as const, mode === "auto" ? ("isolated" as const) : mode];
+}
+
 function scope(
   policy: ReturnType<typeof isolationPlan>,
+  python: ReturnType<typeof pythonMode>,
   kind: PackageRequirement["kind"],
 ): Requirement["scope"] {
   if (policy.strategy === "container") return "container";
   if (kind === "python")
-    return policy.python === "isolated"
-      ? "environment"
-      : policy.python === "system"
-        ? "device"
-        : "system-site";
+    return python === "isolated" ? "environment" : python === "system" ? "device" : "system-site";
   if (kind === "ros2" && policy.ros2 === "overlay") return "overlay";
   if (kind === "library" && policy.native === "private") return "private";
   return "device";
@@ -160,6 +187,7 @@ export function analyzeDependencies(requests: readonly EnvironmentRequest[]): De
   for (const request of requests) {
     const owner = request.projectId + "/" + request.environment;
     const plan = isolationPlan(request.settings);
+    const python = pythonMode(request);
     for (const key of ["hardware", "architecture", "jetpack", "l4t", "channel"] as const) {
       const raw = request.settings.target?.[key];
       if (!raw) continue;
@@ -170,8 +198,7 @@ export function analyzeDependencies(requests: readonly EnvironmentRequest[]): De
     }
     for (const phase of ["build", "deploy", "run", "verify"] as const) {
       for (const item of request.settings.dependencies?.[phase] ?? []) {
-        const normalized =
-          item.kind === "python" ? item.name.toLowerCase().replace(/[-_.]+/g, "-") : item.name;
+        const normalized = item.kind === "python" ? pythonName(item.name) : item.name;
         // A local build and the SSH deployment can have different package universes.
         const buildHost = item.kind === "apt" && phase === "build" && request.settings.build?.location !== "target";
         const key = (buildHost ? "build:" : "") + item.kind + ":" + normalized;
@@ -180,7 +207,7 @@ export function analyzeDependencies(requests: readonly EnvironmentRequest[]): De
           ...item,
           phase,
           owner,
-          scope: buildHost ? "build-host" : scope(plan, item.kind),
+          scope: buildHost ? "build-host" : scope(plan, python, item.kind),
           protected: !!request.protected,
         });
         rows.set(key, group);

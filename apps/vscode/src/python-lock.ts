@@ -76,8 +76,8 @@ async function replace(path: string, before: string | undefined, after: string, 
   }
 }
 function display(entry: PythonLockEntry): PythonVersionView {
-  const { digest, source, lock } = entry;
-  return { digest, source, ...lock };
+  const { digest, mode, source, lock } = entry;
+  return { digest, mode, source, ...lock };
 }
 function diff(before: PythonLockEntry | undefined, after: PythonLockEntry) {
   const old = new Map(before?.lock.packages.map((p) => [p.name, p]));

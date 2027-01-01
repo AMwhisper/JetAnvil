@@ -1,3 +1,4 @@
+import { needsPackages } from "@jetanvil/core";
 import {
   validateProcessRequest,
   type SSHConnection,
@@ -9,17 +10,36 @@ import {
 import type { ProjectDelivery } from "./project-delivery.ts";
 import type { ProcessView, ProjectProcessView } from "./protocol.ts";
 
+/** What a start of the current files uses. Native programs have no use for an environment. A Python node only
+ * starts with one that was made for nodes, so a project with an older lock or environment goes on as before. */
+export function programPython({ settings, python, ros, nodes }: ProjectDelivery) {
+  if (settings.runtime?.type === "python") return python;
+  return ros?.program && nodes?.includes(ros.program) ? python : undefined;
+}
+
+/** What lets a node see the packages of its project, when it starts without them. */
+export function unseenPackages(delivery: ProjectDelivery) {
+  const { python, ros, build } = delivery;
+  const script = ros?.program ? build?.scripts.includes(ros.program) : false;
+  if (!script || !python?.spec || !needsPackages(python.view.requirements) || programPython(delivery)) return;
+  return python.lockInput?.mode === "ros2"
+    ? "To use them, choose Check for updates in Compare Projects → Environment."
+    : "To use them, set isolation.python.mode to system-site in jetanvil.yaml.";
+}
+
 /** Resolve only declarative release-relative entries. Webview messages contain no argv, PID or command. */
 export function processRequest(
   delivery: ProjectDelivery,
   mode: ProcessView["mode"] | "native",
   shellPrompt?: RemoteProcessRequest["shellPrompt"],
   args?: readonly string[],
+  /** The user starts a ROS 2 node with the system Python although it could have its packages. */
+  without = false,
 ): RemoteProcessRequest {
   const { release, settings } = delivery;
   if (delivery.view.blocked) throw Error(delivery.view.blocked);
   if (!release?.current || !release.previous) throw Error("Preview changes to verify the active release.");
-  const python = mode === "shell" || settings.runtime?.type === "python" ? delivery.python : undefined;
+  const python = mode === "shell" ? delivery.python : without ? undefined : programPython(delivery);
   if (python?.blocked) throw Error(python.blocked);
   if (
     release.binding &&
@@ -72,7 +92,7 @@ export function waitingProblem(
 ) {
   const plan = delivery.pending;
   if (!plan || plan.current) return "Preview changes first.";
-  const python = delivery.settings.runtime?.type === "python" ? delivery.python : undefined;
+  const python = programPython(delivery);
   if (python?.blocked) return python.blocked;
   if (python?.view.status === "changed") return "Review the changed Python environment in Compare Projects.";
   try {
@@ -110,8 +130,12 @@ export function deployedProcessRequest(
       delivery.python?.versions?.current?.digest
   )
     throw Error("Frozen mode requires the deployed Python lock to match the local lock.");
+  // The release decides. The same name can be a C++ program there and a Python node in the project as it is now.
+  const node = !!delivery.ros?.program && !!release.nodes?.includes(delivery.ros.program);
   const python =
-    settings.runtime?.type === "python" && binding.kind === "locked" ? binding.pythonEnvironment : undefined;
+    (settings.runtime?.type === "python" || node) && binding.kind === "locked"
+      ? binding.pythonEnvironment
+      : undefined;
   return buildRequest(delivery, release, release.releaseId, "run", python, { service, args });
 }
 
@@ -121,7 +145,8 @@ export function binaryFileRequest(delivery: ProjectDelivery) {
   if (
     !release?.current ||
     !release.previous ||
-    !["binary", "ros2"].includes(delivery.settings.runtime?.type ?? "")
+    !["binary", "ros2"].includes(delivery.settings.runtime?.type ?? "") ||
+    programPython(delivery)
   )
     return;
   return buildRequest(delivery, release, release.previous, "run", undefined, { service: true });
@@ -205,7 +230,8 @@ function buildRequest(
   return validateProcessRequest({
     ...base,
     runtime: {
-      type: runtime.type === "ros2" ? "binary" : runtime.type,
+      // Its Python runs the file directly, so the interpreter in the first line does not matter.
+      type: runtime.type !== "ros2" ? runtime.type : pythonEnvironment ? "python" : "binary",
       entry,
       args: [...(args ?? runtime.args ?? [])],
       env: runtime.env ?? {},

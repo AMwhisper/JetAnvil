@@ -7,6 +7,7 @@ import {
   isolationPlan,
   parseLocalSettings,
   parseLock,
+  pythonMode,
   type ProjectDocument,
 } from "@jetanvil/core";
 import { previewFiles } from "@jetanvil/discovery";
@@ -114,6 +115,7 @@ export async function foundationView(
   project: ProjectDocument,
   name: string,
   catalog?: Catalog,
+  starts = false,
 ): Promise<FoundationView> {
   const { source } = project;
   if (source.version !== 2) throw Error("Expected a Project v2 document");
@@ -143,9 +145,10 @@ export async function foundationView(
       bindings.set(alias, byEnvironment);
     }
   }
+  const node = member ? catalog!.nodes.has(member.alias) : starts;
   const dependencies =
     catalog?.dependencies ??
-    analyzeDependencies([{ projectId: source.project.id, environment: name, settings }]);
+    analyzeDependencies([{ projectId: source.project.id, environment: name, settings, node }]);
   const result: FoundationView = {
     projectId: source.project.id,
     workspace: catalog?.config.workspace.displayName ?? catalog?.config.workspace.name,
@@ -170,7 +173,7 @@ export async function foundationView(
     dependencies: dependencyViews(dependencies, project, catalog),
     isolation: [
       policy.strategy,
-      ...(source.adapters?.python ? ["Python · " + policy.python] : []),
+      ...(source.adapters?.python ? ["Python · " + pythonMode({ settings, node })] : []),
       ...(source.adapters?.ros2 ? ["ROS 2 · " + policy.ros2] : []),
       policy.allowSystemChanges ? "System changes require review" : "System changes disabled",
     ],

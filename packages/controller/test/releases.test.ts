@@ -417,6 +417,26 @@ it("checks the active pointer, selected manifest and bound lock before returning
     expect(() => verifiedRelease("project.verify", selection, { ...verified, ...patch })).toThrow();
 });
 
+it("takes the nodes of a release only from its own executables", () => {
+  const node = { ...file, path: "ros/lib/pkg/node", executable: true };
+  const release = { ...verified, files: [file, node] };
+  for (const nodes of [[], [node.path]])
+    for (const method of ["project.verify", "project.rollback"] as const) {
+      const value = { ...release, nodes, current: method === "project.verify" ? current : releaseId };
+      expect(verifiedRelease(method, selection, value)).toEqual(value);
+    }
+  for (const nodes of [
+    [file.path],
+    ["ros/lib/pkg/other"],
+    [node.path, node.path],
+    [1],
+    ["../x"],
+    node.path,
+    null,
+  ])
+    expect(() => verifiedRelease("project.verify", selection, { ...release, nodes })).toThrow();
+});
+
 it("refuses invalid selections before SSH and requires the peer to confirm the actual switch", async () => {
   const { connection } = setup(
     peer +

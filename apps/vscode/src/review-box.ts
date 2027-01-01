@@ -9,6 +9,7 @@ const icons: Record<ReviewAct, string> = {
   compare: "diff",
   changes: "list-tree",
   deployOnly: "cloud-upload",
+  without: "debug-step-over",
 };
 
 /** One question. Rows that only inform keep the box open, so reading them never cancels anything. */

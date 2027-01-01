@@ -45,6 +45,7 @@ function workspace(version = "<2", allowChanges = true, incomplete = false) {
   return new WorkspaceApt(client, "dev", file, {
     config,
     plan: resolveWorkspace(config, projects),
+    nodes: new Set(),
     roots,
     manifestDigests: new Map(),
     dependencies: [],
