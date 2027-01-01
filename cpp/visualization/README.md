@@ -1,8 +1,8 @@
-# Live values and images in C++17
+# Live values, images and display settings in C++17
 
 [简体中文](README.zh-CN.md) · [Two-project example](../../examples/visualization/README.md) · [Python SDK](../../python/visualization/README.md)
 
-Publish numbers, gaps and an optional image from a Linux process. This preview serves the read-only dashboard in the application itself. It needs no Python interpreter, sidecar, display or external page files. JetAnvil's remote deployment tools still use their existing Runner. Use the Python SDK for interactive parameter changes.
+Publish numbers, gaps and an optional image from a Linux process. The application serves the dashboard in its own process. It needs no Python interpreter, sidecar, display or external page files. JetAnvil's remote deployment tools still use their existing Runner. The page starts read-only. You can opt in to application-confirmed settings.
 
 ## Add the SDK
 
@@ -58,6 +58,40 @@ Without OpenCV, include only `<jetanvil_viz/viz.hpp>` and call `dashboard.image(
 - `image()` returns true when it has copied a frame. With no demand, including after the 250 ms follow-up window, it returns false without copying. It also skips busy calls and limits input to an average of 10 fps. Encoding runs in the background with room for one waiting copy. A newer submission can replace that copy.
 - Each side must be 1–4096 pixels, with at most 8,294,400 pixels total. JPEG quality is 75. `images_dropped()` counts replaced copies and JPEGs over 4 MiB. Check `image_error()` for invalid input while subscribed or an encoder failure. By default, the first image error observed by the publisher is also reported to standard error. Set `diagnostics = false` to silence it. A successful encode clears the message. Preview failure leaves values available.
 
+## Confirm display settings from the application
+
+Leave `parameters` empty for a read-only dashboard. On a trusted machine you can declare up to 16 independent, non-critical display settings. Names must be unique and match `[a-z][a-z0-9_-]{0,63}`. Start with the actual values used by the application. Numeric bounds are inclusive. Integers must fit the same safe range as samples. Use finite bounds and values for real settings.
+
+```cpp
+#include <jetanvil_viz/viz.hpp>
+
+namespace viz = jetanvil::viz;
+bool grid = false;
+int lineWidth = 2;
+double opacity = 0.5;
+viz::Options options{5100, "Replay"};
+options.parameters = {
+    viz::Parameter::toggle("grid", grid),
+    viz::Parameter::integer("line-width", lineWidth, 1, 10),
+    viz::Parameter::real("opacity", opacity, 0, 1),
+};
+viz::Session dashboard(options);
+
+// Call this inside the display loop before drawing the next frame.
+dashboard.poll([&](std::string_view name, const viz::Setting& value) -> bool {
+    if (name == "grid") grid = std::get<bool>(value);
+    else if (name == "line-width") lineWidth = static_cast<int>(std::get<std::int64_t>(value));
+    else if (name == "opacity") opacity = std::get<double>(value);
+    else return false;
+    return true;
+});
+```
+
+1. To control the dashboard manually, transfer the result of `write_key()` through a private channel. Keep it out of logs, command lines and URLs. Open the HTTP page on `127.0.0.1`, paste it in **Write key** and choose **Unlock**. Everyone with local access can read confirmed values. A new unlock takes over control. Use **Release control** when done.
+2. Edit a field, then choose **Apply**. Call `poll` regularly. It runs at most one handler on the calling thread. Different threads may take turns. Concurrent or recursive polls return `PollResult::Busy`. Use your application's own synchronization when sharing variables between threads. No work returns `Idle`.
+3. Set one absolute value before returning true (`Applied`). To refuse the change, leave it unchanged and return false (`Rejected`). After 30 seconds an unstarted change is skipped on the next poll (`Expired`). The SDK never interrupts a running handler. If it throws, only that value becomes unknown (`Failed`). Inspect `parameter_error()` and apply a new value to recover.
+4. The [receipt](../../contracts/visualization/v1/README.md#optional-parameter-side-channel) survives a dropped HTTP response or a change of control while the session is alive. A delayed page cannot repeat an old revision. Do not set the same value from a second source. Always finish calls before destroying the session.
+
 ## Shared read-only HTTP behavior
 
 The [same test](../../tests/integration/test_visualization_http.py) runs against both SDKs. C++ has no publisher-to-child IPC. No endpoint reads files from request paths.
@@ -71,4 +105,4 @@ The [same test](../../tests/integration/test_visualization_http.py) runs against
 
 Each sample carries `v=1`, `type=sample`, `payload_length=0`, `session`, `stream`, `label`, `unit`, `value`, zero-based `seq`, elapsed microseconds `t_us` and `age_ms`. Except for reserved names, IDs matching `[a-z][a-z0-9_-]{0,63}` keep their spelling. Others use `s-` and the first 24 hex digits of the UTF-8 name's SHA-256. Collisions are rejected. History entries are `[age_ms, value, gap]`, oldest first. Each 200 ms bucket retains its last value and any gap. Points expire at 60 seconds, up to 300 per stream. The most recent sample remains visible.
 
-Only IPv4 loopback is bound. Host must identify localhost or 127.0.0.1, optionally with the forwarded port. Cross-site snapshot reads return 403 and writes return 405. The server allows 16 clients, 8 KiB of headers in two seconds and 128 KiB per snapshot. Successful HTTP/1.1 GET snapshots can reuse a connection, idle for up to 1.5 seconds. A slow client never holds the samples lock.
+Only IPv4 loopback is bound. Host must identify localhost or 127.0.0.1, optionally with the forwarded port. Cross-site snapshot reads return 403. Writes return 405 unless settings are enabled. The settings endpoints require same-origin loopback HTTP/1.1 and a JSON object up to 2048 bytes. The server allows 16 clients, 8 KiB of headers in two seconds and 128 KiB per snapshot. Successful HTTP/1.1 GET snapshots can reuse a connection, idle for up to 1.5 seconds. A slow client never holds the samples lock.

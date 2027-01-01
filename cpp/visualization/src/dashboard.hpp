@@ -1,5 +1,6 @@
 #pragma once
 #include "preview.hpp"
+#include "controls.hpp"
 
 #include <array>
 #include <atomic>
@@ -44,6 +45,7 @@ struct Dashboard {
     std::mutex mutex;
     std::vector<Stream> streams;
     Preview preview;
+    Controls controls;
 
     // Return nullptr for a stored sample, otherwise the reason for refusing it.
     const char* publish(std::string_view name, std::optional<std::string_view> unit,
@@ -54,10 +56,13 @@ struct Response {
     std::string data;
     bool keep = false;
     std::unique_ptr<Pull> pull{};
+    std::shared_ptr<Edit> edit{};
+    std::size_t required = 0;
 };
 
 Response respond(Dashboard& dashboard, std::string_view request);
 void finishPull(Response& response);
+void finishEdit(Response& response);
 
 // Only the service thread uses client sockets. The registry serializes descriptor
 // creation and disposal with fork, without taking the publisher's mutex.

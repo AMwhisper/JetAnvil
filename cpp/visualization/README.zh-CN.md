@@ -1,8 +1,8 @@
-# C++17 实时数值与图像看板
+# C++17 实时数值、图像与显示参数
 
 [English](README.md) · [双工程示例](../../examples/visualization/README.zh-CN.md) · [Python SDK](../../python/visualization/README.zh-CN.md)
 
-在 Linux 应用里直接发布数值、曲线缺口和可选的预览图像。这个预览版的只读看板运行在应用进程内，无需 Python、子进程、显示器或额外的页面文件。JetAnvil 的远端部署工具仍沿用原有 Runner。需要双向调整参数时可用 Python SDK。
+在 Linux 应用里直接发布数值、曲线缺口和可选的预览图像。看板运行在应用进程内，无需 Python、子进程、显示器或额外的页面文件。JetAnvil 的远端部署工具仍沿用原有 Runner。页面默认只读，可按需启用由应用确认的调参功能。
 
 ## 接入 SDK
 
@@ -58,6 +58,40 @@ dashboard.value("fps", fps, "Hz");
 - `image()` 返回 true 表示已复制一帧。没有读者且 250 毫秒的续订时间已过时，直接返回 false，不复制。并发忙碌或达到平均每秒 10 帧的限制时也会跳过。后台编码时最多再保留一份待处理副本，新帧可替换这份副本。
 - 每边 1 到 4096 像素，总计不超过 8,294,400 像素。JPEG 质量固定为 75。`images_dropped()` 统计被替换的副本和超过 4 MiB 的 JPEG。订阅期间输入无效或编码出错时查看 `image_error()`，默认还会在调用时向标准错误报告一次图像问题，可用 `diagnostics = false` 关闭。编码成功会清空提示。预览失败时仍可查看数值。
 
+## 由应用确认显示参数
+
+`parameters` 留空时看板只读。在可信主机上可声明最多 16 个互相独立、非关键的显示选项，名称必须唯一且符合 `[a-z][a-z0-9_-]{0,63}`。初值应与应用实际使用的值一致。数字上下界均可取，整数范围与数值采样相同，实数初值和范围必须有限。
+
+```cpp
+#include <jetanvil_viz/viz.hpp>
+
+namespace viz = jetanvil::viz;
+bool grid = false;
+int lineWidth = 2;
+double opacity = 0.5;
+viz::Options options{5100, "Replay"};
+options.parameters = {
+    viz::Parameter::toggle("grid", grid),
+    viz::Parameter::integer("line-width", lineWidth, 1, 10),
+    viz::Parameter::real("opacity", opacity, 0, 1),
+};
+viz::Session dashboard(options);
+
+// Call this inside the display loop before drawing the next frame.
+dashboard.poll([&](std::string_view name, const viz::Setting& value) -> bool {
+    if (name == "grid") grid = std::get<bool>(value);
+    else if (name == "line-width") lineWidth = static_cast<int>(std::get<std::int64_t>(value));
+    else if (name == "opacity") opacity = std::get<double>(value);
+    else return false;
+    return true;
+});
+```
+
+1. 手动操作时，通过私密渠道传递 `write_key()` 的结果，不要写入日志、命令行或网址。在 `127.0.0.1` 打开 HTTP 页面，将密钥填入 **Write key** 并选择 **Unlock**。能在本机访问页面的进程都可以读到已确认值。再次解锁会接管控制权，用完请点 **Release control**。
+2. 编辑后点 **Apply**。应用定期调用 `poll`，一次最多在当前线程执行一个回调。允许不同线程轮流调用，并发或重入时返回 `PollResult::Busy`。跨线程共享的应用变量要自行同步。没有请求时返回 `Idle`。
+3. 先设置一个绝对值再返回 true（`Applied`）。拒绝时保持原值并返回 false（`Rejected`）。30 秒内未开始的请求在下次轮询时跳过（`Expired`）。已经进入回调就不会被中断。若回调抛出异常，仅该项标成未知（`Failed`）。可用 `parameter_error()` 查原因，重新设置成功后恢复。
+4. 会话仍在时，丢失 HTTP 回复或换页接管都不会取消已受理的修改。[确认结果](../../contracts/visualization/v1/README.md#optional-parameter-side-channel)可从快照查看，旧修订号不能重复生效。不要再从其他地方修改同一参数，销毁会话前结束所有调用。
+
 ## 共用只读 HTTP 行为
 
 [同一份测试](../../tests/integration/test_visualization_http.py)分别验证两种 SDK。C++ 不使用 Python 的父子进程通信协议。服务不会根据请求路径读取磁盘文件。
@@ -71,4 +105,4 @@ dashboard.value("fps", fps, "Hz");
 
 采样包含 `v=1`、`type=sample`、`payload_length=0`、`session`、`stream`、`label`、`unit`、`value`、从零开始的 `seq`、启动后微秒数 `t_us` 和采样距今毫秒数 `age_ms`。除保留名称外，符合 `[a-z][a-z0-9_-]{0,63}` 的名称直接用作 ID，其余用 `s-` 拼接 UTF-8 名称的 SHA-256 前 24 位十六进制字符。冲突时拒绝采样。历史按时间从早到晚排列，每项为 `[age_ms, value, gap]`。每 200 毫秒保留最后一个值和期间是否出现缺口。每条曲线最多 300 点，满 60 秒的点过期，最新采样继续显示。
 
-只监听 IPv4 回环。Host 必须为 localhost 或 127.0.0.1，可带转发端口。跨站读取快照返回 403，写入返回 405。最多同时接收 16 个连接，请求头上限 8 KiB，限时两秒，快照上限 128 KiB。HTTP/1.1 的 GET 快照成功后可复用连接，空闲 1.5 秒后释放。慢客户端不会持有采样锁。
+只监听 IPv4 回环。Host 必须为 localhost 或 127.0.0.1，可带转发端口。跨站读取快照返回 403，未启用参数时写入返回 405。参数端点要求同源回环 HTTP/1.1 请求和不超过 2048 字节的 JSON 对象。最多同时接收 16 个连接，请求头上限 8 KiB，限时两秒，快照上限 128 KiB。HTTP/1.1 的 GET 快照成功后可复用连接，空闲 1.5 秒后释放。慢客户端不会持有采样锁。

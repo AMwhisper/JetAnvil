@@ -15,7 +15,6 @@
 #include <sys/random.h>
 
 namespace jetanvil::viz::detail {
-namespace {
 
 // Reports are bounded and best-effort. Never change the application's signal
 // policy or let a closed diagnostics pipe deliver SIGPIPE to the caller.
@@ -50,7 +49,7 @@ bool finiteNumber(double x) {
     return (bits & exponent) != exponent;
 }
 
-bool validText(std::string_view text, size_t limit) {
+static bool validText(std::string_view text, size_t limit) {
     if (text.size() > limit) return false;
     // JsonCpp passes malformed UTF-8 through. Decode before storing any caller text.
     bool shown = false;
@@ -90,6 +89,7 @@ std::string hex(const unsigned char* data, size_t length) {
     return result;
 }
 
+namespace {
 std::string streamId(std::string_view name) {
     if (name.size() <= 64 && name.front() >= 'a' && name.front() <= 'z'
         && name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") == name.npos)
@@ -222,6 +222,10 @@ Session::Session(const Options& options) noexcept {
         data.preview.enabled = options.preview;
         data.session = detail::hex(bytes, sizeof bytes);
         data.title = options.title.empty() ? detail::executableName() : std::string(options.title);
+        if (auto problem = data.controls.setup(options); !problem.empty()) {
+            fail(options, problem.c_str());
+            return;
+        }
         data.streams.reserve(64);
         if (const char* problem = state->server.start()) {
             fail(options, problem);
@@ -270,6 +274,20 @@ std::string_view Session::image_error() const noexcept {
 
 std::uint64_t Session::images_dropped() const noexcept {
     return impl_ && impl_->server.owner() ? impl_->dashboard.preview.dropped.load() : 0;
+}
+
+std::string_view Session::write_key() const noexcept {
+    return active() ? impl_->dashboard.controls.key() : std::string_view{};
+}
+
+std::string Session::parameter_error() const {
+    if (!active()) return {};
+    return impl_->dashboard.controls.error();
+}
+
+PollResult Session::dispatch(void* context, bool (*call)(void*, std::string_view, const Setting&)) {
+    if (!active()) return PollResult::Idle;
+    return impl_->dashboard.controls.dispatch(context, call);
 }
 
 bool Session::rejectInteger(std::string_view name) noexcept {

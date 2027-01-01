@@ -1,9 +1,10 @@
 #include "dashboard.hpp"
+#include "fields.hpp"
 #include "assets.generated.hpp"
 
 #include <algorithm>
 #include <charconv>
-#include <json/json.h>
+#include <set>
 
 namespace jetanvil::viz::detail {
 namespace {
@@ -50,6 +51,7 @@ std::optional<std::string> snapshot(Dashboard& data, const std::vector<View>& se
     root["title"] = data.title;
     root["port"] = data.port;
     if (data.preview.enabled) root["preview"] = data.preview.ended ? "ended" : "ready";
+    if (data.controls.enabled()) data.controls.snapshot(root["parameters"]);
     auto& samples = root["samples"] = Json::arrayValue;
     auto& history = root["history"] = Json::objectValue;
     for (const auto& row : rows) {
@@ -83,7 +85,8 @@ std::optional<std::string> snapshot(Dashboard& data, const std::vector<View>& se
     return Json::writeString(writer, root);
 }
 
-Response reply(View status, View mime = "text/plain", View body = {}, bool head = false, bool keep = false) {
+Response reply(View status, View mime = "text/plain", View body = {}, bool head = false,
+               bool keep = false, bool interactive = false) {
     std::string out = "HTTP/1.1 ";
     out += status;
     out += "\r\nContent-Type: ";
@@ -92,8 +95,9 @@ Response reply(View status, View mime = "text/plain", View body = {}, bool head 
     out += std::to_string(body.size());
     out += keep ? "\r\nConnection: keep-alive" : "\r\nConnection: close";
     out += "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
-           "Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'none'\r\n"
-           "Referrer-Policy: no-referrer\r\n\r\n";
+           "Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'none'";
+    if (interactive) out += "; frame-ancestors 'none'";
+    out += "\r\nReferrer-Policy: no-referrer\r\n\r\n";
     if (!head) out += body;
     return {std::move(out), keep};
 }
@@ -145,7 +149,7 @@ Response values(Dashboard& data, View path, bool head, bool keep) {
     auto body = snapshot(data, selected);
     if (!body) return reply(missing);
     if (body->size() > 131072) return reply("503 Service Unavailable");
-    return reply("200 OK", "application/json", *body, head, keep);
+    return reply("200 OK", "application/json", *body, head, keep, data.controls.enabled());
 }
 
 Response preview(Dashboard& data, View path, bool keep) {
@@ -174,7 +178,56 @@ Response preview(Dashboard& data, View path, bool keep) {
     return {"", keep, std::move(pull)};
 }
 
+Response result(const Json::Value& value) {
+    Json::StreamWriterBuilder writer;
+    writer["indentation"] = "";
+    return reply("200 OK", "application/json", Json::writeString(writer, value), false, false, true);
+}
+
+bool localOrigin(View host, View origin) {
+    constexpr View prefix = "http://";
+    if (origin.substr(0, prefix.size()) != prefix || origin.substr(prefix.size()) != host) return false;
+    if (host == "127.0.0.1") return true;
+    constexpr View loopback = "127.0.0.1:";
+    if (host.substr(0, loopback.size()) != loopback) return false;
+    host.remove_prefix(loopback.size());
+    if (host.empty() || host.front() == '0') return false;
+    unsigned port = 0;
+    const auto end = host.data() + host.size();
+    auto parsed = std::from_chars(host.data(), end, port);
+    return parsed.ec == std::errc{} && parsed.ptr == end && port <= 65535;
+}
+
+Response post(Dashboard& data, View path, View length, View body, std::size_t headerSize) {
+    if (path != "/api/claim" && path != "/api/change" && path != "/api/verify"
+        && path != "/api/release" && path != "/api/redeem") return reply(forbidden);
+    if (length.empty() || length.size() > 4 || length.front() == '0') return reply(forbidden);
+    std::size_t size = 0;
+    const auto end = length.data() + length.size();
+    auto parsed = std::from_chars(length.data(), end, size);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || size > 2048 || body.size() > size)
+        return reply(forbidden);
+    if (body.size() < size) return {"", false, {}, {}, headerSize + size};
+
+    Json::Value fields, response;
+    if (!readFields(body, fields)) return reply(forbidden);
+    Response pending;
+    if (!fields.isMember("session") || fields["session"] != data.session)
+        response["status"] = "wrong_session";
+    else
+        data.controls.handle(path, fields, response, pending.edit);
+    if (pending.edit) return pending;
+    return result(response);
+}
+
 }  // namespace
+
+void finishEdit(Response& response) {
+    Json::Value data;
+    const auto* status = response.edit->status.load();
+    response.edit->receipt(data, status ? status : "waiting");
+    response = result(data);
+}
 
 void finishPull(Response& response) {
     const auto& frame = response.pull->frame;
@@ -199,8 +252,9 @@ void finishPull(Response& response) {
 Response respond(Dashboard& data, View request) {
     // A single complete bounded header. Never interpret a read body as a second request.
     auto end = request.find("\r\n\r\n");
-    if (request.size() > 8192 || end == View::npos) return reply(bad);
-    const bool body = end + 4 != request.size();
+    if (end == View::npos || end + 4 > 8192) return reply(bad);
+    const auto body = request.substr(end + 4);
+    request = request.substr(0, end + 4);
     auto line = request.substr(0, request.find("\r\n"));
     request.remove_prefix(line.size() + 2);
     auto split = line.find(' ');
@@ -213,9 +267,11 @@ Response respond(Dashboard& data, View request) {
     auto version = line.substr(split + 1);
     if (version != "HTTP/1.1" && version != "HTTP/1.0") return reply(bad);
     bool head = method == "HEAD";
-    if (method != "GET" && !head) return reply("405 Method Not Allowed");
-
-    if (body) return reply(bad);
+    const bool write = method == "POST" && data.controls.enabled();
+    if (method != "GET" && !head && !write) return reply("405 Method Not Allowed");
+    if (!write && !body.empty()) return reply(bad);
+    std::set<std::string> keys;
+    View authority, origin, mime, bytes;
     bool cross = false, host = false, length = false, connection = false;
     bool keep = !head && version == "HTTP/1.1";
     while (request.size() > 2) {
@@ -234,7 +290,9 @@ Response respond(Dashboard& data, View request) {
         }
         while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) value.remove_prefix(1);
         while (!value.empty() && (value.back() == ' ' || value.back() == '\t')) value.remove_suffix(1);
+        if (write && !keys.insert(key).second) return reply(bad);
         if (key == "host") {
+            authority = value;
             if (host || !validHost(value)) return reply(forbidden);
             host = true;
         } else if (key == "sec-fetch-site") {
@@ -243,14 +301,26 @@ Response respond(Dashboard& data, View request) {
             if (connection) return reply(bad);
             connection = true;
             keep &= lower(value) == "keep-alive";
+        } else if (key == "origin") {
+            origin = value;
+        } else if (key == "content-type") {
+            mime = value;
+        } else if (key == "content-encoding" && write) {
+            return reply(forbidden);
         } else if (key == "content-length") {
-            if (length || value != "0") return reply(bad);
+            if (length || (!write && value != "0")) return reply(bad);
+            bytes = value;
             length = true;
         } else if (key == "expect" || key == "transfer-encoding") {
             return reply(bad);
         }
     }
     if (!host) return reply(forbidden);
+    if (write) {
+        if (cross || version != "HTTP/1.1" || mime != "application/json" || !localOrigin(authority, origin))
+            return reply(forbidden);
+        return post(data, path, bytes, body, end + 4);
+    }
     if (path.substr(0, path.find('?')) == "/api/snapshot")
         return cross ? reply(forbidden) : values(data, path, head, keep);
     constexpr View framePath = "/frame.jpg?";
@@ -260,7 +330,8 @@ Response respond(Dashboard& data, View request) {
         return preview(data, path, keep);
     }
     for (const auto& asset : assets)
-        if (path == asset.path) return reply("200 OK", asset.mime, asset.body, head);
+        if (path == asset.path)
+            return reply("200 OK", asset.mime, asset.body, head, false, data.controls.enabled());
     return reply(missing);
 }
 

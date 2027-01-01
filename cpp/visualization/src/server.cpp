@@ -53,8 +53,8 @@ struct Client {
             return true;
         }
 
-        if (output.pull) return false;  // Disconnected or pipelined while waiting for a frame.
-        char buf[8192];
+        if (output.pull || output.edit) return false;  // No pipelining while a response is pending.
+        char buf[8192 + 2048];
         auto n = recv(fd, buf, sizeof buf - input.size(), 0);
         if (n < 0) return errno == EINTR || errno == EAGAIN;
         if (!n) return false;
@@ -63,9 +63,10 @@ struct Client {
             deadline = Clock::now() + 2s;
         }
         input.append(buf, static_cast<size_t>(n));
-        if (input.find("\r\n\r\n") == std::string::npos) return input.size() < sizeof buf;
+        if (output.required && input.size() < output.required) return true;
+        if (input.find("\r\n\r\n") == std::string::npos) return input.size() < 8192;
         output = respond(data, input);
-        deadline = Clock::now() + 1s;
+        if (!output.required) deadline = output.edit ? output.edit->start + 850ms : Clock::now() + 1s;
         return true;
     }
 };
@@ -135,12 +136,14 @@ const char* Server::start() {
     try {
         worker = std::thread([this] {
             try {
+                dashboard.controls.listen(wake);
                 dashboard.preview.start(wake);
                 run();
             } catch (...) {
                 failed = true;
             }
             running = false;
+            dashboard.controls.detach();
             dashboard.preview.stop();
             std::lock_guard guard(descriptors);
             // A just-forked child may not have run its cleanup yet. Stop listening
@@ -199,6 +202,14 @@ void Server::run() {
                     try {
                         finishPull(output);
                         client.deadline = now + (output.pull && output.pull->frame ? 12s : 1s);
+                    } catch (...) {
+                        client.deadline = now;
+                    }
+                }
+                if (output.edit && (output.edit->status.load() || now >= client.deadline)) {
+                    try {
+                        finishEdit(output);
+                        client.deadline = now + 1s;
                     } catch (...) {
                         client.deadline = now;
                     }

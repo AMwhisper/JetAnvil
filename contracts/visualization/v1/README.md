@@ -50,7 +50,7 @@ The [internal Python implementation](../../../python/visualization/jetanvil_viz/
 
 Each message is one UTF-8 JSON object up to 8192 bytes without ancillary data. Reject duplicate or extra keys, truncation and invalid values. A change contains only `v` (1), `session`, `seq` (consecutive from 1), `name`, `value`, `revision` (per parameter from zero) and `deadline` (device monotonic microseconds, up to 30 seconds ahead). A reply contains only `v`, `session`, `seq`, `name`, `revision` and `status`. Use the same SDK build for the application and dashboard.
 
-Each poll processes at most one change on the creating thread. All four outcomes advance that parameter's `revision` by one, even if the value stayed the same. This prevents late requests from passing a rejection or expiry.
+Each poll processes at most one change. Python dispatches on the creating thread. The [C++ SDK](../../../cpp/visualization/README.md#confirm-display-settings-from-the-application) keeps the same state in the application process and dispatches on the calling thread, rejecting concurrent and recursive polls. All four outcomes advance that parameter's `revision` by one, even if the value stayed the same. This prevents late requests from passing a rejection or expiry.
 
 - `applied` means the handler returned True and applied the new value.
 - `rejected` means the handler returned False and promises no change.

@@ -30,7 +30,7 @@ def free_port():
         return sock.getsockname()[1]
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def native(tmp_path_factory):
     # Copy just the public folder. No Python sources or checkout-relative paths at build/run time.
     dest = tmp_path_factory.mktemp("native")
