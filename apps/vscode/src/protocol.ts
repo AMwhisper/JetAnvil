@@ -219,6 +219,7 @@ export type RosView = {
 };
 
 export type ProjectDeliveryView = {
+  libraryWarning?: string;
   linkName?: string;
   ros?: RosView;
   build?: ProjectBuildView;

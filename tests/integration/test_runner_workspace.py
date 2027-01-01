@@ -83,7 +83,7 @@ def rpc(home, *operations):
                                                      "debugpy.inspect", "debugpy.install",
                                                      "project.uninstallPreview", "project.uninstall",
                                                      "device.headless", "web.probe", "device.runtime",
-                                                     "process.dashboard"]}
+                                                     "process.dashboard", "project.libraries"]}
     assert all(r["jsonrpc"] == "2.0" and ("result" in r) != ("error" in r) for r in replies)
     return replies[1:]
 

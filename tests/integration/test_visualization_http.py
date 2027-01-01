@@ -231,4 +231,4 @@ def test_native_requires_linkable_jsoncpp(tmp_path):
             args = [f"-Djsoncpp_DIR={stub}"]
         result = subprocess.run(["cmake", "-S", sdk, "-B", dest, *args],
                                 text=True, capture_output=True, timeout=40)
-        assert result.returncode != 0 and "jsoncpp" in result.stderr.lower()
+        assert result.returncode != 0 and "libjsoncpp-dev" in result.stderr.lower()

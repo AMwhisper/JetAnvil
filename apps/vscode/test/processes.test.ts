@@ -3,7 +3,13 @@ import type { Pseudoterminal } from "vscode";
 import type { SSHConnection, RemoteProcess, RemoteProcessExit } from "@jetanvil/controller";
 import type { ProjectDelivery } from "../src/project-delivery.ts";
 import { parseMessage } from "../src/bridge.ts";
-import { processControls, processRequest, waitingProblem } from "../src/process-request.ts";
+import {
+  binaryFileRequest,
+  checkBinary,
+  processControls,
+  processRequest,
+  waitingProblem,
+} from "../src/process-request.ts";
 import { ProjectSessions } from "../src/processes.ts";
 import { processActions, type FoundationView } from "../src/protocol.ts";
 
@@ -575,4 +581,19 @@ it("checks waiting files before a start would deploy them", () => {
   expect(processControls(missing).waiting?.blocked).toMatch(/runtime\.entry/);
   expect(processControls(pending, "Save first").waiting?.blocked).toBe("Save first");
   expect(waitingProblem(p, "run")).toBe("Preview changes first.");
+});
+
+it("checks only approved binary launches, including native debugging and service-only file deployments", async () => {
+  const probe = vi.fn().mockResolvedValue("Missing libraries · libja.so.1.");
+  const client = { checkLibraries: probe } as unknown as SSHConnection;
+  const signal = new AbortController().signal;
+  const runtime = { type: "binary", entry: "bin/worker" };
+  const request = processRequest(delivery(runtime), "native");
+  expect(binaryFileRequest(delivery({ ...runtime, terminal: false }))).toEqual(request);
+  expect(binaryFileRequest(delivery())).toBeUndefined();
+  await checkBinary(client, processRequest(delivery(), "run"), signal);
+  await checkBinary(client, processRequest(delivery(runtime), "shell"), signal);
+  expect(probe).not.toHaveBeenCalled();
+  await expect(checkBinary(client, request, signal)).rejects.toThrow("libja.so.1");
+  expect(probe).toHaveBeenCalledExactlyOnceWith(request, "launch", signal);
 });

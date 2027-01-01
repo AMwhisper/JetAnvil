@@ -370,7 +370,14 @@ deployment:
 2. 在 **Output → JetAnvil** 查看进度。成功后展开 **Release Review** 的 **Build artifacts** 中的文件核对 SHA-256。Python 生成 `wheels/*.whl`。选择 [native](../examples/builds/native/jetanvil.yaml) 再构建一次，CMake 将生成 `artifacts/bin/status`。切到 `archive` Profile 再构建 `native`，自定义脚本会生成 `artifacts/sources.zip`。
 3. 在 **Device → Connect via SSH** 连接设备。对每个工程和环境，分别选择 **Projects → Preview Changes → Deploy Files**，核对清单并确认。源码与产物使用同一发布版本。改动选定输入后要重新构建。未声明 `build` 的工程继续直接预览和部署。
 
-默认的 `build.location: local` 使用运行扩展的 Linux 主机。在普通 Ubuntu 窗口里是工作站，在 Remote SSH 窗口里是远程扩展宿主机。`target` 使用 JetAnvil 当前连接的 ARM64 设备。扩展会拦截已识别的 amd64 与 arm64 ELF 产物和 SSH 主机架构冲突。wheel 内容、运行库和 ABI 兼容性仍需单独验证。详见[构建配置与排错](vscode/builds.md)。
+默认的 `build.location: local` 使用运行扩展的 Linux 主机。在普通 Ubuntu 窗口里是工作站，在 Remote SSH 窗口里是远程扩展宿主机。`target` 使用 JetAnvil 当前连接的 ARM64 设备。扩展会拦截已识别的 amd64 与 arm64 ELF 产物和 SSH 主机架构冲突。对预编译的二进制入口也会检查处理器架构。详见[构建配置与排错](vscode/builds.md)。
+
+**二进制入口的设备查库（开发预览）**
+
+- **构建前**，以 [C++ 看板](../cpp/visualization/README.zh-CN.md)为例，在构建端准备 `libjsoncpp-dev`。CMake 会试编译和链接。设备运行时需要与可执行文件匹配的共享库，具体版本取决于工具链。
+- **Deploy Files** 完成后，扩展静态读取已核验的 ELF 入口，按直接依赖、系统缓存、程序搜索路径和 ROS 2 环境检查。只部署文件不会运行入口。若找不到库，查看 **Release Review** 和 **Output → JetAnvil**。文件仍会保留，旧进程继续使用原版本。
+- **Run、Restart、原生调试** 以及服务安装、启动、重启和联合回滚获准后，JetAnvil 使用设备的系统加载器检查间接依赖和符号版本。请只批准可信工程。若确认缺少依赖，先补齐匹配的库再重试。只在设备 APT 能查到相应 JsonCpp 候选包时提示包名，检查不会安装软件。核对包名后，可在 `dependencies.run` 中添加 `kind: apt` 的条目，再到 **Device → System Packages** 预览并确认安装。缺少符号版本时，优先用 `build.location: target` 在设备上重新构建。
+- 检查针对使用标准 glibc 加载器的 Linux x86-64 和 ARM64 动态程序。脚本、静态程序、自定义加载器或无法确定的情况不会因这项检查被拦截。程序自行加载的插件、wheel 或完整 ABI 兼容性仍需运行验证。
 
 ### 在 Jetson 上构建两个工程
 

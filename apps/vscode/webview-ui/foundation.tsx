@@ -245,6 +245,11 @@ function ProjectDelivery({
                 {blocked}
               </div>
             )}
+            {plan?.current && delivery.libraryWarning && (
+              <div className="warning" role="status">
+                {delivery.libraryWarning}
+              </div>
+            )}
             {plan && (
               <div role="status">
                 {plan.current ? (

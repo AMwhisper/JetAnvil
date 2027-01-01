@@ -15,7 +15,7 @@ target_link_libraries(my_app PRIVATE JetAnvil::viz)
 
 请和应用目标已有的链接写法保持一致。若该目标的 `target_link_libraries` 原本没写关键字，或 ROS 2 的 `ament_target_dependencies` 使用了这种形式，这里也要省略 `PRIVATE`。
 
-JsonCpp 仅供内部使用。配置阶段会用选定工具链实际编译和链接，不执行产物。整个进程请使用同一兼容版本的 JsonCpp。动态链接时，设备上还需要匹配的运行库。用 `readelf -d` 查看最终程序的实际依赖。此预览版只检查构建，设备端自动查库另行交付。
+JsonCpp 仅供内部使用。配置阶段会用选定工具链实际编译和链接，不执行产物。整个进程请使用同一兼容版本的 JsonCpp。动态链接时，设备上还需要匹配的运行库。用 `readelf -d` 查看最终程序的实际依赖。配套扩展会按部署文件实际需要的库名做[设备检查](../../docs/guide.md#构建并发布工程)。若确认缺少运行库或符号版本，JetAnvil 会在停止旧会话前拦下新启动。
 
 在循环外创建会话，循环内发布数据。[完整接收端](../../examples/visualization/cpp/receiver.cpp)还使用同号的 UDP 端口接收帧号。为了方便验收，示例在看板停止时退出。实际工程可继续收包。
 

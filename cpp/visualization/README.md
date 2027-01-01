@@ -15,7 +15,7 @@ target_link_libraries(my_app PRIVATE JetAnvil::viz)
 
 Match the signature already used for your application target. Omit `PRIVATE` here if earlier `target_link_libraries` calls use the plain form, including calls made by ROS 2's `ament_target_dependencies`.
 
-JsonCpp is private to the implementation. CMake compiles and links a test program with the selected toolchain without running the binary. Use one compatible JsonCpp version throughout the application. With a shared JsonCpp build, the device must also have the matching runtime library. Inspect the executable's actual requirements with `readelf -d`. This preview checks the build only. Automatic device library checks are a separate step.
+JsonCpp is private to the implementation. CMake compiles and links a test program with the selected toolchain without running the binary. Use one compatible JsonCpp version throughout the application. With a shared JsonCpp build, the device must also have the matching runtime library. Inspect the executable's actual requirements with `readelf -d`. With the matching extension, [device checks](../../docs/guide.en.md#build-and-deploy-projects) use the actual library names in the deployed binary. A confirmed missing dependency or symbol version blocks the new launch before JetAnvil stops an existing session.
 
 Create one long-lived session and publish from your loop. The [complete receiver](../../examples/visualization/cpp/receiver.cpp) uses the same port for its independent UDP input. This demo deliberately exits when its dashboard stops. A production receiver can keep processing messages.
 

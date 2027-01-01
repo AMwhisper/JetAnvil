@@ -434,3 +434,23 @@ def test_foreground_setup_checks_units_without_a_user_bus(manager):
     with rejected(-32073):
         manager.request(foregroundOnly=True)
     assert manager.request(foregroundOnly=True, environment="other", directory="apps/other")["state"] == "unavailable"
+
+
+def test_missing_native_dependency_cannot_install_or_restart_a_service(manager, monkeypatch):
+    binary = {"type": "binary", "entry": "bin/check", "args": [], "env": {}}
+    with session(manager.home) as call:
+        release = publish(call, {"bin/check": b"#!/bin/sh\nexit 0\n"})
+    report = {"missing": ["libtest.so.1"], "versions": [], "packages": []}
+    monkeypatch.setattr(runner, "library_report", lambda *_, launch: report if launch else None)
+    with pytest.raises(runner.NativeLibraryError):
+        manager.install(release, runtime=binary)
+    assert not manager.unit.exists()
+    monkeypatch.setattr(runner, "library_report", lambda *_, **__: None)
+    revision = manager.install(release, runtime=binary)["revision"]
+    manager.control("start", revision)
+    monkeypatch.setattr(runner, "library_report", lambda *_, launch: report if launch else None)
+    with pytest.raises(runner.NativeLibraryError):
+        manager.control("restart", revision)
+    assert manager.state == "active" and "restart" not in manager.calls
+    manager.control("stop", revision)
+    assert manager.state == "inactive"

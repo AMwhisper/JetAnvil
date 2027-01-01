@@ -6,6 +6,10 @@ endif()
 
 find_package(Threads REQUIRED)
 find_package(jsoncpp CONFIG QUIET)
+if(NOT jsoncpp_FOUND)
+  message(NOTICE "Missing JsonCpp. On Ubuntu install libjsoncpp-dev for the target architecture.")
+  find_package(jsoncpp CONFIG REQUIRED)
+endif()
 if(NOT TARGET JsonCpp::JsonCpp AND TARGET jsoncpp_lib)
   # JsonCpp before 1.9 has no namespaced target, as on Ubuntu 20.04 and JetPack 5.
   add_library(JsonCpp::JsonCpp INTERFACE IMPORTED)

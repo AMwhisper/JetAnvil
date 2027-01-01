@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "vitest";
@@ -157,6 +157,11 @@ test("recognizes compiled files by their header", async () => {
   ]);
   assert.equal(await binaryMachine(join(root, "missing")), undefined);
   assert.equal(await binaryMachine(root), undefined);
+  // System development packages commonly link libfoo.so to the current ABI.
+  const link = join(root, "lib/liblinked.so");
+  await symlink("libok.so", link);
+  assert.equal(await binaryMachine(link), "arm64");
+  assert.equal(await binaryMachine(link, { noFollow: true }), undefined);
 });
 
 test("finds x86 instructions, but not behind a check of the processor", () => {

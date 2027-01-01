@@ -489,3 +489,14 @@ test("a missing visualization folder is a file issue even when the import is ins
   assert.ok(fit.visualization?.missing.includes("app/jetanvil_viz/parameters.js"));
   assert.deepEqual([fit.omitted, fit.unknown, fit.sdks, fit.packages], [[], [], [], []]);
 });
+
+test("recognizes a required JsonCpp package even without local development files", async () => {
+  await write({
+    "robot/CMakeLists.txt": "find_package(jsoncpp CONFIG QUIET)\nfind_package(jsoncpp CONFIG REQUIRED)\n",
+  });
+  const fit = await check({ python: undefined });
+  assert.equal(
+    fit.libraries.find((item) => item.name === "jsoncpp" && item.required)?.package,
+    "libjsoncpp-dev",
+  );
+});

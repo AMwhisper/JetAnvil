@@ -120,6 +120,45 @@ export function validateRosRuntime(value: unknown, target: ProjectTarget): RosRu
   return result;
 }
 
+/** Never surface paths, tool output or arbitrary package suggestions from a Runner. */
+export function libraryIssue(value: unknown, check: "launch" | "files") {
+  if (value === null) return;
+  const tokens = (list: unknown): list is string[] =>
+    Array.isArray(list) &&
+    list.length <= 16 &&
+    list.every((item) => typeof item === "string" && /^[a-zA-Z0-9_][a-zA-Z0-9_.+-]{0,126}$/.test(item));
+  if (
+    !fields(value, ["missing", "versions", "packages"]) ||
+    !tokens(value.missing) ||
+    !tokens(value.versions) ||
+    !tokens(value.packages)
+  )
+    throw Error("Invalid native library report.");
+  const { missing, versions, packages } = value;
+  if (
+    (!missing.length && !versions.length) ||
+    (check === "files" && versions.length) ||
+    packages.some(
+      (item) =>
+        !/^libjsoncpp[0-9]{1,4}$/.test(item) ||
+        !missing.includes("libjsoncpp.so." + item.slice("libjsoncpp".length)),
+    )
+  )
+    throw Error("Invalid native library evidence.");
+  return [
+    ...(check === "launch" ? ["Cannot start this binary."] : []),
+    ...(missing.length
+      ? [(check === "files" ? "Library not found" : "Missing libraries") + " · " + missing.join(", ") + "."]
+      : []),
+    ...(check === "files" ? ["Files verified. The program may not start."] : []),
+    ...(versions.length ? ["Missing symbol versions · " + versions.join(", ") + "."] : []),
+    ...(packages.length ? ["Review the device APT candidate · " + packages.join(", ") + "."] : []),
+    versions.length
+      ? "Rebuild on the device with build.location set to target."
+      : "Provide the matching libraries or rebuild on the device.",
+  ].join(" ");
+}
+
 /** Normalize and copy before confirmation and again before opening a child connection. */
 export function validateProcessRequest(input: RemoteProcessRequest): RemoteProcessRequest {
   if (

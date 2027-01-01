@@ -78,7 +78,13 @@ import { example, findProjects, markIssue, pickProject, pickSource, same, textFi
 import { executionHint, initialView, Inputs } from "./model.ts";
 import { ProjectSessions, settled, type Ending } from "./processes.ts";
 import { destination } from "@jetanvil/discovery/deployment";
-import { deployedProcessRequest, processRequest, waitingProblem } from "./process-request.ts";
+import {
+  binaryFileRequest,
+  checkBinary,
+  deployedProcessRequest,
+  processRequest,
+  waitingProblem,
+} from "./process-request.ts";
 import { WorkspacePanel } from "./panel.ts";
 import { WebApplications } from "./web-apps.ts";
 import { ArgumentHistory, formatArguments, keepArguments, type LaunchArguments } from "./arguments.ts";
@@ -3134,6 +3140,7 @@ class Workspace {
           const request = deployedProcessRequest(delivery, result);
           await this.checkMember(delivery, selection);
           await this.prepareTarget(key, "run", signal);
+          await checkBinary(client, request, signal);
           await delivery.checkSaved();
           guard();
           if (session !== this.sessions.get(key, "app")) throw Error("The active session changed.");
@@ -4350,6 +4357,7 @@ class Workspace {
           this.explorer.activated(key, undefined, release);
           const request = deployedProcessRequest(delivery, release, false, launch?.args);
           await this.prepareTarget(key, "run", signal);
+          await checkBinary(client, request, signal);
           guard();
           this.step("Starting " + version);
           const label = ["JetAnvil", this.targetName, environment, "run", host].join(" · ");
@@ -4478,6 +4486,14 @@ class Workspace {
         signal.throwIfAborted();
         const request = known ?? processRequest(delivery, mode, undefined, launch?.args);
         if (native && !sources) throw Error("Verify the debug sources again.");
+        try {
+          await checkBinary(client, request, signal);
+          if (request.runtime?.type === "binary") delete delivery.view.libraryWarning;
+        } catch (error) {
+          if (!signal.aborted && old?.session.view.status === "running")
+            throw Error(message(error) + " " + old.version + " is still running.");
+          throw error;
+        }
         // A newly prepared venv can differ from the interpreter observed at preview.
         // Detect missing tools before stopping a live debug session on restart.
         if (native && request.runtime?.type === "python") {
@@ -5263,7 +5279,7 @@ class Workspace {
     const selection = this.selection;
     this.debugpy.clear();
     const reply = await this.deviceOperation("project", (signal) =>
-      this.moveFiles(delivery, client, host, { write, linkOnly }, selection, signal),
+      this.moveFiles(delivery, client, host, { write, linkOnly, fileCheck: true }, selection, signal),
     );
     if (write && !reply && this.planCheck()) this.redraw();
     if (reply?.revision === this.revision) {
@@ -5277,7 +5293,7 @@ class Workspace {
     delivery: ProjectDelivery,
     client: SSHConnection,
     host: string,
-    { write, linkOnly }: { write: boolean; linkOnly: boolean },
+    { write, linkOnly, fileCheck }: { write: boolean; linkOnly: boolean; fileCheck?: boolean },
     selection: Selection | undefined,
     signal: AbortSignal,
   ) {
@@ -5351,6 +5367,32 @@ class Workspace {
           : [(result.uploaded ?? result.needed).length + " uploads"]),
       ].join(" · "),
     );
+    if (fileCheck && result.current && !linkOnly && delivery.release === result) {
+      // A static advisory must not turn a successful file operation into a failed deployment.
+      try {
+        const request = binaryFileRequest(delivery);
+        const warning = request && (await client.checkLibraries(request, "files", signal));
+        if (
+          warning &&
+          !signal.aborted &&
+          delivery.release === result &&
+          client === this.remote.client &&
+          delivery === this.delivery
+        ) {
+          delivery.view.libraryWarning = warning;
+          this.output.appendLine(tag + " · " + warning);
+          if (write)
+            void window
+              .showWarningMessage("JetAnvil · " + this.targetName + " · " + warning, "Show Output")
+              .then((choice) => {
+                if (choice && !this.stopped) this.output.show(true);
+              });
+        }
+      } catch {
+        signal.throwIfAborted();
+        this.output.appendLine(tag + " · Native library check unavailable.");
+      }
+    }
     return result;
   }
 

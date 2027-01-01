@@ -67,6 +67,7 @@ PROJECT_COMMIT = "project.commit"
 PROJECT_ABORT = "project.abort"
 PROJECT_METHODS = (PROJECT_STATUS, PROJECT_BEGIN, PROJECT_CHUNK, PROJECT_COMMIT, PROJECT_ABORT)
 PROJECT_INSPECT = "project.inspect"
+PROJECT_LIBRARIES = "project.libraries"
 PROJECT_HISTORY = "project.history"
 PROJECT_VERIFY = "project.verify"
 PROJECT_ROLLBACK = "project.rollback"
@@ -126,7 +127,7 @@ if BUNDLE is not None:
                     ENV_INSPECT, ENV_INSTALL, ENV_RESOLVE, ENV_PREPARE, *RELEASE_METHODS, *SERVICE_METHODS, *FILES_METHODS,
                     APT_INSPECT, APT_INSTALL, *WORKSPACE_METHODS, SESSION_STATUS, SESSION_CONTROL,
                     DEBUGPY_INSPECT, DEBUGPY_INSTALL, UNINSTALL_PREVIEW, PROJECT_UNINSTALL,
-                    DEVICE_HEADLESS, WEB_PROBE, DEVICE_RUNTIME, PROCESS_DASHBOARD))
+                    DEVICE_HEADLESS, WEB_PROBE, DEVICE_RUNTIME, PROCESS_DASHBOARD, PROJECT_LIBRARIES))
 SAMPLE = {"id": "orin-sample", "label": "Orin Nano 8GB sample",
           "architecture": "arm64", "model": "Jetson Orin Nano 8GB"}
 
@@ -161,17 +162,19 @@ def decode(text: str):
     return json.loads(text, object_pairs_hook=unique_keys, parse_constant=invalid_constant)
 
 
-def query(args: list[str], limit: int = 4 * 1024 * 1024, timeout: float = 5) -> str:
-    """Bound both the time and memory used by fixed read-only system queries."""
+def query(args: list[str], limit: int = 4 * 1024 * 1024, timeout: float = 5,
+          *, env=None, cwd="/", merge_errors=False) -> str:
+    """Bound both the time and memory used by system queries."""
     data = bytearray()
     end = time.monotonic() + timeout
     with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, cwd="/", env={"LC_ALL": "C"}) as child:
+                          stderr=subprocess.STDOUT if merge_errors else subprocess.DEVNULL,
+                          cwd=cwd, env=env or {"LC_ALL": "C"}) as child:
         try:
             with selectors.DefaultSelector() as selector:
                 selector.register(child.stdout, selectors.EVENT_READ)
                 while True:
-                    if not selector.select(end - time.monotonic()):
+                    if time.monotonic() >= end or not selector.select(end - time.monotonic()):
                         raise TimeoutError
                     part = os.read(child.stdout.fileno(), 65536)
                     if not part:
@@ -5255,6 +5258,190 @@ def execution_files(stack, params, *, pinned=False, service=False, lifetime=None
         raise ProjectDestinationError from exc
 
 
+# Only inspect the native glibc ABI. Never take a loader path or command from a project.
+SYSTEM_LOADERS = {
+    "x86_64": (62, "/lib64/ld-linux-x86-64.so.2", "x86-64", "amd64"),
+    "aarch64": (183, "/lib/ld-linux-aarch64.so.1", "AArch64", "arm64"),
+}
+LIBRARY_TOKEN = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.+-]{0,126}")
+
+
+def binary_headers(fd, machine, loader):
+    """Read only the load map, interpreter, dynamic tags and strings of a native ELF64."""
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_size < 64:
+        return None
+
+    def read(offset, size):
+        if size > 1024 * 1024 or offset + size > info.st_size:
+            raise ValueError
+        result = os.pread(fd, size, offset)
+        if len(result) != size:
+            raise ValueError
+        return result
+
+    head = read(0, 64)
+    if head[:7] != b"\x7fELF\x02\x01\x01" or struct.unpack_from("<HH", head, 16) not in ((2, machine), (3, machine)):
+        return None
+    start, = struct.unpack_from("<Q", head, 32)
+    size, count = struct.unpack_from("<HH", head, 54)
+    if size != 56 or not 1 <= count <= 128:
+        return None
+    loads = []
+    dynamic = interpreter = None
+    for kind, _, offset, address, _, length, _, _ in struct.iter_unpack("<IIQQQQQQ", read(start, size * count)):
+        if kind == 1:
+            loads.append((address, offset, length))
+        elif kind == 2:
+            if dynamic or not length or length > 65536 or length % 16:
+                return None
+            dynamic = offset, address, length
+        elif kind == 3:
+            if interpreter or length > 256 or read(offset, length) != loader.encode() + b"\0":
+                return None
+            interpreter = loader
+    if not dynamic or not interpreter:
+        return None
+
+    def file_offset(address, length):
+        # The loader uses virtual addresses. Reject ambiguous or inconsistent mappings.
+        found, = (offset + address - base for base, offset, size in loads
+                  if base <= address and address + length <= base + size)
+        return found
+
+    offset, address, length = dynamic
+    if file_offset(address, length) != offset:
+        return None
+    values = {}
+    needed = []
+    for tag, value in struct.iter_unpack("<qQ", read(offset, length)):
+        if tag == 0:
+            break
+        if tag in (0x6ffffefb, 0x6ffffefc):  # DT_DEPAUDIT / DT_AUDIT can run hooks even in trace mode.
+            return None
+        if tag == 1:
+            needed.append(value)
+        if tag in (5, 10, 15, 29):
+            if tag in values:
+                return None
+            values[tag] = value
+    else:
+        return None
+    if not 0 < len(needed) <= 256 or not values.get(10) or 5 not in values:
+        return None
+    # Large C++ programs export megabytes of strings. Read only the requested names.
+    size = values[10]
+    base = file_offset(values[5], size)
+    if base + size > info.st_size:
+        return None
+
+    def name(index):
+        if index >= size:
+            raise ValueError
+        raw = read(base + index, min(size - index, 4096))
+        return raw[:raw.index(b"\0")].decode("utf-8")
+
+    search = values.get(29, values.get(15))  # RUNPATH supersedes RPATH.
+    return [name(index) for index in needed], name(search) if search is not None else None
+
+
+def static_libraries(path, cwd, search, abi, needed, runpath):
+    """File-only deployment. No loader, shell, project code or execution of the entry."""
+    cache = query(["/sbin/ldconfig", "-p"])
+    available = set()
+    names = set(needed)
+    for line in cache.splitlines():
+        match = re.fullmatch(r"\s+(\S+) \(([^)]*)\) => (/\S+)", line)
+        if match and match[1] in names and abi in match[2] and Path(match[3]).is_file():
+            available.add(match[1])
+    folders = [Path("/lib"), Path("/usr/lib")]
+    multi = sysconfig.get_config_var("MULTIARCH")
+    if multi:
+        folders += [folder / multi for folder in folders]
+    for value in (search, runpath):
+        if value is None:
+            continue
+        for folder in value.split(":"):
+            folder = folder.replace("${ORIGIN}", str(path.parent)).replace("$ORIGIN", str(path.parent))
+            if "$" in folder or len(folders) >= 64:
+                return None
+            folders.append(cwd / folder)
+    return [n for n in needed if LIBRARY_TOKEN.fullmatch(n) and n not in available
+            and not any((folder / n).is_file() for folder in folders)]
+
+
+def launch_libraries(path, cwd, search, loader):
+    """Only after execution approval. Query the system loader, including transitive requirements."""
+    env = {"LC_ALL": "C", "LD_TRACE_LOADED_OBJECTS": "1", "GLIBC_TUNABLES": "glibc.rtld.dynamic_sort=1"}
+    if search:
+        env["LD_LIBRARY_PATH"] = search
+    # Missing libraries and version errors can both return zero, on different streams.
+    raw = query([loader, str(path)], limit=128 * 1024, env=env, cwd=cwd, merge_errors=True)
+    missing = re.findall(r"^\t(\S+) => not found$", raw, re.M)
+    versions = re.findall(r": version \x60([^'\n]+)' not found \(required by [^\n]+\)$", raw, re.M)
+    return missing, versions
+
+
+def library_report(path, cwd, ros, *, launch):
+    """Return only bounded identifiers. Inconclusive and unsupported probes are not success claims."""
+    abi = SYSTEM_LOADERS.get(os.uname().machine)
+    if not abi:
+        return None
+    machine, loader, label, arch = abi
+    try:
+        with ExitStack() as stack:
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+            stack.callback(os.close, fd)
+            headers = binary_headers(fd, machine, loader)
+            if headers is None or project_identity(os.fstat(fd)) != project_identity(os.lstat(path)):
+                return None
+            path = Path(path).resolve(strict=True)
+            folder = Path(f"/proc/self/fd/{cwd}")
+            search = ros.get("LD_LIBRARY_PATH")
+            if launch:
+                missing, versions = launch_libraries(path, folder, search, loader)
+            else:
+                missing = static_libraries(path, folder, search, label, *headers)
+                if missing is None:
+                    return None
+                versions = []
+    except (OSError, ValueError, subprocess.TimeoutExpired, RuntimeError):
+        return None
+
+    def tokens(values):
+        return list(dict.fromkeys(item for item in values if LIBRARY_TOKEN.fullmatch(item)))[:16]
+
+    missing, versions = tokens(missing), tokens(versions)
+    if not missing and not versions:
+        return None
+    suggestions = []
+    # Do not infer an installable package from a SONAME alone, or substitute a different ABI.
+    names = ["libjsoncpp" + match[1] for item in missing
+             if (match := re.fullmatch(r"libjsoncpp\.so\.([0-9]{1,4})", item))]
+    if names:
+        with suppress(AptError, ValueError, OSError, subprocess.TimeoutExpired):
+            candidates = apt_candidates([{"name": name} for name in names], arch)
+            suggestions = [name for name in names if candidates.get(name)]
+    return {"missing": missing, "versions": versions, "packages": suggestions}
+
+
+def project_libraries(params):
+    if not isinstance(params, dict) or params.keys() != {"request", "check"} or params["check"] not in ("files", "launch"):
+        raise ValueError
+    request = params["request"]
+    process_params(request)
+    if request["mode"] != "run" or request["runtime"]["type"] != "binary":
+        raise ValueError
+    # Verify and pin this exact release without competing for the running process's lock.
+    with ExitStack() as stack:
+        command, cwd, _, ros = execution_files(stack, request, lifetime=stack)
+        return library_report(command[0], cwd, ros, launch=params["check"] == "launch")
+
+
+class NativeLibraryError(Exception):
+    pass
+
+
 def controlling_terminal():
     # Popen creates a new session before this hook, with the slave already on fd 0.
     fcntl.ioctl(0, termios.TIOCSCTTY, 0)
@@ -6176,7 +6363,7 @@ def service_process(request):
     return params
 
 
-def service_plan(stack, request, *, install=False):
+def service_plan(stack, request, *, install=False, preflight=False):
     """Bind only a verified current release at install. Restart uses exactly those retained files."""
     params = service_process(request)
     try:
@@ -6193,6 +6380,10 @@ def service_plan(stack, request, *, install=False):
         else:
             require_release_environment(saved)
     command, cwd, inherit, ros = execution_files(stack, params, pinned=not install, service=True)
+    if (install or preflight) and params["runtime"]["type"] == "binary":
+        report = library_report(command[0], cwd, ros, launch=True)
+        if report:
+            raise NativeLibraryError(report)
     env = process_environment(params, command, ros)
     return command, cwd, inherit, env, binding.get("lockDigest")
 
@@ -7402,7 +7593,7 @@ class UserService:
                 raise ServiceError(-32028)
             if action in ("start", "restart") and not prechecked:
                 with ExitStack() as pins:
-                    *_, digest = service_plan(pins, self.data["request"])
+                    *_, digest = service_plan(pins, self.data["request"], preflight=True)
                     if digest != self.data["lockDigest"]:
                         raise ServiceError(-32027)
             if state == "failed":
@@ -7515,7 +7706,7 @@ class WorkspaceService(UserService):
                            "definition": digest, "lockDigest": member["lockDigest"]}
         self.capture = "definition" not in member
 
-    def verify(self, earlier, targets):
+    def verify(self, earlier, targets, *, preflight=False):
         policy = self.before["orchestration"]
         if any(earlier.get(service_name(d)) != d for d in policy["dependsOn"]):
             raise ServiceError(-32058)
@@ -7527,13 +7718,14 @@ class WorkspaceService(UserService):
                 raise ServiceError(-32058)
         # Check old units too: compensation must be able to launch what it stops.
         with ExitStack() as pins:
-            *_, digest = service_plan(pins, self.request)
+            check_old = self.before["state"] == "active" or self.checkpoint["releaseId"] == self.before["releaseId"]
+            *_, digest = service_plan(pins, self.request, preflight=preflight and check_old)
             if digest != self.before["lockDigest"]:
                 raise ServiceError(-32058)
         target = self.checkpoint["releaseId"]
         if target != self.before["releaseId"]:
             with ExitStack() as pins:
-                *_, digest = service_plan(pins, self.proposed)
+                *_, digest = service_plan(pins, self.proposed, preflight=preflight)
         if digest != self.checkpoint["lockDigest"]:
             raise ServiceError(-32058)
         if self.current not in (target, self.before["releaseId"]):
@@ -7669,7 +7861,7 @@ def workspace_request(method, params):
             group[0].lock_graph()
             earlier = {}
             for service in group:
-                service.verify(earlier, targets)
+                service.verify(earlier, targets, preflight=method == WORKSPACE_ROLLBACK)
                 earlier[service.unit] = service.target
             if method == WORKSPACE_ROLLBACK:
                 if all(s.current == s.before["releaseId"] == s.checkpoint["releaseId"] for s in group):
@@ -8510,6 +8702,8 @@ class Session:
                     return packet(rid, result=manager_request(method, params))
                 handler = workspace_request if method in WORKSPACE_METHODS else service_request
                 return packet(rid, result=handler(method, params))
+            except NativeLibraryError as error:
+                return packet(rid, code=-32074, message="Incompatible native dependencies.", data=error.args[0])
             except (ServiceError, PythonEnvironmentError, RosRuntimeError) as error:
                 return packet(rid, code=error.code, message=str(error))
             except (ValueError, RecursionError):
@@ -8574,6 +8768,15 @@ class Session:
             if self.transfer is not None or self.job is not None or self.frame is not None:
                 return packet(rid, code=-32015, message="Another operation is active.")
             return uninstall_request(rid, method, params)
+        if method == PROJECT_LIBRARIES:
+            if self.transfer is not None or self.job is not None or self.frame is not None:
+                return packet(rid, code=-32015, message="Another operation is active.")
+            try:
+                return packet(rid, result=project_libraries(params))
+            except (ValueError, RecursionError):
+                return packet(rid, code=-32602, message="Invalid binary check request.")
+            except (ProjectBusy, ProjectDestinationError, RosRuntimeError, ReleaseUnavailable, OSError):
+                return packet(rid, code=-32025, message="Check the verified binary release.")
         if method == PROJECT_INSPECT or method in RELEASE_METHODS:
             if self.transfer is not None or self.job is not None or self.frame is not None:
                 return packet(rid, code=-32015, message="Another operation is active.")
