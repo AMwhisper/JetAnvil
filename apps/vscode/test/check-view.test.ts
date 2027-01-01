@@ -583,3 +583,59 @@ it("checks the deployed visualization folder without proposing a package install
   expect(ready?.text).toContain("NumPy and OpenCV");
   expect(ready?.done).toBe(true);
 });
+
+it("explains setup.py package data, local gaps and deployment exclusions separately", () => {
+  const items = show({
+    visualization: {
+      missing: ["missing", "excluded"],
+      sites: [
+        {
+          language: "python",
+          root: "src/jetanvil_viz",
+          scope: "deployment",
+          setup: "src/setup.py",
+          absent: [],
+          excluded: ["excluded"],
+        },
+        { language: "cpp", root: "jetanvil_viz", scope: "local", absent: ["missing"], excluded: [] },
+      ],
+    },
+  }).items;
+  const python = items.find((x) => x.title.startsWith("Python visualization"));
+  expect(python?.title).toContain("1 file not selected");
+  expect(python?.text).toContain("package_data");
+  expect(python?.text).toContain("File Selection");
+  expect(python?.rows?.[0]?.note).toBe("Not selected");
+  const cpp = items.find((x) => x.title.startsWith("C++ visualization"));
+  expect(cpp?.text).toContain("Local builds");
+  expect(cpp?.text).not.toContain("File Selection");
+  expect(cpp?.rows?.[0]?.note).toBe("Missing locally");
+});
+
+it("keeps a manual path exception on the same SDK after the scan order changes", () => {
+  const python = {
+    language: "python" as const,
+    root: "scripts/jetanvil_viz",
+    scope: "deployment" as const,
+    absent: ["one"],
+    excluded: [],
+    otherCopy: "jetanvil_viz",
+  };
+  const ros = {
+    ...python,
+    root: "src/comm/jetanvil_viz",
+    setup: "src/comm/setup.py",
+    absent: [],
+    reviewSetup: true,
+  };
+  const [first] = show({ visualization: { sites: [python], missing: ["one"] } }).items;
+  expect(first?.text).toContain("Another copy is in jetanvil_viz");
+  expect(first?.actions).toContainEqual({ action: "leaveOut", label: "Not Needed" });
+  const [other, hidden] = show(
+    { visualization: { sites: [ros, python], missing: ["one"] } },
+    { dismissed: [first!.id] },
+  ).items;
+  expect(other?.title).toContain("setup.py");
+  expect(other?.tone).toBe("warning");
+  expect(hidden?.actions?.[0]?.action).toBe("restore");
+});

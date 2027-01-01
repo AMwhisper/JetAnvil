@@ -36,6 +36,8 @@ else view.value("电机温度", nullptr, "°C");
 - Use integers between −(2⁵³−1) and 2⁵³−1 or floating-point values. Booleans fail to compile. A nonfinite value or `nullptr` marks a gap. Several threads may publish, independently of network I/O. Finish calls before the object is destroyed. `close()` stops the worker and is safe to repeat. After a fork the inherited session is inactive.
 - The server embeds the four assets shared with Python. After editing the Python originals, run `npm run generate` at the repository root, then update copied folders and rebuild.
 
+**Check for Jetson** recognizes literal `add_subdirectory(jetanvil_viz)` entries in CMakeLists.txt, including project-relative paths and the `${CMAKE_CURRENT_SOURCE_DIR}/` prefix. JetAnvil builds from the selected files on both the workstation and the device. Include the SDK in **File Selection** and in any selected deployment groups. Without a JetAnvil build, the check only looks for SDK files locally. Check other variables and conditional build logic manually.
+
 ## Show an image
 
 Enable a single preview when creating the session. For a project already using OpenCV, link your usual OpenCV libraries and pass a CPU `cv::Mat`. The adapter supports 8-bit gray, BGR and BGRA, including non-contiguous regions.

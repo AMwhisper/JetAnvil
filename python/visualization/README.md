@@ -4,6 +4,10 @@
 
 This source preview runs on Linux with CPython 3.10 or newer. Put the `jetanvil_viz` directory beside your entry script, including the HTML, JavaScript and CSS files. Deploy the entire directory. The service needs only the standard library. No package installation, system service or change to the extension is required.
 
+For direct Python launches, place the SDK beside `runtime.entry`. If `main.py` imports the dashboard through `lib/plot.py`, put it beside `main.py`. **Check for Jetson** distinguishes files missing locally from files omitted in **File Selection**.
+
+For a conventional ROS 2 Python package, put the folder beside `setup.py`. Include `jetanvil_viz` in `packages` and add `"jetanvil_viz": ["index.html", "parameters.js", "view.css", "view.js"]` to `package_data`. Preserve existing entries and rebuild with colcon. The check verifies files on disk. It cannot confirm that the build script includes them in the installed package.
+
 ```python
 import time
 import jetanvil_viz as viz

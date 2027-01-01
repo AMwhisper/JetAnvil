@@ -199,6 +199,21 @@ class Session:
         self._full = False
         self._pending = OrderedDict()
         self._worker = self._proc = self._link = None
+        # The child cannot explain a missing page through an unopened transport.
+        folder = Path(__file__).parent
+        missing = []
+        for name in ("index.html", "parameters.js", "view.css", "view.js"):
+            try:
+                if (folder / name).is_file():
+                    continue
+            except OSError:
+                pass
+            missing.append(name)
+        if missing:
+            self._stopping = True
+            self.error = "Missing dashboard files in jetanvil_viz: " + ", ".join(missing)
+            _warn(self.error)
+            return
         _instances.add(self)
         try:
             self._open()

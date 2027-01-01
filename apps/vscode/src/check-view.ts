@@ -1,4 +1,5 @@
 /** Turns the result of an adaptation check into the sentences, rows and buttons of its page. */
+import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import type { Dependencies, EnvironmentPatchV2, PackageRequirement } from "@jetanvil/contracts";
 import { normalizeName, type PlannedPackage } from "@jetanvil/core";
@@ -204,6 +205,17 @@ function rosItems(fit: Fit, context: CheckContext): (CheckItemView | { add: Chec
   return result;
 }
 
+// Keep a dismissal tied to one SDK directory even if another project file changes the scan order.
+export function visualizationId(site: { language: string; root: string }) {
+  return (
+    "visualization:" +
+    createHash("sha256")
+      .update(site.language + "/" + site.root)
+      .digest("hex")
+      .slice(0, 24)
+  );
+}
+
 function items(fit: Fit, context: CheckContext): CheckItemView[] {
   const { host, python, dismissed, draft } = context;
   const result: CheckItemView[] = [];
@@ -222,28 +234,72 @@ function items(fit: Fit, context: CheckContext): CheckItemView[] {
       });
   };
   if (fit.visualization) {
-    const missing = fit.visualization.missing;
-    const preview =
-      "Image previews require NumPy and OpenCV with JPEG support. Values and charts work without them.";
-    result.push(
-      missing.length
-        ? {
-            id: "visualization",
-            tone: "warning",
-            title: plural(missing.length, "JetAnvil Visualization file") + " missing from deployment",
-            text:
-              "Copy the complete jetanvil_viz folder beside your script and include it in File Selection. " +
-              preview,
-            rows: missing.slice(0, 24).map((name) => ({ name })),
-          }
-        : {
-            id: "visualization",
-            tone: "ok",
-            done: true,
-            title: "JetAnvil Visualization files are selected",
-            text: preview,
-          },
-    );
+    // Old cached checks only have the combined list.
+    const sites: NonNullable<typeof fit.visualization.sites> = fit.visualization.sites ?? [
+      {
+        language: "python" as const,
+        root: "jetanvil_viz",
+        scope: "deployment" as const,
+        absent: fit.visualization.missing,
+        excluded: [],
+        setup: undefined,
+      },
+    ];
+    sites.forEach((site) => {
+      const { language, scope, root, absent, excluded, setup } = site;
+      const count = absent.length + excluded.length;
+      const name = (language === "cpp" ? "C++" : "Python") + " visualization SDK";
+      const flat = language === "python" && context.settings.deployment?.layout === "flat";
+      const needsReview = count > 0 || !!site.reviewSetup || flat;
+      const hint =
+        language === "cpp"
+          ? (scope === "local"
+              ? "Local builds outside JetAnvil use the SDK on this computer."
+              : "Both local and device builds need the SDK in File Selection.") +
+            " The build host needs libjsoncpp-dev."
+          : setup
+            ? "In " +
+              setup +
+              ", include jetanvil_viz in packages and its HTML, CSS and JS files in package_data. Rebuild with colcon."
+            : !count
+              ? "Image previews require NumPy and OpenCV with JPEG support. Values and charts work without them."
+              : "";
+      const summary = [
+        absent.length && plural(absent.length, "missing file"),
+        excluded.length && plural(excluded.length, "file") + " not selected",
+        site.reviewSetup && "Check setup.py for SDK packaging",
+        flat && "Preserve the package directory",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const identified = !!fit.visualization?.sites;
+      const put = needsReview ? add : (item: CheckItemView) => result.push(item);
+      put({
+        id: identified ? visualizationId(site) : "visualization",
+        tone: needsReview ? "warning" : "ok",
+        ...(!needsReview && { done: true }),
+        title: needsReview ? name + " · " + summary : name + " files found",
+        text: [
+          absent.length ? "Put the complete SDK in " + root + "." : "Found SDK files in " + root + ".",
+          site.otherCopy &&
+            "Another copy is in " +
+              site.otherCopy +
+              ". If your program changes sys.path, check that it can import that copy.",
+          excluded.length && "Check File Selection, ignored files and deployment groups.",
+          flat && "Use the preserve deployment layout so Python can import the package.",
+          hint,
+        ]
+          .filter(Boolean)
+          .join(" "),
+        ...(identified && needsReview && { actions: [button("leaveOut", "Not Needed")] }),
+        ...(count && {
+          rows: [
+            ...absent.map((name) => ({ name, ...(fit.visualization?.sites && { note: "Missing locally" }) })),
+            ...excluded.map((name) => ({ name, note: "Not selected" })),
+          ].slice(0, 24),
+        }),
+      });
+    });
   }
   const list = fit.list?.[0] && basename(fit.list[0]);
   if (context.created && list && !fit.omitted.length)

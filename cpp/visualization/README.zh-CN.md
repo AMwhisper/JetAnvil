@@ -36,6 +36,8 @@ else view.value("电机温度", nullptr, "°C");
 - 可传入范围为 −(2⁵³−1) 到 2⁵³−1 的整数或浮点数。布尔值无法编译。非有限值或 `nullptr` 表示缺口。可从多个线程发布，采样不等待网络。在销毁对象前结束所有调用。`close()` 会停止工作线程，可以重复调用。派生进程继承的会话不可用。
 - C++ 内嵌了与 Python 共用的四个页面文件。改动 Python 目录中的原件后，在仓库根目录执行 `npm run generate`，更新已复制的目录并重新构建。
 
+**Check for Jetson** 识别 CMakeLists.txt 中直接写出的 `add_subdirectory(jetanvil_viz)`，也支持工程内相对路径和 `${CMAKE_CURRENT_SOURCE_DIR}/` 前缀。JetAnvil 在本机和设备上都只用选中的文件构建，记得在 **File Selection** 和指定的部署分组中包含 SDK。未配置 JetAnvil 构建时，只检查本机文件是否存在。其他变量或分支条件需要手动核对。
+
 ## 显示图像
 
 创建会话时开启一路预览。已经使用 OpenCV 的工程按原方式链接 OpenCV，传入 CPU 内存中的 `cv::Mat` 即可。适配头支持 8 位灰度、BGR 和 BGRA，也支持行间不连续的图像区域。

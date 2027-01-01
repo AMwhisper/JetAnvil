@@ -4,6 +4,10 @@
 
 源码预览版适用于 Linux 上的 CPython 3.10 或更新版本。把整个 `jetanvil_viz` 目录放到入口脚本旁边，连同其中的 HTML、JavaScript 和 CSS 一起部署。服务仅使用标准库，无需安装系统服务、额外包或更换扩展。
 
+直接运行 Python 脚本时，以 `runtime.entry` 为准。即使 `main.py` 通过 `lib/plot.py` 导入 SDK，也放在 `main.py` 旁。**Check for Jetson** 会区分本机缺失与 **File Selection** 未选中的文件。
+
+对于常规 ROS 2 Python 包，将目录放在 `setup.py` 旁。把 `jetanvil_viz` 加入 `packages`，并在 `package_data` 中加入 `"jetanvil_viz": ["index.html", "parameters.js", "view.css", "view.js"]`。保留原有条目，再用 colcon 重新构建。检查页核对文件，无法确认构建脚本是否将它们打包。
+
 ```python
 import time
 import jetanvil_viz as viz
