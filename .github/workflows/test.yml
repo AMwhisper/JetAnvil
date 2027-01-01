@@ -71,7 +71,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - name: Install system packages
-        run: .github/install-packages.sh cmake dpkg-dev ffmpeg python3-apt python3-pil python3-pip python3-venv python3-numpy python3-opencv
+        run: .github/install-packages.sh cmake dpkg-dev ffmpeg g++ libjsoncpp-dev python3-apt python3-pil python3-pip python3-venv python3-numpy python3-opencv
       - run: npm ci
       - name: Install the Registry package
         run: |

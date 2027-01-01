@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.16)
+project(viz_test LANGUAGES CXX)
+add_compile_options(-Wall -Wextra -Wpedantic -Werror)
+add_subdirectory(../sdk viz)
+# Native vision projects often enable fast math. NaN and infinity must still become gaps.
+target_compile_options(jetanvil_viz PRIVATE -ffast-math -Wshadow -Wconversion -Wsign-conversion)
+add_executable(publisher publisher.cpp)
+target_link_libraries(publisher PRIVATE JetAnvil::viz)
+add_executable(lifetime lifetime.cpp)
+target_compile_options(lifetime PRIVATE -UNDEBUG)
+target_link_libraries(lifetime PRIVATE JetAnvil::viz)

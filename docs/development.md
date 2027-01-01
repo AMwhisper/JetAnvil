@@ -169,7 +169,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 (cd data/baseline/registry-0.1 && sha256sum -c SHA256SUMS)
 ```
 
-Python 看板测试需要 `python3-numpy` 和 `python3-opencv`。图片测试需要 `python3-pil`，视频测试需要包含 `ffprobe` 的 `ffmpeg` 包。原生进程测试与 YOLOv8 后处理测试还需 `cc` 和支持 C++17 的 `g++`。
+C++ 数值看板测试还需要 CMake 和 `libjsoncpp-dev`。修改四份页面原件后，用 `npm run generate` 同步[内嵌资源](../cpp/visualization/src/assets.generated.hpp)。Python 看板测试需要 `python3-numpy` 和 `python3-opencv`。图片测试需要 `python3-pil`，视频测试需要包含 `ffprobe` 的 `ffmpeg` 包。原生进程测试与 YOLOv8 后处理测试还需 `cc` 和支持 C++17 的 `g++`。
 
 `-n auto` 按处理器数量并行运行 Python 测试。没有 python3-apt 时可以单独运行 `.venv/bin/python -m pytest -q python/registry/tests tests/integration/test_mapping.py`。此时个别 Debian 单元测试会跳过。全量集成测试要求 Debian 解析器，缺少它会明确失败。运行 pytest 时请确认 PATH 中使用受支持的 Node，缺少 Node 24+ 时会跳过跨语言对照。
 

@@ -354,6 +354,8 @@ class Session:
         unit = first_unit if unit is None else unit
         if type(label) is not str or type(unit) is not str or len(label) > 128 or len(unit) > 32:
             raise ValueError("Use a text label up to 128 UTF-8 bytes and unit up to 32.")
+        if not seq and (not _name_ok(label) or (unit and not _name_ok(unit))):
+            raise ValueError("Use visible text without control characters for the label and unit.")
         if seq and (label, unit) != (first_label, first_unit):
             raise ValueError("Keep the original label and unit or use a new stream name.")
         h = dict(v=1, type="sample", session=self.session_id, payload_length=0,

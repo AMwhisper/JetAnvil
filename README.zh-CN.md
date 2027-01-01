@@ -18,7 +18,7 @@
 | 运行与终端 | 几个程序同时运行，各用各的终端。启动时可以换一组参数，启动失败会说明原因。另有完整的设备登录终端 | [运行](docs/guide.md#在-vs-code-终端运行和调试工程) · [终端](docs/guide.md#ssh-登录与工程短路径) |
 | 断点调试 | 在本地源码打断点，单步调试设备上的 Python 和 C++ | [调试](docs/guide.md#在编辑器里并行调试两个工程) |
 | 打开网页 | 程序提供的网页直接在 VS Code 或浏览器里打开，端口自动转发 | [Web 应用](docs/guide.md#访问设备上的-web-应用) |
-| Python 可视化 | 通过 Web 转发显示实时图像和曲线，按需开放显示参数交互 | [Python SDK](python/visualization/README.zh-CN.md) |
+| 可视化 | Python 支持图像、曲线与调参，C++17 预览版支持只读数值和曲线 | [Python SDK](python/visualization/README.zh-CN.md) · [C++ SDK](cpp/visualization/README.zh-CN.md) |
 | 多工程对照 | 一页看清每个工程部署了哪个版本、正在运行哪个版本 | [对照](docs/guide.md#对照多个工程并审查发布) |
 | 设备监控与文件 | 查看 CPU、GPU、内存、温度和功耗，浏览、上传和下载文件 | [监控](docs/guide.md#实时查看设备负载和功耗) · [文件](docs/guide.md#浏览远程文件与转发端口) |
 | 构建 | 用 Python wheel、CMake、colcon 或自定义命令，在工作站或 Jetson 上构建 | [构建](docs/guide.md#构建并发布工程) · [在 Jetson 上构建](docs/guide.md#在-jetson-上构建两个工程) · [ROS 2](docs/guide.md#构建并共享-ros-2-接口) |

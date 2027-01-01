@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.16)
+project(receiver LANGUAGES CXX)
+add_subdirectory(jetanvil_viz)
+add_executable(receiver receiver.cpp)
+target_link_libraries(receiver PRIVATE JetAnvil::viz)
+install(TARGETS receiver RUNTIME DESTINATION bin)

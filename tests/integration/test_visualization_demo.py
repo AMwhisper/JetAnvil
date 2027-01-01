@@ -54,8 +54,8 @@ def test_demo_does_not_replace_or_leave_partial_workspaces(tmp_path):
 
 
 @contextmanager
-def process(args, cwd, **options):
-    task = subprocess.Popen([sys.executable, "-B", *args], cwd=cwd, start_new_session=True,
+def process(args, cwd, *, native=False, **options):
+    task = subprocess.Popen(args if native else [sys.executable, "-B", *args], cwd=cwd, start_new_session=True,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
     try:
         yield task
@@ -94,12 +94,13 @@ def wait(port, name):
     pytest.fail("No demo samples")
 
 
-def test_synthetic_two_project_video(tmp_path):
+@pytest.mark.parametrize("cpp", [False, True])
+def test_synthetic_two_project_video(tmp_path, cpp):
     cv2 = pytest.importorskip("cv2")
     np = pytest.importorskip("numpy")
     first, second = ports()
     workspace = tmp_path / "generated"
-    demo.prepare(workspace, ports=(first, second), controls=True, sample=True)
+    demo.prepare(workspace, ports=(first, second), controls=True, sample=True, cpp_receiver=cpp)
     demo.prepare(tmp_path / "copy", video=workspace / "replay/replay.avi")
     replay = workspace / "replay"
     receiver = workspace / "receiver"
@@ -108,13 +109,31 @@ def test_synthetic_two_project_video(tmp_path):
         config = json.loads((root / "jetanvil.yaml").read_text())["runtime"]
         return [config["entry"], *config["args"]]
 
-    with process(command(receiver), receiver):
+    if cpp:
+        assert not list(receiver.rglob("*.py"))
+        build = tmp_path / "build"
+        subprocess.run(["cmake", "-S", receiver / "src", "-B", build, "-DCMAKE_BUILD_TYPE=Release"], check=True)
+        subprocess.run(["cmake", "--build", build, "-j2"], check=True)
+        subprocess.run(["cmake", "--install", build, "--prefix", receiver / "artifacts"], check=True)
+    with process(command(receiver), receiver, native=cpp) as task:
+        if cpp:
+            wait_for_receiver(second)
+            assert not Path(f"/proc/{task.pid}/task/{task.pid}/children").read_text().strip()
+            check_datagrams(second)
         with process(command(replay), replay):
             data = wait(first, "sequence")
             assert data["parameters"]["items"][0]["name"] == "gain"
             other = wait(second, "received")
             assert data["session"] != other["session"]
             assert "parameters" not in other
+            if cpp:
+                until = time.monotonic() + 4
+                while True:
+                    rows = {s["stream"]: s["value"] for s in get(second)["samples"]}
+                    if rows["received"] > 1 and 0 < rows["last"] != 42:
+                        break
+                    assert time.monotonic() < until
+                    time.sleep(.05)
             path = "/api/snapshot?session=" + other["session"] + "&history=received"
             assert get(second, path)["history"]["received"]
             client = http.client.HTTPConnection("127.0.0.1", first, timeout=4)
@@ -212,24 +231,29 @@ def test_invalid_datagrams_and_dashboard_exit(tmp_path):
     demo.prepare(tmp_path / "demo", ports=(5100 if second != 5100 else 5110, second))
     receiver = tmp_path / "demo/receiver"
     with process(["main.py", "--port", str(second)], receiver) as task:
-        with socket.socket(type=socket.SOCK_DGRAM) as sock:
-            for _ in range(100):
-                try:
-                    data = get(second)
-                except OSError:
-                    time.sleep(.03)
-                    continue
-                if data["samples"]:
-                    break
-                time.sleep(.03)
-            else:
-                pytest.fail("No receiver")
-            for msg in (b"bad", b"\xff" * 8, bytes(8), b"\x00" * 7 + b"\x05\x10", (42).to_bytes(8, "big")):
-                sock.sendto(msg, ("127.0.0.1", second))
-            latest = wait(second, "received")
-            assert next(x["value"] for x in latest["samples"] if x["stream"] == "received") == 1
+        wait_for_receiver(second)
+        check_datagrams(second)
         children = Path(f"/proc/{task.pid}/task/{task.pid}/children").read_text().split()
         assert len(children) == 1
         os.kill(int(children[0]), signal.SIGKILL)
         assert task.wait(timeout=5) != 0
         assert b"exited" in task.stderr.read()
+
+
+def wait_for_receiver(port):
+    for _ in range(100):
+        try:
+            if get(port)["samples"]:
+                return
+        except OSError:
+            pass
+        time.sleep(.03)
+    pytest.fail("No receiver")
+
+
+def check_datagrams(port):
+    with socket.socket(type=socket.SOCK_DGRAM) as sock:
+        for msg in (b"bad", b"\xff" * 8, bytes(8), b"\x00" * 7 + b"\x05\x10", (42).to_bytes(8, "big")):
+            sock.sendto(msg, ("127.0.0.1", port))
+        latest = wait(port, "received")
+        assert next(x["value"] for x in latest["samples"] if x["stream"] == "received") == 1

@@ -177,7 +177,7 @@ python3 tools/debian_facts.py data/snapshots/registry-v2-jetpack-6.2.1.json \
 (cd data/baseline/registry-0.1 && sha256sum -c SHA256SUMS)
 ```
 
-Python dashboard tests need `python3-numpy` and `python3-opencv`. Image tests require `python3-pil`. Video tests need `ffmpeg` with `ffprobe`. Native process and YOLOv8 post-processing tests use `cc` and a C++17-capable `g++`.
+The native dashboard tests require CMake and `libjsoncpp-dev`. After changing any of the four page assets, use `npm run generate` to refresh the [embedded copy](../cpp/visualization/src/assets.generated.hpp). Python dashboard tests need `python3-numpy` and `python3-opencv`. Image tests require `python3-pil`. Video tests need `ffmpeg` with `ffprobe`. Native process and YOLOv8 post-processing tests use `cc` and a C++17-capable `g++`.
 
 `-n auto` runs the Python tests in parallel, one worker for each processor. Without `python3-apt`, run `.venv/bin/python -m pytest -q python/registry/tests tests/integration/test_mapping.py` for a subset. Some Debian unit tests will skip. The full integration suite fails if the Debian parser is unavailable. Keep a supported Node.js version on `PATH` when running pytest. Cross-language checks skip without Node.js 24 or later.
 
