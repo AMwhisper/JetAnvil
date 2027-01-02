@@ -384,7 +384,8 @@ time.sleep(20)
         try:
             for _ in range(200):
                 lines = manager.request(LOGS, expected=revision)["lines"]
-                if any("old 1.0" in line for line in lines):
+                # The program can have written half of its line.
+                if any(line.startswith("old 1.0 ") and line.endswith(" private") for line in lines):
                     break
                 time.sleep(0.02)
             assert lines[-2:] == ["READY=1", f"old 1.0 {process.pid} argument with spaces private"]

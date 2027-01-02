@@ -2,7 +2,7 @@
 
 [简体中文](progress.md) · [Back to README](../README.md) · [User guide](guide.en.md) · [Development](development.en.md)
 
-Updated 2027-01-01. The current version is **0.2.59**. **9 of 12** main roadmap milestones have shipped.
+Updated 2027-01-01. The current version is **0.2.60**. **9 of 12** main roadmap milestones have shipped.
 
 | Status | Scope |
 | --- | --- |
@@ -25,6 +25,11 @@ From VS Code you can already deploy, run and debug Python and C++ projects on on
 An open trial (Alpha) will follow. The date is not set yet.
 
 ## Recent versions
+
+**0.2.60 · Check dependencies before the first build**
+
+- For a new project that needs a device check, JetAnvil now suggests **Check for Jetson** before the first build. You can review the ROS 2 distribution before compiling. Manual builds remain available.
+- When a ROS 2 Python project already supplies PyYAML or NumPy, the next check no longer asks you to add it again. This includes direct and transitive dependencies.
 
 **0.2.59 · Python nodes of ROS 2 see their own packages**
 
@@ -201,6 +206,7 @@ See [test the packaged extension](development.en.md#test-the-packaged-extension)
 
 | Version | Checked | Not covered |
 | --- | --- | --- |
+| 0.2.60 | The patched build on an Orin Nano Super with ROS 2 Jazzy covered the initial check, project Python packages, a change of entry type, rollback and a temporary user service across SSH reconnection. The packaged extension has the same executable content. | cv_bridge, two-project replay, physical I/O and reboot |
 | 0.2.59 | All window suites on the workstation. The ROS 2 suite now starts a Python node that needs a package of its own, before and after its versions are locked. In an isolated window, the unchanged comm_node went from the dependency check to a running node. Projects that 0.2.58 had saved and deployed started as before, used their packages after an update and rolled back. They had an isolated lock, a `system-site` lock and an environment without a lock, the last two with NumPy 2. A program that changed from C++ to Python under the same name also rolled back correctly. The choice of NumPy was checked with pip 22, 24 and 26 | Jetson hardware, ARM64, Jazzy, Python nodes as background services, cameras and serial devices |
 | 0.2.58 | All tests on GitHub. See [recent versions](#recent-versions) for the build, deployment, dashboards and controls on an Orin Nano Super | Full application logic, cameras and long runs |
 | 0.2.53 | All window suites passed on GitHub after the push. Seven VS Code suites on Ubuntu covered automatic read-only opening after setup, explicit control and a return to read-only after restart. The same VSIX ran video replay copies of Autoaim_2026 and comm_node over loopback SSH and on an Orin Nano Super. The integrated browser showed a 640×426 preview and switched from two charts to four and back. The application confirmed display gain changes from 1 to 1.25 and back. Both ends verified a fresh 85-frame digest after initial startup, an independent restart, manual startup after SSH reconnection, a single-file update and rollback. The Python lock stayed unchanged | Full application logic, model inference, camera and serial I/O, ROS 2 messaging, power cycling and long runs |

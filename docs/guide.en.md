@@ -41,7 +41,7 @@ Each section covers one task. If you are new here, follow the [illustrated guide
 
 For a new project, define the files, destination and entry point in `jetanvil.yaml` v2. Group projects with `jetanvil.workspace.yaml` v1. Existing `jetanvil.yaml` v1 projects retain task previews and the TensorRT inference workflow.
 
-| Goal | Available in 0.2.59 |
+| Goal | Available in 0.2.60 |
 | --- | --- |
 | Access Web applications | Manage pages per project and environment, check port ownership, remember local ports and inspect headless devices |
 | C++ dashboards | Show raw pixels or OpenCV images alongside charts in the application process with the [C++ SDK](../cpp/visualization/README.md) |
@@ -81,8 +81,8 @@ In the **Release packages installed** scenario in VS Code, the simulated device 
 Use desktop VS Code 1.150 or later in the 1.x series on Ubuntu. For the current source version, [build the VSIX](development.en.md#build-from-source) and open the `dist` directory. For published versions, download the VSIX and its `.sha256` file from [Releases](https://github.com/AMwhisper/JetAnvil/releases). After verification, install it with the command below or choose **Extensions → … → Install from VSIX…**.
 
 ```sh
-sha256sum -c jetanvil-0.2.59.vsix.sha256
-code --install-extension jetanvil-0.2.59.vsix
+sha256sum -c jetanvil-0.2.60.vsix.sha256
+code --install-extension jetanvil-0.2.60.vsix
 ```
 
 ## Everyday work

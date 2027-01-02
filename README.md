@@ -6,7 +6,7 @@
 
 ![Projects and sessions on the left, source code and program output in the middle, a Web page served by the program on the device on the right](docs/images/page.png)
 
-Version **0.2.59** · [Features](#features) · [Install](#install) · [Illustrated guide](#illustrated-guide) · [Your own project](#your-own-project) · [User guide](docs/guide.en.md) · [Progress report](docs/progress.en.md)
+Version **0.2.60** · [Features](#features) · [Install](#install) · [Illustrated guide](#illustrated-guide) · [Your own project](#your-own-project) · [User guide](docs/guide.en.md) · [Progress report](docs/progress.en.md)
 
 ## Features
 
@@ -38,7 +38,7 @@ The [user guide](docs/guide.en.md#what-works-today) has a more detailed list.
 For the current source version, [build the VSIX](docs/development.en.md#build-from-source) and install it from the `dist` folder.
 
 ```sh
-code --install-extension jetanvil-0.2.59.vsix
+code --install-extension jetanvil-0.2.60.vsix
 ```
 
 You can also choose **Extensions → … → Install from VSIX…** in VS Code. JetAnvil needs no installation on the device. For published versions, see [Releases](https://github.com/AMwhisper/JetAnvil/releases).

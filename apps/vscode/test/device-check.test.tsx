@@ -222,6 +222,41 @@ it("comes before the first deployment only when something can differ", () => {
   });
 });
 
+it("comes before a build, which can depend on what it finds", () => {
+  const build = (location: "target" | "local", check: CheckState, connected = true, releaseId?: string) => {
+    const current = state(check, { ssh: { connected, host: "orin-nano" } });
+    const delivery = current.foundation!.delivery!;
+    delete delivery.plan;
+    delivery.build = {
+      system: "colcon",
+      location,
+      host: "",
+      source: "src",
+      directory: "ros",
+      commands: [["colcon"]],
+      status: "ready",
+      log: [],
+    };
+    return projectState(current, current.foundation!, {
+      ...current.foundation!.explorer!.rows[0]!,
+      releaseId,
+    });
+  };
+  for (const location of ["target", "local"] as const) {
+    // Its own ROS 2 distribution, for example. Building right away stays in the menu.
+    const first = build(location, { suggested: true });
+    expect(first).toMatchObject({ status: "Not checked", next: "checkDevice" });
+    expect(first.flags).toContain("projectBuild");
+    expect(build(location, { suggested: true, view: view({ items: [item()] }) }).next).toBe("openCheck");
+    expect(build(location, { suggested: true, view: view({ saved: true }) }).next).toBe("projectBuild");
+    expect(build(location, {}).next).toBe("projectBuild");
+    // Another computer has deployed it already.
+    expect(build(location, { suggested: true }, true, "a".repeat(64)).next).toBe("projectBuild");
+  }
+  expect(build("target", { suggested: true }, false).status).toBe("Connect to build");
+  expect(build("local", { suggested: true }, false).next).toBe("projectBuild");
+});
+
 it("opens jetanvil.yaml when nothing says how the project starts", () => {
   const current = state({}, {}, { ...waiting, current: true, previous: "a".repeat(64) });
   const { process } = current.foundation!;

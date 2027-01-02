@@ -285,6 +285,19 @@ test("compares ROS 2 and finds the source of packages that are not part of it", 
   );
   const supplied = await check({ ...node, inspect: device(serial, { ros: jazzy }).inspect });
   assert.deepEqual([supplied.omitted, supplied.ros!.python], [[], []]);
+  // The device still lacks it after the project names it, or after another package brings it along.
+  const lists = ["numpy==1.26.4\npyyaml\n", "numpy==1.26.4\nsettings-tool\n", "numpy==1.26.4\n"];
+  for (const text of lists) {
+    await write({ "robot/requirements.txt": text });
+    const named = await check({
+      ...node,
+      index: index({ ...published, "settings-tool": { "1.0": ["pyyaml>=6"] } }),
+      // Without a line in the list, jetanvil.yaml names it.
+      ...(text === lists.at(-1) && { declared: [{ name: "PyYAML" }] }),
+      inspect: device(partial, { ros: jazzy }).inspect,
+    });
+    assert.deepEqual([named.omitted, named.ros!.python, named.ros!.lacks], [[], [], { jazzy: [] }], text);
+  }
   await rm(join(project, "requirements.txt"));
   // A program that also works without ROS 2 does not need it.
   await write({ "robot/node.py": "try:\n    import rclpy\nexcept ImportError:\n    rclpy = None\n" });

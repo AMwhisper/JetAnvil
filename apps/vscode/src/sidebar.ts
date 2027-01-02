@@ -182,8 +182,13 @@ export function projectState(state: ViewState, foundation: FoundationView, row?:
     flags.push("runDeployed");
   const targetBuild = build?.location === "target";
   if (build?.commands.length && (online || !targetBuild)) flags.push("projectBuild");
+  // The check comes first for a new project. It needs no comparison, which a large project starts by hand. A build
+  // can depend on it as well, because it finds the ROS 2 distribution of the device.
+  const check =
+    online && !plan?.previous ? checkStep(foundation.check, state.ssh?.host ?? "the device") : undefined;
   if (build && build.status !== "built") {
     if (targetBuild && !online) return result("Connect to build", connect);
+    if (check && !row?.releaseId) return result(...check);
     if (!build.commands.length) return result("Check build", undefined, build.error);
     return result(
       build.status === "failed" ? "Rebuild" : "Build",
@@ -196,12 +201,10 @@ export function projectState(state: ViewState, foundation: FoundationView, row?:
   flags.push("projectPreview");
   // Reads in the background after a save. A start waits for it, so no button is needed meanwhile.
   if (delivery.checking) return result("Checking files", undefined, "Comparing your files with the device.");
-  // The check comes first for a new project. It needs no comparison, which a large project starts by hand.
-  const { check } = foundation;
   const first =
-    (!plan?.previous && checkStep(check, state.ssh?.host ?? "the device")) ||
+    check ||
     (setupPending(foundation, row) &&
-      !openItems(check).length &&
+      !openItems(foundation.check).length &&
       (["Set up", "openCheck", "Install the packages, deploy and start with one confirmation."] as const));
   if (!plan || delivery.error)
     return first && !delivery.error ? result(...first) : result("Preview", "projectPreview", delivery.error);

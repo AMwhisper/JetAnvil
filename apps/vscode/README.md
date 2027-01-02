@@ -2,7 +2,10 @@
 
 JetAnvil is an open-source remote development platform for NVIDIA Jetson. Inspect devices over SSH, compare package changes and preview task dependencies in VS Code. Projects can declare runtime capabilities without an AI model.
 
-**0.2.59 · Python nodes of ROS 2 see their own packages**
+**0.2.60 · Check dependencies before the first build**
+
+- For a new project that needs a device check, JetAnvil now suggests **Check for Jetson** before the first build. You can review the ROS 2 distribution before compiling. Manual builds remain available.
+- When a ROS 2 Python project already supplies PyYAML or NumPy, the next check no longer asks you to add it again. This includes direct and transitive dependencies.
 
 A Python node with `runtime.type: ros2` now starts with the packages that JetAnvil installed for its project, next to the ROS 2 of the device. Projects and releases from before start as they did. To use the packages there, open **Compare Projects → Environment**, choose **Check for updates** and **Apply update**, then deploy again. Extension 0.2.58 and earlier cannot read the new lock.
 

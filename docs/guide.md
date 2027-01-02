@@ -41,7 +41,7 @@
 
 新工程可在 `jetanvil.yaml` v2 中指定要发布的文件、目标目录和启动入口，再用 `jetanvil.workspace.yaml` v1 将多个工程组合到同一工作区。已有 `jetanvil.yaml` v1 工程仍支持原来的任务预览和 TensorRT 推理流程。
 
-| 目标 | 0.2.59 已支持 |
+| 目标 | 0.2.60 已支持 |
 | --- | --- |
 | 访问 Web 应用 | 按工程和环境管理页面，验证端口归属，记住本机端口，检查无显示器环境 |
 | C++ 看板 | 用 [C++ SDK](../cpp/visualization/README.zh-CN.md) 在应用内提供图像预览和数值曲线，支持原始像素和 OpenCV 图像 |
@@ -81,8 +81,8 @@
 在 Ubuntu 上使用 VS Code 桌面版 1.150 或更新的 1.x 版本。要体验当前源码版本，请先[从源码打包](development.md#从源码打包)，再进入 `dist` 目录。已公开的版本可从 [Releases](https://github.com/AMwhisper/JetAnvil/releases) 下载安装包和同名的 `.sha256` 文件。核对后运行下面的安装命令，也可以用 **Extensions → … → Install from VSIX…** 选择安装包。
 
 ```sh
-sha256sum -c jetanvil-0.2.59.vsix.sha256
-code --install-extension jetanvil-0.2.59.vsix
+sha256sum -c jetanvil-0.2.60.vsix.sha256
+code --install-extension jetanvil-0.2.60.vsix
 ```
 
 ## 日常操作

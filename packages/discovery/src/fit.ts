@@ -461,6 +461,8 @@ export async function checkFit(request: FitRequest): Promise<Fit> {
       systemLacks.push({ name: module, path, line });
       continue;
     }
+    // The environment of the project gets it already, by its own line or along with another package.
+    if (wanted.has(name) || hand.has(name) || result.all.some((item) => item.name === name)) continue;
     const version = installed.packages[name]?.version;
     omitted.set(name, { name, module, path, line, ...(version && { version }) });
     usesRos.python.push(name);
